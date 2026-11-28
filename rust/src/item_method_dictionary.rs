@@ -235,6 +235,11 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#isOnItemFrame", target: "ItemStack#isFramed()", category: "item_stack_entity", status: "direct_api", notes: "Preserve the distinction between a stack associated with an item frame and a stack merely located near one.", docs: "items/index.md" },
     Definition { source: "ItemStack#getCapability", target: "IItemStackExtension#getCapability(ItemCapability<T, C>, C)", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Translate Forge Capability and EnumFacing context to a registered NeoForge ItemCapability and its context. Preserve null when no provider exists.", docs: "inventories/capabilities.md" },
     Definition { source: "ItemStack#hasCapability", target: "IItemStackExtension#getCapability(ItemCapability<T, C>, C) != null", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Query the modern capability without creating or mutating provider state; preserve the old boolean null-check semantics.", docs: "inventories/capabilities.md" },
+    Definition { source: "ItemStack#removeSubCompound", target: "ItemStack#update(DataComponents.CUSTOM_DATA, CustomData.EMPTY, value -> value.remove(key))", category: "item_stack_data", status: "component_adapter_required", notes: "Remove only the named nested compound from CUSTOM_DATA, preserve siblings, and write the updated immutable CustomData value back to the stack.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getUnlocalizedName", target: "ItemStack#getItem().getDescriptionId(ItemStack)", category: "item_stack_text", status: "signature_adapter_required", notes: "The legacy getter returns a stack-specific translation key rather than rendered display text. Preserve subtype-dependent keys through Item#getDescriptionId(ItemStack) and keep it distinct from getHoverName().", docs: "items/index.md" },
+    Definition { source: "ItemStack#getTextComponent", target: "ItemStack#getHoverName() -> Component", category: "item_stack_text", status: "signature_adapter_required", notes: "Preserve the stack's final translatable or custom display name as a Component, including CUSTOM_NAME behavior.", docs: "items/index.md" },
+    Definition { source: "ItemStack#setTranslatableName", target: "ItemStack#setHoverName(Component.translatable(String))", category: "item_stack_text", status: "component_adapter_required", notes: "The legacy string is a translation key, not literal player-entered text. Create a translatable Component rather than Component.literal and write it as CUSTOM_NAME.", docs: "items/index.md" },
+    Definition { source: "ItemStack#updateAnimation", target: "ItemStack#inventoryTick(Level, Entity, int, boolean)", category: "item_stack_animation", status: "signature_adapter_required", notes: "Translate world/entity/inventory-slot/selected context to the modern inventory tick method. Preserve whether this stack is currently selected and do not call this client-only animation helper as an unconditional server tick.", docs: "items/index.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -262,7 +267,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -396,6 +401,8 @@ mod tests {
             "ItemStack#getAnimationsToGo", "ItemStack#setAnimationsToGo",
             "ItemStack#getItemFrame", "ItemStack#isOnItemFrame",
             "ItemStack#getCapability", "ItemStack#hasCapability",
+            "ItemStack#removeSubCompound", "ItemStack#getUnlocalizedName",
+            "ItemStack#getTextComponent", "ItemStack#setTranslatableName", "ItemStack#updateAnimation",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
             "doesContainerItemLeaveCraftingGrid",
         ] {
@@ -486,6 +493,10 @@ mod tests {
         assert_eq!(target("ItemStack#getTagCompound"), "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()");
         assert_eq!(target("ItemStack#writeToNBT"), "ItemStack#save(HolderLookup.Provider, Tag)");
         assert_eq!(target("ItemStack#getCapability"), "IItemStackExtension#getCapability(ItemCapability<T, C>, C)");
+        assert_eq!(target("ItemStack#removeSubCompound"), "ItemStack#update(DataComponents.CUSTOM_DATA, CustomData.EMPTY, value -> value.remove(key))");
+        assert_eq!(target("ItemStack#getUnlocalizedName"), "ItemStack#getItem().getDescriptionId(ItemStack)");
+        assert_eq!(target("ItemStack#setTranslatableName"), "ItemStack#setHoverName(Component.translatable(String))");
+        assert_eq!(target("ItemStack#updateAnimation"), "ItemStack#inventoryTick(Level, Entity, int, boolean)");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
         assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
@@ -720,6 +731,30 @@ mod tests {
             assert!(detected.contains(expected), "registry-call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 4);
+    }
+
+    #[test]
+    fn detects_additional_itemstack_text_animation_and_nested_data_methods() {
+        let source = r#"
+            class LegacyStackHelpers {
+                void update(ItemStack stack, World world, Entity entity) {
+                    stack.removeSubCompound("nested");
+                    String key = stack.getUnlocalizedName();
+                    ITextComponent text = stack.getTextComponent();
+                    stack.setTranslatableName("item.example");
+                    stack.updateAnimation(world, entity, 0, true);
+                }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "ItemStack#removeSubCompound", "ItemStack#getUnlocalizedName",
+            "ItemStack#getTextComponent", "ItemStack#setTranslatableName", "ItemStack#updateAnimation",
+        ] {
+            assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 5);
     }
 
     #[test]
