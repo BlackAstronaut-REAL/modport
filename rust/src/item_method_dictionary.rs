@@ -240,6 +240,15 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#getTextComponent", target: "ItemStack#getHoverName() -> Component", category: "item_stack_text", status: "signature_adapter_required", notes: "Preserve the stack's final translatable or custom display name as a Component, including CUSTOM_NAME behavior.", docs: "items/index.md" },
     Definition { source: "ItemStack#setTranslatableName", target: "ItemStack#setHoverName(Component.translatable(String))", category: "item_stack_text", status: "component_adapter_required", notes: "The legacy string is a translation key, not literal player-entered text. Create a translatable Component rather than Component.literal and write it as CUSTOM_NAME.", docs: "items/index.md" },
     Definition { source: "ItemStack#updateAnimation", target: "ItemStack#inventoryTick(Level, Entity, int, boolean)", category: "item_stack_animation", status: "signature_adapter_required", notes: "Translate world/entity/inventory-slot/selected context to the modern inventory tick method. Preserve whether this stack is currently selected and do not call this client-only animation helper as an unconditional server tick.", docs: "items/index.md" },
+    Definition { source: "ItemStack#areItemsEqual", target: "ItemStack.isSameItem(ItemStack, ItemStack) + explicit DAMAGE/CUSTOM_MODEL_DATA comparison", category: "item_stack_comparison", status: "semantic_adapter_required", notes: "Forge 1.12 compares the backing item and metadata/damage but ignores stack count and tag data. Modern isSameItem compares item identity only; preserve legacy metadata by comparing DAMAGE for durable items or CUSTOM_MODEL_DATA/subtype state for metadata-based items.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#areItemsEqualIgnoreDurability", target: "ItemStack.isSameItem(ItemStack, ItemStack) + conditional subtype/DAMAGE comparison", category: "item_stack_comparison", status: "semantic_adapter_required", notes: "For damageable stacks the legacy method ignores durability; for non-damageable subtype stacks it still compares metadata. Retain this conditional behavior rather than using isSameItemSameComponents unconditionally.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#areItemStacksEqual", target: "ItemStack.matches(ItemStack, ItemStack)", category: "item_stack_comparison", status: "direct_semantic_adapter", notes: "Modern matches is the full-stack equality helper. Confirm the legacy stack-size, item, durability, and migrated component/NBT fields are all represented before using it for persistence or inventory merge decisions.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#areItemStackTagsEqual", target: "DataComponentPatch / DataComponentMap equality adapter", category: "item_stack_comparison", status: "component_adapter_required", notes: "The legacy helper compares only the root stack NBTTagCompound, not item identity or count. Rebuild the comparable legacy-tag view from all migrated data components and CUSTOM_DATA; comparing CUSTOM_DATA alone would omit tags moved into typed components.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#areItemStackShareTagsEqual", target: "Network-synchronized DataComponentType codec projection equality", category: "item_stack_comparison", status: "network_adapter_required", notes: "This Forge helper compares the Item#getNBTShareTag payload, not the full private root NBT. Preserve that visibility boundary by comparing only the data components selected for client synchronization; do not serialize or compare private server-only custom data.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#areItemStacksEqualUsingNBTShareTag", target: "ItemStack.matches(ItemStack, ItemStack) + network-synchronized component projection", category: "item_stack_comparison", status: "network_adapter_required", notes: "Preserve full-stack equality semantics but replace the root NBT/capability portion with the share-visible component projection. This is specifically for stacks transferred server-to-client and must not compare server-only state.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemEqual", target: "ItemStack.isSameItem(ItemStack, ItemStack) + explicit DAMAGE/CUSTOM_MODEL_DATA comparison", category: "item_stack_comparison", status: "semantic_adapter_required", notes: "Legacy instance comparison checks item identity and metadata/damage without count or tag equality. Preserve subtype metadata separately from real durability.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemEqualIgnoreDurability", target: "ItemStack.isSameItem(ItemStack, ItemStack) + conditional subtype comparison", category: "item_stack_comparison", status: "semantic_adapter_required", notes: "Ignore damage only when the legacy stack is damageable; for non-damageable stacks continue comparing metadata. Use the actual source stack's damageability rule.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#doesSneakBypassUse", target: "IItemExtension#doesSneakBypassUse(ItemStack, LevelReader, BlockPos, Player) -> boolean", category: "item_stack_interaction", status: "signature_adapter_required", notes: "This stack wrapper delegates to the backing Item hook. Translate IBlockAccess to LevelReader and preserve the world, position, player, and stack context; retain the legacy behavior when no player is present.", docs: "items/interactionpipeline.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -267,8 +276,16 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|doesSneakBypassUse|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
+}
+
+
+fn item_stack_static_call_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*(?P<name>areItemsEqual|areItemsEqualIgnoreDurability|areItemStacksEqual|areItemStackTagsEqual|areItemStackShareTagsEqual|areItemStacksEqualUsingNBTShareTag)\s*\("
+    ).expect("static ItemStack comparison helper regex"))
 }
 
 fn declaration_regex() -> &'static Regex {
@@ -316,11 +333,18 @@ pub fn map_legacy_item_methods(source: &str) -> Vec<ItemMethodMapping> {
             .map(|value| format!("ItemStack#{}", value.as_str())))
         .collect();
 
+    let item_stack_static_calls: BTreeSet<String> = item_stack_static_call_regex()
+        .captures_iter(source)
+        .filter_map(|capture| capture.name("name")
+            .map(|value| format!("ItemStack#{}", value.as_str())))
+        .collect();
+
     DEFINITIONS.iter()
         .filter(|definition| declared.contains(definition.source)
             || property_calls.contains(definition.source)
             || registry_calls.contains(definition.source)
-            || item_stack_calls.contains(definition.source))
+            || item_stack_calls.contains(definition.source)
+            || item_stack_static_calls.contains(definition.source))
         .map(to_mapping)
         .collect()
 }
@@ -403,6 +427,11 @@ mod tests {
             "ItemStack#getCapability", "ItemStack#hasCapability",
             "ItemStack#removeSubCompound", "ItemStack#getUnlocalizedName",
             "ItemStack#getTextComponent", "ItemStack#setTranslatableName", "ItemStack#updateAnimation",
+            "ItemStack#areItemsEqual", "ItemStack#areItemsEqualIgnoreDurability",
+            "ItemStack#areItemStacksEqual", "ItemStack#areItemStackTagsEqual",
+            "ItemStack#areItemStackShareTagsEqual", "ItemStack#areItemStacksEqualUsingNBTShareTag",
+            "ItemStack#isItemEqual", "ItemStack#isItemEqualIgnoreDurability",
+            "ItemStack#doesSneakBypassUse",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
             "doesContainerItemLeaveCraftingGrid",
         ] {
@@ -497,6 +526,9 @@ mod tests {
         assert_eq!(target("ItemStack#getUnlocalizedName"), "ItemStack#getItem().getDescriptionId(ItemStack)");
         assert_eq!(target("ItemStack#setTranslatableName"), "ItemStack#setHoverName(Component.translatable(String))");
         assert_eq!(target("ItemStack#updateAnimation"), "ItemStack#inventoryTick(Level, Entity, int, boolean)");
+        assert_eq!(target("ItemStack#areItemsEqual"), "ItemStack.isSameItem(ItemStack, ItemStack) + explicit DAMAGE/CUSTOM_MODEL_DATA comparison");
+        assert_eq!(target("ItemStack#areItemStacksEqual"), "ItemStack.matches(ItemStack, ItemStack)");
+        assert_eq!(target("ItemStack#doesSneakBypassUse"), "IItemExtension#doesSneakBypassUse(ItemStack, LevelReader, BlockPos, Player) -> boolean");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
         assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
@@ -731,6 +763,37 @@ mod tests {
             assert!(detected.contains(expected), "registry-call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 4);
+    }
+
+    #[test]
+    fn detects_static_itemstack_comparison_helpers() {
+        let source = r#"
+            class LegacyStackComparisons {
+                boolean compare(ItemStack first, ItemStack second) {
+                    return ItemStack.areItemsEqual(first, second)
+                        || ItemStack.areItemsEqualIgnoreDurability(first, second)
+                        || ItemStack.areItemStacksEqual(first, second)
+                        || ItemStack.areItemStackTagsEqual(first, second)
+                        || ItemStack.areItemStackShareTagsEqual(first, second)
+                        || ItemStack.areItemStacksEqualUsingNBTShareTag(first, second)
+                        || first.isItemEqual(second)
+                        || first.isItemEqualIgnoreDurability(second)
+                        || first.doesSneakBypassUse(world, pos, player);
+                }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "ItemStack#areItemsEqual", "ItemStack#areItemsEqualIgnoreDurability",
+            "ItemStack#areItemStacksEqual", "ItemStack#areItemStackTagsEqual",
+            "ItemStack#areItemStackShareTagsEqual", "ItemStack#areItemStacksEqualUsingNBTShareTag",
+            "ItemStack#isItemEqual", "ItemStack#isItemEqualIgnoreDurability",
+            "ItemStack#doesSneakBypassUse",
+        ] {
+            assert!(detected.contains(expected), "comparison scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 9);
     }
 
     #[test]
