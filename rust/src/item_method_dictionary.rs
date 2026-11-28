@@ -188,7 +188,7 @@ fn property_call_regex() -> &'static Regex {
 fn registry_lookup_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\\b(?:net\\.minecraft\\.item\\.)?Item\\s*\\.\\s*(?P<name>getByNameOrId|getIdFromItem|getItemById|getItemFromBlock)\\s*\\("
+        r"\b(?:net\.minecraft\.item\.)?Item\s*\.\s*(?P<name>getByNameOrId|getIdFromItem|getItemById|getItemFromBlock)\s*\("
     ).expect("static legacy Item registry lookup call regex"))
 }
 
