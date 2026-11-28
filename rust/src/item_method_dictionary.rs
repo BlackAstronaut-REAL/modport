@@ -258,6 +258,17 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#setItemFrame", target: "ItemStack#setEntityRepresentation(Entity)", category: "item_stack_entity", status: "signature_adapter_required", notes: "Translate the legacy ItemFrame reference to the modern entity-representation association. Preserve null clearing and avoid retaining stale frame entities after an item is removed.", docs: "items/index.md" },
     Definition { source: "ItemStack#areCapsCompatible", target: "Registered ItemCapability state compatibility adapter / component patch compatibility", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Forge compares serialized capability state between two stacks to decide merge compatibility. NeoForge capabilities are registered providers, not a universal equality map; explicitly compare each relevant provider's serialized data or migrate merge-relevant state into typed components. Do not assume ItemStack.matches covers opaque capability state.", docs: "inventories/capabilities.md" },
     Definition { source: "ItemStack#canEditBlocks", target: "ItemStack#getItem().canItemEditBlocks() / player block-edit permission adapter", category: "item_stack_permissions", status: "event_adapter_required", notes: "The legacy stack delegates to the backing Item's canItemEditBlocks flag, which bypasses normal player block-edit restrictions. Preserve this as a narrow block-edit permission adapter; do not globally grant player build permission or confuse it with adventure-mode CAN_DESTROY/CAN_PLACE_ON tags.", docs: "items/interactionpipeline.md" },
+    Definition { source: "ItemStack#getIsItemStackEqual", target: "ItemStack.matches(ItemStack, ItemStack)", category: "item_stack_comparison", status: "direct_semantic_adapter", notes: "Forge 1.8.9 exposes this instance comparison as an additional full-stack equality entry point. Preserve count, backing Item, metadata/damage, and NBT/component equality by using the modern full-stack matches helper rather than item-only isSameItem.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getItemDamageForDisplay", target: "IItemExtension#getDamage(ItemStack) / Item#getBarWidth(ItemStack)", category: "item_stack_durability", status: "semantic_adapter_required", notes: "The legacy value is the displayed damage quantity, which may be customized by the backing Item and is not always raw DAMAGE. Preserve Item#getDisplayDamage behavior in the adapter; the bar's width is a separate modern query.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getItemSpriteNumber", target: "Item model atlas / ResourceLocation model resource", category: "item_stack_rendering", status: "resource_adapter_required", notes: "The legacy 0/1 sprite-atlas integer has no modern runtime equivalent. Resolve the old items-versus-blocks atlas selection into the correct model and texture resource; do not carry the numeric atlas ID forward.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getIconIndex", target: "Item model dispatch / ItemStack#getItem() model lookup", category: "item_stack_rendering", status: "resource_adapter_required", notes: "Legacy icon lookup delegates to the backing Item and may depend on metadata or render pass. Convert it to explicit modern model dispatch or a custom ItemModel; preserve item-specific texture overrides and tint indices.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getStrVsBlock", target: "ItemStack#getDestroySpeed(BlockState)", category: "item_stack_tools", status: "signature_adapter_required", notes: "The old stack query accepts only Block; resolve the appropriate target BlockState without losing block metadata/state variants and preserve custom stack mining-speed logic.", docs: "items/tools.md" },
+    Definition { source: "ItemStack#getChatComponent", target: "ItemStack#getHoverName() / ItemStack#getDisplayName()", category: "item_stack_text", status: "signature_adapter_required", notes: "The legacy IChatComponent includes the stack's display name and hover item-tooltip payload. Construct a translatable/custom Component and preserve the show-item hover event with the correct serialized stack contents.", docs: "items/index.md" },
+    Definition { source: "ItemStack#setItem", target: "Construct replacement ItemStack(Item, count) and migrate compatible DataComponents", category: "item_stack", status: "replacement_adapter_required", notes: "Modern ItemStack does not expose an in-place backing-item setter. Replace the stack reference while preserving count and only those components/NBT values that remain valid for the new item; update the owning inventory slot or hand.", docs: "items/index.md" },
+    Definition { source: "ItemStack#copyItemStack", target: "ItemStack#copy() with null-preserving wrapper", category: "item_stack", status: "nullability_adapter_required", notes: "This static legacy helper returns null when passed null; modern copy is an instance method. Preserve the null guard and use stack.copy() for non-null input.", docs: "items/index.md" },
+    Definition { source: "ItemStack#loadItemStackFromNBT", target: "ItemStack#parseOptional(HolderLookup.Provider, CompoundTag)", category: "item_stack_data", status: "codec_adapter_required", notes: "This static 1.8.9 loader returns a stack from serialized NBT. Use the registry-aware optional parser and preserve null/empty behavior for malformed or unknown item IDs.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#readFromNBT", target: "ItemStack#parseOptional(HolderLookup.Provider, CompoundTag)", category: "item_stack_data", status: "replacement_adapter_required", notes: "The old instance method mutates an existing stack from NBT; modern parsing creates a new stack. Replace the owning inventory/hand reference with the parsed stack and preserve identity-sensitive call-site behavior.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#tryPlaceItemIntoWorld", target: "ItemStack#useOn(UseOnContext)", category: "item_stack_interaction", status: "signature_adapter_required", notes: "This is the older 1.7.10 name for the block-use path that later appears as onItemUse. Preserve level, player, position, face, hit offsets, and the legacy boolean-to-InteractionResult mapping.", docs: "items/interactionpipeline.md" }
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -285,7 +296,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -293,7 +304,7 @@ fn item_stack_method_call_regex() -> &'static Regex {
 fn item_stack_static_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*(?P<name>areItemsEqual|areItemsEqualIgnoreDurability|areItemStacksEqual|areItemStackTagsEqual|areItemStackShareTagsEqual|areItemStacksEqualUsingNBTShareTag)\s*\("
+        r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*(?P<name>areItemsEqual|areItemsEqualIgnoreDurability|areItemStacksEqual|areItemStackTagsEqual|areItemStackShareTagsEqual|areItemStacksEqualUsingNBTShareTag|copyItemStack|loadItemStackFromNBT)\s*\("
     ).expect("static ItemStack comparison helper regex"))
 }
 
@@ -443,6 +454,11 @@ mod tests {
             "ItemStack#doesSneakBypassUse", "ItemStack#areCapsCompatible", "ItemStack#setItemFrame",
             "ItemStack#canEditBlocks",
             "ItemStack#setItemFrame", "ItemStack#areCapsCompatible",
+            "ItemStack#getIsItemStackEqual", "ItemStack#getItemDamageForDisplay",
+            "ItemStack#getItemSpriteNumber", "ItemStack#getIconIndex", "ItemStack#getStrVsBlock",
+            "ItemStack#getChatComponent", "ItemStack#setItem", "ItemStack#copyItemStack",
+            "ItemStack#loadItemStackFromNBT", "ItemStack#readFromNBT",
+            "ItemStack#tryPlaceItemIntoWorld",
             "ItemStack#canEditBlocks",
             "ItemStack#getHasSubtypes", "ItemStack#getMetadata", "ItemStack#getRarity",
             "ItemStack#getAttributeModifiers", "ItemStack#addAttributeModifier", "ItemStack#attemptDamageItem",
@@ -547,6 +563,14 @@ mod tests {
         assert_eq!(target("ItemStack#addAttributeModifier"), "DataComponents#ATTRIBUTE_MODIFIERS / ItemAttributeModifiers.Builder");
         assert_eq!(target("ItemStack#setItemFrame"), "ItemStack#setEntityRepresentation(Entity)");
         assert_eq!(target("ItemStack#areCapsCompatible"), "Registered ItemCapability state compatibility adapter / component patch compatibility");
+        assert_eq!(target("ItemStack#getIsItemStackEqual"), "ItemStack.matches(ItemStack, ItemStack)");
+        assert_eq!(target("ItemStack#getItemDamageForDisplay"), "IItemStackExtension#getDamage(ItemStack) / Item#getBarWidth(ItemStack)");
+        assert_eq!(target("ItemStack#getItemSpriteNumber"), "Item model atlas / ResourceLocation model resource");
+        assert_eq!(target("ItemStack#getStrVsBlock"), "ItemStack#getDestroySpeed(BlockState)");
+        assert_eq!(target("ItemStack#getChatComponent"), "ItemStack#getHoverName() / ItemStack#getDisplayName()");
+        assert_eq!(target("ItemStack#copyItemStack"), "ItemStack#copy() with null-preserving wrapper");
+        assert_eq!(target("ItemStack#loadItemStackFromNBT"), "ItemStack#parseOptional(HolderLookup.Provider, CompoundTag)");
+        assert_eq!(target("ItemStack#tryPlaceItemIntoWorld"), "ItemStack#useOn(UseOnContext)");
         assert_eq!(target("ItemStack#canEditBlocks"), "ItemStack#getItem().canItemEditBlocks() / player block-edit permission adapter");
         assert_eq!(target("ItemStack#attemptDamageItem"), "ItemStack#hurtAndBreak(int, ServerLevel, ServerPlayer, Consumer<Item>)");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
@@ -783,6 +807,38 @@ mod tests {
             assert!(detected.contains(expected), "registry-call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 4);
+    }
+
+    #[test]
+    fn detects_legacy_itemstack_18_9_and_17_10_helpers() {
+        let source = r#"
+            class LegacyStackApi {
+                ItemStack replace(ItemStack stack, ItemStack other, Item item, World world, EntityPlayer player, Block block) {
+                    boolean equal = stack.getIsItemStackEqual(other);
+                    int displayedDamage = stack.getItemDamageForDisplay();
+                    int atlas = stack.getItemSpriteNumber();
+                    IIcon icon = stack.getIconIndex();
+                    float speed = stack.getStrVsBlock(block);
+                    IChatComponent hover = stack.getChatComponent();
+                    stack.setItem(item);
+                    stack.readFromNBT(tag);
+                    stack.tryPlaceItemIntoWorld(player, world, 0, 0, 0, 1, 0.5F, 0.5F, 0.5F);
+                    return ItemStack.copyItemStack(stack);
+                }
+                ItemStack load(NBTTagCompound nbt) { return ItemStack.loadItemStackFromNBT(nbt); }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "ItemStack#getIsItemStackEqual", "ItemStack#getItemDamageForDisplay",
+            "ItemStack#getItemSpriteNumber", "ItemStack#getIconIndex", "ItemStack#getStrVsBlock",
+            "ItemStack#getChatComponent", "ItemStack#setItem", "ItemStack#readFromNBT",
+            "ItemStack#tryPlaceItemIntoWorld", "ItemStack#copyItemStack", "ItemStack#loadItemStackFromNBT",
+        ] {
+            assert!(detected.contains(expected), "legacy helper scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 11);
     }
 
     #[test]
