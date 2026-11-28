@@ -195,6 +195,12 @@ const DEFINITIONS: &[Definition] = &[
     t!("LivingEntity", "setAbsorptionAmount", "void setAbsorptionAmount(float)", "living_combat", "Set absorption amount through the modern setter; it is final and may require source override logic to move into an event or another hook.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setAbsorptionAmount"),
     t!("LivingEntity", "getActiveEffects", "Collection<MobEffectInstance> getActiveEffects()", "effects", "Return the active effect instances, preserving hidden effects and iteration over concurrent effect updates.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getActivePotionEffects"),
     t!("LivingEntity", "removeAllEffects", "boolean removeAllEffects()", "effects", "Clear every active effect and preserve the modern boolean indicating whether anything was removed.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#clearActivePotions"),
+    t!("LivingEntity", "removeEffectNoUpdate", "MobEffectInstance removeEffectNoUpdate(Holder<MobEffect>)", "effects", "Remove and return the effect instance without routing through the normal removal callback; preserve the legacy caller's expected notification/update ordering.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#removeActivePotionEffect"),
+    t!("LivingEntity", "getActiveEffectsMap", "Map<Holder<MobEffect>, MobEffectInstance> getActiveEffectsMap()", "effects", "Expose the active-effect map while converting legacy Potion keys to registry Holder keys; do not assume registry object identity is interchangeable with a legacy Potion instance.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getActivePotionMap"),
+    t!("CommonHooks", "canMobEffectBeApplied", "boolean canMobEffectBeApplied(LivingEntity, MobEffectInstance, Entity)", "effects", "Route legacy applicability overrides through the NeoForge MobEffectEvent.Applicable hook; pass null when the legacy method has no source entity and preserve effect-specific cancellation.", "net/neoforged/neoforge/common/CommonHooks.html", "EntityLivingBase#isPotionApplicable"),
+    t!("LivingEntity", "onEffectAdded", "void onEffectAdded(MobEffectInstance, Entity)", "effects", "Port the protected callback for a newly applied effect; pass through the source entity when known and preserve client/server side effects.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onNewPotionEffect"),
+    t!("LivingEntity", "onEffectUpdated", "void onEffectUpdated(MobEffectInstance, boolean, Entity)", "effects", "Port effect replacement/upgrade handling; preserve the forced/reapply flag and source entity instead of treating every update as a fresh application.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onChangedPotionEffect"),
+    t!("LivingEntity", "onEffectRemoved", "void onEffectRemoved(MobEffectInstance)", "effects", "Port the finished-effect callback and preserve the removed instance's final amplifier/duration values for cleanup.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onFinishedPotionEffect"),
     t!("LivingEntity", "getArrowCount", "int getArrowCount()", "living_animation", "Read the synchronized number of arrows stuck in the entity for rendering; this is not projectile inventory.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getArrowCountInEntity"),
     t!("LivingEntity", "setArrowCount", "void setArrowCount(int)", "living_animation", "Write the synchronized stuck-arrow render count; preserve client update behavior and the modern non-negative bounds.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setArrowCountInEntity"),
     t!("LivingEntity", "getLastHurtByMob", "LivingEntity getLastHurtByMob()", "entity_combat_state", "Read the last living entity that damaged this entity; this retaliatory attacker is not necessarily the current AI target.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getRevengeTarget"),
@@ -216,6 +222,14 @@ const DEFINITIONS: &[Definition] = &[
     t!("Mob", "setPersistenceRequired", "void setPersistenceRequired()", "entity_lifecycle", "Mark the mob persistent; the modern method has no inverse boolean setter, so clear-persistence source paths need separate despawn-state handling.", "net/minecraft/world/entity/Mob.html", "EntityLiving#enablePersistence"),
     t!("Mob", "isNoAi", "boolean isNoAi()", "entity_ai", "Read the synchronized no-AI state; do not treat an empty GoalSelector as the same condition.", "net/minecraft/world/entity/Mob.html", "EntityLiving#isAIDisabled"),
     t!("Mob", "setNoAi", "void setNoAi(boolean)", "entity_ai", "Toggle the synchronized no-AI flag while preserving goal registration and entity data updates.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setNoAI"),
+    t!("Mob", "getPathfindingMalus", "float getPathfindingMalus(PathType)", "entity_ai", "Read the navigation cost for a path type; translate legacy PathNodeType identities and preserve negative malus values that forbid a path.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getPathPriority"),
+    t!("Mob", "setPathfindingMalus", "void setPathfindingMalus(PathType, float)", "entity_ai", "Set the navigation cost for a path type; preserve the per-node cost and distinguish negative forbidden paths from high-cost paths.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setPathPriority"),
+    t!("Mob", "isLeftHanded", "boolean isLeftHanded()", "entity_animation", "Read the synchronized dominant-hand flag used by held-item presentation and arm animation.", "net/minecraft/world/entity/Mob.html", "EntityLiving#isLeftHanded"),
+    t!("Mob", "setLeftHanded", "void setLeftHanded(boolean)", "entity_animation", "Set the synchronized dominant-hand flag without swapping actual main/off-hand inventory contents.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setLeftHanded"),
+    t!("Leashable", "isLeashed", "boolean isLeashed()", "leash", "Read whether leash data is currently attached; do not infer this only from a non-null cached holder during delayed attachment.", "net/minecraft/world/entity/Leashable.html", "EntityLiving#getLeashed"),
+    t!("Leashable", "getLeashHolder", "Entity getLeashHolder()", "leash", "Resolve and return the live leash holder while preserving null and delayed-holder resolution.", "net/minecraft/world/entity/Leashable.html", "EntityLiving#getLeashHolder"),
+    t!("Leashable", "setLeashedTo", "void setLeashedTo(Entity, boolean)", "leash", "Set a holder and explicitly preserve whether the attach packet is broadcast; old sendAttachNotification maps to broadcastPacket.", "net/minecraft/world/entity/Leashable.html", "EntityLiving#setLeashHolder"),
+    t!("Leashable", "dropLeash", "void dropLeash(boolean, boolean)", "leash", "Preserve old sendPacket and dropLead flags as broadcastPacket and dropItem; avoid unconditional lead drops when the source requested a silent detach.", "net/minecraft/world/entity/Leashable.html", "EntityLiving#clearLeashed"),
     t!("LivingEntity", "addEffect", "boolean addEffect(MobEffectInstance, Entity)", "effects", "Preserve source entity, hidden effects, ambient flags and application events.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#addPotionEffect"),
     t!("LivingEntity", "removeEffect", "boolean removeEffect(MobEffect)", "effects", "Remove by registered MobEffect and preserve removal callbacks.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#removePotionEffect"),
     t!("LivingEntity", "hasEffect", "boolean hasEffect(MobEffect)", "effects", "Query active effect by registered effect identity.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isPotionActive"),
@@ -1278,6 +1292,43 @@ mod tests {
             assert_eq!(matches.len(), 1, "expected one {method} mapping");
             assert!(matches[0].semantic_contract.contains("timestamp"));
         }
+    }
+
+    #[test]
+    fn potion_callbacks_and_pathfinding_leash_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityLivingBase#isPotionApplicable", "CommonHooks", "canMobEffectBeApplied"),
+            ("EntityLivingBase#onNewPotionEffect", "LivingEntity", "onEffectAdded"),
+            ("EntityLivingBase#onChangedPotionEffect", "LivingEntity", "onEffectUpdated"),
+            ("EntityLivingBase#onFinishedPotionEffect", "LivingEntity", "onEffectRemoved"),
+            ("EntityLivingBase#removeActivePotionEffect", "LivingEntity", "removeEffectNoUpdate"),
+            ("EntityLivingBase#getActivePotionMap", "LivingEntity", "getActiveEffectsMap"),
+            ("EntityLiving#getPathPriority", "Mob", "getPathfindingMalus"),
+            ("EntityLiving#setPathPriority", "Mob", "setPathfindingMalus"),
+            ("EntityLiving#isLeftHanded", "Mob", "isLeftHanded"),
+            ("EntityLiving#setLeftHanded", "Mob", "setLeftHanded"),
+            ("EntityLiving#getLeashed", "Leashable", "isLeashed"),
+            ("EntityLiving#getLeashHolder", "Leashable", "getLeashHolder"),
+            ("EntityLiving#setLeashHolder", "Leashable", "setLeashedTo"),
+            ("EntityLiving#clearLeashed", "Leashable", "dropLeash"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing entity behavior migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_leash_flags_are_explicitly_preserved() {
+        let drop = find_target_api_methods("Leashable", "dropLeash");
+        assert_eq!(drop.len(), 1);
+        assert!(drop[0].semantic_contract.contains("sendPacket"));
+        assert!(drop[0].semantic_contract.contains("dropLead"));
+        let attach = find_target_api_methods("Leashable", "setLeashedTo");
+        assert_eq!(attach.len(), 1);
+        assert!(attach[0].semantic_contract.contains("sendAttachNotification"));
     }
 
 }
