@@ -187,6 +187,35 @@ const DEFINITIONS: &[Definition] = &[
     t!("Entity", "distanceToSqr", "double distanceToSqr(Entity)", "entity_math", "Returns squared distance; preserve callers' squared thresholds.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSqToEntity"),
     t!("LivingEntity", "aiStep", "void aiStep()", "living_lifecycle", "Living tick includes AI, effects, movement and animation; separate client/server sections.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onLivingUpdate; EntityWolf#onLivingUpdate; EntityZombie#onLivingUpdate; AbstractHorse#onLivingUpdate"),
     t!("LivingEntity", "heal", "void heal(float)", "living_combat", "Preserve healing source and max-health clamping.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#heal"),
+    t!("LivingEntity", "getHealth", "float getHealth()", "living_combat", "Read current health in half-heart units; keep this separate from the max-health attribute and preserve zero/negative death transitions.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getHealth"),
+    t!("LivingEntity", "setHealth", "void setHealth(float)", "living_combat", "Set current health with vanilla clamping and death semantics; do not write the MAX_HEALTH attribute when the source changes current health.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setHealth"),
+    t!("LivingEntity", "getMaxHealth", "float getMaxHealth()", "living_attributes", "Read the effective MAX_HEALTH attribute after modifiers, not the base attribute value.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getMaxHealth"),
+    t!("LivingEntity", "getArmorValue", "int getArmorValue()", "living_combat", "Return the entity's effective armor points; preserve armor attribute modifiers and do not substitute toughness or durability.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getTotalArmorValue"),
+    t!("LivingEntity", "getAbsorptionAmount", "float getAbsorptionAmount()", "living_combat", "Read current absorption hearts independently from health and max health.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getAbsorptionAmount"),
+    t!("LivingEntity", "setAbsorptionAmount", "void setAbsorptionAmount(float)", "living_combat", "Set absorption amount through the modern setter; it is final and may require source override logic to move into an event or another hook.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setAbsorptionAmount"),
+    t!("LivingEntity", "getActiveEffects", "Collection<MobEffectInstance> getActiveEffects()", "effects", "Return the active effect instances, preserving hidden effects and iteration over concurrent effect updates.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getActivePotionEffects"),
+    t!("LivingEntity", "removeAllEffects", "boolean removeAllEffects()", "effects", "Clear every active effect and preserve the modern boolean indicating whether anything was removed.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#clearActivePotions"),
+    t!("LivingEntity", "getArrowCount", "int getArrowCount()", "living_animation", "Read the synchronized number of arrows stuck in the entity for rendering; this is not projectile inventory.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getArrowCountInEntity"),
+    t!("LivingEntity", "setArrowCount", "void setArrowCount(int)", "living_animation", "Write the synchronized stuck-arrow render count; preserve client update behavior and the modern non-negative bounds.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setArrowCountInEntity"),
+    t!("LivingEntity", "getLastHurtByMob", "LivingEntity getLastHurtByMob()", "entity_combat_state", "Read the last living entity that damaged this entity; this retaliatory attacker is not necessarily the current AI target.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getRevengeTarget"),
+    t!("LivingEntity", "setLastHurtByMob", "void setLastHurtByMob(LivingEntity)", "entity_combat_state", "Set the attacker hint used by retaliation AI; this does not force the active target selector to switch targets.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setRevengeTarget"),
+    t!("LivingEntity", "getLastHurtByMobTimestamp", "int getLastHurtByMobTimestamp()", "entity_combat_state", "Read the game-tick timestamp for the most recent revenge attacker; adapt legacy revengeTimer comparisons as timestamp differences rather than treating this value as elapsed ticks.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getRevengeTimer"),
+    t!("LivingEntity", "getLastHurtMob", "LivingEntity getLastHurtMob()", "entity_combat_state", "Read the most recent living entity this entity attacked; it is distinct from the entity that last damaged this entity.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getLastAttackedEntity"),
+    t!("LivingEntity", "setLastHurtMob", "void setLastHurtMob(Entity)", "entity_combat_state", "Record the entity attacked by this entity for AI and combat bookkeeping; preserve non-living target support.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setLastAttackedEntity"),
+    t!("LivingEntity", "getLastHurtMobTimestamp", "int getLastHurtMobTimestamp()", "entity_combat_state", "Read the game-tick timestamp of the last attack initiated by this entity; adapt the legacy counter as a timestamp comparison.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getLastAttackedEntityTime"),
+    t!("LivingEntity", "getNoActionTime", "int getNoActionTime()", "living_lifecycle", "Read the idle/no-action tick counter; keep it distinct from total entity age and despawn distance.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getIdleTime"),
+    t!("LivingEntity", "setNoActionTime", "void setNoActionTime(int)", "living_lifecycle", "Set the idle/no-action counter with tick units; preserve reset timing used by custom despawn logic.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setIdleTime"),
+    t!("LivingEntity", "getSpeed", "float getSpeed()", "entity_movement", "Read the AI movement speed value used by living-entity travel; do not confuse it with the MOVEMENT_SPEED attribute or current velocity.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getAIMoveSpeed"),
+    t!("LivingEntity", "setSpeed", "void setSpeed(float)", "entity_movement", "Set the AI movement speed control value; translate base attribute changes separately from temporary navigation speed.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setAIMoveSpeed"),
+    t!("LivingEntity", "canBreatheUnderwater", "boolean canBreatheUnderwater()", "entity_environment", "Legacy compatibility query retained as deprecated in 1.21.1; prefer breathing/air supply behavior where possible.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#canBreatheUnderwater"),
+    t!("LivingEntity", "isAlive", "boolean isAlive()", "entity_lifecycle", "Check whether the entity is alive and not removed; preserve the difference from merely not being marked removed.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isEntityAlive"),
+    t!("Mob", "canPickUpLoot", "boolean canPickUpLoot()", "equipment", "Read the mob's loot pickup flag; eligibility to take a specific stack is a separate canTakeItem check.", "net/minecraft/world/entity/Mob.html", "EntityLiving#canPickUpLoot"),
+    t!("Mob", "setCanPickUpLoot", "void setCanPickUpLoot(boolean)", "equipment", "Enable or disable loot pickup without conflating it with the entity's ability to equip an individual stack.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setCanPickUpLoot"),
+    t!("Mob", "canAttackType", "boolean canAttackType(EntityType<?>)", "entity_ai", "Translate the legacy class-based attack filter to registered EntityType identity; preserve subclass matching explicitly when converting Class.isAssignableFrom checks.", "net/minecraft/world/entity/Mob.html", "EntityLiving#canAttackClass"),
+    t!("Mob", "isPersistenceRequired", "boolean isPersistenceRequired()", "entity_lifecycle", "Read whether the mob has been marked persistent and exempt from normal despawning.", "net/minecraft/world/entity/Mob.html", "EntityLiving#isNoDespawnRequired"),
+    t!("Mob", "setPersistenceRequired", "void setPersistenceRequired()", "entity_lifecycle", "Mark the mob persistent; the modern method has no inverse boolean setter, so clear-persistence source paths need separate despawn-state handling.", "net/minecraft/world/entity/Mob.html", "EntityLiving#enablePersistence"),
+    t!("Mob", "isNoAi", "boolean isNoAi()", "entity_ai", "Read the synchronized no-AI state; do not treat an empty GoalSelector as the same condition.", "net/minecraft/world/entity/Mob.html", "EntityLiving#isAIDisabled"),
+    t!("Mob", "setNoAi", "void setNoAi(boolean)", "entity_ai", "Toggle the synchronized no-AI flag while preserving goal registration and entity data updates.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setNoAI"),
     t!("LivingEntity", "addEffect", "boolean addEffect(MobEffectInstance, Entity)", "effects", "Preserve source entity, hidden effects, ambient flags and application events.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#addPotionEffect"),
     t!("LivingEntity", "removeEffect", "boolean removeEffect(MobEffect)", "effects", "Remove by registered MobEffect and preserve removal callbacks.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#removePotionEffect"),
     t!("LivingEntity", "hasEffect", "boolean hasEffect(MobEffect)", "effects", "Query active effect by registered effect identity.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isPotionActive"),
@@ -1200,6 +1229,55 @@ mod tests {
         let opacity = find_target_api_methods("BlockBehaviour.BlockStateBase", "getLightBlock");
         assert_eq!(opacity.len(), 1);
         assert!(opacity[0].semantic_contract.contains("light opacity"));
+    }
+
+    #[test]
+    fn living_entity_combat_state_health_and_effect_helpers_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityLivingBase#getHealth", "LivingEntity", "getHealth"),
+            ("EntityLivingBase#setHealth", "LivingEntity", "setHealth"),
+            ("EntityLivingBase#getMaxHealth", "LivingEntity", "getMaxHealth"),
+            ("EntityLivingBase#getTotalArmorValue", "LivingEntity", "getArmorValue"),
+            ("EntityLivingBase#getAbsorptionAmount", "LivingEntity", "getAbsorptionAmount"),
+            ("EntityLivingBase#setAbsorptionAmount", "LivingEntity", "setAbsorptionAmount"),
+            ("EntityLivingBase#getActivePotionEffects", "LivingEntity", "getActiveEffects"),
+            ("EntityLivingBase#clearActivePotions", "LivingEntity", "removeAllEffects"),
+            ("EntityLivingBase#getArrowCountInEntity", "LivingEntity", "getArrowCount"),
+            ("EntityLivingBase#setArrowCountInEntity", "LivingEntity", "setArrowCount"),
+            ("EntityLivingBase#getRevengeTarget", "LivingEntity", "getLastHurtByMob"),
+            ("EntityLivingBase#setRevengeTarget", "LivingEntity", "setLastHurtByMob"),
+            ("EntityLivingBase#getRevengeTimer", "LivingEntity", "getLastHurtByMobTimestamp"),
+            ("EntityLivingBase#getLastAttackedEntity", "LivingEntity", "getLastHurtMob"),
+            ("EntityLivingBase#setLastAttackedEntity", "LivingEntity", "setLastHurtMob"),
+            ("EntityLivingBase#getLastAttackedEntityTime", "LivingEntity", "getLastHurtMobTimestamp"),
+            ("EntityLivingBase#getIdleTime", "LivingEntity", "getNoActionTime"),
+            ("EntityLivingBase#getAIMoveSpeed", "LivingEntity", "getSpeed"),
+            ("EntityLivingBase#setAIMoveSpeed", "LivingEntity", "setSpeed"),
+            ("EntityLivingBase#canBreatheUnderwater", "LivingEntity", "canBreatheUnderwater"),
+            ("EntityLivingBase#isEntityAlive", "LivingEntity", "isAlive"),
+            ("EntityLiving#canPickUpLoot", "Mob", "canPickUpLoot"),
+            ("EntityLiving#setCanPickUpLoot", "Mob", "setCanPickUpLoot"),
+            ("EntityLiving#canAttackClass", "Mob", "canAttackType"),
+            ("EntityLiving#isNoDespawnRequired", "Mob", "isPersistenceRequired"),
+            ("EntityLiving#enablePersistence", "Mob", "setPersistenceRequired"),
+            ("EntityLiving#isAIDisabled", "Mob", "isNoAi"),
+            ("EntityLiving#setNoAI", "Mob", "setNoAi"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing living/entity migration target for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn entity_attack_timestamps_are_not_reported_as_elapsed_counters() {
+        for method in ["getLastHurtByMobTimestamp", "getLastHurtMobTimestamp"] {
+            let matches = find_target_api_methods("LivingEntity", method);
+            assert_eq!(matches.len(), 1, "expected one {method} mapping");
+            assert!(matches[0].semantic_contract.contains("timestamp"));
+        }
     }
 
 }
