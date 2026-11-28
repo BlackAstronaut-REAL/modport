@@ -222,6 +222,19 @@ const DEFINITIONS: &[Definition] = &[
     t!("Entity", "distanceToSqr", "double distanceToSqr(Entity)", "entity_math", "Returns squared distance; preserve callers' squared thresholds.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSq"),
     t!("LivingEntity", "aiStep", "void aiStep()", "living_lifecycle", "Living tick includes AI, effects, movement and animation; separate client/server sections.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onLivingUpdate; EntityWolf#onLivingUpdate; EntityZombie#onLivingUpdate; AbstractHorse#onLivingUpdate"),
     t!("LivingEntity", "heal", "void heal(float)", "living_combat", "Preserve healing source and max-health clamping.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#heal"),
+    t!("LivingEntity", "getCombatTracker", "CombatTracker getCombatTracker()", "combat", "Expose accumulated damage and combat/death attribution; do not replace it with only the last damage source.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getCombatTracker"),
+    t!("LivingEntity", "getLastAttacker", "LivingEntity getLastAttacker()", "combat", "Return the most recent living attacker credited to this entity; preserve null and distinguish it from the active AI target.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getAttackingEntity"),
+    t!("LivingEntity", "attackable", "boolean attackable()", "entity_interaction", "Preserve attackability separately from collision, pickability and living health state.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#attackable"),
+    t!("LivingEntity", "hasLineOfSight", "boolean hasLineOfSight(Entity)", "entity_ai", "Perform entity-to-entity visibility ray checks and preserve the queried entity context.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#canEntityBeSeen"),
+    t!("LivingEntity", "isFallFlying", "boolean isFallFlying()", "entity_movement", "Read synchronized elytra/fall-flying state; this is distinct from merely wearing an elytra.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isElytraFlying"),
+    t!("LivingEntity", "getFallFlyingTicks", "int getFallFlyingTicks()", "entity_movement", "Read the current fall-flying tick counter and preserve tick timing for gliding animations/damage.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getTicksElytraFlying"),
+    t!("LivingEntity", "jumpFromGround", "void jumpFromGround()", "entity_movement", "Replace the protected legacy jump hook with modern ground-jump behavior, preserving jump boost, sprint impulse and custom velocity adjustments.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#jump"),
+    t!("LivingEntity", "onClimbable", "boolean onClimbable()", "entity_movement", "Query whether the current block permits climbing; preserve custom ladder predicates and climbable tags.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isOnLadder"),
+    t!("LivingEntity", "isSleeping", "boolean isSleeping()", "entity_state", "Read current sleeping state; preserve the legacy player-only distinction where callers require bed sleep rather than any sleeping pose.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isPlayerSleeping"),
+    t!("LivingEntity", "isAffectedByPotions", "boolean isAffectedByPotions()", "effects", "Read entity-wide potion-affectability; distinct from per-effect isPotionApplicable and effect-application events.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#canBeHitWithPotion"),
+    t!("LivingEntity", "tickDeath", "void tickDeath()", "living_lifecycle", "Protected per-tick death progression; preserve deathTime increments, delayed removal and client/server timing rather than invoking die again.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onDeathUpdate"),
+    t!("LivingEntity", "getAttribute", "AttributeInstance getAttribute(Holder<Attribute>)", "entity_attributes", "Convert legacy IAttribute identity to a registry Holder and preserve a nullable missing attribute result; return the mutable instance, not only its numeric value.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getEntityAttribute"),
+    t!("LivingEntity", "getAttributes", "AttributeMap getAttributes()", "entity_attributes", "Return the full mutable attribute map; adapt AbstractAttributeMap iteration and registration to the modern AttributeMap.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getAttributeMap"),
     t!("LivingEntity", "getHealth", "float getHealth()", "living_combat", "Read current health in half-heart units; keep this separate from the max-health attribute and preserve zero/negative death transitions.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getHealth"),
     t!("LivingEntity", "setHealth", "void setHealth(float)", "living_combat", "Set current health with vanilla clamping and death semantics; do not write the MAX_HEALTH attribute when the source changes current health.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#setHealth"),
     t!("LivingEntity", "getMaxHealth", "float getMaxHealth()", "living_attributes", "Read the effective MAX_HEALTH attribute after modifiers, not the base attribute value.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getMaxHealth"),
@@ -287,6 +300,16 @@ const DEFINITIONS: &[Definition] = &[
     t!("Mob", "getSensing", "Sensing getSensing()", "entity_ai", "Preserve cached visibility checks and selector tick timing.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getEntitySenses"),
     t!("Mob", "getMoveControl", "MoveControl getMoveControl()", "entity_ai", "Port movement helper logic to MoveControl operations.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getMoveHelper"),
     t!("Mob", "getLookControl", "LookControl getLookControl()", "entity_ai", "Port look helper logic with rotation limits and desired look position.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getLookHelper"),
+    t!("Mob", "checkDespawn", "void checkDespawn()", "entity_lifecycle", "Port the old despawn routine as the modern periodic despawn check; preserve persistence, player-distance, peaceful difficulty and custom canDespawn conditions.", "net/minecraft/world/entity/Mob.html", "EntityLiving#despawnEntity"),
+    t!("Mob", "getJumpControl", "JumpControl getJumpControl()", "entity_ai", "Translate EntityJumpHelper operations to JumpControl while preserving jump scheduling and the distinction from direct jump velocity.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getJumpHelper"),
+    t!("Mob", "getHeadRotSpeed", "int getHeadRotSpeed()", "entity_animation", "Convert the legacy horizontal-facing turn limit to modern head rotation speed; preserve degree units and subtype overrides.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getHorizontalFaceSpeed"),
+    t!("Mob", "lookAt", "void lookAt(Entity, float, float)", "entity_ai", "Preserve target and independent yaw/pitch turn limits when adapting faceEntity; modern parameter names use Y/X rotation.", "net/minecraft/world/entity/Mob.html", "EntityLiving#faceEntity"),
+    t!("Mob", "getMaxFallDistance", "int getMaxFallDistance()", "entity_physics", "Translate the mob's custom maximum safe fall distance and retain subtype overrides.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getMaxFallHeight"),
+    t!("Mob", "checkSpawnObstruction", "boolean checkSpawnObstruction(LevelReader)", "spawning", "Adapt the legacy current-world collision check to a level-aware spawn obstruction test; preserve collision/fluid checks without invoking the full spawn-rule pipeline.", "net/minecraft/world/entity/Mob.html", "EntityLiving#isNotColliding"),
+    t!("Mob", "getLootTable", "ResourceKey<LootTable> getLootTable()", "loot", "Convert nullable legacy ResourceLocation into a ResourceKey in the loot-table registry; preserve per-entity selection and seeded loot behavior.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getLootTable"),
+    t!("LivingEntity", "dropEquipment", "void dropEquipment()", "loot", "Migrate equipment-slot iteration and drop chances; modern hook no longer receives recentlyHit/lootingModifier, so preserve those from surrounding death context if required.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#dropEquipment; EntityLiving#dropEquipment"),
+    t!("Mob", "dropCustomDeathLoot", "void dropCustomDeathLoot(ServerLevel, DamageSource, boolean)", "loot", "Migrate custom per-mob item drops from dropFewItems; adapt old looting modifier from the damage/loot context and avoid duplicating equipment or loot-table drops.", "net/minecraft/world/entity/Mob.html", "EntityLivingBase#dropFewItems; EntityLiving#dropFewItems"),
+    t!("LivingEntity", "dropAllDeathLoot", "void dropAllDeathLoot(ServerLevel, DamageSource)", "loot", "Whole death-loot orchestration hook; adapt legacy recently-hit/looting/DamageSource inputs and do not invoke loot-table/equipment/custom-drop stages a second time.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#dropLoot; EntityLiving#dropLoot"),
     t!("Goal", "canUse", "boolean canUse()", "entity_ai", "Initial goal eligibility; do not conflate with canContinueToUse.", "net/minecraft/world/entity/ai/goal/Goal.html", "EntityAIBase#shouldExecute"),
     t!("Goal", "canContinueToUse", "boolean canContinueToUse()", "entity_ai", "Continuation predicate is evaluated after the goal starts.", "net/minecraft/world/entity/ai/goal/Goal.html", "EntityAIBase#shouldContinueExecuting"),
     t!("Goal", "start", "void start()", "entity_ai", "One-time start effects; preserve selector scheduling.", "net/minecraft/world/entity/ai/goal/Goal.html", "EntityAIBase#startExecuting"),
@@ -499,8 +522,8 @@ const DEFINITIONS: &[Definition] = &[
 
     // Attributes, data components, effects and world generation.
     t!("AttributeSupplier.Builder", "add", "Builder add(Attribute, double)", "living_attributes", "Register base entity attributes when constructing EntityType attribute suppliers.", "net/minecraft/world/entity/ai/attributes/AttributeSupplier.html", "EntityLiving#applyEntityAttributes"),
-    t!("AttributeInstance", "addPermanentModifier", "void addPermanentModifier(AttributeModifier)", "living_attributes", "Preserve modifier UUID/key, amount, operation and permanence.", "net/minecraft/world/entity/ai/attributes/AttributeInstance.html", "EntityLivingBase#getEntityAttribute"),
-    t!("AttributeInstance", "removeModifier", "void removeModifier(ResourceLocation)", "living_attributes", "Remove the exact modifier key rather than a same-valued modifier.", "net/minecraft/world/entity/ai/attributes/AttributeInstance.html", "EntityLivingBase#getEntityAttribute"),
+    t!("AttributeInstance", "addPermanentModifier", "void addPermanentModifier(AttributeModifier)", "living_attributes", "Preserve modifier UUID/key, amount, operation and permanence.", "net/minecraft/world/entity/ai/attributes/AttributeInstance.html", ""),
+    t!("AttributeInstance", "removeModifier", "void removeModifier(ResourceLocation)", "living_attributes", "Remove the exact modifier key rather than a same-valued modifier.", "net/minecraft/world/entity/ai/attributes/AttributeInstance.html", ""),
     t!("DataComponents", "MAX_DAMAGE", "DataComponentType<Integer> MAX_DAMAGE", "item_data", "Stack-level durability component; preserve dynamic per-stack overrides.", "net/minecraft/core/component/DataComponents.html", "Item#setMaxDamage; Item#getMaxDamage"),
     t!("DataComponents", "MAX_STACK_SIZE", "DataComponentType<Integer> MAX_STACK_SIZE", "item_data", "Stack-level max stack size; static limits belong in Item.Properties#stacksTo.", "net/minecraft/core/component/DataComponents.html", "Item#setMaxStackSize; Item#getItemStackLimit"),
     t!("DataComponents", "CUSTOM_NAME", "DataComponentType<Component> CUSTOM_NAME", "localization", "Represent custom names with Components and preserve translation fallback.", "net/minecraft/core/component/DataComponents.html", "ItemStack#setStackDisplayName"),
@@ -657,7 +680,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("Zombie", "setCanBreakDoors", "void setCanBreakDoors(boolean)", "entity_ai", "Enable or remove the zombie door-breaking goal without duplicating target selector registrations.", "net/minecraft/world/entity/monster/Zombie.html", "EntityZombie#setBreakDoorsAItask"),
     t!("LivingEntity", "getDeathSound", "SoundEvent getDeathSound()", "audio", "Return the death SoundEvent; preserve subtype-specific sound selection and protected override visibility.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getDeathSound; EntityWolf#getDeathSound; EntityZombie#getDeathSound; AbstractHorse#getDeathSound"),
     t!("LivingEntity", "getHurtSound", "SoundEvent getHurtSound(DamageSource)", "audio", "Return the damage-sensitive hurt SoundEvent; preserve source-specific sound selection.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getHurtSound; EntityWolf#getHurtSound; EntityZombie#getHurtSound; AbstractHorse#getHurtSound"),
-    t!("LivingEntity", "getExperienceReward", "int getExperienceReward(ServerLevel, Entity)", "combat", "Compute experience reward with server-level and killer context; preserve recently-hit and custom reward logic.", "net/minecraft/world/entity/LivingEntity.html", "EntityZombie#getExperiencePoints"),
+    t!("LivingEntity", "getExperienceReward", "int getExperienceReward(ServerLevel, Entity)", "combat", "Compute experience reward with server-level and killer context; adapt the legacy player parameter when present and preserve recently-hit/custom reward conditions.", "net/minecraft/world/entity/LivingEntity.html", "EntityZombie#getExperiencePoints; EntityLivingBase#getExperiencePoints"),
     t!("LivingEntity", "animateHurt", "void animateHurt(float)", "vehicle_animation", "Start hurt animation using the damage yaw; convert source direction into modern yaw degrees.", "net/minecraft/world/entity/LivingEntity.html", "EntityMinecart#performHurtAnimation"),
     t!("Mob", "killedEntity", "void killedEntity(ServerLevel, LivingEntity)", "combat", "Handle the server-side callback when this mob kills a living entity; preserve zombie conversion/reinforcement side effects.", "net/minecraft/world/entity/Mob.html", "EntityZombie#onKillEntity"),
     t!("VehicleEntity", "getDamage", "float getDamage()", "vehicle", "Read synchronized vehicle damage as a float.", "net/minecraft/world/entity/vehicle/VehicleEntity.html", "EntityMinecart#getDamage; EntityBoat#getDamageTaken"),
@@ -945,8 +968,8 @@ const DEFINITIONS: &[Definition] = &[
     t!("LivingEntity", "getScale", "float getScale()", "entity_attributes", "Return age/pose-adjusted scale; preserve source horse size calculations and do not apply legacy scaling twice.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getHorseSize; AbstractHorse#getHorseSize"),
     t!("LivingEntity", "getAttributeValue", "double getAttributeValue(Holder<Attribute>)", "entity_attributes", "Read the specific registered attribute and preserve parent-derived/randomized modifiers.", "net/minecraft/world/entity/LivingEntity.html", "AbstractHorse#getModifiedJumpStrength; AbstractHorse#getModifiedMaxHealth; AbstractHorse#getModifiedMovementSpeed"),
     t!("LivingEntity", "getSoundVolume", "float getSoundVolume()", "audio", "Protected hook: preserve subtype/age-adjusted sound volume rather than a global constant.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getSoundVolume; AbstractHorse#getSoundVolume"),
-    t!("LivingEntity", "isImmobile", "boolean isImmobile()", "entity_movement", "Protected hook: preserve standing, taming, passenger and AI movement restrictions.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#isMovementBlocked; AbstractHorse#isMovementBlocked"),
-    t!("LivingEntity", "die", "void die(DamageSource)", "combat", "Preserve final DamageSource, drops, score, owner and death-event side effects.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#onDeath; AbstractHorse#onDeath"),
+    t!("LivingEntity", "isImmobile", "boolean isImmobile()", "entity_movement", "Protected hook: preserve source override visibility and standing, taming, passenger and AI movement restrictions.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#isMovementBlocked; EntityHorse#isMovementBlocked; AbstractHorse#isMovementBlocked"),
+    t!("LivingEntity", "die", "void die(DamageSource)", "combat", "Preserve final DamageSource, drops, score, owner and death-event side effects.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onDeath; EntityHorse#onDeath; AbstractHorse#onDeath"),
     t!("Entity", "startRiding", "boolean startRiding(Entity)", "horse_interaction", "Preserve passenger capacity, ordering, mounting cooldown and interaction cancellation.", "net/minecraft/world/entity/Entity.html", "AbstractHorse#mountTo; Entity#startRiding"),
     t!("Entity", "positionRider", "void positionRider(Entity)", "horse_movement", "Update passenger position at the vehicle attachment point and preserve rider offsets/orientation.", "net/minecraft/world/entity/Entity.html", "EntityHorse#updateRiderPosition; AbstractHorse#updatePassenger"),
     // Armor stand pose/equipment and boat movement/passenger APIs.
@@ -994,7 +1017,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("ArmorStand", "addAdditionalSaveData", "void addAdditionalSaveData(CompoundTag)", "persistence", "Write stand flags, poses and equipment without replacing inherited entity data.", "net/minecraft/world/entity/decoration/ArmorStand.html", "EntityArmorStand#writeEntityToNBT"),
     t!("ArmorStand", "ignoreExplosion", "boolean ignoreExplosion(Explosion)", "combat", "Preserve stand-specific explosion immunity separately from general damage-source immunity.", "net/minecraft/world/entity/decoration/ArmorStand.html", "EntityArmorStand#isImmuneToExplosions"),
     t!("ArmorStand", "shouldRenderAtSqrDistance", "boolean shouldRenderAtSqrDistance(double)", "rendering", "Preserve source distance threshold while adapting squared-distance units.", "net/minecraft/world/entity/decoration/ArmorStand.html", "EntityArmorStand#isInRangeToRenderDist"),
-    t!("LivingEntity", "getMainArm", "HumanoidArm getMainArm()", "armor_stand_equipment", "Return primary hand as HumanoidArm; translate EnumHandSide without swapping hand stacks.", "net/minecraft/world/entity/LivingEntity.html", "EntityArmorStand#getPrimaryHand"),
+    t!("LivingEntity", "getMainArm", "HumanoidArm getMainArm()", "armor_stand_equipment", "Return primary hand as HumanoidArm; translate EnumHandSide without swapping hand stacks.", "net/minecraft/world/entity/LivingEntity.html", "EntityArmorStand#getPrimaryHand; EntityLivingBase#getPrimaryHand; EntityLiving#getPrimaryHand"),
     t!("Boat", "animateHurt", "void animateHurt(float)", "vehicle_animation", "Trigger boat hurt animation using direction supplied by the damage packet.", "net/minecraft/world/entity/vehicle/Boat.html", "EntityBoat#performHurtAnimation"),
     t!("Boat", "canAddPassenger", "boolean canAddPassenger(Entity)", "vehicle_passengers", "Check passenger capacity for a specific entity and preserve legacy passenger-count restrictions.", "net/minecraft/world/entity/vehicle/Boat.html", "EntityBoat#canFitPassenger"),
     t!("Boat", "canBeCollidedWith", "boolean canBeCollidedWith()", "vehicle_collision", "Preserve boat collision eligibility separately from pushability.", "net/minecraft/world/entity/vehicle/Boat.html", "EntityBoat#canBeCollidedWith"),
@@ -1428,6 +1451,68 @@ mod tests {
         let water = find_target_api_methods("Entity", "updateInWaterStateAndDoFluidPushing");
         assert_eq!(water.len(), 1);
         assert!(water[0].semantic_contract.contains("Protected visibility"));
+    }
+
+    #[test]
+    fn living_entity_attribute_combat_and_movement_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityLivingBase#getEntityAttribute", "LivingEntity", "getAttribute"),
+            ("EntityLivingBase#getAttributeMap", "LivingEntity", "getAttributes"),
+            ("EntityLivingBase#getCombatTracker", "LivingEntity", "getCombatTracker"),
+            ("EntityLivingBase#getAttackingEntity", "LivingEntity", "getLastAttacker"),
+            ("EntityLivingBase#attackable", "LivingEntity", "attackable"),
+            ("EntityLivingBase#canEntityBeSeen", "LivingEntity", "hasLineOfSight"),
+            ("EntityLivingBase#isElytraFlying", "LivingEntity", "isFallFlying"),
+            ("EntityLivingBase#getTicksElytraFlying", "LivingEntity", "getFallFlyingTicks"),
+            ("EntityLivingBase#isMovementBlocked", "LivingEntity", "isImmobile"),
+            ("EntityLivingBase#jump", "LivingEntity", "jumpFromGround"),
+            ("EntityLivingBase#isOnLadder", "LivingEntity", "onClimbable"),
+            ("EntityLivingBase#isPlayerSleeping", "LivingEntity", "isSleeping"),
+            ("EntityLivingBase#canBeHitWithPotion", "LivingEntity", "isAffectedByPotions"),
+            ("EntityLivingBase#onDeath", "LivingEntity", "die"),
+            ("EntityLivingBase#onDeathUpdate", "LivingEntity", "tickDeath"),
+            ("EntityLivingBase#getExperiencePoints", "LivingEntity", "getExperienceReward"),
+            ("EntityLivingBase#getPrimaryHand", "LivingEntity", "getMainArm"),
+            ("EntityLiving#getPrimaryHand", "LivingEntity", "getMainArm"),
+            ("EntityLiving#despawnEntity", "Mob", "checkDespawn"),
+            ("EntityLiving#getJumpHelper", "Mob", "getJumpControl"),
+            ("EntityLiving#getHorizontalFaceSpeed", "Mob", "getHeadRotSpeed"),
+            ("EntityLiving#faceEntity", "Mob", "lookAt"),
+            ("EntityLiving#getMaxFallHeight", "Mob", "getMaxFallDistance"),
+            ("EntityLiving#isNotColliding", "Mob", "checkSpawnObstruction"),
+            ("EntityLiving#getLootTable", "Mob", "getLootTable"),
+            ("EntityLivingBase#dropEquipment", "LivingEntity", "dropEquipment"),
+            ("EntityLiving#dropEquipment", "LivingEntity", "dropEquipment"),
+            ("EntityLivingBase#dropFewItems", "Mob", "dropCustomDeathLoot"),
+            ("EntityLiving#dropFewItems", "Mob", "dropCustomDeathLoot"),
+            ("EntityLivingBase#dropLoot", "LivingEntity", "dropAllDeathLoot"),
+            ("EntityLiving#dropLoot", "LivingEntity", "dropAllDeathLoot"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing entity migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn attribute_instances_and_death_loot_stages_remain_distinct() {
+        let attribute = find_target_api_methods("LivingEntity", "getAttribute");
+        assert_eq!(attribute.len(), 1);
+        assert!(attribute[0].target_signature.contains("AttributeInstance"));
+        assert!(!attribute[0].target_signature.starts_with("double"));
+
+        let map = find_target_api_methods("LivingEntity", "getAttributes");
+        assert_eq!(map.len(), 1);
+        assert!(map[0].target_signature.contains("AttributeMap"));
+
+        let custom = find_target_api_methods("Mob", "dropCustomDeathLoot");
+        let all = find_target_api_methods("LivingEntity", "dropAllDeathLoot");
+        assert_eq!(custom.len(), 1);
+        assert_eq!(all.len(), 1);
+        assert!(custom[0].semantic_contract.contains("without duplicating"));
+        assert!(all[0].semantic_contract.contains("orchestration"));
     }
 
 }
