@@ -134,6 +134,12 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "shouldCauseBlockBreakReset", target: "IItemExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)", category: "mining", status: "signature_adapter_required", notes: "Preserve old-stack/new-stack comparison semantics so switching equivalent stacks does not unnecessarily reset block breaking. The modern hook is exposed through the item-stack extension.", docs: "items/interactionpipeline.md" },
     Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
+    Definition { source: "getArmorMaterial", target: "ArmorItem#getMaterial() -> Holder<ArmorMaterial> / ArmorMaterial record construction", category: "armor", status: "property_recovery", notes: "Recover the legacy material's durability, defense per equipment slot, enchantability, equip sound, repair ingredient, toughness, knockback resistance, and layer textures. Construct a modern ArmorMaterial and pass its holder to ArmorItem; do not treat the old enum as a one-to-one modern enum.", docs: "items/tools.md" },
+    Definition { source: "hasColor", target: "ItemStack#has(DataComponents.DYED_COLOR)", category: "armor_rendering", status: "component_adapter_required", notes: "The legacy armor query checks for a stored leather-armor dye value. Preserve the source material guard: non-dyeable armor should not be treated as dyed merely because a DYED_COLOR component was injected.", docs: "items/datacomponents.md" },
+    Definition { source: "getColor", target: "DyedItemColor#getOrDefault(ItemStack, int) / IClientItemExtensions#getDefaultDyeColor(ItemStack)", category: "armor_rendering", status: "component_and_client_adapter_required", notes: "Recover the old default leather color and any stack-specific RGB value. Use DYED_COLOR for stored color and preserve the 1.12.2 default-color fallback; custom layer-specific coloring belongs in getArmorLayerTintColor.", docs: "items/datacomponents.md" },
+    Definition { source: "setColor", target: "ItemStack#set(DataComponents.DYED_COLOR, new DyedItemColor(int, boolean))", category: "armor_rendering", status: "component_adapter_required", notes: "Write the legacy RGB integer to DYED_COLOR, choosing showInTooltip according to the source tooltip behavior. Preserve the legacy restriction that only dyeable/leather armor accepts this color.", docs: "items/datacomponents.md" },
+    Definition { source: "removeColor", target: "ItemStack#remove(DataComponents.DYED_COLOR)", category: "armor_rendering", status: "component_adapter_required", notes: "Remove only the stored dye component and preserve any default dye color implied by the armor material. Do not reset the whole stack component patch or remove unrelated custom data.", docs: "items/datacomponents.md" },
+    Definition { source: "hasOverlay", target: "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)", category: "armor_rendering", status: "client_resource_adapter_required", notes: "Translate the old secondary texture pass and tint into a dyeable modern ArmorMaterial.Layer plus the appropriate layer texture. A per-stack conditional overlay that differs from material-level dyeability needs client-layer selection logic.", docs: "items/tools.md" },
     Definition { source: "getPotionEffect", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...) or #addRecipe(IBrewingRecipe)", category: "brewing", status: "recipe_recovery_adapter_required", notes: "The 1.7.10 Item method returns a legacy potion-effect transformation string for a brewing reagent. Parse the legacy PotionHelper expression into potion input, ingredient, and output definitions and register an equivalent modern brewing recipe; do not confuse this with MobEffectInstance applied by eating food.", docs: "items/index.md" },
     Definition { source: "isPotionIngredient", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder recipe registration", category: "brewing", status: "semantic_adapter_required", notes: "Legacy true means the item has potion-ingredient transformation data, not merely that it appears as a reagent in any recipe. Preserve this distinction in the migration report or a generated ingredient registry; the modern brewing API has no per-Item isPotionIngredient flag.", docs: "items/index.md" },
     Definition { source: "isItemTool", target: "ItemStack#has(DataComponents.TOOL) / ItemStack#isDamageableItem() / ItemStack#getMaxStackSize()", category: "mining", status: "semantic_adapter_required", notes: "The 1.7.10 predicate is a convenience test based on damageability and stack-size constraints, not the modern correct-drops query. Recreate the original boolean expression from the source/API release instead of substituting isCorrectToolForDrops.", docs: "items/tools.md" },
@@ -241,6 +247,7 @@ mod tests {
             "getIconFromDamage", "getIconFromDamageForRenderPass", "getRenderPasses",
             "requiresMultipleRenderPasses", "registerIcons", "getIconString", "getSpriteNumber",
             "onEaten", "onFoodEaten",
+            "getArmorMaterial", "hasColor", "getColor", "setColor", "removeColor", "hasOverlay",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -305,6 +312,11 @@ mod tests {
         assert_eq!(target("isItemTool"), "ItemStack#has(DataComponents.TOOL) / ItemStack#isDamageableItem() / ItemStack#getMaxStackSize()");
         assert_eq!(target("setTextureName"), "assets/<modid>/models/item/<item>.json#textures / item model resource");
         assert_eq!(target("onEaten"), "Item#finishUsingItem(ItemStack, Level, LivingEntity) -> ItemStack");
+        assert_eq!(target("getArmorMaterial"), "ArmorItem#getMaterial() -> Holder<ArmorMaterial> / ArmorMaterial record construction");
+        assert_eq!(target("hasColor"), "ItemStack#has(DataComponents.DYED_COLOR)");
+        assert_eq!(target("setColor"), "ItemStack#set(DataComponents.DYED_COLOR, new DyedItemColor(int, boolean))");
+        assert_eq!(target("removeColor"), "ItemStack#remove(DataComponents.DYED_COLOR)");
+        assert_eq!(target("hasOverlay"), "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)");
         assert!(target("setPotionEffect").contains("Overload split:"));
         assert!(target("setPotionEffect").contains("Item#setPotionEffect(String)"));
         assert!(target("setPotionEffect").contains("ItemFood#setPotionEffect"));
@@ -513,6 +525,26 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 13);
+    }
+
+    #[test]
+    fn detects_legacy_armor_material_and_dye_hooks() {
+        let source = r#"
+            class LegacyLeatherArmor extends ItemArmor {
+                public ArmorMaterial getArmorMaterial() { return ArmorMaterial.LEATHER; }
+                public boolean hasColor(ItemStack stack) { return true; }
+                public int getColor(ItemStack stack) { return 0xAABBCC; }
+                public void setColor(ItemStack stack, int color) { }
+                public void removeColor(ItemStack stack) { }
+                public boolean hasOverlay(ItemStack stack) { return true; }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in ["getArmorMaterial", "hasColor", "getColor", "setColor", "removeColor", "hasOverlay"] {
+            assert!(detected.contains(expected), "declaration scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 6);
     }
 
     #[test]
