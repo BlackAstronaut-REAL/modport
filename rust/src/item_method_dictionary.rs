@@ -177,6 +177,64 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "getUnlocalizedNameInefficiently", target: "Item#getName(ItemStack) -> Component", category: "localization", status: "signature_adapter_required", notes: "The legacy implementation translates the stack-specific unlocalized key into display text despite its misleading name. Map to the modern translatable Component and preserve any subtype-dependent getDescriptionId(ItemStack) override; do not map this to the raw translation-key getter.", docs: "items/index.md" },
     Definition { source: "isInCreativeTab", target: "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab.DisplayItemsGenerator", category: "creative_inventory", status: "event_adapter_required", notes: "Translate the legacy protected per-tab membership predicate into modern tab-key gating. Preserve conditional exclusions for individual tabs while getSubItems supplies the actual stacks.", docs: "items/index.md" },
     Definition { source: "isMap", target: "ItemStack#has(DataComponents.MAP_ID) / MapItem behavior", category: "item_variants", status: "semantic_adapter_required", notes: "This legacy identity query distinguishes map items from ordinary items. Recover map-specific behavior with the MapItem type or MAP_ID component; avoid treating arbitrary custom map-like items as vanilla filled maps without checking their source logic.", docs: "items/datacomponents.md" }
+    Definition { source: "ItemStack#getItem", target: "ItemStack#getItem()", category: "item_stack", status: "direct_api", notes: "The backing item remains directly accessible from the modern stack.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getCount", target: "ItemStack#getCount()", category: "item_stack", status: "direct_api", notes: "Read the stack count as mutable stack state, not as an item registration property.", docs: "items/index.md" },
+    Definition { source: "ItemStack#setCount", target: "ItemStack#setCount(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve zero-count EMPTY semantics and the caller's inventory insertion behavior.", docs: "items/index.md" },
+    Definition { source: "ItemStack#grow", target: "ItemStack#grow(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve max-stack-size validation and any subsequent inventory insertion logic.", docs: "items/index.md" },
+    Definition { source: "ItemStack#shrink", target: "ItemStack#shrink(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place and can turn the stack into ItemStack.EMPTY. Preserve the caller's guards for negative amounts.", docs: "items/index.md" },
+    Definition { source: "ItemStack#splitStack", target: "ItemStack#split(int)", category: "item_stack", status: "signature_adapter_required", notes: "Reduces the original stack and returns a new stack containing the removed amount. Preserve both effects; copyWithCount alone does not mutate the source.", docs: "items/index.md" },
+    Definition { source: "ItemStack#copy", target: "ItemStack#copy()", category: "item_stack", status: "direct_api", notes: "Preserve the difference between a copied mutable stack and reusing the original stack reference.", docs: "items/index.md" },
+    Definition { source: "ItemStack#isEmpty", target: "ItemStack#isEmpty()", category: "item_stack", status: "direct_api", notes: "Treat ItemStack.EMPTY and zero-count stacks consistently; checking only whether the backing item is AIR is insufficient.", docs: "items/index.md" },
+    Definition { source: "ItemStack#isStackable", target: "ItemStack#isStackable()", category: "item_stack", status: "direct_api", notes: "Preserves both item max-count and damageability rules; do not reduce it to getMaxStackSize() greater than one.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getMaxStackSize", target: "ItemStack#getMaxStackSize()", category: "item_stack", status: "direct_api", notes: "Use the effective stack-sensitive limit, including the modern MAX_STACK_SIZE component.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getItemDamage", target: "ItemStack#getDamageValue() / DataComponents#DAMAGE", category: "item_stack_durability", status: "component_adapter_required", notes: "Map to DAMAGE only when legacy metadata represents durability. Subtype metadata needs a separate CUSTOM_MODEL_DATA/model-dispatch migration.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#setItemDamage", target: "ItemStack#setDamageValue(int) / DataComponents#DAMAGE", category: "item_stack_durability", status: "component_adapter_required", notes: "Preserve clamping and item-specific maximum-damage behavior. Do not store visual subtype metadata as durability.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemDamaged", target: "ItemStack#isDamaged()", category: "item_stack_durability", status: "direct_api", notes: "Checks whether the current stack has nonzero damage; keep it distinct from isDamageableItem(), which asks whether damage can be applied.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemStackDamageable", target: "ItemStack#isDamageableItem()", category: "item_stack_durability", status: "direct_api", notes: "Checks whether this stack can be damaged, not whether its current damage value is nonzero.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getMaxDamage", target: "ItemStack#getMaxDamage()", category: "item_stack_durability", status: "direct_api", notes: "Use the stack-sensitive maximum durability query, which can reflect item extension behavior and per-stack MAX_DAMAGE components.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getTagCompound", target: "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()", category: "item_stack_data", status: "component_adapter_required", notes: "Move free-form legacy NBT to CUSTOM_DATA. Keep typed data such as damage, enchantments, names, and repair costs in their dedicated components.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#setTagCompound", target: "ItemStack#set(DataComponents.CUSTOM_DATA, CustomData.of(CompoundTag))", category: "item_stack_data", status: "component_adapter_required", notes: "Replace only the free-form custom payload and preserve the other typed stack components when writing the modern component value.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#setTagInfo", target: "ItemStack#update(DataComponents.CUSTOM_DATA, CustomData.EMPTY, UnaryOperator<CustomData>)", category: "item_stack_data", status: "component_adapter_required", notes: "Update the custom data component immutably and preserve the named key and tag type. Write the updated CustomData value back to the stack.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getOrCreateSubCompound", target: "DataComponents.CUSTOM_DATA#update / CustomData#update", category: "item_stack_data", status: "component_adapter_required", notes: "Create or retrieve a nested compound within CUSTOM_DATA while preserving root and sibling entries. Component updates must be written back rather than mutating an untracked copy.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getSubCompound", target: "ItemStack#get(DataComponents.CUSTOM_DATA) / CustomData#copyTag()", category: "item_stack_data", status: "component_adapter_required", notes: "Preserve null when the nested compound is absent and avoid exposing a mutable tag that bypasses component writeback.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#hasTagCompound", target: "ItemStack#has(DataComponents.CUSTOM_DATA)", category: "item_stack_data", status: "direct_component_query", notes: "Checks specifically for free-form custom payload. Dedicated typed components do not imply CUSTOM_DATA exists.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#writeToNBT", target: "ItemStack#save(HolderLookup.Provider, Tag)", category: "item_stack_data", status: "codec_adapter_required", notes: "Use registry-aware serialization and preserve the supplied output tag. Legacy unversioned stack NBT cannot be replaced by serializing only CUSTOM_DATA.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#serializeNBT", target: "ItemStack#save(HolderLookup.Provider)", category: "item_stack_data", status: "codec_adapter_required", notes: "Serialize the full stack through registry-aware codecs so the item ID and every component are encoded correctly.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#deserializeNBT", target: "ItemStack#parseOptional(HolderLookup.Provider, CompoundTag)", category: "item_stack_data", status: "codec_adapter_required", notes: "Parse through the registry-aware optional stack codec and preserve malformed/unknown item handling and all component values.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getDisplayName", target: "ItemStack#getHoverName() -> Component", category: "item_stack_text", status: "signature_adapter_required", notes: "Preserve the final displayed name, including a custom name component; use the backing Item's stack-sensitive name as the default.", docs: "items/index.md" },
+    Definition { source: "ItemStack#setStackDisplayName", target: "ItemStack#setHoverName(Component)", category: "item_stack_text", status: "signature_adapter_required", notes: "Convert the legacy literal string to the appropriate Component and keep literal player names distinct from translatable item description keys.", docs: "items/index.md" },
+    Definition { source: "ItemStack#clearCustomName", target: "ItemStack#remove(DataComponents.CUSTOM_NAME)", category: "item_stack_text", status: "direct_component_adapter", notes: "Remove only the custom-name component so the backing item's default translatable name is used again.", docs: "items/index.md" },
+    Definition { source: "ItemStack#hasDisplayName", target: "ItemStack#has(DataComponents.CUSTOM_NAME)", category: "item_stack_text", status: "direct_component_query", notes: "Tests whether a custom stack name exists, not whether the item's default display name is nonempty.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getTooltip", target: "ItemStack#getTooltipLines(Item.TooltipContext, Player, TooltipFlag)", category: "item_stack_text", status: "signature_adapter_required", notes: "Supply the modern tooltip context, optional player, and tooltip flags. Preserve advanced-tooltip and client/server context behavior.", docs: "items/index.md" },
+    Definition { source: "ItemStack#hasEffect", target: "ItemStack#hasFoil()", category: "item_stack_rendering", status: "direct_api", notes: "Preserve the stack-specific glint predicate and custom foil behavior; the modern query accounts for enchantment and glint components.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getEnchantmentTagList", target: "ItemStack#getTagEnchantments()", category: "item_stack_enchanting", status: "component_adapter_required", notes: "This legacy getter reads stored enchantments from stack NBT. Use getTagEnchantments for the stored-tag view; gameplay enchantments may require IItemStackExtension#getAllEnchantments with a registry lookup.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#addEnchantment", target: "ItemStack#enchant(Holder<Enchantment>, int)", category: "item_stack_enchanting", status: "signature_adapter_required", notes: "Resolve the legacy Enchantment to a registry Holder and preserve the stored level. Do not confuse stored tag enchantments with the effective gameplay enchantment set.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemEnchanted", target: "ItemStack#isEnchanted()", category: "item_stack_enchanting", status: "direct_api", notes: "Preserve the old stored-enchantment check, separately from the stack's eligibility to receive an enchantment.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#isItemEnchantable", target: "ItemStack#isEnchantable()", category: "item_stack_enchanting", status: "direct_api", notes: "Preserve stack count, damageability, and the backing Item's enchantability rule; this is not the same as isPrimaryItemFor(enchantment).", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getRepairCost", target: "ItemStack#get(DataComponents.REPAIR_COST)", category: "item_stack_enchanting", status: "component_adapter_required", notes: "Read the anvil repair penalty from the typed component and preserve the legacy default when absent.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#setRepairCost", target: "ItemStack#set(DataComponents.REPAIR_COST, int)", category: "item_stack_enchanting", status: "component_adapter_required", notes: "Write the anvil repair penalty as the REPAIR_COST component, not as a magic integer in CUSTOM_DATA.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#canDestroy", target: "ItemStack#canBreakBlockInAdventureMode(BlockInWorld)", category: "item_stack_permissions", status: "signature_adapter_required", notes: "Build BlockInWorld from the original level, position, and state; preserve adventure-mode CAN_BREAK tag and predicate restrictions.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#canPlaceOn", target: "ItemStack#canPlaceOnBlockInAdventureMode(BlockInWorld)", category: "item_stack_permissions", status: "signature_adapter_required", notes: "Build BlockInWorld from the original context and preserve adventure-mode CAN_PLACE_ON restrictions.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getDestroySpeed", target: "ItemStack#getDestroySpeed(BlockState)", category: "item_stack_tools", status: "direct_api", notes: "Keep the state-sensitive stack mining-speed path, including any data-component and backing Item extension behavior.", docs: "items/tools.md" },
+    Definition { source: "ItemStack#canHarvestBlock", target: "ItemStack#isCorrectToolForDrops(BlockState)", category: "item_stack_tools", status: "direct_api", notes: "Translate the legacy harvest query to the modern correct-tool-for-drops predicate and keep it separate from mining speed.", docs: "items/tools.md" },
+    Definition { source: "ItemStack#damageItem", target: "ItemStack#hurtAndBreak(int, LivingEntity, EquipmentSlot)", category: "item_stack_durability", status: "signature_adapter_required", notes: "Recover the actual equipment slot from the call context before adapting. Preserve item-break callbacks and the source's server-side authority.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#hitEntity", target: "ItemStack#hurtEnemy(LivingEntity, Player)", category: "item_stack_combat", status: "signature_adapter_required", notes: "Translate target and attacker roles without swapping them and preserve the durability loss and success result.", docs: "items/index.md" },
+    Definition { source: "ItemStack#interactWithEntity", target: "ItemStack#interactLivingEntity(Player, LivingEntity, InteractionHand)", category: "item_stack_interaction", status: "signature_adapter_required", notes: "Translate player, target living entity, and hand. Preserve PASS/SUCCESS/FAIL behavior and cancellation semantics.", docs: "items/interactionpipeline.md" },
+    Definition { source: "ItemStack#onBlockDestroyed", target: "ItemStack#mineBlock(Level, BlockState, BlockPos, Player)", category: "item_stack_tools", status: "signature_adapter_required", notes: "Preserve the legacy world, state, position, and player context order as well as tool durability behavior.", docs: "items/tools.md" },
+    Definition { source: "ItemStack#onCrafting", target: "ItemStack#onCraftedBy(Level, Player, int)", category: "item_stack_crafting", status: "signature_adapter_required", notes: "Translate the crafting level, player, and amount context. Keep this distinct from Item#onCraftedBy and creation callbacks.", docs: "items/index.md" },
+    Definition { source: "ItemStack#onItemUse", target: "ItemStack#useOn(UseOnContext)", category: "item_stack_interaction", status: "signature_adapter_required", notes: "Build UseOnContext from level, player, hand, position, face, and hit offsets. Preserve InteractionResult semantics.", docs: "items/interactionpipeline.md" },
+    Definition { source: "ItemStack#onItemUseFirst", target: "ItemStack#onItemUseFirst(UseOnContext)", category: "item_stack_interaction", status: "signature_adapter_required", notes: "This hook runs before normal block activation. PASS allows ordinary handling to continue; other results prevent it.", docs: "items/interactionpipeline.md" },
+    Definition { source: "ItemStack#useItemRightClick", target: "ItemStack#use(Level, Player, InteractionHand)", category: "item_stack_interaction", status: "signature_adapter_required", notes: "Translate level, player, and hand and preserve both the returned stack and InteractionResultHolder semantics.", docs: "items/interactionpipeline.md" },
+    Definition { source: "ItemStack#onItemUseFinish", target: "ItemStack#finishUsingItem(Level, LivingEntity)", category: "item_stack_use", status: "signature_adapter_required", notes: "Preserve the consumed stack result and all finish-use effects. This is distinct from early releaseUsing/onPlayerStoppedUsing.", docs: "items/index.md" },
+    Definition { source: "ItemStack#onPlayerStoppedUsing", target: "ItemStack#releaseUsing(Level, LivingEntity, int)", category: "item_stack_use", status: "signature_adapter_required", notes: "Preserve the remaining-use countdown and distinguish early release from finishUsingItem. Do not substitute elapsed charge ticks for timeLeft.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getItemUseAction", target: "ItemStack#getUseAnimation()", category: "item_stack_use", status: "enum_adapter_required", notes: "Translate legacy EnumAction to UseAnim and preserve stack-sensitive animation selection by the backing Item.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getMaxItemUseDuration", target: "ItemStack#getUseDuration(LivingEntity)", category: "item_stack_use", status: "signature_adapter_required", notes: "Supply the living-entity context and preserve the legacy use-duration countdown convention.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getAnimationsToGo", target: "ItemStack#getPopTime()", category: "item_stack_animation", status: "direct_api", notes: "Preserve remaining inventory pop-animation ticks; this is not an item use-duration or entity-age counter.", docs: "items/index.md" },
+    Definition { source: "ItemStack#setAnimationsToGo", target: "ItemStack#setPopTime(int)", category: "item_stack_animation", status: "direct_api", notes: "Set the remaining inventory pop-animation ticks on the modern stack.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getItemFrame", target: "ItemStack#getFrame()", category: "item_stack_entity", status: "direct_api", notes: "Retrieve the frame entity representation attached to the stack and handle null when it is not displayed in an item frame.", docs: "items/index.md" },
+    Definition { source: "ItemStack#isOnItemFrame", target: "ItemStack#isFramed()", category: "item_stack_entity", status: "direct_api", notes: "Preserve the distinction between a stack associated with an item frame and a stack merely located near one.", docs: "items/index.md" },
+    Definition { source: "ItemStack#getCapability", target: "IItemStackExtension#getCapability(ItemCapability<T, C>, C)", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Translate Forge Capability and EnumFacing context to a registered NeoForge ItemCapability and its context. Preserve null when no provider exists.", docs: "inventories/capabilities.md" },
+    Definition { source: "ItemStack#hasCapability", target: "IItemStackExtension#getCapability(ItemCapability<T, C>, C) != null", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Query the modern capability without creating or mutating provider state; preserve the old boolean null-check semantics.", docs: "inventories/capabilities.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -191,6 +249,21 @@ fn registry_lookup_call_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(
         r"\b(?:net\.minecraft\.item\.)?Item\s*\.\s*(?P<name>getByNameOrId|getIdFromItem|getItemById|getItemFromBlock)\s*\("
     ).expect("static legacy Item registry lookup call regex"))
+}
+
+
+fn item_stack_variable_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?:final\s+)?(?:net\.minecraft\.item\.)?ItemStack\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\b"
+    ).expect("static ItemStack variable declaration regex"))
+}
+
+fn item_stack_method_call_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+    ).expect("static ItemStack method-call regex"))
 }
 
 fn declaration_regex() -> &'static Regex {
@@ -223,10 +296,26 @@ pub fn map_legacy_item_methods(source: &str) -> Vec<ItemMethodMapping> {
         .filter_map(|capture| capture.name("name").map(|value| value.as_str().to_owned()))
         .collect();
 
+    // Track calls made on variables whose declared type is ItemStack. This
+    // keeps similarly named methods on unrelated receivers out of the report.
+    let item_stack_variables: BTreeSet<String> = item_stack_variable_regex()
+        .captures_iter(source)
+        .filter_map(|capture| capture.name("name").map(|value| value.as_str().to_owned()))
+        .collect();
+    let item_stack_calls: BTreeSet<String> = item_stack_method_call_regex()
+        .captures_iter(source)
+        .filter(|capture| capture.name("receiver")
+            .map(|value| item_stack_variables.contains(value.as_str()))
+            .unwrap_or(false))
+        .filter_map(|capture| capture.name("name")
+            .map(|value| format!("ItemStack#{}", value.as_str())))
+        .collect();
+
     DEFINITIONS.iter()
         .filter(|definition| declared.contains(definition.source)
             || property_calls.contains(definition.source)
-            || registry_calls.contains(definition.source))
+            || registry_calls.contains(definition.source)
+            || item_stack_calls.contains(definition.source))
         .map(to_mapping)
         .collect()
 }
@@ -286,6 +375,27 @@ mod tests {
             "getDefaultInstance", "getDestroySpeed", "getDigSpeed",
             "getDisplayDamage",
             "getByNameOrId", "getIdFromItem", "getItemById", "getItemFromBlock",
+            "ItemStack#getItem", "ItemStack#getCount", "ItemStack#setCount",
+            "ItemStack#grow", "ItemStack#shrink", "ItemStack#splitStack", "ItemStack#copy",
+            "ItemStack#isEmpty", "ItemStack#isStackable", "ItemStack#getMaxStackSize",
+            "ItemStack#getItemDamage", "ItemStack#setItemDamage", "ItemStack#isItemDamaged",
+            "ItemStack#isItemStackDamageable", "ItemStack#getMaxDamage",
+            "ItemStack#getTagCompound", "ItemStack#setTagCompound", "ItemStack#setTagInfo",
+            "ItemStack#getOrCreateSubCompound", "ItemStack#getSubCompound", "ItemStack#hasTagCompound",
+            "ItemStack#writeToNBT", "ItemStack#serializeNBT", "ItemStack#deserializeNBT",
+            "ItemStack#getDisplayName", "ItemStack#setStackDisplayName", "ItemStack#clearCustomName",
+            "ItemStack#hasDisplayName", "ItemStack#getTooltip", "ItemStack#hasEffect",
+            "ItemStack#getEnchantmentTagList", "ItemStack#addEnchantment",
+            "ItemStack#isItemEnchanted", "ItemStack#isItemEnchantable", "ItemStack#getRepairCost",
+            "ItemStack#setRepairCost", "ItemStack#canDestroy", "ItemStack#canPlaceOn",
+            "ItemStack#getDestroySpeed", "ItemStack#canHarvestBlock", "ItemStack#damageItem",
+            "ItemStack#hitEntity", "ItemStack#interactWithEntity", "ItemStack#onBlockDestroyed",
+            "ItemStack#onCrafting", "ItemStack#onItemUse", "ItemStack#onItemUseFirst",
+            "ItemStack#useItemRightClick", "ItemStack#onItemUseFinish", "ItemStack#onPlayerStoppedUsing",
+            "ItemStack#getItemUseAction", "ItemStack#getMaxItemUseDuration",
+            "ItemStack#getAnimationsToGo", "ItemStack#setAnimationsToGo",
+            "ItemStack#getItemFrame", "ItemStack#isOnItemFrame",
+            "ItemStack#getCapability", "ItemStack#hasCapability",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
             "doesContainerItemLeaveCraftingGrid",
         ] {
@@ -371,6 +481,11 @@ mod tests {
         assert_eq!(target("getIdFromItem"), "BuiltInRegistries.ITEM#getId(Item)");
         assert_eq!(target("getItemById"), "Item#byId(int) / BuiltInRegistries.ITEM.byId(int)");
         assert_eq!(target("getItemFromBlock"), "Block#asItem()");
+        assert_eq!(target("ItemStack#getItemDamage"), "ItemStack#getDamageValue() / DataComponents#DAMAGE");
+        assert_eq!(target("ItemStack#splitStack"), "ItemStack#split(int)");
+        assert_eq!(target("ItemStack#getTagCompound"), "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()");
+        assert_eq!(target("ItemStack#writeToNBT"), "ItemStack#save(HolderLookup.Provider, Tag)");
+        assert_eq!(target("ItemStack#getCapability"), "IItemStackExtension#getCapability(ItemCapability<T, C>, C)");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
         assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
@@ -605,6 +720,60 @@ mod tests {
             assert!(detected.contains(expected), "registry-call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 4);
+    }
+
+    #[test]
+    fn detects_methods_called_on_declared_itemstack_variables() {
+        let source = r#"
+            class LegacyStackUser extends Item {
+                public ItemStack mutateStack(ItemStack stack, EntityPlayer player, World world, IBlockState state) {
+                    Item item = stack.getItem();
+                    int count = stack.getCount();
+                    stack.grow(2);
+                    stack.shrink(1);
+                    ItemStack split = stack.splitStack(1);
+                    ItemStack duplicate = stack.copy();
+                    boolean empty = stack.isEmpty();
+                    int damage = stack.getItemDamage();
+                    stack.setItemDamage(4);
+                    NBTTagCompound tag = stack.getTagCompound();
+                    stack.setTagInfo("mode", new NBTTagString("x"));
+                    stack.getOrCreateSubCompound("example");
+                    stack.setStackDisplayName("Test");
+                    stack.addEnchantment(Enchantment.SHARPNESS, 2);
+                    stack.setRepairCost(5);
+                    stack.damageItem(1, player);
+                    stack.onBlockDestroyed(world, state, new BlockPos(0, 0, 0), player);
+                    stack.useItemRightClick(world, player, EnumHand.MAIN_HAND);
+                    stack.getCapability(CapabilityItemHandler.ITEM_HANDLER_CAPABILITY, null);
+                    return duplicate;
+                }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "ItemStack#getItem", "ItemStack#getCount", "ItemStack#grow", "ItemStack#shrink",
+            "ItemStack#splitStack", "ItemStack#copy", "ItemStack#isEmpty", "ItemStack#getItemDamage",
+            "ItemStack#setItemDamage", "ItemStack#getTagCompound", "ItemStack#setTagInfo",
+            "ItemStack#getOrCreateSubCompound", "ItemStack#setStackDisplayName",
+            "ItemStack#addEnchantment", "ItemStack#setRepairCost", "ItemStack#damageItem",
+            "ItemStack#onBlockDestroyed", "ItemStack#useItemRightClick", "ItemStack#getCapability",
+        ] {
+            assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 19);
+    }
+
+    #[test]
+    fn ignores_same_named_calls_on_non_itemstack_receivers() {
+        let source = r#"
+            class Example {
+                void test(FakeStack stack) { stack.getCount(); stack.copy(); }
+            }
+        "#;
+        let detected = map_legacy_item_methods(source);
+        assert!(detected.is_empty(), "untyped or unrelated receivers must not be classified as ItemStack");
     }
 
     #[test]
