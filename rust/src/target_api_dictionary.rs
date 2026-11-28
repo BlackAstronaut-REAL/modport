@@ -1601,12 +1601,12 @@ mod tests {
     fn attribute_instances_and_death_loot_stages_remain_distinct() {
         let attribute = find_target_api_methods("LivingEntity", "getAttribute");
         assert_eq!(attribute.len(), 1);
-        assert!(attribute[0].target_signature.contains("AttributeInstance"));
-        assert!(!attribute[0].target_signature.starts_with("double"));
+        assert!(attribute[0].signature.contains("AttributeInstance"));
+        assert!(!attribute[0].signature.starts_with("double"));
 
         let map = find_target_api_methods("LivingEntity", "getAttributes");
         assert_eq!(map.len(), 1);
-        assert!(map[0].target_signature.contains("AttributeMap"));
+        assert!(map[0].signature.contains("AttributeMap"));
 
         let custom = find_target_api_methods("Mob", "dropCustomDeathLoot");
         let all = find_target_api_methods("LivingEntity", "dropAllDeathLoot");
@@ -1762,7 +1762,7 @@ mod tests {
     fn player_action_bar_and_server_world_mappings_are_not_common_side_helpers() {
         let action_bar = find_target_api_methods("ServerPlayer", "displayClientMessage");
         assert_eq!(action_bar.len(), 1);
-        assert!(action_bar[0].target_signature.contains("boolean"));
+        assert!(action_bar[0].signature.contains("boolean"));
         assert!(action_bar[0].semantic_contract.contains("actionBar boolean"));
 
         let server_world = find_target_api_methods("ServerPlayer", "serverLevel");
