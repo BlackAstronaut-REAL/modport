@@ -174,6 +174,41 @@ const DEFINITIONS: &[Definition] = &[
     // Entity, living entity, mob and AI.
     t!("Entity", "tick", "void tick()", "entity_lifecycle", "Preserve superclass tick ordering; use baseTick only for equivalent environmental updates.", "net/minecraft/world/entity/Entity.html", "Entity#onUpdate; EntityHorse#onUpdate; EntityWolf#onUpdate; EntityZombie#onUpdate; EntityMinecart#onUpdate; AbstractHorse#onUpdate; EntityArmorStand#onUpdate; EntityBoat#onUpdate"),
     t!("Entity", "baseTick", "void baseTick()", "entity_lifecycle", "Environmental/base tick work is distinct from subclass tick logic.", "net/minecraft/world/entity/Entity.html", "Entity#onEntityUpdate"),
+    t!("Entity", "setDeltaMovement", "void setDeltaMovement(double, double, double)", "entity_movement", "Replaces the entire velocity vector; distinguish it from addDeltaMovement/push, which adds an impulse.", "net/minecraft/world/entity/Entity.html", "Entity#setVelocity"),
+    t!("Entity", "setPos", "void setPos(double, double, double)", "entity_movement", "Set position while keeping the entity bounding box coherent; avoid setPosRaw, which skips bounding-box updates and tracking.", "net/minecraft/world/entity/Entity.html", "Entity#setPosition"),
+    t!("Entity", "moveTo", "void moveTo(double, double, double, float, float)", "entity_movement", "Set position and rotation together, preserving yaw/pitch order.", "net/minecraft/world/entity/Entity.html", "Entity#setLocationAndAngles; Entity#setPositionAndRotation"),
+    t!("Entity", "teleportTo", "void teleportTo(double, double, double)", "entity_movement", "Adapt setPositionAndUpdate to modern position/tracking; for players and cross-level teleports use ServerPlayer/ServerLevel teleport APIs.", "net/minecraft/world/entity/Entity.html", "Entity#setPositionAndUpdate"),
+    t!("Entity", "lerpTo", "void lerpTo(double, double, double, float, float, int)", "entity_networking", "Adapt legacy interpolation count to modern lerp steps. The removed boolean teleport flag must be handled separately by choosing absolute relocation for teleports.", "net/minecraft/world/entity/Entity.html", "Entity#setPositionAndRotationDirect"),
+    t!("Entity", "setBoundingBox", "void setBoundingBox(AABB)", "entity_geometry", "Convert AxisAlignedBB to AABB and preserve exact bounds; the modern setter is final, so legacy overrides need a higher-level hook.", "net/minecraft/world/entity/Entity.html", "Entity#setEntityBoundingBox"),
+    t!("Entity", "position", "Vec3 position()", "entity_geometry", "Read exact double-precision coordinates; do not replace with integer blockPosition().", "net/minecraft/world/entity/Entity.html", "Entity#getPositionVector"),
+    t!("Entity", "blockPosition", "BlockPos blockPosition()", "entity_geometry", "Return floored block coordinates; preserve floor semantics for negative coordinates.", "net/minecraft/world/entity/Entity.html", "Entity#getPosition"),
+    t!("Entity", "distanceToSqr", "double distanceToSqr(double, double, double)", "entity_math", "Squared distance to a point; coordinate overload is distinct from distance to another entity.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSq"),
+    t!("Entity", "distanceToSqr", "double distanceToSqr(Vec3)", "entity_math", "Adapt legacy BlockPos distance queries using Vec3.atCenterOf when the old overload measures to block center.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSq(BlockPos); Entity#getDistanceSqToCenter"),
+    t!("Entity", "getVehicle", "Entity getVehicle()", "vehicle_passengers", "Return the entity currently being ridden; preserve null and distinguish immediate vehicle from root vehicle.", "net/minecraft/world/entity/Entity.html", "Entity#getRidingEntity"),
+    t!("Entity", "isPassenger", "boolean isPassenger()", "vehicle_passengers", "Test whether this entity is currently riding another entity.", "net/minecraft/world/entity/Entity.html", "Entity#isRiding"),
+    t!("Entity", "isVehicle", "boolean isVehicle()", "vehicle_passengers", "Test whether this entity currently has passengers; not whether it is itself riding.", "net/minecraft/world/entity/Entity.html", "Entity#isBeingRidden"),
+    t!("Entity", "stopRiding", "void stopRiding()", "vehicle_passengers", "Dismount from the current vehicle and preserve passenger/vehicle synchronization.", "net/minecraft/world/entity/Entity.html", "Entity#dismountRidingEntity"),
+    t!("Entity", "ejectPassengers", "void ejectPassengers()", "vehicle_passengers", "Detach every passenger; do not use when source intended to remove only one passenger.", "net/minecraft/world/entity/Entity.html", "Entity#removePassengers"),
+    t!("Entity", "igniteForSeconds", "void igniteForSeconds(float)", "entity_fire", "Convert whole-second legacy fire duration to modern seconds; preserve fire immunity and fire-tick extension.", "net/minecraft/world/entity/Entity.html", "Entity#setFire"),
+    t!("Entity", "clearFire", "void clearFire()", "entity_fire", "Clear fire state and remaining burn time, preserving extinguish side effects.", "net/minecraft/world/entity/Entity.html", "Entity#extinguish"),
+    t!("Entity", "isOnFire", "boolean isOnFire()", "entity_fire", "Read on-fire state; preserve differences between visual fire and remaining fire ticks.", "net/minecraft/world/entity/Entity.html", "Entity#isBurning"),
+    t!("Entity", "isInWaterOrRain", "boolean isInWaterOrRain()", "entity_environment", "Closest modern wetness predicate; snowy/waterlogged cases need a source-specific adapter.", "net/minecraft/world/entity/Entity.html", "Entity#isWet"),
+    t!("Entity", "isInWater", "boolean isInWater()", "entity_environment", "Check actual water immersion, not the broader water-or-rain predicate.", "net/minecraft/world/entity/Entity.html", "Entity#isInWater"),
+    t!("Entity", "updateInWaterStateAndDoFluidPushing", "boolean updateInWaterStateAndDoFluidPushing()", "entity_environment", "Replaces legacy water movement update and fluid pushing. Protected visibility means call from an entity subclass or move invocation into an accessible lifecycle hook.", "net/minecraft/world/entity/Entity.html", "Entity#handleWaterMovement"),
+    t!("Entity", "fireImmune", "boolean fireImmune()", "entity_fire", "Read intrinsic fire immunity; it does not imply currently burning.", "net/minecraft/world/entity/Entity.html", "Entity#isImmuneToFire"),
+    t!("Entity", "isInLava", "boolean isInLava()", "entity_environment", "Check lava immersion separately from general fluid/water state.", "net/minecraft/world/entity/Entity.html", "Entity#isInLava"),
+    t!("Entity", "isShiftKeyDown", "boolean isShiftKeyDown()", "entity_movement", "Read synchronized crouch/sneak flag.", "net/minecraft/world/entity/Entity.html", "Entity#isSneaking"),
+    t!("Entity", "setShiftKeyDown", "void setShiftKeyDown(boolean)", "entity_movement", "Update synchronized crouch/sneak flag; preserve packet/entity-data synchronization.", "net/minecraft/world/entity/Entity.html", "Entity#setSneaking"),
+    t!("Entity", "isSprinting", "boolean isSprinting()", "entity_movement", "Read sprinting state separately from movement speed and current velocity.", "net/minecraft/world/entity/Entity.html", "Entity#isSprinting"),
+    t!("Entity", "isAlive", "boolean isAlive()", "entity_lifecycle", "Test entity live/removal state; use living-entity health semantics only where source requires them.", "net/minecraft/world/entity/Entity.html", "Entity#isEntityAlive"),
+    t!("Entity", "getAirSupply", "int getAirSupply()", "entity_environment", "Read remaining air ticks; zero/negative transitions drive drowning and are not fluid height.", "net/minecraft/world/entity/Entity.html", "Entity#getAir"),
+    t!("Entity", "setAirSupply", "void setAirSupply(int)", "entity_environment", "Set remaining air ticks while preserving synchronized data and drowning thresholds.", "net/minecraft/world/entity/Entity.html", "Entity#setAir"),
+    t!("Entity", "getUUID", "UUID getUUID()", "entity_identity", "Read stable entity UUID, not runtime numeric entity ID.", "net/minecraft/world/entity/Entity.html", "Entity#getUniqueID"),
+    t!("Entity", "setUUID", "void setUUID(UUID)", "entity_identity", "Set persistent identity only during controlled initialization/loading; duplicate UUIDs in a live level conflict with tracking.", "net/minecraft/world/entity/Entity.html", "Entity#setUniqueId"),
+    t!("Entity", "isInvisible", "boolean isInvisible()", "entity_rendering", "Read invisible data flag; distinguish per-viewer invisibility and renderer visibility.", "net/minecraft/world/entity/Entity.html", "Entity#isInvisible"),
+    t!("Entity", "setInvisible", "void setInvisible(boolean)", "entity_rendering", "Set synchronized invisible flag while preserving team/potion/per-player visibility rules.", "net/minecraft/world/entity/Entity.html", "Entity#setInvisible"),
+    t!("Entity", "isSilent", "boolean isSilent()", "entity_audio", "Read synchronized silence flag; this suppresses entity sounds, not particles or other world sounds.", "net/minecraft/world/entity/Entity.html", "Entity#isSilent"),
+    t!("Entity", "setSilent", "void setSilent(boolean)", "entity_audio", "Set synchronized silence flag without suppressing particles or unrelated world sounds.", "net/minecraft/world/entity/Entity.html", "Entity#setSilent"),
     t!("Entity", "defineSynchedData", "void defineSynchedData(SynchedEntityData.Builder)", "entity_data", "Declare typed EntityDataAccessor values in the builder before instances are tracked.", "net/minecraft/world/entity/Entity.html", "Entity#entityInit; EntityHorse#entityInit; EntityWolf#entityInit; EntityZombie#entityInit; EntityMinecart#entityInit; AbstractHorse#entityInit; EntityArmorStand#entityInit; EntityBoat#entityInit"),
     t!("Entity", "readAdditionalSaveData", "void readAdditionalSaveData(CompoundTag)", "persistence", "Read only custom persistent fields; preserve inherited entity save data.", "net/minecraft/world/entity/Entity.html", "Entity#readEntityFromNBT; EntityHorse#readEntityFromNBT; EntityWolf#readEntityFromNBT; EntityZombie#readEntityFromNBT; EntityMinecart#readEntityFromNBT; AbstractHorse#readEntityFromNBT; EntityArmorStand#readEntityFromNBT; EntityBoat#readEntityFromNBT"),
     t!("Entity", "addAdditionalSaveData", "void addAdditionalSaveData(CompoundTag)", "persistence", "Write only custom persistent fields; preserve inherited entity save data.", "net/minecraft/world/entity/Entity.html", "Entity#writeEntityToNBT; EntityHorse#writeEntityToNBT; EntityWolf#writeEntityToNBT; EntityZombie#writeEntityToNBT; EntityMinecart#writeEntityToNBT; AbstractHorse#writeEntityToNBT; EntityArmorStand#writeEntityToNBT; EntityBoat#writeEntityToNBT"),
@@ -183,8 +218,8 @@ const DEFINITIONS: &[Definition] = &[
     t!("Entity", "isPushable", "boolean isPushable()", "entity_collision", "Physical pushability is different from selection/picking.", "net/minecraft/world/entity/Entity.html", "Entity#canBePushed; EntityLivingBase#canBePushed; EntityHorse#canBePushed; EntityMinecart#canBePushed; AbstractHorse#canBePushed"),
     t!("Entity", "playerTouch", "void playerTouch(Player)", "entity_interaction", "Preserve server-side pickup/interaction timing.", "net/minecraft/world/entity/Entity.html", "Entity#onCollideWithPlayer"),
     t!("Entity", "discard", "void discard()", "entity_lifecycle", "Remove the entity without implying death/drop behavior.", "net/minecraft/world/entity/Entity.html", "Entity#setDead"),
-    t!("Entity", "distanceTo", "float distanceTo(Entity)", "entity_math", "Returns linear distance; do not substitute squared distance.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceToEntity"),
-    t!("Entity", "distanceToSqr", "double distanceToSqr(Entity)", "entity_math", "Returns squared distance; preserve callers' squared thresholds.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSqToEntity"),
+    t!("Entity", "distanceTo", "float distanceTo(Entity)", "entity_math", "Returns linear distance; do not substitute squared distance.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceToEntity; Entity#getDistance"),
+    t!("Entity", "distanceToSqr", "double distanceToSqr(Entity)", "entity_math", "Returns squared distance; preserve callers' squared thresholds.", "net/minecraft/world/entity/Entity.html", "Entity#getDistanceSq"),
     t!("LivingEntity", "aiStep", "void aiStep()", "living_lifecycle", "Living tick includes AI, effects, movement and animation; separate client/server sections.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#onLivingUpdate; EntityWolf#onLivingUpdate; EntityZombie#onLivingUpdate; AbstractHorse#onLivingUpdate"),
     t!("LivingEntity", "heal", "void heal(float)", "living_combat", "Preserve healing source and max-health clamping.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#heal"),
     t!("LivingEntity", "getHealth", "float getHealth()", "living_combat", "Read current health in half-heart units; keep this separate from the max-health attribute and preserve zero/negative death transitions.", "net/minecraft/world/entity/LivingEntity.html", "EntityLivingBase#getHealth"),
@@ -503,7 +538,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("ServerLevel", "getChunkSource", "ServerChunkCache getChunkSource()", "chunk", "Server-side chunk provider; preserve loaded-only versus load-on-demand behavior.", "net/minecraft/server/level/ServerLevel.html", "World#getChunkProvider; WorldServer#createChunkProvider; WorldServer#getChunkProvider"),
     t!("ServerLevel", "tick", "void tick(BooleanSupplier)", "server_tick", "Server-level tick entry requires the server's continuation predicate and must not be invoked as a generic world tick.", "net/minecraft/server/level/ServerLevel.html", "WorldServer#tick"),
     t!("ServerLevel", "save", "void save(ProgressListener, boolean, boolean)", "saving", "Save the level with explicit progress listener, flush and skip-save controls; preserve save ordering.", "net/minecraft/server/level/ServerLevel.html", "WorldServer#saveAllChunks; WorldServer#flush; WorldServer#saveLevel"),
-    t!("Entity", "getBoundingBox", "AABB getBoundingBox()", "entity_geometry", "Returns the current entity AABB; replace mutable legacy boxes with the modern bounding-box value.", "net/minecraft/world/entity/Entity.html", "Entity#getBoundingBox; EntityBoat#getBoundingBox; EntityBoat#getCollisionBoundingBox"),
+    t!("Entity", "getBoundingBox", "AABB getBoundingBox()", "entity_geometry", "Returns the current entity AABB; replace mutable legacy boxes with the modern bounding-box value.", "net/minecraft/world/entity/Entity.html", "Entity#getBoundingBox; Entity#getEntityBoundingBox; EntityBoat#getBoundingBox; EntityBoat#getCollisionBoundingBox"),
     t!("Entity", "getEyeHeight", "float getEyeHeight()", "entity_geometry", "Returns eye height for the current pose; source calls with custom scale/pose may need an explicit pose mapping.", "net/minecraft/world/entity/Entity.html", "EntityPlayer#getEyeHeight; EntityHorse#getEyeHeight; AbstractHorse#getEyeHeight; EntityArmorStand#getEyeHeight"),
     t!("Entity", "getLookAngle", "Vec3 getLookAngle()", "entity_math", "Returns the look direction vector without requiring a partial-tick argument.", "net/minecraft/world/entity/Entity.html", "EntityLivingBase#getLookVec"),
     t!("Entity", "getSharedFlag", "boolean getSharedFlag(int)", "entity_data", "Reads a packed shared entity flag by bit index; preserve bit meanings across versions.", "net/minecraft/world/entity/Entity.html", "Entity#getFlag"),
@@ -912,7 +947,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("LivingEntity", "getSoundVolume", "float getSoundVolume()", "audio", "Protected hook: preserve subtype/age-adjusted sound volume rather than a global constant.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getSoundVolume; AbstractHorse#getSoundVolume"),
     t!("LivingEntity", "isImmobile", "boolean isImmobile()", "entity_movement", "Protected hook: preserve standing, taming, passenger and AI movement restrictions.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#isMovementBlocked; AbstractHorse#isMovementBlocked"),
     t!("LivingEntity", "die", "void die(DamageSource)", "combat", "Preserve final DamageSource, drops, score, owner and death-event side effects.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#onDeath; AbstractHorse#onDeath"),
-    t!("Entity", "startRiding", "boolean startRiding(Entity)", "horse_interaction", "Preserve passenger capacity, ordering, mounting cooldown and interaction cancellation.", "net/minecraft/world/entity/Entity.html", "AbstractHorse#mountTo"),
+    t!("Entity", "startRiding", "boolean startRiding(Entity)", "horse_interaction", "Preserve passenger capacity, ordering, mounting cooldown and interaction cancellation.", "net/minecraft/world/entity/Entity.html", "AbstractHorse#mountTo; Entity#startRiding"),
     t!("Entity", "positionRider", "void positionRider(Entity)", "horse_movement", "Update passenger position at the vehicle attachment point and preserve rider offsets/orientation.", "net/minecraft/world/entity/Entity.html", "EntityHorse#updateRiderPosition; AbstractHorse#updatePassenger"),
     // Armor stand pose/equipment and boat movement/passenger APIs.
     t!("ArmorStand", "attackable", "boolean attackable()", "armor_stand", "Preserve whether this stand may be attacked separately from pickable/collision state.", "net/minecraft/world/entity/decoration/ArmorStand.html", "EntityArmorStand#attackable"),
@@ -1329,6 +1364,70 @@ mod tests {
         let attach = find_target_api_methods("Leashable", "setLeashedTo");
         assert_eq!(attach.len(), 1);
         assert!(attach[0].semantic_contract.contains("sendAttachNotification"));
+    }
+
+    #[test]
+    fn base_entity_position_motion_vehicle_and_environment_apis_are_indexed() {
+        for (alias, owner, method) in [
+            ("Entity#setVelocity", "Entity", "setDeltaMovement"),
+            ("Entity#setPosition", "Entity", "setPos"),
+            ("Entity#setLocationAndAngles", "Entity", "moveTo"),
+            ("Entity#setPositionAndRotation", "Entity", "moveTo"),
+            ("Entity#setPositionAndUpdate", "Entity", "teleportTo"),
+            ("Entity#setPositionAndRotationDirect", "Entity", "lerpTo"),
+            ("Entity#getEntityBoundingBox", "Entity", "getBoundingBox"),
+            ("Entity#setEntityBoundingBox", "Entity", "setBoundingBox"),
+            ("Entity#getPositionVector", "Entity", "position"),
+            ("Entity#getPosition", "Entity", "blockPosition"),
+            ("Entity#getDistance", "Entity", "distanceTo"),
+            ("Entity#getDistanceSq", "Entity", "distanceToSqr"),
+            ("Entity#getDistanceSqToCenter", "Entity", "distanceToSqr"),
+            ("Entity#getRidingEntity", "Entity", "getVehicle"),
+            ("Entity#isRiding", "Entity", "isPassenger"),
+            ("Entity#isBeingRidden", "Entity", "isVehicle"),
+            ("Entity#startRiding", "Entity", "startRiding"),
+            ("Entity#dismountRidingEntity", "Entity", "stopRiding"),
+            ("Entity#removePassengers", "Entity", "ejectPassengers"),
+            ("Entity#setFire", "Entity", "igniteForSeconds"),
+            ("Entity#extinguish", "Entity", "clearFire"),
+            ("Entity#isBurning", "Entity", "isOnFire"),
+            ("Entity#isWet", "Entity", "isInWaterOrRain"),
+            ("Entity#isInWater", "Entity", "isInWater"),
+            ("Entity#handleWaterMovement", "Entity", "updateInWaterStateAndDoFluidPushing"),
+            ("Entity#isImmuneToFire", "Entity", "fireImmune"),
+            ("Entity#isInLava", "Entity", "isInLava"),
+            ("Entity#isSneaking", "Entity", "isShiftKeyDown"),
+            ("Entity#setSneaking", "Entity", "setShiftKeyDown"),
+            ("Entity#isSprinting", "Entity", "isSprinting"),
+            ("Entity#isEntityAlive", "Entity", "isAlive"),
+            ("Entity#getAir", "Entity", "getAirSupply"),
+            ("Entity#setAir", "Entity", "setAirSupply"),
+            ("Entity#getUniqueID", "Entity", "getUUID"),
+            ("Entity#setUniqueId", "Entity", "setUUID"),
+            ("Entity#isInvisible", "Entity", "isInvisible"),
+            ("Entity#setInvisible", "Entity", "setInvisible"),
+            ("Entity#isSilent", "Entity", "isSilent"),
+            ("Entity#setSilent", "Entity", "setSilent"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing base entity migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn base_entity_motion_and_interpolation_contracts_preserve_side_effects() {
+        let velocity = find_target_api_methods("Entity", "setDeltaMovement");
+        assert_eq!(velocity.len(), 1);
+        assert!(velocity[0].semantic_contract.contains("entire velocity"));
+        let interpolation = find_target_api_methods("Entity", "lerpTo");
+        assert_eq!(interpolation.len(), 1);
+        assert!(interpolation[0].semantic_contract.contains("teleport flag"));
+        let water = find_target_api_methods("Entity", "updateInWaterStateAndDoFluidPushing");
+        assert_eq!(water.len(), 1);
+        assert!(water[0].semantic_contract.contains("Protected visibility"));
     }
 
 }
