@@ -677,6 +677,41 @@ const DEFINITIONS: &[Definition] = &[
     t!("Animal", "mobInteract", "InteractionResult mobInteract(Player, InteractionHand)", "animal_interaction", "Translate legacy interaction context to a typed result; preserve hand, side and PASS/SUCCESS/FAIL precedence.", "net/minecraft/world/entity/animal/Animal.html", "EntityWolf#processInteract; EntityAnimal#processInteract"),
     t!("AgeableMob", "getBreedOffspring", "AgeableMob getBreedOffspring(ServerLevel, AgeableMob)", "breeding", "Create offspring using server-level registry context and the other parent; preserve inherited variants and ownership.", "net/minecraft/world/entity/AgeableMob.html", "EntityHorse#createChild; EntityWolf#createChild; AbstractHorse#createChild; EntityAgeable#createChild"),
     t!("AgeableMob", "isBaby", "boolean isBaby()", "breeding", "Read age-based baby state.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#isChild; EntityAgeable#isChild"),
+    t!("Player", "getFoodData", "FoodData getFoodData()", "player_survival", "Convert FoodStats to FoodData; keep hunger, saturation, exhaustion and timer semantics distinct from health.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getFoodStats"),
+    t!("Player", "canEat", "boolean canEat(boolean)", "player_survival", "Preserve ignoreHunger/canAlwaysEat exactly; do not replace this predicate with a raw food-level threshold.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#canEat"),
+    t!("Player", "causeFoodExhaustion", "void causeFoodExhaustion(float)", "player_survival", "Route legacy exhaustion through modern player food data, preserving amount and server-authoritative updates.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#addExhaustion"),
+    t!("Player", "getCooldowns", "ItemCooldowns getCooldowns()", "player_items", "Convert CooldownTracker to ItemCooldowns; preserve per-item cooldown queries and add/remove timing.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getCooldownTracker"),
+    t!("Player", "getAttackStrengthScale", "float getAttackStrengthScale(float)", "player_combat", "Preserve adjusted tick interpolation and 0..1 cooled-attack strength; distinct from held-item attack damage.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getCooledAttackStrength"),
+    t!("Player", "getCurrentItemAttackStrengthDelay", "float getCurrentItemAttackStrengthDelay()", "player_combat", "Preserve attack cooldown delay in ticks; old getCooldownPeriod is a derived attack interval, not item cooldown duration.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getCooldownPeriod"),
+    t!("Player", "resetAttackStrengthTicker", "void resetAttackStrengthTicker()", "player_combat", "Reset melee attack-strength timer; do not clear item-use cooldowns from ItemCooldowns.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#resetCooldown"),
+    t!("Player", "canHarmPlayer", "boolean canHarmPlayer(Player)", "player_combat", "Adapt player-vs-player attack eligibility and retain team, scoreboard and game-rule restrictions.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#canAttackPlayer"),
+    t!("Player", "mayUseItemAt", "boolean mayUseItemAt(BlockPos, Direction, ItemStack)", "player_permissions", "Translate pos/facing/build permission; preserve legacy facing convention and item context when computing target block.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#canPlayerEdit"),
+    t!("Player", "canUseGameMasterBlocks", "boolean canUseGameMasterBlocks()", "player_permissions", "Translate command-block permission checks; do not assume creative mode grants command-block access.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#canUseCommandBlock"),
+    t!("Player", "getEnderChestInventory", "PlayerEnderChestContainer getEnderChestInventory()", "player_inventory", "Convert InventoryEnderChest to the modern container; preserve separate storage and open-container lifecycle.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getInventoryEnderChest"),
+    t!("Player", "getGameProfile", "GameProfile getGameProfile()", "player_identity", "Keep authenticated profile UUID/properties; do not rebuild it from mutable display name.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getGameProfile"),
+    t!("Player", "getEnchantmentSeed", "int getEnchantmentSeed()", "player_enchanting", "Read current enchantment seed; do not confuse with XP random seed or world seed.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getXPSeed"),
+    t!("Player", "giveExperiencePoints", "void giveExperiencePoints(int)", "player_experience", "Add raw XP points with modern level/progress recalculation; preserve negative XP only when source intended it.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#addExperience"),
+    t!("Player", "giveExperienceLevels", "void giveExperienceLevels(int)", "player_experience", "Add/remove experience levels rather than raw points; preserve level-based semantics.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#addExperienceLevel"),
+    t!("Player", "getXpNeededForNextLevel", "int getXpNeededForNextLevel()", "player_experience", "Return XP points needed for next level; preserve nonlinear thresholds, not a constant XP-per-level assumption.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#xpBarCap"),
+    t!("Player", "getLuck", "float getLuck()", "player_attributes", "Read effective luck including the LUCK attribute and modifiers, including negative luck.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getLuck"),
+    t!("Player", "awardStat", "void awardStat(Stat<?>)", "player_statistics", "Convert StatBase identities to registered Stat keys and preserve server-side statistic awarding.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#addStat"),
+    t!("Player", "awardStat", "void awardStat(Stat<?>, int)", "player_statistics", "Preserve the legacy increment amount and translate StatBase to the registered typed statistic.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#addStat"),
+    t!("Player", "getArmorSlots", "Iterable<ItemStack> getArmorSlots()", "player_inventory", "Expose armor slots only; do not include held hands or full inventory when adapting getArmorInventoryList.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getArmorInventoryList"),
+    t!("Player", "isCreative", "boolean isCreative()", "player_game_mode", "Preserve creative state as determined by active game mode, not merely allowFlying.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#isCreative"),
+    t!("Player", "isSpectator", "boolean isSpectator()", "player_game_mode", "Preserve spectator mode as a game-mode check; do not approximate with invisibility or no-clip.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#isSpectator"),
+    t!("Player", "mayBuild", "boolean mayBuild()", "player_permissions", "Translate allowEdit/build permission separately from creative mode; mayBuild does not replace position/stack-aware mayUseItemAt.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#isAllowEdit"),
+    t!("Player", "startSleepInBed", "Either<BedSleepingProblem, Unit> startSleepInBed(BlockPos)", "player_sleep", "Translate SleepResult to typed Either; preserve obstruction/daytime failures instead of reducing to boolean.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#trySleep"),
+    t!("Player", "stopSleepInBed", "void stopSleepInBed(boolean, boolean)", "player_sleep", "Translate immediate wake and sleeping-player update flags; legacy setSpawn behavior migrates separately to ServerPlayer respawn config.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#wakeUpPlayer"),
+    t!("ServerPlayer", "getRespawnPosition", "BlockPos getRespawnPosition()", "player_respawn", "Read nullable respawn position; modern respawn can be bed or anchor and is dimension-specific.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#getBedLocation"),
+    t!("ServerPlayer", "getRespawnAngle", "float getRespawnAngle()", "player_respawn", "Read respawn facing separately from block position; preserve yaw degrees and fallback angle.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#getBedOrientationInDegrees"),
+    t!("ServerPlayer", "getRespawnDimension", "ResourceKey<Level> getRespawnDimension()", "player_respawn", "Translate numeric dimension IDs to ResourceKey<Level>; avoid assuming integer IDs are stable identifiers.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#getSpawnDimension"),
+    t!("ServerPlayer", "isRespawnForced", "boolean isRespawnForced()", "player_respawn", "Read whether respawn bypasses normal bed/anchor validity; distinct from whether position exists.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#isSpawnForced"),
+    t!("ServerPlayer", "setRespawnPosition", "void setRespawnPosition(ResourceKey<Level>, BlockPos, float, boolean, boolean)", "player_respawn", "Adapt legacy position/forced/dimension data; preserve dimension key, yaw, forced flag and notification behavior.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#setSpawnPoint; EntityPlayer#setSpawnChunk"),
+    t!("ServerPlayer", "setGameMode", "boolean setGameMode(GameType)", "player_game_mode", "Translate GameType and preserve success result plus NeoForge game-mode change hooks.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#setGameType"),
+    t!("ServerPlayer", "sendSystemMessage", "void sendSystemMessage(Component)", "player_messaging", "Convert ITextComponent to Component; action-bar messages need the separate overlay path because the legacy boolean flag is not represented here.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#sendMessage"),
+    t!("ServerPlayer", "getAdvancements", "PlayerAdvancements getAdvancements()", "player_progression", "Move direct advancement-manager access to server player only; preserve server authority and trigger-based unlock behavior.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getAdvancements"),
+    t!("ServerPlayer", "getRecipeBook", "ServerRecipeBook getRecipeBook()", "player_progression", "Translate RecipeBookServer to modern server recipe book and preserve synchronization during recipe unlock/reset.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getRecipeBook"),
+    t!("Player", "attack", "void attack(Entity)", "player_combat", "Translate current-item attack execution; preserve cooldown strength, enchantment effects, critical/sweep behavior and server authority.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#attackTargetEntityWithCurrentItem"),
     t!("AgeableMob", "setBaby", "void setBaby(boolean)", "breeding", "Set baby state and preserve size/attribute recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#setChild"),
     t!("AgeableMob", "getAge", "int getAge()", "breeding", "Read age in ticks; preserve negative baby ages and positive cooldown/growth semantics.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#getGrowingAge"),
     t!("AgeableMob", "setAge", "void setAge(int)", "breeding", "Set age in ticks; preserve negative child ages, positive forced-growth cooldowns and synchronized size recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#setGrowingAge"),
@@ -1600,6 +1635,66 @@ mod tests {
         let home = find_target_api_methods("Mob", "clearRestriction");
         assert_eq!(home.len(), 1);
         assert!(home[0].semantic_contract.contains("radius-zero"));
+    }
+
+    #[test]
+    fn legacy_player_survival_combat_experience_and_inventory_methods_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityPlayer#getFoodStats", "Player", "getFoodData"),
+            ("EntityPlayer#canEat", "Player", "canEat"),
+            ("EntityPlayer#addExhaustion", "Player", "causeFoodExhaustion"),
+            ("EntityPlayer#getCooldownTracker", "Player", "getCooldowns"),
+            ("EntityPlayer#getCooledAttackStrength", "Player", "getAttackStrengthScale"),
+            ("EntityPlayer#getCooldownPeriod", "Player", "getCurrentItemAttackStrengthDelay"),
+            ("EntityPlayer#resetCooldown", "Player", "resetAttackStrengthTicker"),
+            ("EntityPlayer#canAttackPlayer", "Player", "canHarmPlayer"),
+            ("EntityPlayer#canPlayerEdit", "Player", "mayUseItemAt"),
+            ("EntityPlayer#canUseCommandBlock", "Player", "canUseGameMasterBlocks"),
+            ("EntityPlayer#getInventoryEnderChest", "Player", "getEnderChestInventory"),
+            ("EntityPlayer#getGameProfile", "Player", "getGameProfile"),
+            ("EntityPlayer#getXPSeed", "Player", "getEnchantmentSeed"),
+            ("EntityPlayer#addExperience", "Player", "giveExperiencePoints"),
+            ("EntityPlayer#addExperienceLevel", "Player", "giveExperienceLevels"),
+            ("EntityPlayer#xpBarCap", "Player", "getXpNeededForNextLevel"),
+            ("EntityPlayer#getLuck", "Player", "getLuck"),
+            ("EntityPlayer#addStat", "Player", "awardStat"),
+            ("EntityPlayer#getArmorInventoryList", "Player", "getArmorSlots"),
+            ("EntityPlayer#isCreative", "Player", "isCreative"),
+            ("EntityPlayer#isSpectator", "Player", "isSpectator"),
+            ("EntityPlayer#isAllowEdit", "Player", "mayBuild"),
+            ("EntityPlayer#trySleep", "Player", "startSleepInBed"),
+            ("EntityPlayer#wakeUpPlayer", "Player", "stopSleepInBed"),
+            ("EntityPlayer#getBedLocation", "ServerPlayer", "getRespawnPosition"),
+            ("EntityPlayer#getBedOrientationInDegrees", "ServerPlayer", "getRespawnAngle"),
+            ("EntityPlayer#getSpawnDimension", "ServerPlayer", "getRespawnDimension"),
+            ("EntityPlayer#isSpawnForced", "ServerPlayer", "isRespawnForced"),
+            ("EntityPlayer#setSpawnPoint", "ServerPlayer", "setRespawnPosition"),
+            ("EntityPlayer#setSpawnChunk", "ServerPlayer", "setRespawnPosition"),
+            ("EntityPlayerMP#setGameType", "ServerPlayer", "setGameMode"),
+            ("EntityPlayerMP#sendMessage", "ServerPlayer", "sendSystemMessage"),
+            ("EntityPlayerMP#getAdvancements", "ServerPlayer", "getAdvancements"),
+            ("EntityPlayerMP#getRecipeBook", "ServerPlayer", "getRecipeBook"),
+            ("EntityPlayer#attackTargetEntityWithCurrentItem", "Player", "attack"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing player migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn player_respawn_and_message_adapters_keep_server_only_semantics() {
+        let respawn = find_target_api_methods("ServerPlayer", "setRespawnPosition");
+        assert_eq!(respawn.len(), 1);
+        assert!(respawn[0].semantic_contract.contains("dimension key"));
+        let message = find_target_api_methods("ServerPlayer", "sendSystemMessage");
+        assert_eq!(message.len(), 1);
+        assert!(message[0].semantic_contract.contains("action-bar"));
+        let exhaustion = find_target_api_methods("Player", "causeFoodExhaustion");
+        assert_eq!(exhaustion.len(), 1);
+        assert!(exhaustion[0].semantic_contract.contains("exhaustion"));
     }
 
 }
