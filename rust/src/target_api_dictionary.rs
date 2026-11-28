@@ -169,7 +169,18 @@ const DEFINITIONS: &[Definition] = &[
     t!("BlockBehaviour.BlockStateBase", "isPathfindable", "boolean isPathfindable(PathComputationType)", "entity_ai", "Translate legacy passability using the path computation mode; this state-only query does not receive the former world and position.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#isPassable"),
     t!("BlockBehaviour.BlockStateBase", "isValidSpawn", "boolean isValidSpawn(BlockGetter, BlockPos, EntityType<?>)", "entity_ai", "Convert the old spawn-placement enum and entity checks to an EntityType-aware predicate; preserve world and position conditions.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#canCreatureSpawn"),
     t!("EntityBlock", "newBlockEntity", "BlockEntity newBlockEntity(BlockPos, BlockState)", "block_entity", "Create the block entity for this block; registration ties it to a BlockEntityType.", "net/minecraft/world/level/block/EntityBlock.html", "Block#createTileEntity"),
-    t!("EntityBlock", "getTicker", "BlockEntityTicker<T> getTicker(Level, BlockState, BlockEntityType<T>)", "block_entity", "Return a ticker only for the intended type and side; client/server tick separation matters.", "net/minecraft/world/level/block/EntityBlock.html", "TileEntity#updateEntity"),
+    t!("EntityBlock", "getTicker", "BlockEntityTicker<T> getTicker(Level, BlockState, BlockEntityType<T>)", "block_entity", "Return/select a ticker only for the intended type and logical side; the legacy per-tick override itself belongs in BlockEntityTicker#tick.", "net/minecraft/world/level/block/EntityBlock.html", ""),
+    t!("BlockEntityTicker", "tick", "void tick(Level, BlockPos, BlockState, T)", "block_entity", "Move legacy TileEntity#updateEntity override into the registered ticker callback. This callback is distinct from EntityBlock#getTicker, which selects/returns a ticker for the block entity type and logical side.", "net/minecraft/world/level/block/entity/BlockEntityTicker.html", "TileEntity#updateEntity"),
+    t!("BlockEntity", "triggerEvent", "boolean triggerEvent(int, int)", "block_entity_sync", "Handle legacy client events through the block entity event path; preserve event ID/parameter and server-to-client block-event dispatch.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#receiveClientEvent"),
+    t!("IBlockEntityExtension", "getPersistentData", "CompoundTag getPersistentData()", "block_entity_data", "Replace Forge custom tile-data compound with NeoForge persistent block-entity data; it persists across saves but is distinct from synchronized update tags.", "net/neoforged/neoforge/common/extensions/IBlockEntityExtension.html", "TileEntity#getTileData"),
+    t!("BlockEntity", "isRemoved", "boolean isRemoved()", "block_entity_lifecycle", "Replace the legacy invalid flag with removed state; preserve the distinction between not currently attached and permanently removed/replaced.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#isInvalid"),
+    t!("BlockEntity", "hasLevel", "boolean hasLevel()", "block_entity_lifecycle", "Check whether the block entity has a level reference; this does not guarantee the containing chunk is currently ticking or loaded.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#hasWorld"),
+    t!("BlockEntity", "setLevel", "void setLevel(Level)", "block_entity_lifecycle", "Convert World to Level; modern block entities are positioned and typed at construction, so do not emulate legacy setWorldCreate initialization side effects.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#setWorld"),
+    t!("IBlockEntityExtension", "onChunkUnloaded", "void onChunkUnloaded()", "block_entity_lifecycle", "Port chunk-unload cleanup here; this extension callback is distinct from permanent removal/invalidation.", "net/neoforged/neoforge/common/extensions/IBlockEntityExtension.html", "TileEntity#onChunkUnload"),
+    t!("IBlockEntityExtension", "onDataPacket", "void onDataPacket(Connection, ClientboundBlockEntityDataPacket, HolderLookup.Provider)", "block_entity_sync", "Adapt NetworkManager/SPacketUpdateTileEntity to the connection and modern packet, preserving registry lookup access and client-only packet handling.", "net/neoforged/neoforge/common/extensions/IBlockEntityExtension.html", "TileEntity#onDataPacket"),
+    t!("BlockEntity", "isValidBlockState", "boolean isValidBlockState(BlockState)", "block_entity_lifecycle", "Legacy shouldRefresh was a state-transition override deciding whether to recreate the tile. Modern code validates the new state's block-entity type; move custom conditions into block replacement/state logic instead of treating this predicate as a direct override.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#shouldRefresh"),
+    t!("IBlockEntityRendererExtension", "getRenderBoundingBox", "AABB getRenderBoundingBox(BlockEntity)", "block_entity_rendering", "Move legacy render-bounds override onto its client BlockEntityRenderer; this extension accepts the rendered block entity and controls renderer visibility bounds.", "net/neoforged/neoforge/client/extensions/IBlockEntityRendererExtension.html", "TileEntity#getRenderBoundingBox"),
+    t!("BlockEntityRenderer", "getViewDistance", "int getViewDistance()", "block_entity_rendering", "Convert legacy maximum render distance squared to a linear view-distance value; take square root and preserve intended render range.", "net/minecraft/client/renderer/blockentity/BlockEntityRenderer.html", "TileEntity#getMaxRenderDistanceSquared"),
 
     // Entity, living entity, mob and AI.
     t!("Entity", "tick", "void tick()", "entity_lifecycle", "Preserve superclass tick ordering; use baseTick only for equivalent environmental updates.", "net/minecraft/world/entity/Entity.html", "Entity#onUpdate; EntityHorse#onUpdate; EntityWolf#onUpdate; EntityZombie#onUpdate; EntityMinecart#onUpdate; AbstractHorse#onUpdate; EntityArmorStand#onUpdate; EntityBoat#onUpdate"),
@@ -369,7 +380,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("BlockEntity", "onLoad", "void onLoad()", "block_entity", "Runs after attachment/load; preserve once-only initialization.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#validate"),
     t!("BlockEntity", "getBlockPos", "BlockPos getBlockPos()", "block_entity", "Use the canonical position rather than storing duplicate coordinates.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#getPos"),
     t!("BlockEntity", "getLevel", "Level getLevel()", "block_entity", "Can be null before attachment or after removal.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#getWorldObj"),
-    t!("BlockEntity", "getBlockState", "BlockState getBlockState()", "block_entity", "Use current state to inspect state properties rather than numeric metadata.", "net/minecraft/world/level/block/entity/BlockEntity.html", "TileEntity#getBlockMetadata"),
+    t!("BlockEntity", "getBlockState", "BlockState getBlockState()", "block_entity", "Do not substitute this object-returning getter for legacy integer metadata. Convert the current state with the source mod's explicit metadata/property codec; metadata is not a modern state-list index.", "net/minecraft/world/level/block/entity/BlockEntity.html", ""),
 
     // Inventories, fluids, energy and capabilities.
     t!("IItemHandler", "getSlots", "int getSlots()", "inventory", "Expose a stable slot count; do not assume a backing Container exists.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#getSizeInventory"),
@@ -1735,6 +1746,41 @@ mod tests {
         let server_world = find_target_api_methods("ServerPlayer", "serverLevel");
         assert_eq!(server_world.len(), 1);
         assert!(server_world[0].semantic_contract.contains("server-only"));
+    }
+
+    #[test]
+    fn legacy_tile_entity_lifecycle_sync_and_render_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("TileEntity#updateEntity", "BlockEntityTicker", "tick"),
+            ("TileEntity#receiveClientEvent", "BlockEntity", "triggerEvent"),
+            ("TileEntity#getTileData", "IBlockEntityExtension", "getPersistentData"),
+            ("TileEntity#isInvalid", "BlockEntity", "isRemoved"),
+            ("TileEntity#hasWorld", "BlockEntity", "hasLevel"),
+            ("TileEntity#setWorld", "BlockEntity", "setLevel"),
+            ("TileEntity#onChunkUnload", "IBlockEntityExtension", "onChunkUnloaded"),
+            ("TileEntity#onDataPacket", "IBlockEntityExtension", "onDataPacket"),
+            ("TileEntity#shouldRefresh", "BlockEntity", "isValidBlockState"),
+            ("TileEntity#getRenderBoundingBox", "IBlockEntityRendererExtension", "getRenderBoundingBox"),
+            ("TileEntity#getMaxRenderDistanceSquared", "BlockEntityRenderer", "getViewDistance"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing block-entity migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_entity_tick_factory_and_tick_callback_are_distinct() {
+        let tick = find_target_api_methods("BlockEntityTicker", "tick");
+        assert_eq!(tick.len(), 1);
+        assert!(tick[0].semantic_contract.contains("per-tick override"));
+
+        let factory = find_target_api_methods("EntityBlock", "getTicker");
+        assert_eq!(factory.len(), 1);
+        assert!(factory[0].semantic_contract.contains("select a ticker"));
+        assert!(!factory[0].legacy_aliases.contains(&"TileEntity#updateEntity".to_string()));
     }
 
 }
