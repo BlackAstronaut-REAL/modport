@@ -121,6 +121,49 @@ const DEFINITIONS: &[Definition] = &[
     t!("Block", "getAnalogOutputSignal", "int getAnalogOutputSignal(BlockState, Level, BlockPos)", "redstone", "Comparator output is state and level aware.", "net/minecraft/world/level/block/Block.html", "Block#getComparatorInputOverride"),
     t!("Block", "hasAnalogOutputSignal", "boolean hasAnalogOutputSignal(BlockState)", "redstone", "Declare analog output separately from the current signal value.", "net/minecraft/world/level/block/Block.html", "Block#hasComparatorInputOverride"),
     t!("Block", "isSignalSource", "boolean isSignalSource(BlockState)", "redstone", "Signal source predicate is distinct from emitted strength.", "net/minecraft/world/level/block/Block.html", "Block#canProvidePower"),
+    // Stateful/environmental block hooks exposed through NeoForge's IBlockExtension.
+    // Keep these separate from static BlockBehaviour.Properties: many are dependent
+    // on state, position, neighboring blocks, entities, or world context.
+    t!("IBlockExtension", "canConnectRedstone", "boolean canConnectRedstone(BlockState, BlockGetter, BlockPos, Direction)", "redstone", "Preserve side-sensitive redstone connectivity; the modern direction may be null for dust queries, so do not replace it with a simple power-source flag.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#canConnectRedstone"),
+    t!("IBlockExtension", "canDropFromExplosion", "boolean canDropFromExplosion(BlockState, BlockGetter, BlockPos, Explosion)", "block_drops", "Keep explosion context and distinguish whether drops are allowed from the block's explosion resistance.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#canDropFromExplosion"),
+    t!("IBlockExtension", "canEntityDestroy", "boolean canEntityDestroy(BlockState, BlockGetter, BlockPos, Entity)", "block_lifecycle", "Retain the causing entity and state/world context; this is not the same as player harvest permission.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#canEntityDestroy"),
+    t!("IBlockExtension", "canHarvestBlock", "boolean canHarvestBlock(BlockState, BlockGetter, BlockPos, Player)", "block_drops", "Preserve player-specific harvest checks in addition to the modern tool-rule and harvest-tag requirements.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#canHarvestBlock"),
+    t!("IBlockExtension", "canSustainPlant", "TriState canSustainPlant(BlockState, BlockGetter, BlockPos, Direction, BlockState)", "block_growth", "Convert the old IPlantable result to TriState: TRUE forces support, FALSE denies it, and DEFAULT defers to normal plant rules. Adapt plant identity to its candidate BlockState.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#canSustainPlant"),
+    t!("IBlockExtension", "getBeaconColorMultiplier", "Integer getBeaconColorMultiplier(BlockState, LevelReader, BlockPos, BlockPos)", "block_rendering", "Preserve the beam and beacon positions and nullable no-color result; a fixed block tint is not equivalent.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getBeaconColorMultiplier"),
+    t!("IBlockExtension", "getBedDirection", "Direction getBedDirection(BlockState, LevelReader, BlockPos)", "block_interaction", "Return the bed's state- and position-dependent facing; preserve invalid-bed and respawn fallback behavior separately.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getBedDirection"),
+    t!("IBlockExtension", "getBlockPathType", "PathType getBlockPathType(BlockState, BlockGetter, BlockPos, Mob)", "entity_ai", "Translate legacy path-node enums to PathType and keep the mob and world-position context for pathfinding decisions.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getAiPathNodeType"),
+    t!("IBlockExtension", "getEnchantPowerBonus", "float getEnchantPowerBonus(BlockState, LevelReader, BlockPos)", "enchanting", "Preserve fractional enchanting power and the bookshelf/table position context instead of rounding to a block count.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getEnchantPowerBonus"),
+    t!("IBlockExtension", "getExplosionResistance", "float getExplosionResistance(BlockState, BlockGetter, BlockPos, Explosion)", "block_properties", "Use the location- and explosion-sensitive hook for dynamic resistance; static construction resistance remains a separate property.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getExplosionResistance"),
+    t!("IBlockExtension", "getFireSpreadSpeed", "int getFireSpreadSpeed(BlockState, BlockGetter, BlockPos, Direction)", "fire", "Preserve per-face fire spread speed and its world/state context; do not substitute flammability's separate consumption chance.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getFireSpreadSpeed"),
+    t!("IBlockExtension", "getFlammability", "int getFlammability(BlockState, BlockGetter, BlockPos, Direction)", "fire", "Preserve the direction-specific chance that fire consumes the block; fire spread speed is a separate quantity.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getFlammability"),
+    t!("IBlockExtension", "getFriction", "float getFriction(BlockState, LevelReader, BlockPos, Entity)", "block_physics", "Use the dynamic state/position/entity hook for custom slipperiness. Static legacy slipperiness can still use BlockBehaviour.Properties#friction.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getSlipperiness"),
+    t!("IBlockExtension", "getLightEmission", "int getLightEmission(BlockState, BlockGetter, BlockPos)", "block_properties", "Preserve position-dependent emitted light and return the modern 0-15 value; this is distinct from light-blocking opacity.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getLightValue"),
+    t!("IBlockExtension", "getMapColor", "MapColor getMapColor(BlockState, BlockGetter, BlockPos, MapColor)", "block_rendering", "Preserve contextual map-color selection and the supplied default color instead of converting it to a static material color.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getMapColor"),
+    t!("IBlockExtension", "getPistonPushReaction", "PushReaction getPistonPushReaction(BlockState)", "block_physics", "Translate legacy EnumPushReaction/BlockMobilityFlag values while preserving per-state piston behavior.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getMobilityFlag"),
+    t!("IBlockExtension", "getRespawnPosition", "Optional<ServerPlayer.RespawnPosAngle> getRespawnPosition(BlockState, EntityType<?>, LevelReader, BlockPos, float)", "block_interaction", "Preserve entity type, respawn orientation, and optional failure; beds and other respawn blocks may have different rules.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getBedSpawnPosition"),
+    t!("IBlockExtension", "getSoundType", "SoundType getSoundType(BlockState, LevelReader, BlockPos, Entity)", "audio", "Use the dynamic world/position/entity-aware hook when old sound selection was conditional; static setSoundType configuration maps separately to BlockBehaviour.Properties#sound.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#getSoundType"),
+    t!("IBlockExtension", "isBed", "boolean isBed(BlockState, BlockGetter, BlockPos, LivingEntity)", "block_interaction", "Replace concrete BedBlock type checks only when the source behavior truly means bed semantics; retain sleeper context.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isBed"),
+    t!("IBlockExtension", "isBurning", "boolean isBurning(BlockState, BlockGetter, BlockPos)", "fire", "Preserve the contact-damage/burning predicate separately from whether a face is flammable or a fire source.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isBurning"),
+    t!("IBlockExtension", "isFertile", "boolean isFertile(BlockState, BlockGetter, BlockPos)", "block_growth", "Keep soil fertility distinct from plant support; crop growth logic may query both independently.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isFertile"),
+    t!("IBlockExtension", "isFireSource", "boolean isFireSource(BlockState, LevelReader, BlockPos, Direction)", "fire", "Preserve the queried face and level context; a fire source is not the same as a flammable block.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isFireSource"),
+    t!("IBlockExtension", "isFlammable", "boolean isFlammable(BlockState, BlockGetter, BlockPos, Direction)", "fire", "Preserve face-specific ignition eligibility independently of spread speed and consumption chance.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isFlammable"),
+    t!("IBlockExtension", "isLadder", "boolean isLadder(BlockState, LevelReader, BlockPos, LivingEntity)", "entity_movement", "Retain entity- and position-sensitive climbability; a static ladder tag is only sufficient for uniform behavior.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isLadder"),
+    t!("IBlockExtension", "isPortalFrame", "boolean isPortalFrame(BlockState, BlockGetter, BlockPos)", "block_interaction", "Preserve position-sensitive frame validation rather than reducing it to a block identity comparison.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isPortalFrame"),
+    t!("IBlockExtension", "isScaffolding", "boolean isScaffolding(BlockState, LevelReader, BlockPos, LivingEntity)", "entity_movement", "Preserve entity-sensitive scaffolding movement rules; vanilla scaffolding tags alone cannot represent custom climb behavior.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isScaffolding"),
+    t!("IBlockExtension", "isSlimeBlock", "boolean isSlimeBlock(BlockState)", "block_physics", "Preserve state-sensitive bounce semantics for entities and falling objects.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isSlimeBlock"),
+    t!("IBlockExtension", "isStickyBlock", "boolean isStickyBlock(BlockState)", "block_physics", "Preserve piston stickiness separately from slime bounce and honey-block side exclusions.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#isStickyBlock"),
+    t!("IBlockExtension", "onCaughtFire", "void onCaughtFire(BlockState, Level, BlockPos, Direction, LivingEntity)", "fire", "Preserve the ignition face and nullable igniter; do not omit fire-side effects when moving only the ignition predicate.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#onCaughtFire"),
+    t!("IBlockExtension", "onDestroyedByPlayer", "boolean onDestroyedByPlayer(BlockState, Level, BlockPos, Player, boolean, FluidState)", "block_lifecycle", "Adapt the legacy player-removal result to the modern boolean and preserve willHarvest plus post-removal fluid state.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#removedByPlayer; Block#onBlockDestroyedByPlayer"),
+    t!("IBlockExtension", "onDestroyedByPushReaction", "void onDestroyedByPushReaction(BlockState, Level, BlockPos, Direction, FluidState)", "block_lifecycle", "Preserve the push direction and displaced fluid when a piston destroys the block.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#onDestroyedByPushReaction"),
+    t!("IBlockExtension", "onNeighborChange", "void onNeighborChange(BlockState, LevelReader, BlockPos, BlockPos)", "block_updates", "This is the block-entity-neighbor notification, not Block#neighborChanged; preserve the changed neighbor position.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#onNeighborChange"),
+    t!("IBlockExtension", "onTreeGrow", "boolean onTreeGrow(BlockState, LevelReader, BiConsumer<BlockPos, BlockState>, RandomSource, BlockPos, TreeConfiguration)", "block_growth", "Translate the legacy plant-grow notification into the modern tree placement callback; preserve write order and return/cancellation semantics.", "net/neoforged/neoforge/common/extensions/IBlockExtension.html", "Block#onPlantGrow"),
+    // Additional state-level queries that replaced world/position-aware Block callbacks.
+    t!("BlockBehaviour.BlockStateBase", "attack", "void attack(Level, BlockPos, Player)", "block_interaction", "Translate the left-click interaction while preserving pre-break timing and the player context.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#onBlockClicked"),
+    t!("BlockBehaviour.BlockStateBase", "canBeReplaced", "boolean canBeReplaced(BlockPlaceContext)", "block_placement", "Build a BlockPlaceContext from the old world, position, player, hand, stack, and hit data; placement-aware replacement is richer than a bare boolean.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#isReplaceable"),
+    t!("BlockBehaviour.BlockStateBase", "canSurvive", "boolean canSurvive(LevelReader, BlockPos)", "block_placement", "Preserve world and position support checks; evaluate the candidate state rather than only the block type.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#canPlaceBlockAt"),
+    t!("BlockBehaviour.BlockStateBase", "getLightBlock", "int getLightBlock(BlockGetter, BlockPos)", "lighting", "Translate legacy light opacity to the modern light-block value; emitted light is a separate getLightEmission hook.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#getLightOpacity"),
+    t!("BlockBehaviour.BlockStateBase", "isPathfindable", "boolean isPathfindable(PathComputationType)", "entity_ai", "Translate legacy passability using the path computation mode; this state-only query does not receive the former world and position.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#isPassable"),
+    t!("BlockBehaviour.BlockStateBase", "isValidSpawn", "boolean isValidSpawn(BlockGetter, BlockPos, EntityType<?>)", "entity_ai", "Convert the old spawn-placement enum and entity checks to an EntityType-aware predicate; preserve world and position conditions.", "net/minecraft/world/level/block/state/BlockBehaviour.BlockStateBase.html", "Block#canCreatureSpawn"),
     t!("EntityBlock", "newBlockEntity", "BlockEntity newBlockEntity(BlockPos, BlockState)", "block_entity", "Create the block entity for this block; registration ties it to a BlockEntityType.", "net/minecraft/world/level/block/EntityBlock.html", "Block#createTileEntity"),
     t!("EntityBlock", "getTicker", "BlockEntityTicker<T> getTicker(Level, BlockState, BlockEntityType<T>)", "block_entity", "Return a ticker only for the intended type and side; client/server tick separation matters.", "net/minecraft/world/level/block/EntityBlock.html", "TileEntity#updateEntity"),
 
@@ -1074,6 +1117,71 @@ mod tests {
                 "missing target contract or legacy link for {owner}#{method} ({alias})"
             );
         }
+    }
+
+    #[test]
+    fn block_extension_environmental_and_interaction_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("Block#canConnectRedstone", "IBlockExtension", "canConnectRedstone"),
+            ("Block#canDropFromExplosion", "IBlockExtension", "canDropFromExplosion"),
+            ("Block#canEntityDestroy", "IBlockExtension", "canEntityDestroy"),
+            ("Block#canHarvestBlock", "IBlockExtension", "canHarvestBlock"),
+            ("Block#canSustainPlant", "IBlockExtension", "canSustainPlant"),
+            ("Block#getBeaconColorMultiplier", "IBlockExtension", "getBeaconColorMultiplier"),
+            ("Block#getBedDirection", "IBlockExtension", "getBedDirection"),
+            ("Block#getAiPathNodeType", "IBlockExtension", "getBlockPathType"),
+            ("Block#getEnchantPowerBonus", "IBlockExtension", "getEnchantPowerBonus"),
+            ("Block#getExplosionResistance", "IBlockExtension", "getExplosionResistance"),
+            ("Block#getFireSpreadSpeed", "IBlockExtension", "getFireSpreadSpeed"),
+            ("Block#getFlammability", "IBlockExtension", "getFlammability"),
+            ("Block#getSlipperiness", "IBlockExtension", "getFriction"),
+            ("Block#getLightValue", "IBlockExtension", "getLightEmission"),
+            ("Block#getMapColor", "IBlockExtension", "getMapColor"),
+            ("Block#getMobilityFlag", "IBlockExtension", "getPistonPushReaction"),
+            ("Block#getSoundType", "IBlockExtension", "getSoundType"),
+            ("Block#isBurning", "IBlockExtension", "isBurning"),
+            ("Block#isFertile", "IBlockExtension", "isFertile"),
+            ("Block#isFireSource", "IBlockExtension", "isFireSource"),
+            ("Block#isFlammable", "IBlockExtension", "isFlammable"),
+            ("Block#isLadder", "IBlockExtension", "isLadder"),
+            ("Block#isSlimeBlock", "IBlockExtension", "isSlimeBlock"),
+            ("Block#isStickyBlock", "IBlockExtension", "isStickyBlock"),
+            ("Block#isPortalFrame", "IBlockExtension", "isPortalFrame"),
+            ("Block#isScaffolding", "IBlockExtension", "isScaffolding"),
+            ("Block#onCaughtFire", "IBlockExtension", "onCaughtFire"),
+            ("Block#removedByPlayer", "IBlockExtension", "onDestroyedByPlayer"),
+            ("Block#onNeighborChange", "IBlockExtension", "onNeighborChange"),
+            ("Block#onPlantGrow", "IBlockExtension", "onTreeGrow"),
+            ("Block#onBlockClicked", "BlockBehaviour.BlockStateBase", "attack"),
+            ("Block#isReplaceable", "BlockBehaviour.BlockStateBase", "canBeReplaced"),
+            ("Block#canPlaceBlockAt", "BlockBehaviour.BlockStateBase", "canSurvive"),
+            ("Block#getLightOpacity", "BlockBehaviour.BlockStateBase", "getLightBlock"),
+            ("Block#isPassable", "BlockBehaviour.BlockStateBase", "isPathfindable"),
+            ("Block#canCreatureSpawn", "BlockBehaviour.BlockStateBase", "isValidSpawn"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing block behavior migration target for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn dynamic_block_queries_are_not_collapsed_into_static_properties() {
+        let friction = find_target_api_methods("IBlockExtension", "getFriction");
+        assert_eq!(friction.len(), 1);
+        assert!(friction[0].semantic_contract.contains("dynamic"));
+        let static_friction = find_target_api_methods("BlockBehaviour.Properties", "friction");
+        assert_eq!(static_friction.len(), 1);
+        assert_ne!(friction[0].owner, static_friction[0].owner);
+
+        let light = find_target_api_methods("IBlockExtension", "getLightEmission");
+        assert_eq!(light.len(), 1);
+        assert!(light[0].semantic_contract.contains("position-dependent"));
+        let opacity = find_target_api_methods("BlockBehaviour.BlockStateBase", "getLightBlock");
+        assert_eq!(opacity.len(), 1);
+        assert!(opacity[0].semantic_contract.contains("light opacity"));
     }
 
 }
