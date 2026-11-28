@@ -257,6 +257,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#attemptDamageItem", target: "ItemStack#hurtAndBreak(int, ServerLevel, ServerPlayer, Consumer<Item>)", category: "item_stack_durability", status: "randomness_adapter_required", notes: "The legacy method accepts an explicit Random and returns whether the stack broke. Modern hurtAndBreak performs the unbreaking roll internally and uses a break callback; if the caller relies on a seeded Random or the boolean result, retain a dedicated adapter rather than replacing it with a blind call.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#setItemFrame", target: "ItemStack#setEntityRepresentation(Entity)", category: "item_stack_entity", status: "signature_adapter_required", notes: "Translate the legacy ItemFrame reference to the modern entity-representation association. Preserve null clearing and avoid retaining stale frame entities after an item is removed.", docs: "items/index.md" },
     Definition { source: "ItemStack#areCapsCompatible", target: "Registered ItemCapability state compatibility adapter / component patch compatibility", category: "item_stack_capabilities", status: "capability_adapter_required", notes: "Forge compares serialized capability state between two stacks to decide merge compatibility. NeoForge capabilities are registered providers, not a universal equality map; explicitly compare each relevant provider's serialized data or migrate merge-relevant state into typed components. Do not assume ItemStack.matches covers opaque capability state.", docs: "inventories/capabilities.md" },
+    Definition { source: "ItemStack#canEditBlocks", target: "ItemStack#getItem().canItemEditBlocks() / player block-edit permission adapter", category: "item_stack_permissions", status: "event_adapter_required", notes: "The legacy stack delegates to the backing Item's canItemEditBlocks flag, which bypasses normal player block-edit restrictions. Preserve this as a narrow block-edit permission adapter; do not globally grant player build permission or confuse it with adventure-mode CAN_DESTROY/CAN_PLACE_ON tags.", docs: "items/interactionpipeline.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -284,7 +285,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|addAttributeModifier|attemptDamageItem|areCapsCompatible|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -440,7 +441,9 @@ mod tests {
             "ItemStack#areItemStackShareTagsEqual", "ItemStack#areItemStacksEqualUsingNBTShareTag",
             "ItemStack#isItemEqual", "ItemStack#isItemEqualIgnoreDurability",
             "ItemStack#doesSneakBypassUse", "ItemStack#areCapsCompatible", "ItemStack#setItemFrame",
+            "ItemStack#canEditBlocks",
             "ItemStack#setItemFrame", "ItemStack#areCapsCompatible",
+            "ItemStack#canEditBlocks",
             "ItemStack#getHasSubtypes", "ItemStack#getMetadata", "ItemStack#getRarity",
             "ItemStack#getAttributeModifiers", "ItemStack#addAttributeModifier", "ItemStack#attemptDamageItem",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
@@ -544,6 +547,7 @@ mod tests {
         assert_eq!(target("ItemStack#addAttributeModifier"), "DataComponents#ATTRIBUTE_MODIFIERS / ItemAttributeModifiers.Builder");
         assert_eq!(target("ItemStack#setItemFrame"), "ItemStack#setEntityRepresentation(Entity)");
         assert_eq!(target("ItemStack#areCapsCompatible"), "Registered ItemCapability state compatibility adapter / component patch compatibility");
+        assert_eq!(target("ItemStack#canEditBlocks"), "ItemStack#getItem().canItemEditBlocks() / player block-edit permission adapter");
         assert_eq!(target("ItemStack#attemptDamageItem"), "ItemStack#hurtAndBreak(int, ServerLevel, ServerPlayer, Consumer<Item>)");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
@@ -787,6 +791,7 @@ mod tests {
             class LegacyStackComparisons {
                 boolean compare(ItemStack first, ItemStack second) {
                     first.areCapsCompatible(second);
+                    let can_edit = first.canEditBlocks();
                     first.setItemFrame(frame);
                     return ItemStack.areItemsEqual(first, second)
                         || ItemStack.areItemsEqualIgnoreDurability(first, second)
@@ -811,7 +816,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "comparison scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 11);
+        assert_eq!(detected.len(), 12);
     }
 
     #[test]
