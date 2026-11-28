@@ -142,6 +142,8 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "hasOverlay", target: "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)", category: "armor_rendering", status: "client_resource_adapter_required", notes: "Translate the old secondary texture pass and tint into a dyeable modern ArmorMaterial.Layer plus the appropriate layer texture. A per-stack conditional overlay that differs from material-level dyeability needs client-layer selection logic.", docs: "items/tools.md" },
     Definition { source: "isWolfsFavoriteMeat", target: "ItemTags#WOLF_FOOD", category: "animal_interaction", status: "tag_adapter", notes: "Translate the old ItemFood wolf-food flag to the modern minecraft:wolf_food tag. The target tag drives whether wolves may be fed; compare the source's exact eligible items because the modern tag may contain additional vanilla foods.", docs: "items/index.md" },
     Definition { source: "isShield", target: "IItemExtension#canPerformAction(ItemStack, ItemAbility.SHIELD_BLOCK)", category: "combat", status: "item_ability_adapter_required", notes: "The legacy query classifies a stack as a shield and may depend on the holder entity. Register the modern SHIELD_BLOCK item ability for static shield behavior; retain an entity-aware adapter when the old implementation varies by wielder.", docs: "items/index.md" },
+    Definition { source: "getMovingObjectPositionFromPlayer", target: "Entity#pick(double, float, boolean) -> HitResult", category: "interaction", status: "signature_adapter_required", notes: "Translate the legacy world/player/liquid parameters to the entity view-ray pick call. Preserve reach distance, partial-tick value, liquid handling, and whether the original helper also considered entity hits; use Level#clip with ClipContext when block-only ray tracing is required.", docs: "items/interactionpipeline.md" },
+    Definition { source: "getChestGenBase", target: "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier", category: "loot", status: "loot_adapter_required", notes: "The 1.7.10 hook replaces or adjusts a weighted chest-loot entry using the chest category, RNG, and original result. Recover the target chest loot-table key and express static replacements as loot-table entries; use a Global Loot Modifier or custom loot object for dynamic conditions. There is no equivalent item-specific callback in modern loot tables.", docs: "worldgen/index.md" },
     Definition { source: "getPotionEffect", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...) or #addRecipe(IBrewingRecipe)", category: "brewing", status: "recipe_recovery_adapter_required", notes: "The 1.7.10 Item method returns a legacy potion-effect transformation string for a brewing reagent. Parse the legacy PotionHelper expression into potion input, ingredient, and output definitions and register an equivalent modern brewing recipe; do not confuse this with MobEffectInstance applied by eating food.", docs: "items/index.md" },
     Definition { source: "isPotionIngredient", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder recipe registration", category: "brewing", status: "semantic_adapter_required", notes: "Legacy true means the item has potion-ingredient transformation data, not merely that it appears as a reagent in any recipe. Preserve this distinction in the migration report or a generated ingredient registry; the modern brewing API has no per-Item isPotionIngredient flag.", docs: "items/index.md" },
     Definition { source: "isItemTool", target: "ItemStack#has(DataComponents.TOOL) / ItemStack#isDamageableItem() / ItemStack#getMaxStackSize()", category: "mining", status: "semantic_adapter_required", notes: "The 1.7.10 predicate is a convenience test based on damageability and stack-size constraints, not the modern correct-drops query. Recreate the original boolean expression from the source/API release instead of substituting isCorrectToolForDrops.", docs: "items/tools.md" },
@@ -251,6 +253,7 @@ mod tests {
             "onEaten", "onFoodEaten",
             "getArmorMaterial", "hasColor", "getColor", "setColor", "removeColor", "hasOverlay",
             "isWolfsFavoriteMeat", "isShield",
+            "getMovingObjectPositionFromPlayer", "getChestGenBase",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -324,6 +327,8 @@ mod tests {
         assert_eq!(target("hasOverlay"), "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)");
         assert_eq!(target("isWolfsFavoriteMeat"), "ItemTags#WOLF_FOOD");
         assert_eq!(target("isShield"), "IItemExtension#canPerformAction(ItemStack, ItemAbility.SHIELD_BLOCK)");
+        assert_eq!(target("getMovingObjectPositionFromPlayer"), "Entity#pick(double, float, boolean) -> HitResult");
+        assert_eq!(target("getChestGenBase"), "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier");
         assert!(target("setPotionEffect").contains("Overload split:"));
         assert!(target("setPotionEffect").contains("Item#setPotionEffect(String)"));
         assert!(target("setPotionEffect").contains("ItemFood#setPotionEffect"));
@@ -532,6 +537,22 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 13);
+    }
+
+    #[test]
+    fn detects_legacy_raytrace_and_chest_loot_hooks() {
+        let source = r#"
+            class LegacyUtilityItem extends Item {
+                protected MovingObjectPosition getMovingObjectPositionFromPlayer(World world, EntityPlayer player, boolean useLiquids) { return null; }
+                public WeightedRandomChestContent getChestGenBase(ChestGenHooks chest, Random random, WeightedRandomChestContent original) { return original; }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in ["getMovingObjectPositionFromPlayer", "getChestGenBase"] {
+            assert!(detected.contains(expected), "declaration scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 2);
     }
 
     #[test]
