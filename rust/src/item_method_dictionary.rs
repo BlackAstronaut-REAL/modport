@@ -42,7 +42,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "getMaxItemUseDuration", target: "Item#getUseDuration(ItemStack, LivingEntity) -> int", category: "use_animation", status: "signature_adapter_required", notes: "The modern method is stack- and entity-sensitive. Preserve charge duration and use timing.", docs: "items/index.md" },
     Definition { source: "hitEntity", target: "Item#hurtEnemy(ItemStack, LivingEntity, LivingEntity) -> boolean", category: "combat", status: "manual_adapter_required", notes: "Translate target and attacker types, durability damage, and returned statistic behavior.", docs: "items/index.md" },
     Definition { source: "onBlockDestroyed", target: "Item#mineBlock(ItemStack, Level, BlockState, BlockPos, LivingEntity) -> boolean", category: "mining", status: "manual_adapter_required", notes: "Translate World/IBlockState/EntityLivingBase to Level/BlockState/LivingEntity and preserve tool wear and return behavior.", docs: "items/tools.md" },
-    Definition { source: "getStrVsBlock", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "manual_adapter_required", notes: "Preserve stack-sensitive mining speed. Tool data components may better represent tiered or multi-tool rules.", docs: "items/tools.md" },
+    Definition { source: "getStrVsBlock", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "manual_adapter_required", notes: "This is the older 1.7.10/1.8.9 name for the stack/state-sensitive mining-speed hook. Preserve its return-value semantics and any metadata-dependent behavior; tool components only replace static tier rules, not custom dynamic speed calculations.", docs: "items/tools.md" },
     Definition { source: "canHarvestBlock", target: "Item#isCorrectToolForDrops(ItemStack, BlockState) -> boolean; Tool data component rules", category: "mining", status: "manual_adapter_required", notes: "Reconstruct harvest level and block-state rules through Tool rules, tags, or the target query.", docs: "items/tools.md" },
     Definition { source: "addInformation", target: "Item#appendHoverText(ItemStack, Item.TooltipContext, List<Component>, TooltipFlag)", category: "tooltip", status: "partial_tooltip_extraction", notes: "Static formatted lore extraction is supported separately. Dynamic, conditional, localized, and state-dependent tooltip logic still needs an adapter.", docs: "items/index.md" },
     Definition { source: "onCreated", target: "Item#onCraftedBy(ItemStack, Level, Player)", category: "lifecycle", status: "manual_adapter_required", notes: "Translate crafting context and preserve stack initialization and player-specific behavior.", docs: "items/index.md" },
@@ -134,6 +134,13 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "shouldCauseBlockBreakReset", target: "IItemExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)", category: "mining", status: "signature_adapter_required", notes: "Preserve old-stack/new-stack comparison semantics so switching equivalent stacks does not unnecessarily reset block breaking. The modern hook is exposed through the item-stack extension.", docs: "items/interactionpipeline.md" },
     Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
+    Definition { source: "getDefaultInstance", target: "Item#getDefaultInstance() -> ItemStack", category: "item_stack", status: "direct_override", notes: "Preserve any non-empty default stack data, count, custom name, components, or NBT initialized by the legacy override. Do not assume the empty/default ItemStack is equivalent when a mod supplies a configured template.", docs: "items/index.md" },
+    Definition { source: "getDestroySpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "direct_override", notes: "This is the 1.12.2 name of the stack- and block-state-sensitive mining-speed method. Keep it distinct from getStrVsBlock/getDigSpeed in older releases and preserve all custom per-stack/state calculations.", docs: "items/tools.md" },
+    Definition { source: "getDigSpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "signature_adapter_required", notes: "The 1.7.10 method receives Block plus metadata rather than a BlockState. Resolve the matching target state without losing metadata-sensitive variants, and preserve any source behavior that differs by block metadata.", docs: "items/tools.md" },
+    Definition { source: "getPropertyGetter", target: "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction", category: "item_rendering", status: "client_registry_adapter_required", notes: "Legacy IItemPropertyGetter instances are registered under ResourceLocation keys. Resolve the equivalent modern client ItemPropertyFunction from ItemProperties for the specific stack and key; do not attempt to transfer the server-side getter object across the network.", docs: "items/index.md" },
+    Definition { source: "hasCustomProperties", target: "ItemProperties property registration catalog / item model property dispatch", category: "item_rendering", status: "model_registry_adapter_required", notes: "There is no modern Item boolean that reports whether custom model properties exist. Determine this from the generated client property-registration catalog and associated model dispatch definitions; do not infer it only from the presence of a custom model JSON.", docs: "items/index.md" },
+    Definition { source: "rayTrace", target: "Item#getPlayerPOVHitResult(Level, Player, ClipContext.Fluid) -> BlockHitResult", category: "interaction", status: "signature_adapter_required", notes: "Translate useLiquids to ClipContext.Fluid.ANY or NONE and preserve the five-block player eye trace, block-only hit result, and legacy collision behavior. This is the 1.12.2 protected helper; the 1.7.10 name is getMovingObjectPositionFromPlayer.", docs: "items/interactionpipeline.md" },
+    Definition { source: "doesContainerItemLeaveCraftingGrid", target: "IItemExtension#getCraftingRemainingItem(ItemStack) / crafting-menu remainder insertion adapter", category: "crafting", status: "menu_behavior_adapter_required", notes: "The 1.7.10 method controls whether a crafting container item is moved into the player's inventory or left in the crafting grid. The modern remainder hook only supplies the leftover stack, so preserve this placement policy in the relevant crafting-menu adapter rather than dropping the remainder entirely.", docs: "items/index.md" },
     Definition { source: "getArmorMaterial", target: "ArmorItem#getMaterial() -> Holder<ArmorMaterial> / ArmorMaterial record construction", category: "armor", status: "property_recovery", notes: "Recover the legacy material's durability, defense per equipment slot, enchantability, equip sound, repair ingredient, toughness, knockback resistance, and layer textures. Construct a modern ArmorMaterial and pass its holder to ArmorItem; do not treat the old enum as a one-to-one modern enum.", docs: "items/tools.md" },
     Definition { source: "hasColor", target: "ItemStack#has(DataComponents.DYED_COLOR)", category: "armor_rendering", status: "component_adapter_required", notes: "The legacy armor query checks for a stored leather-armor dye value. Preserve the source material guard: non-dyeable armor should not be treated as dyed merely because a DYED_COLOR component was injected.", docs: "items/datacomponents.md" },
     Definition { source: "getColor", target: "DyedItemColor#getOrDefault(ItemStack, int) / IClientItemExtensions#getDefaultDyeColor(ItemStack)", category: "armor_rendering", status: "component_and_client_adapter_required", notes: "Recover the old default leather color and any stack-specific RGB value. Use DYED_COLOR for stored color and preserve the 1.12.2 default-color fallback; custom layer-specific coloring belongs in getArmorLayerTintColor.", docs: "items/datacomponents.md" },
@@ -142,7 +149,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "hasOverlay", target: "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)", category: "armor_rendering", status: "client_resource_adapter_required", notes: "Translate the old secondary texture pass and tint into a dyeable modern ArmorMaterial.Layer plus the appropriate layer texture. A per-stack conditional overlay that differs from material-level dyeability needs client-layer selection logic.", docs: "items/tools.md" },
     Definition { source: "isWolfsFavoriteMeat", target: "ItemTags#WOLF_FOOD", category: "animal_interaction", status: "tag_adapter", notes: "Translate the old ItemFood wolf-food flag to the modern minecraft:wolf_food tag. The target tag drives whether wolves may be fed; compare the source's exact eligible items because the modern tag may contain additional vanilla foods.", docs: "items/index.md" },
     Definition { source: "isShield", target: "IItemExtension#canPerformAction(ItemStack, ItemAbility.SHIELD_BLOCK)", category: "combat", status: "item_ability_adapter_required", notes: "The legacy query classifies a stack as a shield and may depend on the holder entity. Register the modern SHIELD_BLOCK item ability for static shield behavior; retain an entity-aware adapter when the old implementation varies by wielder.", docs: "items/index.md" },
-    Definition { source: "getMovingObjectPositionFromPlayer", target: "Entity#pick(double, float, boolean) -> HitResult", category: "interaction", status: "signature_adapter_required", notes: "Translate the legacy world/player/liquid parameters to the entity view-ray pick call. Preserve reach distance, partial-tick value, liquid handling, and whether the original helper also considered entity hits; use Level#clip with ClipContext when block-only ray tracing is required.", docs: "items/interactionpipeline.md" },
+    Definition { source: "getMovingObjectPositionFromPlayer", target: "Item#getPlayerPOVHitResult(Level, Player, ClipContext.Fluid) -> BlockHitResult", category: "interaction", status: "signature_adapter_required", notes: "Translate the legacy useLiquids boolean to ClipContext.Fluid.ANY or NONE. The modern helper performs the player POV block trace; preserve the old five-block reach and source fluid/shape behavior rather than substituting Entity#pick, which has different semantics.", docs: "items/interactionpipeline.md" },
     Definition { source: "getChestGenBase", target: "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier", category: "loot", status: "loot_adapter_required", notes: "The 1.7.10 hook replaces or adjusts a weighted chest-loot entry using the chest category, RNG, and original result. Recover the target chest loot-table key and express static replacements as loot-table entries; use a Global Loot Modifier or custom loot object for dynamic conditions. There is no equivalent item-specific callback in modern loot tables.", docs: "worldgen/index.md" },
     Definition { source: "getPotionEffect", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...) or #addRecipe(IBrewingRecipe)", category: "brewing", status: "recipe_recovery_adapter_required", notes: "The 1.7.10 Item method returns a legacy potion-effect transformation string for a brewing reagent. Parse the legacy PotionHelper expression into potion input, ingredient, and output definitions and register an equivalent modern brewing recipe; do not confuse this with MobEffectInstance applied by eating food.", docs: "items/index.md" },
     Definition { source: "isPotionIngredient", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder recipe registration", category: "brewing", status: "semantic_adapter_required", notes: "Legacy true means the item has potion-ingredient transformation data, not merely that it appears as a reagent in any recipe. Preserve this distinction in the migration report or a generated ingredient registry; the modern brewing API has no per-Item isPotionIngredient flag.", docs: "items/index.md" },
@@ -254,6 +261,9 @@ mod tests {
             "getArmorMaterial", "hasColor", "getColor", "setColor", "removeColor", "hasOverlay",
             "isWolfsFavoriteMeat", "isShield",
             "getMovingObjectPositionFromPlayer", "getChestGenBase",
+            "getDefaultInstance", "getDestroySpeed", "getDigSpeed",
+            "getPropertyGetter", "hasCustomProperties", "rayTrace",
+            "doesContainerItemLeaveCraftingGrid",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -329,6 +339,12 @@ mod tests {
         assert_eq!(target("isShield"), "IItemExtension#canPerformAction(ItemStack, ItemAbility.SHIELD_BLOCK)");
         assert_eq!(target("getMovingObjectPositionFromPlayer"), "Entity#pick(double, float, boolean) -> HitResult");
         assert_eq!(target("getChestGenBase"), "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier");
+        assert_eq!(target("getDefaultInstance"), "Item#getDefaultInstance() -> ItemStack");
+        assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
+        assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
+        assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
+        assert_eq!(target("rayTrace"), "Item#getPlayerPOVHitResult(Level, Player, ClipContext.Fluid) -> BlockHitResult");
+        assert_eq!(target("getMovingObjectPositionFromPlayer"), "Item#getPlayerPOVHitResult(Level, Player, ClipContext.Fluid) -> BlockHitResult");
         assert!(target("setPotionEffect").contains("Overload split:"));
         assert!(target("setPotionEffect").contains("Item#setPotionEffect(String)"));
         assert!(target("setPotionEffect").contains("ItemFood#setPotionEffect"));
@@ -537,6 +553,30 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 13);
+    }
+
+    #[test]
+    fn detects_legacy_default_stack_speed_property_and_crafting_hooks() {
+        let source = r#"
+            class ExtendedLegacyApiItem extends Item {
+                public ItemStack getDefaultInstance() { return new ItemStack(this); }
+                public float getDestroySpeed(ItemStack stack, IBlockState state) { return 2.0F; }
+                public float getDigSpeed(ItemStack stack, Block block, int metadata) { return 3.0F; }
+                public IItemPropertyGetter getPropertyGetter(ResourceLocation key) { return null; }
+                public boolean hasCustomProperties() { return true; }
+                protected RayTraceResult rayTrace(World world, EntityPlayer player, boolean useLiquids) { return null; }
+                public boolean doesContainerItemLeaveCraftingGrid(ItemStack stack) { return true; }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "getDefaultInstance", "getDestroySpeed", "getDigSpeed", "getPropertyGetter",
+            "hasCustomProperties", "rayTrace", "doesContainerItemLeaveCraftingGrid",
+        ] {
+            assert!(detected.contains(expected), "declaration scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 7);
     }
 
     #[test]
