@@ -712,6 +712,14 @@ const DEFINITIONS: &[Definition] = &[
     t!("ServerPlayer", "getAdvancements", "PlayerAdvancements getAdvancements()", "player_progression", "Move direct advancement-manager access to server player only; preserve server authority and trigger-based unlock behavior.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getAdvancements"),
     t!("ServerPlayer", "getRecipeBook", "ServerRecipeBook getRecipeBook()", "player_progression", "Translate RecipeBookServer to modern server recipe book and preserve synchronization during recipe unlock/reset.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getRecipeBook"),
     t!("Player", "attack", "void attack(Entity)", "player_combat", "Translate current-item attack execution; preserve cooldown strength, enchantment effects, critical/sweep behavior and server authority.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#attackTargetEntityWithCurrentItem"),
+    t!("Player", "getDigSpeed", "float getDigSpeed(BlockState, BlockPos)", "player_mining", "Translate block mining speed with the position context; preserve tool enchantments, effects and location-sensitive block behavior.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getDigSpeed"),
+    t!("Player", "hasCorrectToolForDrops", "boolean hasCorrectToolForDrops(BlockState)", "player_mining", "Legacy canHarvestBlock has no level/position parameters, so this deprecated compatibility overload is the closest direct match; use the three-argument overload when the source has context.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#canHarvestBlock"),
+    t!("Player", "getDisplayName", "Component getDisplayName()", "player_identity", "Convert ITextComponent to Component while preserving formatting and display-name hooks; do not replace with the profile name.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#getDisplayName"),
+    t!("Player", "onEnchantmentPerformed", "void onEnchantmentPerformed(ItemStack, int)", "player_enchanting", "Preserve enchantment cost side effects, XP accounting and enchantment-seed advancement; do not just subtract levels manually.", "net/minecraft/world/entity/player/Player.html", "EntityPlayer#onEnchant"),
+    t!("ServerPlayer", "displayClientMessage", "void displayClientMessage(Component, boolean)", "player_messaging", "Directly preserves the legacy actionBar boolean; use this instead of sendSystemMessage when porting sendStatusMessage.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayer#sendStatusMessage"),
+    t!("ServerPlayer", "onUpdateAbilities", "void onUpdateAbilities()", "player_permissions", "Synchronize changed abilities to the client; replace server-side sendPlayerAbilities calls after mutating the abilities object.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#sendPlayerAbilities"),
+    t!("ServerPlayer", "getLastActionTime", "long getLastActionTime()", "player_session", "Read the last server-observed player action timestamp; keep time units and idle-time comparisons consistent with the server tick clock.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getLastActiveTime"),
+    t!("ServerPlayer", "serverLevel", "ServerLevel serverLevel()", "player_world", "Replace WorldServer access with the player's authoritative ServerLevel; this method is server-only and should not be called from common client code.", "net/minecraft/server/level/ServerPlayer.html", "EntityPlayerMP#getServerWorld"),
     t!("AgeableMob", "setBaby", "void setBaby(boolean)", "breeding", "Set baby state and preserve size/attribute recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#setChild"),
     t!("AgeableMob", "getAge", "int getAge()", "breeding", "Read age in ticks; preserve negative baby ages and positive cooldown/growth semantics.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#getGrowingAge"),
     t!("AgeableMob", "setAge", "void setAge(int)", "breeding", "Set age in ticks; preserve negative child ages, positive forced-growth cooldowns and synchronized size recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#setGrowingAge"),
@@ -1695,6 +1703,38 @@ mod tests {
         let exhaustion = find_target_api_methods("Player", "causeFoodExhaustion");
         assert_eq!(exhaustion.len(), 1);
         assert!(exhaustion[0].semantic_contract.contains("exhaustion"));
+    }
+
+    #[test]
+    fn remaining_player_mining_messaging_and_server_session_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityPlayer#getDigSpeed", "Player", "getDigSpeed"),
+            ("EntityPlayer#canHarvestBlock", "Player", "hasCorrectToolForDrops"),
+            ("EntityPlayer#getDisplayName", "Player", "getDisplayName"),
+            ("EntityPlayer#onEnchant", "Player", "onEnchantmentPerformed"),
+            ("EntityPlayer#sendStatusMessage", "ServerPlayer", "displayClientMessage"),
+            ("EntityPlayerMP#sendPlayerAbilities", "ServerPlayer", "onUpdateAbilities"),
+            ("EntityPlayerMP#getLastActiveTime", "ServerPlayer", "getLastActionTime"),
+            ("EntityPlayerMP#getServerWorld", "ServerPlayer", "serverLevel"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing player API mapping for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn player_action_bar_and_server_world_mappings_are_not_common_side_helpers() {
+        let action_bar = find_target_api_methods("ServerPlayer", "displayClientMessage");
+        assert_eq!(action_bar.len(), 1);
+        assert!(action_bar[0].target_signature.contains("boolean"));
+        assert!(action_bar[0].semantic_contract.contains("actionBar boolean"));
+
+        let server_world = find_target_api_methods("ServerPlayer", "serverLevel");
+        assert_eq!(server_world.len(), 1);
+        assert!(server_world[0].semantic_contract.contains("server-only"));
     }
 
 }
