@@ -206,3 +206,36 @@ fn converts_compiled_modern_mojmap_model_without_jdk() {
     assert_eq!(project["elements"].as_array().unwrap().len(), 2);
     assert_eq!(project["outliner"][0]["children"].as_array().unwrap().len(), 2);
 }
+
+
+#[test]
+fn scans_and_converts_lost_infinity_112_smoke_fixture() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/lost-infinity-1.12.2");
+    let project = scan_project(&[fixture.clone()]).unwrap();
+
+    assert_eq!(project.metadata.modid, "lostinfinity");
+    assert_eq!(project.metadata.name, "Lost Infinity Stones");
+    assert_eq!(project.metadata.version, "1.16.0");
+    assert_eq!(project.metadata.minecraft_version, "1.12.2");
+    assert_eq!(project.metadata.authors, vec!["Xolova", "MishiroUsui"]);
+
+    let scan = &project.root_scans[0];
+    assert!(scan.compiled_classes.len() >= 35);
+    assert!(scan.model_candidates.len() >= 5);
+    assert!(scan.assets.len() >= 15);
+    assert!(scan.file_counts.get("nbt").copied().unwrap_or_default() >= 1);
+    assert!(scan.file_counts.get("ogg").copied().unwrap_or_default() >= 1);
+    assert!(scan.layout.model_roots.iter().any(|path| path.ends_with("mob/model")));
+    assert!(scan.layout.render_roots.iter().any(|path| path.ends_with("mob/render")));
+    assert!(scan.layout.texture_roots.iter().any(|path| path.ends_with("textures")));
+    assert!(scan.layout.animation_roots.iter().any(|path| path.ends_with("animation")));
+
+    let model_source = fixture.join("xol/lostinfinity/mob/model/deviant/ModelDeviantPiglin.class");
+    let temp = tempdir().unwrap();
+    let model_output = temp.path().join("lost-infinity/ModelDeviantPiglin.bbmodel");
+    let converted = convert_model_source(&model_source, &model_output, &[], false).unwrap();
+    assert_eq!(converted.source_format, "minecraft_1.9_1.12_modelbase_class");
+    assert!(converted.part_count > 0);
+    assert!(converted.cube_count > 0);
+}
