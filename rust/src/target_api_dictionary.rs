@@ -293,13 +293,24 @@ const DEFINITIONS: &[Definition] = &[
     t!("Mob", "registerGoals", "void registerGoals()", "entity_ai", "Register Goal instances with explicit priority and target selector ordering.", "net/minecraft/world/entity/Mob.html", "EntityLiving#initEntityAI; AbstractHorse#initEntityAI"),
     t!("Mob", "createAttributes", "AttributeSupplier.Builder createAttributes()", "living_attributes", "Declare default attributes during entity type attribute registration.", "net/minecraft/world/entity/Mob.html", "EntityLiving#applyEntityAttributes; EntityHorse#applyEntityAttributes; EntityWolf#applyEntityAttributes; EntityZombie#applyEntityAttributes; AbstractHorse#applyEntityAttributes"),
     t!("Mob", "finalizeSpawn", "SpawnGroupData finalizeSpawn(ServerLevelAccessor, DifficultyInstance, MobSpawnType, SpawnGroupData)", "spawning", "Preserve spawn reason, local difficulty and group data.", "net/minecraft/world/entity/Mob.html", "EntityLiving#onInitialSpawn; EntityHorse#onSpawnWithEgg; EntityHorse#onInitialSpawn; AbstractHorse#onInitialSpawn"),
-    t!("Mob", "checkSpawnRules", "boolean checkSpawnRules(LevelAccessor, MobSpawnType)", "spawning", "Use SpawnPlacements and preserve spawn reason/light/difficulty restrictions.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getCanSpawnHere; EntityHorse#getCanSpawnHere"),
+    t!("Mob", "checkSpawnRules", "boolean checkSpawnRules(LevelAccessor, MobSpawnType)", "spawning", "Use SpawnPlacements and preserve spawn reason/light/difficulty restrictions.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getCanSpawnHere; EntityHorse#getCanSpawnHere; EntityAnimal#getCanSpawnHere"),
     t!("Mob", "setTarget", "void setTarget(LivingEntity)", "entity_ai", "Preserve target selector callbacks and last-hurt-by state.", "net/minecraft/world/entity/Mob.html", "EntityLiving#setAttackTarget; EntityWolf#setAttackTarget"),
     t!("Mob", "getTarget", "LivingEntity getTarget()", "entity_ai", "Current combat target is distinct from revenge/last-attacker state.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getAttackTarget"),
     t!("Mob", "getNavigation", "PathNavigation getNavigation()", "entity_ai", "Use the appropriate ground/flying/water navigation implementation.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getNavigator"),
     t!("Mob", "getSensing", "Sensing getSensing()", "entity_ai", "Preserve cached visibility checks and selector tick timing.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getEntitySenses"),
     t!("Mob", "getMoveControl", "MoveControl getMoveControl()", "entity_ai", "Port movement helper logic to MoveControl operations.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getMoveHelper"),
     t!("Mob", "getLookControl", "LookControl getLookControl()", "entity_ai", "Port look helper logic with rotation limits and desired look position.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getLookHelper"),
+    t!("Mob", "removeWhenFarAway", "boolean removeWhenFarAway(double)", "entity_lifecycle", "Adapt legacy canDespawn() to the distance-aware despawn predicate; preserve persistence, breeding state, player proximity and species-specific exceptions.", "net/minecraft/world/entity/Mob.html", "EntityAnimal#canDespawn; EntityLiving#canDespawn"),
+    t!("PathfinderMob", "getWalkTargetValue", "float getWalkTargetValue(BlockPos)", "entity_ai", "Translate legacy block path weight into modern walk-target scoring; preserve biome/light/food/water context used by the source implementation.", "net/minecraft/world/entity/PathfinderMob.html", "EntityCreature#getBlockPathWeight"),
+    t!("PathfinderMob", "getWalkTargetValue", "float getWalkTargetValue(BlockPos, LevelReader)", "entity_ai", "Use the world-aware walk-target scoring overload when the original logic reads biome, light, fluid or block state from the source world.", "net/minecraft/world/entity/PathfinderMob.html", "EntityAnimal#getBlockPathWeight"),
+    t!("PathfinderMob", "followLeashSpeed", "double followLeashSpeed()", "leash", "Preserve custom movement speed while following a leash holder; keep the protected override inside the entity subclass.", "net/minecraft/world/entity/PathfinderMob.html", "EntityCreature#followLeashSpeed"),
+    t!("Mob", "restrictTo", "void restrictTo(BlockPos, int)", "home_restriction", "Set home/restriction center and radius; preserve radius units and avoid confusing home restriction with the navigation target.", "net/minecraft/world/entity/Mob.html", "EntityCreature#setHomePosAndDistance"),
+    t!("Mob", "getRestrictCenter", "BlockPos getRestrictCenter()", "home_restriction", "Return configured home center; preserve absent-home state through hasRestriction rather than treating BlockPos.ZERO as absent.", "net/minecraft/world/entity/Mob.html", "EntityCreature#getHomePosition"),
+    t!("Mob", "getRestrictRadius", "float getRestrictRadius()", "home_restriction", "Return configured home radius in blocks; preserve float comparison behavior when old code uses maximum home distance.", "net/minecraft/world/entity/Mob.html", "EntityCreature#getMaximumHomeDistance"),
+    t!("Mob", "hasRestriction", "boolean hasRestriction()", "home_restriction", "Check whether a home restriction is configured; do not infer it from a non-zero center coordinate.", "net/minecraft/world/entity/Mob.html", "EntityCreature#hasHome"),
+    t!("Mob", "isWithinRestriction", "boolean isWithinRestriction()", "home_restriction", "Test current block position against the home restriction and preserve the legacy radius boundary comparison.", "net/minecraft/world/entity/Mob.html", "EntityCreature#isWithinHomeDistanceCurrentPosition"),
+    t!("Mob", "isWithinRestriction", "boolean isWithinRestriction(BlockPos)", "home_restriction", "Test an explicit position against configured home restriction and preserve exact BlockPos input.", "net/minecraft/world/entity/Mob.html", "EntityCreature#isWithinHomeDistanceFromPosition"),
+    t!("Mob", "clearRestriction", "void clearRestriction()", "home_restriction", "Remove the home restriction entirely; do not replace it with a radius-zero restriction at the old center.", "net/minecraft/world/entity/Mob.html", "EntityCreature#detachHome"),
     t!("Mob", "checkDespawn", "void checkDespawn()", "entity_lifecycle", "Port the old despawn routine as the modern periodic despawn check; preserve persistence, player-distance, peaceful difficulty and custom canDespawn conditions.", "net/minecraft/world/entity/Mob.html", "EntityLiving#despawnEntity"),
     t!("Mob", "getJumpControl", "JumpControl getJumpControl()", "entity_ai", "Translate EntityJumpHelper operations to JumpControl while preserving jump scheduling and the distinction from direct jump velocity.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getJumpHelper"),
     t!("Mob", "getHeadRotSpeed", "int getHeadRotSpeed()", "entity_animation", "Convert the legacy horizontal-facing turn limit to modern head rotation speed; preserve degree units and subtype overrides.", "net/minecraft/world/entity/Mob.html", "EntityLiving#getHorizontalFaceSpeed"),
@@ -661,12 +672,18 @@ const DEFINITIONS: &[Definition] = &[
     t!("ServerLevel", "getEntities", "<T extends Entity> List<? extends T> getEntities(EntityTypeTest<Entity,T>, Predicate<? super T>)", "entity_query", "Enumerate matching entities from the server level; preserve source predicates.", "net/minecraft/server/level/ServerLevel.html", "World#countEntities"),
     t!("LevelAccessor", "getBlockTicks", "LevelTickAccess<Block> getBlockTicks()", "block_updates", "Access the level's block scheduled-tick queue without manually executing it twice.", "net/minecraft/world/level/LevelAccessor.html", "WorldServer#tickUpdates"),
     t!("LevelTicks", "tick", "void tick(long, int, BiConsumer<BlockPos,T>)", "block_updates", "Execute due scheduled ticks with a maximum count and callback; preserve scheduling order and failure handling.", "net/minecraft/world/ticks/LevelTicks.html", "WorldServer#tickUpdates"),
-    t!("Animal", "canMate", "boolean canMate(Animal)", "breeding", "Check current breeding eligibility and compatibility with the other animal.", "net/minecraft/world/entity/animal/Animal.html", "EntityHorse#canMateWith; EntityWolf#canMateWith; AbstractHorse#canMate; AbstractHorse#canMateWith"),
-    t!("Animal", "isFood", "boolean isFood(ItemStack)", "breeding", "Check whether a stack is valid breeding food for this animal.", "net/minecraft/world/entity/animal/Animal.html", "EntityWolf#isBreedingItem; EntityHorse#isBreedingItem; AbstractHorse#isBreedingItem"),
-    t!("Animal", "mobInteract", "InteractionResult mobInteract(Player, InteractionHand)", "animal_interaction", "Translate legacy interaction context to a typed result; preserve hand, side and PASS/SUCCESS/FAIL precedence.", "net/minecraft/world/entity/animal/Animal.html", "EntityWolf#processInteract"),
-    t!("AgeableMob", "getBreedOffspring", "AgeableMob getBreedOffspring(ServerLevel, AgeableMob)", "breeding", "Create offspring using server-level registry context and the other parent; preserve inherited variants and ownership.", "net/minecraft/world/entity/AgeableMob.html", "EntityHorse#createChild; EntityWolf#createChild; AbstractHorse#createChild"),
-    t!("AgeableMob", "isBaby", "boolean isBaby()", "breeding", "Read age-based baby state.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#isChild"),
+    t!("Animal", "canMate", "boolean canMate(Animal)", "breeding", "Check current breeding eligibility and compatibility with the other animal.", "net/minecraft/world/entity/animal/Animal.html", "EntityHorse#canMateWith; EntityWolf#canMateWith; AbstractHorse#canMate; AbstractHorse#canMateWith; EntityAnimal#canMateWith"),
+    t!("Animal", "isFood", "boolean isFood(ItemStack)", "breeding", "Check whether a stack is valid breeding food for this animal.", "net/minecraft/world/entity/animal/Animal.html", "EntityWolf#isBreedingItem; EntityHorse#isBreedingItem; AbstractHorse#isBreedingItem; EntityAnimal#isBreedingItem"),
+    t!("Animal", "mobInteract", "InteractionResult mobInteract(Player, InteractionHand)", "animal_interaction", "Translate legacy interaction context to a typed result; preserve hand, side and PASS/SUCCESS/FAIL precedence.", "net/minecraft/world/entity/animal/Animal.html", "EntityWolf#processInteract; EntityAnimal#processInteract"),
+    t!("AgeableMob", "getBreedOffspring", "AgeableMob getBreedOffspring(ServerLevel, AgeableMob)", "breeding", "Create offspring using server-level registry context and the other parent; preserve inherited variants and ownership.", "net/minecraft/world/entity/AgeableMob.html", "EntityHorse#createChild; EntityWolf#createChild; AbstractHorse#createChild; EntityAgeable#createChild"),
+    t!("AgeableMob", "isBaby", "boolean isBaby()", "breeding", "Read age-based baby state.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#isChild; EntityAgeable#isChild"),
     t!("AgeableMob", "setBaby", "void setBaby(boolean)", "breeding", "Set baby state and preserve size/attribute recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityZombie#setChild"),
+    t!("AgeableMob", "getAge", "int getAge()", "breeding", "Read age in ticks; preserve negative baby ages and positive cooldown/growth semantics.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#getGrowingAge"),
+    t!("AgeableMob", "setAge", "void setAge(int)", "breeding", "Set age in ticks; preserve negative child ages, positive forced-growth cooldowns and synchronized size recalculation.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#setGrowingAge"),
+    t!("AgeableMob", "ageUp", "void ageUp(int, boolean)", "breeding", "Legacy ageUp accepts growth seconds and converts to ticks; multiply the legacy duration by 20 before calling this target and preserve updateForcedAge/particle behavior.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#ageUp"),
+    t!("AgeableMob", "ageUp", "void ageUp(int)", "breeding", "Apply legacy addGrowth tick amounts without converting to seconds; preserve adult-boundary and forced-age bookkeeping.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#addGrowth"),
+    t!("AgeableMob", "ageBoundaryReached", "void ageBoundaryReached()", "breeding", "Move the legacy adult-transition callback here; it runs when age crosses the baby/adult boundary, not on every age tick.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#onGrowingAdult"),
+    t!("AgeableMob", "getDefaultDimensions", "EntityDimensions getDefaultDimensions(Pose)", "entity_geometry", "Replace setScaleForAge size mutation with age-aware dimension selection; preserve both baby and adult dimensions for each pose.", "net/minecraft/world/entity/AgeableMob.html", "EntityAgeable#setScaleForAge"),
     t!("Horse", "getVariant", "Horse.Variant getVariant()", "entity_variant", "Return modern horse coat/markings variant; unpack the legacy packed integer into the registry-backed variant representation.", "net/minecraft/world/entity/animal/horse/Horse.html", "EntityHorse#getHorseVariant"),
     t!("Horse", "setVariant", "void setVariant(Horse.Variant)", "entity_variant", "Set the modern horse variant; preserve coat and marking combinations when converting the legacy packed value.", "net/minecraft/world/entity/animal/horse/Horse.html", "EntityHorse#setHorseVariant"),
     t!("AbstractHorse", "containerChanged", "void containerChanged(Container)", "inventory", "Notify the horse that its inventory container changed; preserve saddle, armor and chest synchronization.", "net/minecraft/world/entity/animal/horse/AbstractHorse.html", "EntityHorse#onInventoryChanged"),
@@ -957,13 +974,21 @@ const DEFINITIONS: &[Definition] = &[
     t!("Saddleable", "isSaddled", "boolean isSaddled()", "horse_equipment", "Read saddle state independently from whether the entity currently has a controlling passenger.", "net/minecraft/world/entity/Saddleable.html", "EntityHorse#isHorseSaddled; AbstractHorse#isHorseSaddled"),
     t!("Saddleable", "equipSaddle", "void equipSaddle(ItemStack, SoundSource)", "horse_equipment", "Equip the supplied saddle stack and preserve sound category, consumption and equipment synchronization.", "net/minecraft/world/entity/Saddleable.html", "EntityHorse#setHorseSaddled; AbstractHorse#setHorseSaddled"),
     t!("Mob", "getAmbientSound", "SoundEvent getAmbientSound()", "audio", "Return subtype-selected ambient SoundEvent; preserve sound interval and logical-side behavior.", "net/minecraft/world/entity/Mob.html", "EntityHorse#getLivingSound; EntityHorse#getAmbientSound; AbstractHorse#getAmbientSound"),
-    t!("Mob", "getAmbientSoundInterval", "int getAmbientSoundInterval()", "audio", "Return ambient sound interval in ticks and preserve randomized/state-dependent cadence.", "net/minecraft/world/entity/Mob.html", "EntityHorse#getTalkInterval; AbstractHorse#getTalkInterval"),
+    t!("Mob", "getAmbientSoundInterval", "int getAmbientSoundInterval()", "audio", "Return ambient sound interval in ticks and preserve randomized/state-dependent cadence.", "net/minecraft/world/entity/Mob.html", "EntityHorse#getTalkInterval; AbstractHorse#getTalkInterval; EntityAnimal#getTalkInterval"),
     t!("Mob", "getMaxSpawnClusterSize", "int getMaxSpawnClusterSize()", "spawning", "Return group-size cap without dropping independent biome/world spawn-list checks.", "net/minecraft/world/entity/Mob.html", "EntityHorse#getMaxSpawnedInChunk; AbstractHorse#getMaxSpawnedInChunk"),
     t!("Mob", "canBeLeashed", "boolean canBeLeashed()", "horse_leash", "Check base leash eligibility; preserve player-specific permission logic separately.", "net/minecraft/world/entity/Mob.html", "AbstractHorse#canBeLeashedTo"),
     t!("Mob", "isBodyArmorItem", "boolean isBodyArmorItem(ItemStack)", "horse_equipment", "Check item eligibility for body armor, not whether armor is already equipped.", "net/minecraft/world/entity/Mob.html", "EntityHorse#isArmorItem; EntityHorse#isArmor; AbstractHorse#isArmor"),
     t!("Mob", "isWearingBodyArmor", "boolean isWearingBodyArmor()", "horse_equipment", "Read equipped body armor state separately from armor-item eligibility.", "net/minecraft/world/entity/Mob.html", "EntityHorse#wearsArmor; AbstractHorse#wearsArmor"),
     t!("Mob", "setBodyArmorItem", "void setBodyArmorItem(ItemStack)", "horse_equipment", "Set body armor slot while preserving item validation and equipment-change synchronization.", "net/minecraft/world/entity/Mob.html", "EntityHorse#setHorseArmorStack; AbstractHorse#setHorseArmorStack"),
-    t!("Animal", "isInLove", "boolean isInLove()", "horse_breeding", "Read active love timer separately from pair compatibility and food eligibility.", "net/minecraft/world/entity/animal/Animal.html", "EntityHorse#isBreeding; AbstractHorse#isBreeding"),
+    t!("Animal", "isInLove", "boolean isInLove()", "horse_breeding", "Read active love timer separately from pair compatibility and food eligibility.", "net/minecraft/world/entity/animal/Animal.html", "EntityHorse#isBreeding; AbstractHorse#isBreeding; EntityAnimal#isInLove"),
+    t!("Animal", "setInLove", "void setInLove(Player)", "breeding", "Preserve the player cause for breeding and convert EntityPlayerMP to ServerPlayer where available; keep state mutation server-side.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#setInLove"),
+    t!("Animal", "resetLove", "void resetLove()", "breeding", "Clear love state and breeding cause; preserve server synchronization and the post-breeding reset sequence.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#resetInLove"),
+    t!("Animal", "getLoveCause", "ServerPlayer getLoveCause()", "breeding", "Resolve the breeding player as a ServerPlayer; the old EntityPlayerMP result cannot be populated on a client, so preserve nullable/side-aware behavior.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#getLoveCause"),
+    t!("Animal", "getBaseExperienceReward", "int getBaseExperienceReward()", "combat", "Port species-specific base XP reward; the modern hook has no EntityPlayer parameter, so killer-dependent reward logic needs contextual handling.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#getExperiencePoints"),
+    t!("Animal", "aiStep", "void aiStep()", "entity_ai", "Port animal per-tick behavior to its AI step, preserving server/client branching, love timer and parent/offspring behavior.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#onLivingUpdate"),
+    t!("Animal", "customServerAiStep", "void customServerAiStep()", "entity_ai", "Port server-only animal AI updates; do not move client animations or synchronized-data updates into this server-only hook.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#updateAITasks"),
+    t!("Animal", "handleEntityEvent", "void handleEntityEvent(byte)", "entity_animation", "Translate entity status packets while preserving status byte and client-side particle/sound response.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#handleStatusUpdate"),
+    t!("Animal", "usePlayerItem", "void usePlayerItem(Player, InteractionHand, ItemStack)", "animal_interaction", "Adapt held-stack consumption to the hand-aware hook; preserve creative-mode non-consumption and item remainder behavior.", "net/minecraft/world/entity/animal/Animal.html", "EntityAnimal#consumeItemFromStack"),
     t!("LivingEntity", "getJumpPower", "float getJumpPower()", "horse_movement", "Protected hook: use the correct horse jump attribute and preserve jump-boost/charge scaling.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getHorseJumpStrength; AbstractHorse#getHorseJumpStrength"),
     t!("LivingEntity", "getScale", "float getScale()", "entity_attributes", "Return age/pose-adjusted scale; preserve source horse size calculations and do not apply legacy scaling twice.", "net/minecraft/world/entity/LivingEntity.html", "EntityHorse#getHorseSize; AbstractHorse#getHorseSize"),
     t!("LivingEntity", "getAttributeValue", "double getAttributeValue(Holder<Attribute>)", "entity_attributes", "Read the specific registered attribute and preserve parent-derived/randomized modifiers.", "net/minecraft/world/entity/LivingEntity.html", "AbstractHorse#getModifiedJumpStrength; AbstractHorse#getModifiedMaxHealth; AbstractHorse#getModifiedMovementSpeed"),
@@ -1513,6 +1538,68 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert!(custom[0].semantic_contract.contains("without duplicating"));
         assert!(all[0].semantic_contract.contains("orchestration"));
+    }
+
+    #[test]
+    fn animal_ageable_and_home_restriction_hooks_are_indexed() {
+        for (alias, owner, method) in [
+            ("EntityAgeable#createChild", "AgeableMob", "getBreedOffspring"),
+            ("EntityAgeable#isChild", "AgeableMob", "isBaby"),
+            ("EntityAgeable#getGrowingAge", "AgeableMob", "getAge"),
+            ("EntityAgeable#setGrowingAge", "AgeableMob", "setAge"),
+            ("EntityAgeable#ageUp", "AgeableMob", "ageUp"),
+            ("EntityAgeable#addGrowth", "AgeableMob", "ageUp"),
+            ("EntityAgeable#onGrowingAdult", "AgeableMob", "ageBoundaryReached"),
+            ("EntityAgeable#setScaleForAge", "AgeableMob", "getDefaultDimensions"),
+            ("EntityAnimal#canMateWith", "Animal", "canMate"),
+            ("EntityAnimal#isBreedingItem", "Animal", "isFood"),
+            ("EntityAnimal#isInLove", "Animal", "isInLove"),
+            ("EntityAnimal#setInLove", "Animal", "setInLove"),
+            ("EntityAnimal#resetInLove", "Animal", "resetLove"),
+            ("EntityAnimal#getLoveCause", "Animal", "getLoveCause"),
+            ("EntityAnimal#processInteract", "Animal", "mobInteract"),
+            ("EntityAnimal#consumeItemFromStack", "Animal", "usePlayerItem"),
+            ("EntityAnimal#getBlockPathWeight", "PathfinderMob", "getWalkTargetValue"),
+            ("EntityAnimal#onLivingUpdate", "Animal", "aiStep"),
+            ("EntityAnimal#updateAITasks", "Animal", "customServerAiStep"),
+            ("EntityAnimal#handleStatusUpdate", "Animal", "handleEntityEvent"),
+            ("EntityAnimal#canDespawn", "Mob", "removeWhenFarAway"),
+            ("EntityAnimal#getExperiencePoints", "Animal", "getBaseExperienceReward"),
+            ("EntityCreature#getBlockPathWeight", "PathfinderMob", "getWalkTargetValue"),
+            ("EntityCreature#followLeashSpeed", "PathfinderMob", "followLeashSpeed"),
+            ("EntityCreature#setHomePosAndDistance", "Mob", "restrictTo"),
+            ("EntityCreature#getHomePosition", "Mob", "getRestrictCenter"),
+            ("EntityCreature#getMaximumHomeDistance", "Mob", "getRestrictRadius"),
+            ("EntityCreature#hasHome", "Mob", "hasRestriction"),
+            ("EntityCreature#isWithinHomeDistanceCurrentPosition", "Mob", "isWithinRestriction"),
+            ("EntityCreature#isWithinHomeDistanceFromPosition", "Mob", "isWithinRestriction"),
+            ("EntityCreature#detachHome", "Mob", "clearRestriction"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing animal/age/home migration for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn breeding_and_home_contracts_keep_tick_units_and_absent_home_state() {
+        let age = find_target_api_methods("AgeableMob", "setAge");
+        assert_eq!(age.len(), 1);
+        assert!(age[0].semantic_contract.contains("ticks"));
+
+        let age_up = find_target_api_methods("AgeableMob", "ageUp");
+        assert_eq!(age_up.len(), 2);
+        assert!(age_up.iter().any(|entry| entry.semantic_contract.contains("multiply the legacy duration by 20")));
+
+        let center = find_target_api_methods("Mob", "getRestrictCenter");
+        assert_eq!(center.len(), 1);
+        assert!(center[0].semantic_contract.contains("hasRestriction"));
+
+        let home = find_target_api_methods("Mob", "clearRestriction");
+        assert_eq!(home.len(), 1);
+        assert!(home[0].semantic_contract.contains("radius-zero"));
     }
 
 }
