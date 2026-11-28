@@ -118,12 +118,24 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "getHorseArmorType", target: "AnimalArmorItem(Holder<ArmorMaterial>, AnimalArmorItem.BodyType.EQUESTRIAN, boolean, Item.Properties)", category: "animal_equipment", status: "property_recovery", notes: "Translate legacy HorseArmorType into the appropriate armor material values and equestrian body type. The old enum combines protection/material identity that must not be reduced to BodyType alone.", docs: "items/tools.md" },
     Definition { source: "getHorseArmorTexture", target: "AnimalArmorItem#getTexture() / AnimalArmorItem#getOverlayTexture()", category: "animal_equipment", status: "resource_adapter_required", notes: "Recover the legacy texture path as the target animal-armor texture and optional overlay resource. If the source chooses a texture dynamically from the wearer or stack, a static AnimalArmorItem resource is insufficient and needs a custom renderer/behavior adapter.", docs: "items/tools.md" },
     Definition { source: "getMetadata", target: "DataComponents#CUSTOM_MODEL_DATA / DataComponents#DAMAGE / item model overrides", category: "item_variants", status: "semantic_adapter_required", notes: "Legacy metadata is overloaded between durability and subtype/model selection. Inspect its callers: use DAMAGE for true wear, CUSTOM_MODEL_DATA plus model definitions for visual variants, and preserve any NBT-specific mapping instead of treating every metadata value as damage.", docs: "items/datacomponents.md" },
+    Definition { source: "itemInteractionForEntity", target: "Item#interactLivingEntity(ItemStack, Player, LivingEntity, InteractionHand) -> InteractionResult", category: "interaction", status: "signature_adapter_required", notes: "Translate EntityPlayer/EntityLivingBase and EnumHand to Player/LivingEntity/InteractionHand. Preserve SUCCESS, PASS, and FAIL distinctions rather than converting every legacy true result into unconditional success.", docs: "items/interactionpipeline.md" },
+    Definition { source: "isEnchantable", target: "Item#isEnchantable(ItemStack) -> boolean", category: "enchanting", status: "signature_adapter_required", notes: "Preserve the legacy stack-sensitive eligibility predicate. Keep this separate from isPrimaryItemFor, which decides whether an enchantment is a primary item for the stack.", docs: "items/tools.md" },
+    Definition { source: "getRarity", target: "ItemStack#getRarity() / DataComponents#RARITY", category: "rarity", status: "component_adapter_required", notes: "Translate legacy EnumRarity values to the four built-in Rarity values and write the RARITY component where the result is stack-specific. Keep custom formatting or extra rarity semantics in a tooltip/style adapter.", docs: "items/datacomponents.md" },
+    Definition { source: "getForgeRarity", target: "ItemStack#getRarity() / DataComponents#RARITY", category: "rarity", status: "custom_rarity_adapter_required", notes: "Convert Forge IRarity name/color/formatting into the modern Rarity component where possible. Custom IRarity implementations can carry styling beyond the four built-in values and require a tooltip/style adapter rather than a lossy enum cast.", docs: "items/datacomponents.md" },
+    Definition { source: "getHasSubtypes", target: "DataComponents#CUSTOM_MODEL_DATA / item model dispatch", category: "item_variants", status: "resource_adapter_required", notes: "The old boolean announces that ItemStack damage values represent subtypes rather than durability; there is no modern hasSubtypes flag. Preserve each metadata variant as explicit custom model data or a dedicated item-model dispatch case, and keep real durability separate.", docs: "items/datacomponents.md" },
+    Definition { source: "setHasSubtypes", target: "DataComponents#CUSTOM_MODEL_DATA / item model dispatch", category: "item_variants", status: "property_recovery", notes: "Treat this constructor/property call as a declaration that legacy metadata is a subtype key, not item damage. Recover the set of actual metadata values from registrations, recipes, and source branches before generating modern model cases.", docs: "items/datacomponents.md" },
+    Definition { source: "isFull3D", target: "Item model JSON#display / ItemDisplayContext transforms", category: "item_rendering", status: "resource_adapter_required", notes: "This legacy rendering hint has no modern runtime Item flag. Recover the intended first-person and third-person transforms into the item model display block; use a custom renderer only when transforms cannot express the source behavior.", docs: "items/index.md" },
+    Definition { source: "setFull3D", target: "Item model JSON#display / ItemDisplayContext transforms", category: "item_rendering", status: "resource_adapter_required", notes: "Convert this constructor/property call into generated first-person and third-person item model transforms. Do not emit a nonexistent Item.Properties#setFull3D method.", docs: "items/index.md" },
+    Definition { source: "shouldRotateAroundWhenRendering", target: "Item model JSON#display transforms / IClientItemExtensions#getCustomRenderer()", category: "item_rendering", status: "resource_or_client_adapter_required", notes: "Preserve the legacy rotation behavior in model display transforms when static. Entity-, hand-, or animation-dependent rotation requires a client renderer adapter.", docs: "items/index.md" },
+    Definition { source: "shouldCauseBlockBreakReset", target: "IItemStackExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)", category: "mining", status: "signature_adapter_required", notes: "Preserve old-stack/new-stack comparison semantics so switching equivalent stacks does not unnecessarily reset block breaking. The modern hook is exposed through the item-stack extension.", docs: "items/interactionpipeline.md" },
+    Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
+    Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer)\s*\("
+        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer|setHasSubtypes|setFull3D|setCreativeTab|setUnlocalizedName|setHarvestLevel|addPropertyOverride)\s*\("
     ).expect("static legacy item property-call regex"))
 }
 
@@ -195,6 +207,10 @@ mod tests {
             "isDamaged", "isDamageable", "getXpRepairRatio", "isValidArmor",
             "getEquipmentSlot", "isBeaconPayment", "setTileEntityItemStackRenderer",
             "getHorseArmorType", "getHorseArmorTexture", "getMetadata",
+            "itemInteractionForEntity", "isEnchantable", "getRarity", "getForgeRarity",
+            "getHasSubtypes", "setHasSubtypes", "isFull3D", "setFull3D",
+            "shouldRotateAroundWhenRendering", "shouldCauseBlockBreakReset",
+            "renderHelmetOverlay", "getAnimationParameters",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -237,6 +253,14 @@ mod tests {
         assert_eq!(target("getEquipmentSlot"), "IItemExtension#getEquipmentSlot(ItemStack)");
         assert_eq!(target("isBeaconPayment"), "ItemTags#BEACON_PAYMENT_ITEMS");
         assert_eq!(target("setTileEntityItemStackRenderer"), "Item#initializeClient(Consumer<IClientItemExtensions>) / IClientItemExtensions#getCustomRenderer()");
+        assert_eq!(target("itemInteractionForEntity"), "Item#interactLivingEntity(ItemStack, Player, LivingEntity, InteractionHand) -> InteractionResult");
+        assert_eq!(target("isEnchantable"), "Item#isEnchantable(ItemStack) -> boolean");
+        assert_eq!(target("getRarity"), "ItemStack#getRarity() / DataComponents#RARITY");
+        assert_eq!(target("getForgeRarity"), "ItemStack#getRarity() / DataComponents#RARITY");
+        assert_eq!(target("getHasSubtypes"), "DataComponents#CUSTOM_MODEL_DATA / item model dispatch");
+        assert_eq!(target("setHasSubtypes"), "DataComponents#CUSTOM_MODEL_DATA / item model dispatch");
+        assert_eq!(target("shouldCauseBlockBreakReset"), "IItemStackExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)");
+        assert_eq!(target("renderHelmetOverlay"), "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)");
 
         for unsupported_legacy_override in [
             "getArmorColor", "canElytraFly", "elytraFlightTick", "onItemExpire",
@@ -350,6 +374,44 @@ mod tests {
     }
 
     #[test]
+    fn detects_extended_interaction_rarity_metadata_and_render_hooks() {
+        let source = r#"
+            class MoreLegacyItem extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player, EntityLivingBase target, EnumHand hand) { return false; }
+                public boolean isEnchantable(ItemStack stack) { return true; }
+                public EnumRarity getRarity(ItemStack stack) { return EnumRarity.RARE; }
+                public IRarity getForgeRarity(ItemStack stack) { return EnumRarity.EPIC; }
+                public boolean getHasSubtypes() { return true; }
+                public boolean isFull3D() { return true; }
+                public boolean shouldRotateAroundWhenRendering() { return false; }
+                public boolean shouldCauseBlockBreakReset(ItemStack oldStack, ItemStack newStack) { return true; }
+                public void renderHelmetOverlay(ItemStack stack, EntityPlayer player, ScaledResolution resolution, float partialTicks) { }
+                public ImmutableMap<String, ITimeValue> getAnimationParameters(ItemStack stack, World world, EntityLivingBase entity) { return ImmutableMap.of(); }
+                MoreLegacyItem() {
+                    setHasSubtypes(true);
+                    setFull3D();
+                    setCreativeTab(CreativeTabs.COMBAT);
+                    setUnlocalizedName("legacy_item");
+                    setHarvestLevel("pickaxe", 3);
+                    addPropertyOverride(new ResourceLocation("pull"), getter);
+                }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "itemInteractionForEntity", "isEnchantable", "getRarity", "getForgeRarity",
+            "getHasSubtypes", "setHasSubtypes", "isFull3D", "setFull3D",
+            "setCreativeTab", "setUnlocalizedName", "setHarvestLevel",
+            "addPropertyOverride", "shouldRotateAroundWhenRendering",
+            "shouldCauseBlockBreakReset", "renderHelmetOverlay", "getAnimationParameters",
+        ] {
+            assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 16);
+    }
+
+    #[test]
     fn maps_automatic_properties_and_component_backed_features() {
         let mappings = map_legacy_item_methods(r#"
             class ExampleItem extends Item {
@@ -359,6 +421,12 @@ mod tests {
                     setNoRepair();
                     setContainerItem(Items.BUCKET);
                     setTileEntityItemStackRenderer(new TileEntityItemStackRenderer());
+                    setHasSubtypes(true);
+                    setFull3D();
+                    setCreativeTab(CreativeTabs.MISC);
+                    setUnlocalizedName("example");
+                    setHarvestLevel("pickaxe", 2);
+                    addPropertyOverride(new ResourceLocation("pull"), getter);
                 }
             }
         "#);
@@ -368,6 +436,12 @@ mod tests {
         assert!(called.contains("setNoRepair"));
         assert!(called.contains("setContainerItem"));
         assert!(called.contains("setTileEntityItemStackRenderer"));
+        assert!(called.contains("setHasSubtypes"));
+        assert!(called.contains("setFull3D"));
+        assert!(called.contains("setCreativeTab"));
+        assert!(called.contains("setUnlocalizedName"));
+        assert!(called.contains("setHarvestLevel"));
+        assert!(called.contains("addPropertyOverride"));
         let food_calls = map_legacy_item_methods(r#"
             class FoodItem extends ItemFood {
                 FoodItem() {
