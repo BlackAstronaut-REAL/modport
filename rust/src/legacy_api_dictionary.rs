@@ -3105,7 +3105,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("MapGenBase", "range", V_ALL, "mapgen_search_range", "MapGenBase generation radius", "world_generation", "automatic_rename_candidate", "Preserve chunk search radius and generation bounds.", "net/minecraft/world/gen/MapGenBase.html"),
     d!("MapGenBase", "func_151538_a", V_17, "mapgen_legacy_recursive_generate_srg", "MapGenBase#recursiveGenerate", "world_generation", "signature_adapter_required", "Legacy SRG alias for recursive generation; preserve its exact world/chunk coordinates and random state.", "net/minecraft/world/gen/MapGenBase.html"),
 
-    d!("MapGenStructure", "generate", V_ALL, "structure_mapgen_generate", "Structure placement / StructureManager", "structures", "adapter_required", "Preserve structure start creation, chunk traversal and deterministic placement.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
+    d!("MapGenStructure", "generate", V_18, "structure_mapgen_generate", "Structure placement / StructureManager", "structures", "adapter_required", "Preserve structure start creation, chunk traversal and deterministic placement.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "recursiveGenerate", V_18, "structure_mapgen_recursive_generate", "StructureManager structure placement", "structures", "adapter_required", "Preserve per-chunk structure start lookup and random seed.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getStructureStart", V_ALL, "structure_start_lookup", "StructureManager#getStructureAt / structure starts", "structures", "adapter_required", "Preserve origin ChunkPos and legacy structure start index.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getStructureAt", V_112, "structure_start_lookup_pos", "StructureManager#getStructureAt", "structures", "automatic_rename_candidate", "Preserve target BlockPos and structure start identity.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
@@ -3114,7 +3114,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("MapGenStructure", "getClosestStrongholdPos", V_189, "structure_closest_location", "ChunkGenerator#findNearestMapStructure", "structures", "adapter_required", "Preserve origin coordinates, structure type and maximum search behavior.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getCoordList", V_17_18, "structure_legacy_coordinate_list", "StructureManager structure start index", "structures", "adapter_required", "Preserve structure origin ordering and coordinate list mutation semantics.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getStructureName", V_18, "structure_name", "StructureType registry key / structure name", "structures", "automatic_rename_candidate", "Preserve stable structure identifier independent from localized display name.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
-    d!("MapGenStructure", "canSpawnStructureAtCoords", V_ALL, "structure_spawn_chunk_predicate", "Structure placement predicate / ChunkGenerator", "structures", "adapter_required", "Preserve chunk coordinates, world seed and spacing/separation algorithm.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
+    d!("MapGenStructure", "canSpawnStructureAtCoords", V_17_18, "structure_spawn_chunk_predicate", "Structure placement predicate / ChunkGenerator", "structures", "adapter_required", "Preserve chunk coordinates, world seed and spacing/separation algorithm.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
 
     d!("StructureStart", "generateStructure", V_ALL, "structure_start_generate", "StructureStart#placeInChunk / structure placement", "structures", "adapter_required", "Preserve component iteration order, clipping box, random seed and placement side effects.", "net/minecraft/world/gen/structure/StructureStart.html"),
     d!("StructureStart", "isSizeableStructure", V_ALL, "structure_start_size_predicate", "StructureStart validity / structure size validation", "structures", "automatic_rename_candidate", "Preserve minimum component/size validation before a structure is indexed.", "net/minecraft/world/gen/structure/StructureStart.html"),
@@ -8257,14 +8257,18 @@ mod tests {
                 }
             }
         }
-        for method in ["canMateWith","createChild","isBreedingItem","isInLove","getExperiencePoints","processInteract"] {
+        for method in ["canMateWith","createChild","isBreedingItem","isInLove","getExperiencePoints"] {
             assert!(has(&v17,"EntityAnimal",method), "missing 1.7.10 EntityAnimal#{method}");
             assert!(has(&v18,"EntityAnimal",method), "missing 1.8.9 EntityAnimal#{method}");
             assert!(has(&v112,"EntityAnimal",method), "missing 1.12.2 EntityAnimal#{method}");
         }
         assert!(has(&v17,"EntityAnimal","func_146082_f"));
+        assert!(!has(&v17,"EntityAnimal","setInLove"));
         assert!(has(&v18,"EntityAnimal","setInLove"));
         assert!(has(&v112,"EntityAnimal","setInLove"));
+        assert!(!has(&v17,"EntityAnimal","processInteract"));
+        assert!(!has(&v18,"EntityAnimal","processInteract"));
+        assert!(has(&v112,"EntityAnimal","processInteract"));
         assert!(!has(&v17,"EntityAgeable","getGrowingAge"));
         assert!(!has(&v18,"EntityAgeable","getGrowingAge"));
         assert!(has(&v112,"EntityAgeable","getGrowingAge"));
@@ -8625,15 +8629,26 @@ mod tests {
         }
         for version in [&v17,&v18,&v112] {
             for (owner,methods) in [
-                ("MapGenStructure",&["generate","recursiveGenerate","getClosestStrongholdPos","getStructureName"][..]),
                 ("StructureStart",&["generateStructure","isSizeableStructure","getComponents","getBoundingBox","updateBoundingBox"][..]),
-                ("StructureComponent",&["addComponentParts","buildComponent","offset","fillWithBlocks","getXWithOffset","getYWithOffset","getZWithOffset","getBoundingBox"][..]),
+                ("StructureComponent",&["addComponentParts","buildComponent","fillWithBlocks","getXWithOffset","getYWithOffset","getZWithOffset","getBoundingBox"][..]),
                 ("StructureBoundingBox",&["intersectsWith","offset","getXSize","getYSize","getZSize"][..]),
-                ("BiomeDecorator",&["decorate","generateOres","generateTrees","generateGrass","generateFlowers"][..]),
-                ("WorldGenAbstractTree",&["generate","setDirtAt"][..]),
+                ("WorldGenAbstractTree",&["generate"][..]),
                 ("WorldGenMinable",&["generate"][..])
             ] {for method in methods {assert!(has(version,owner,method),"missing {owner}#{method}");}}
         }
+        for method in ["generate","recursiveGenerate","getStructureName"] {
+            assert!(has(&v18,"MapGenStructure",method),"missing 1.8.9 MapGenStructure#{method}");
+        }
+        for method in ["getStructureStart","getCoordList","canSpawnStructureAtCoords"] {
+            assert!(has(&v17,"MapGenStructure",method),"missing 1.7.10 MapGenStructure#{method}");
+        }
+        for method in ["generate","recursiveGenerate","getStructureStart","getStructureAt","isPositionInStructure","getStructureName"] {
+            assert!(has(&v112,"MapGenStructure",method),"missing 1.12.2 MapGenStructure#{method}");
+        }
+        for version in [&v18,&v112] { assert!(has(version,"BiomeDecorator","decorate")); }
+        assert!(!has(&v17,"BiomeDecorator","decorate"));
+        assert!(has(&v112,"StructureComponent","offset"));
+        assert!(has(&v112,"WorldGenAbstractTree","setDirtAt"));
         assert!(has(&v17,"MapGenStructure","canSpawnStructureAtCoords"));
         assert!(has(&v18,"MapGenStructure","canSpawnStructureAtCoords"));
         assert!(!has(&v112,"MapGenStructure","canSpawnStructureAtCoords"));
@@ -8677,9 +8692,11 @@ mod tests {
             }
             assert!(has(version,"FurnaceRecipes","smelting"));
             assert!(has(version,"FurnaceRecipes","getSmeltingResult"));
-            assert!(has(version,"FurnaceRecipes","getSmeltingExperience"));
             assert!(has(version,"IFuelHandler","getBurnTime"));
         }
+        assert!(has(&v17,"FurnaceRecipes","func_151398_b"));
+        assert!(has(&v18,"FurnaceRecipes","getSmeltingExperience"));
+        assert!(has(&v112,"FurnaceRecipes","getSmeltingExperience"));
         assert!(!has(&v17,"IRecipe","canFit"));
         assert!(!has(&v18,"IRecipe","canFit"));
         assert!(has(&v112,"IRecipe","canFit"));
