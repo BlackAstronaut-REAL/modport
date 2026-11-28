@@ -134,6 +134,13 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "shouldCauseBlockBreakReset", target: "IItemExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)", category: "mining", status: "signature_adapter_required", notes: "Preserve old-stack/new-stack comparison semantics so switching equivalent stacks does not unnecessarily reset block breaking. The modern hook is exposed through the item-stack extension.", docs: "items/interactionpipeline.md" },
     Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
+    Definition { source: "getNBTShareTag", target: "DataComponents#CUSTOM_DATA / DataComponentType network codec", category: "networking", status: "component_codec_adapter_required", notes: "The 1.12.2 method supplies the stack's outgoing share payload. Move the state into an explicit persistent and network-synchronized DataComponentType; preserve which fields are synchronized to clients rather than copying all private NBT blindly.", docs: "items/datacomponents.md" },
+    Definition { source: "readNBTShareTag", target: "DataComponents#CUSTOM_DATA / DataComponentType network codec", category: "networking", status: "component_codec_adapter_required", notes: "Translate the inbound NBTTagCompound into the same registered component schema used by getNBTShareTag. Preserve null handling and server/client ownership; do not implement a second independent codec.", docs: "items/datacomponents.md" },
+    Definition { source: "updateItemStackNBT", target: "ItemStack#applyComponents(DataComponentPatch) / DataComponents#CUSTOM_DATA", category: "item_variants", status: "nbt_migration_adapter_required", notes: "This legacy loader hook mutates stack NBT before normal use. Recover only the fields it initializes and migrate them into typed data components or CUSTOM_DATA; retain registry lookups and defaulting behavior.", docs: "items/datacomponents.md" },
+    Definition { source: "getUnlocalizedName", target: "Item#getDescriptionId() / Item#getDescriptionId(ItemStack)", category: "localization", status: "signature_adapter_required", notes: "The stackless and stack-sensitive legacy overloads map to the corresponding modern description-ID queries. Emit matching translation entries and preserve subtype-dependent key selection.", docs: "items/index.md" },
+    Definition { source: "getUnlocalizedNameInefficiently", target: "Item#getDescriptionId(ItemStack)", category: "localization", status: "signature_adapter_required", notes: "Preserve the resolved stack-specific translation key, not the displayed Component or player-customized hover name. Do not call a translation formatter where the source only returns an unlocalized key.", docs: "items/index.md" },
+    Definition { source: "isInCreativeTab", target: "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab.DisplayItemsGenerator", category: "creative_inventory", status: "event_adapter_required", notes: "Translate the legacy protected per-tab membership predicate into modern tab-key gating. Preserve conditional exclusions for individual tabs while getSubItems supplies the actual stacks.", docs: "items/index.md" },
+    Definition { source: "isMap", target: "ItemStack#has(DataComponents.MAP_ID) / MapItem behavior", category: "item_variants", status: "semantic_adapter_required", notes: "This legacy identity query distinguishes map items from ordinary items. Recover map-specific behavior with the MapItem type or MAP_ID component; avoid treating arbitrary custom map-like items as vanilla filled maps without checking their source logic.", docs: "items/datacomponents.md" }
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -215,6 +222,8 @@ mod tests {
             "getHasSubtypes", "setHasSubtypes", "isFull3D", "setFull3D",
             "shouldRotateAroundWhenRendering", "shouldCauseBlockBreakReset",
             "renderHelmetOverlay", "getAnimationParameters",
+            "getNBTShareTag", "readNBTShareTag", "updateItemStackNBT",
+            "getUnlocalizedName", "getUnlocalizedNameInefficiently", "isInCreativeTab", "isMap",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -269,6 +278,11 @@ mod tests {
         assert_eq!(target("addPropertyOverride"), "ItemProperties#register(Item, ResourceLocation, ItemPropertyFunction) / item model overrides");
         assert_eq!(target("shouldCauseBlockBreakReset"), "IItemExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)");
         assert_eq!(target("renderHelmetOverlay"), "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)");
+        assert_eq!(target("getNBTShareTag"), "DataComponents#CUSTOM_DATA / DataComponentType network codec");
+        assert_eq!(target("readNBTShareTag"), "DataComponents#CUSTOM_DATA / DataComponentType network codec");
+        assert_eq!(target("getUnlocalizedName"), "Item#getDescriptionId() / Item#getDescriptionId(ItemStack)");
+        assert_eq!(target("isInCreativeTab"), "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab.DisplayItemsGenerator");
+        assert_eq!(target("isMap"), "ItemStack#has(DataComponents.MAP_ID) / MapItem behavior");
 
         for unsupported_legacy_override in [
             "getArmorColor", "canElytraFly", "elytraFlightTick", "onItemExpire",
@@ -417,6 +431,31 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 16);
+    }
+
+    #[test]
+    fn detects_stack_nbt_localization_and_map_item_methods() {
+        let source = r#"
+            class DataLegacyItem extends Item {
+                public NBTTagCompound getNBTShareTag(ItemStack stack) { return null; }
+                public void readNBTShareTag(ItemStack stack, NBTTagCompound nbt) { }
+                public boolean updateItemStackNBT(NBTTagCompound nbt) { return false; }
+                public String getUnlocalizedName() { return "item.example"; }
+                public String getUnlocalizedName(ItemStack stack) { return "item.example.variant"; }
+                public String getUnlocalizedNameInefficiently(ItemStack stack) { return "item.example.variant"; }
+                protected boolean isInCreativeTab(CreativeTabs targetTab) { return true; }
+                public boolean isMap() { return false; }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "getNBTShareTag", "readNBTShareTag", "updateItemStackNBT",
+            "getUnlocalizedName", "getUnlocalizedNameInefficiently", "isInCreativeTab", "isMap",
+        ] {
+            assert!(detected.contains(expected), "declaration scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 7);
     }
 
     #[test]
