@@ -94,6 +94,30 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "isRepairable", target: "IItemExtension#isRepairable(ItemStack)", category: "repair", status: "signature_adapter_required", notes: "The legacy no-argument predicate controls whether the item can be repaired at all; preserve that broad eligibility separately from the per-candidate anvil check exposed by isValidRepairItem.", docs: "items/tools.md" },
     Definition { source: "onHorseArmorTick", target: "IItemExtension#onAnimalArmorTick(ItemStack, Level, Mob)", category: "equipment", status: "signature_adapter_required", notes: "Translate the legacy World/horse/armor argument order to stack/level/mob. This is a direct per-tick item extension hook, not a global tick-event substitute.", docs: "items/index.md" },
     Definition { source: "createEntity", target: "IItemExtension#hasCustomEntity(ItemStack) / IItemExtension#createEntity(Level, Entity, ItemStack)", category: "item_entity", status: "manual_adapter_required", notes: "Port both the stack-sensitive custom-entity predicate and entity factory. The modern extension factory receives level, original item entity location, then stack; preserve null-as-no-replacement behavior.", docs: "items/index.md" },
+    Definition { source: "canContinueUsing", target: "IItemExtension#canContinueUsing(ItemStack, ItemStack)", category: "use_animation", status: "signature_adapter_required", notes: "The old and new stack arguments retain the same order. Preserve the predicate that decides whether active use continues after the held stack changes, including damage or NBT mutations.", docs: "items/index.md" },
+    Definition { source: "canDisableShield", target: "IItemExtension#canDisableShield(ItemStack, ItemStack, LivingEntity, LivingEntity)", category: "combat", status: "signature_adapter_required", notes: "Translate the shield holder and attacker from EntityLivingBase to LivingEntity without swapping them; this hook decides whether this stack disables the target shield.", docs: "items/index.md" },
+    Definition { source: "canApplyAtEnchantingTable", target: "IItemExtension#isPrimaryItemFor(ItemStack, Holder<Enchantment>)", category: "enchanting", status: "signature_adapter_required", notes: "This legacy predicate specifically controls enchanting-table eligibility. Map it to isPrimaryItemFor; supportsEnchantment is the separate modern check used by other application paths such as anvils.", docs: "items/tools.md" },
+    Definition { source: "canDestroyBlockInCreative", target: "PlayerInteractEvent.LeftClickBlock / creative block-destroy flow adapter", category: "mining", status: "event_adapter_required", notes: "Preserve the original world, position, stack, and player conditions. The left-click event is a useful interception point but NeoForge's creative break path can bypass ordinary harvesting logic, so verify the actual event/action path instead of blindly canceling every left click.", docs: "items/interactionpipeline.md" },
+    Definition { source: "canItemEditBlocks", target: "Item#useOn(UseOnContext) / PlayerInteractEvent.RightClickBlock and LeftClickBlock adapters", category: "interaction", status: "event_adapter_required", notes: "The legacy global edit-permission flag has no single modern Item override. Apply it only to block-editing actions; preserve non-block interactions and distinguish placement/use from mining.", docs: "items/interactionpipeline.md" },
+    Definition { source: "getHighlightTip", target: "IItemExtension#getHighlightTip(ItemStack, Component)", category: "localization", status: "signature_adapter_required", notes: "Convert the incoming and returned legacy display-name strings to Components while preserving stack-sensitive mode or state suffixes.", docs: "items/index.md" },
+    Definition { source: "getCreatorModId", target: "IItemExtension#getCreatorModId(ItemStack)", category: "metadata", status: "direct_extension", notes: "Preserve the distinction between the mod that created a stack (for example a fluid bucket) and the mod that registered its Item.", docs: "items/index.md" },
+    Definition { source: "getSubItems", target: "BuildCreativeModeTabContentsEvent#accept(ItemStack) / CreativeModeTab.DisplayItemsGenerator", category: "creative_inventory", status: "event_adapter_required", notes: "Generate each legacy metadata/NBT variant as a separate ItemStack and add it to the matching tab output. Keep count-one stacks and avoid duplicate insertion because the modern tab build event may run more than once.", docs: "items/index.md" },
+    Definition { source: "getCreativeTab", target: "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab registration", category: "creative_inventory", status: "event_adapter_required", notes: "Recover the single legacy tab selection as the target tab key and gate output in the tab-build callback; there is no mutable Item#setCreativeTab equivalent in the modern registration model.", docs: "items/index.md" },
+    Definition { source: "getCreativeTabs", target: "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab.DisplayItemsGenerator", category: "creative_inventory", status: "event_adapter_required", notes: "Preserve all tabs returned by the legacy item and add the appropriate stacks only while each target tab is being populated. Do not collapse a multi-tab item into one default tab.", docs: "items/index.md" },
+    Definition { source: "getFontRenderer", target: "IClientItemExtensions#getFont(ItemStack, FontContext)", category: "tooltip_rendering", status: "client_adapter_required", notes: "Map the old stack-specific FontRenderer to the modern Font and select the correct FontContext for tooltip text, item counts, or selected-item names. Keep the code client-only.", docs: "items/index.md" },
+    Definition { source: "getSmeltingExperience", target: "AbstractCookingRecipe#experience / custom furnace-result XP adapter", category: "smelting", status: "recipe_adapter_required", notes: "Move constant per-recipe XP into the cooking recipe experience field. If the old result depends on output stack NBT, count, or custom item code, a recipe JSON value alone is insufficient and the furnace result/XP award flow needs a dedicated adapter.", docs: "recipes/index.md" },
+    Definition { source: "getDamage", target: "IItemExtension#getDamage(ItemStack)", category: "durability", status: "direct_extension", notes: "Preserve custom stack-specific damage sources such as NBT-backed values rather than assuming the vanilla DAMAGE component is authoritative.", docs: "items/datacomponents.md" },
+    Definition { source: "setDamage", target: "IItemExtension#setDamage(ItemStack, int)", category: "durability", status: "direct_extension", notes: "Keep the modern extension's zero-checking behavior and any custom component/NBT storage semantics; do not replace with a raw component write when the source overrides this method.", docs: "items/datacomponents.md" },
+    Definition { source: "isDamaged", target: "IItemExtension#isDamaged(ItemStack)", category: "durability", status: "direct_extension", notes: "Preserve the legacy custom damaged predicate, including stacks whose damage state is stored outside the standard damage component.", docs: "items/datacomponents.md" },
+    Definition { source: "isDamageable", target: "IItemExtension#isDamageable(ItemStack) / Item#isDamageable()", category: "durability", status: "signature_adapter_required", notes: "The legacy Item override is stackless while NeoForge also exposes a stack-sensitive extension. Preserve the old item-wide rule and only introduce stack-sensitive behavior when the source proves it.", docs: "items/datacomponents.md" },
+    Definition { source: "getXpRepairRatio", target: "IItemExtension#getXpRepairRatio(ItemStack)", category: "durability", status: "direct_extension", notes: "Preserve the per-stack Mending repair ratio; the returned value controls durability repaired per experience unit and is not the item's enchantability.", docs: "items/datacomponents.md" },
+    Definition { source: "isValidArmor", target: "IItemExtension#canEquip(ItemStack, EquipmentSlot, LivingEntity)", category: "equipment", status: "signature_adapter_required", notes: "Translate the legacy EntityEquipmentSlot and Entity values to EquipmentSlot and LivingEntity. Preserve entity-specific slot eligibility rather than relying only on a static equippable component.", docs: "items/tools.md" },
+    Definition { source: "getEquipmentSlot", target: "IItemExtension#getEquipmentSlot(ItemStack)", category: "equipment", status: "direct_extension", notes: "Preserve the stack-sensitive non-default equipment-slot selection; return null when the modern default slot inference should apply.", docs: "items/tools.md" },
+    Definition { source: "isBeaconPayment", target: "ItemTags#BEACON_PAYMENT_ITEMS", category: "tags", status: "tag_adapter", notes: "Translate stack-sensitive beacon payment eligibility into the minecraft:beacon_payment_items tag when it is static. Dynamic source predicates require retaining the beacon payment decision in a behavior adapter.", docs: "items/index.md" },
+    Definition { source: "getTileEntityItemStackRenderer", target: "IClientItemExtensions#getCustomRenderer() / BlockEntityWithoutLevelRenderer", category: "item_rendering", status: "client_adapter_required", notes: "Move the legacy per-item stack renderer into a client-only BlockEntityWithoutLevelRenderer and mark/register the item model for custom rendering. Preserve stack-aware transforms and lighting.", docs: "items/index.md" },
+    Definition { source: "getHorseArmorType", target: "AnimalArmorItem(Holder<ArmorMaterial>, AnimalArmorItem.BodyType.EQUESTRIAN, boolean, Item.Properties)", category: "animal_equipment", status: "property_recovery", notes: "Translate legacy HorseArmorType into the appropriate armor material values and equestrian body type. The old enum combines protection/material identity that must not be reduced to BodyType alone.", docs: "items/tools.md" },
+    Definition { source: "getHorseArmorTexture", target: "AnimalArmorItem#getTexture() / AnimalArmorItem#getOverlayTexture()", category: "animal_equipment", status: "resource_adapter_required", notes: "Recover the legacy texture path as the target animal-armor texture and optional overlay resource. If the source chooses a texture dynamically from the wearer or stack, a static AnimalArmorItem resource is insufficient and needs a custom renderer/behavior adapter.", docs: "items/tools.md" },
+    Definition { source: "getMetadata", target: "DataComponents#CUSTOM_MODEL_DATA / DataComponents#DAMAGE / item model overrides", category: "item_variants", status: "semantic_adapter_required", notes: "Legacy metadata is overloaded between durability and subtype/model selection. Inspect its callers: use DAMAGE for true wear, CUSTOM_MODEL_DATA plus model definitions for visual variants, and preserve any NBT-specific mapping instead of treating every metadata value as damage.", docs: "items/datacomponents.md" },
 ];
 
 fn property_call_regex() -> &'static Regex {
@@ -164,6 +188,13 @@ mod tests {
             "getArmorModel", "getColorFromItemStack", "getIcon", "getIconIndex",
             "shouldCauseReequipAnimation", "isBookEnchantable", "isRepairable",
             "onHorseArmorTick", "createEntity",
+            "canContinueUsing", "canDisableShield", "canApplyAtEnchantingTable",
+            "canDestroyBlockInCreative", "canItemEditBlocks", "getHighlightTip",
+            "getCreatorModId", "getSubItems", "getCreativeTab", "getCreativeTabs",
+            "getFontRenderer", "getSmeltingExperience", "getDamage", "setDamage",
+            "isDamaged", "isDamageable", "getXpRepairRatio", "isValidArmor",
+            "getEquipmentSlot", "isBeaconPayment", "getTileEntityItemStackRenderer",
+            "getHorseArmorType", "getHorseArmorTexture", "getMetadata",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -192,6 +223,20 @@ mod tests {
             "Item.Properties#component(DataComponents.TOOL, Tool) / Tool.Rule#correctForDrops");
         assert_eq!(target("createEntity"),
             "IItemExtension#hasCustomEntity(ItemStack) / IItemExtension#createEntity(Level, Entity, ItemStack)");
+        assert_eq!(target("canContinueUsing"), "IItemExtension#canContinueUsing(ItemStack, ItemStack)");
+        assert_eq!(target("canDisableShield"), "IItemExtension#canDisableShield(ItemStack, ItemStack, LivingEntity, LivingEntity)");
+        assert_eq!(target("canApplyAtEnchantingTable"), "IItemExtension#isPrimaryItemFor(ItemStack, Holder<Enchantment>)");
+        assert_eq!(target("getHighlightTip"), "IItemExtension#getHighlightTip(ItemStack, Component)");
+        assert_eq!(target("getCreatorModId"), "IItemExtension#getCreatorModId(ItemStack)");
+        assert_eq!(target("getFontRenderer"), "IClientItemExtensions#getFont(ItemStack, FontContext)");
+        assert_eq!(target("getDamage"), "IItemExtension#getDamage(ItemStack)");
+        assert_eq!(target("setDamage"), "IItemExtension#setDamage(ItemStack, int)");
+        assert_eq!(target("isDamaged"), "IItemExtension#isDamaged(ItemStack)");
+        assert_eq!(target("getXpRepairRatio"), "IItemExtension#getXpRepairRatio(ItemStack)");
+        assert_eq!(target("isValidArmor"), "IItemExtension#canEquip(ItemStack, EquipmentSlot, LivingEntity)");
+        assert_eq!(target("getEquipmentSlot"), "IItemExtension#getEquipmentSlot(ItemStack)");
+        assert_eq!(target("isBeaconPayment"), "ItemTags#BEACON_PAYMENT_ITEMS");
+        assert_eq!(target("getTileEntityItemStackRenderer"), "IClientItemExtensions#getCustomRenderer() / BlockEntityWithoutLevelRenderer");
 
         for unsupported_legacy_override in [
             "getArmorColor", "canElytraFly", "elytraFlightTick", "onItemExpire",
@@ -256,6 +301,52 @@ mod tests {
             assert!(detected.contains(expected), "declaration scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 12);
+    }
+
+    #[test]
+    fn detects_extended_112_item_api_declarations() {
+        let source = r#"
+            class ExtendedLegacyItem extends Item {
+                public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack) { return true; }
+                public boolean canDisableShield(ItemStack stack, ItemStack shield, EntityLivingBase entity, EntityLivingBase attacker) { return true; }
+                public boolean canApplyAtEnchantingTable(ItemStack stack, Enchantment enchantment) { return true; }
+                public boolean canDestroyBlockInCreative(World world, BlockPos pos, ItemStack stack, EntityPlayer player) { return true; }
+                public boolean canItemEditBlocks() { return false; }
+                public String getHighlightTip(ItemStack stack, String displayName) { return displayName; }
+                public String getCreatorModId(ItemStack stack) { return null; }
+                public void getSubItems(CreativeTabs tab, NonNullList<ItemStack> items) { }
+                public CreativeTabs getCreativeTab() { return null; }
+                public CreativeTabs[] getCreativeTabs() { return new CreativeTabs[0]; }
+                public FontRenderer getFontRenderer(ItemStack stack) { return null; }
+                public float getSmeltingExperience(ItemStack stack) { return 0.0F; }
+                public int getDamage(ItemStack stack) { return 0; }
+                public void setDamage(ItemStack stack, int damage) { }
+                public boolean isDamaged(ItemStack stack) { return false; }
+                public boolean isDamageable() { return false; }
+                public float getXpRepairRatio(ItemStack stack) { return 1.0F; }
+                public boolean isValidArmor(ItemStack stack, EntityEquipmentSlot slot, Entity entity) { return false; }
+                public EntityEquipmentSlot getEquipmentSlot(ItemStack stack) { return null; }
+                public boolean isBeaconPayment(ItemStack stack) { return false; }
+                public TileEntityItemStackRenderer getTileEntityItemStackRenderer() { return null; }
+                public HorseArmorType getHorseArmorType(ItemStack stack) { return HorseArmorType.NONE; }
+                public String getHorseArmorTexture(EntityLiving horse, ItemStack stack) { return ""; }
+                public int getMetadata(ItemStack stack) { return 0; }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "canContinueUsing", "canDisableShield", "canApplyAtEnchantingTable",
+            "canDestroyBlockInCreative", "canItemEditBlocks", "getHighlightTip",
+            "getCreatorModId", "getSubItems", "getCreativeTab", "getCreativeTabs",
+            "getFontRenderer", "getSmeltingExperience", "getDamage", "setDamage",
+            "isDamaged", "isDamageable", "getXpRepairRatio", "isValidArmor",
+            "getEquipmentSlot", "isBeaconPayment", "getTileEntityItemStackRenderer",
+            "getHorseArmorType", "getHorseArmorTexture", "getMetadata",
+        ] {
+            assert!(detected.contains(expected), "declaration scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 24);
     }
 
     #[test]
