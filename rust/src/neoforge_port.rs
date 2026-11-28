@@ -3411,7 +3411,7 @@ fn generate_blocks_java(
     block_entities: &[NativeBlockEntityPlan],
 ) -> String {
     let gravity_imports = if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
-        "import net.minecraft.util ColorRGBA;\nimport net.minecraft.world.level.block.ColoredFallingBlock;\n"
+        "import net.minecraft.util.ColorRGBA;\nimport net.minecraft.world.level.block.ColoredFallingBlock;\n"
     } else {
         ""
     };
