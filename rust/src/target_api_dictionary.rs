@@ -383,12 +383,18 @@ const DEFINITIONS: &[Definition] = &[
     t!("BlockEntity", "getBlockState", "BlockState getBlockState()", "block_entity", "Do not substitute this object-returning getter for legacy integer metadata. Convert the current state with the source mod's explicit metadata/property codec; metadata is not a modern state-list index.", "net/minecraft/world/level/block/entity/BlockEntity.html", ""),
 
     // Inventories, fluids, energy and capabilities.
-    t!("IItemHandler", "getSlots", "int getSlots()", "inventory", "Expose a stable slot count; do not assume a backing Container exists.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#getSizeInventory"),
-    t!("IItemHandler", "getStackInSlot", "ItemStack getStackInSlot(int)", "inventory", "Return a safe stack view/copy according to handler contract.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#getStackInSlot"),
-    t!("IItemHandler", "insertItem", "ItemStack insertItem(int, ItemStack, boolean)", "inventory", "Return the remaining stack; simulate must not mutate inventory.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#setInventorySlotContents"),
-    t!("IItemHandler", "extractItem", "ItemStack extractItem(int, int, boolean)", "inventory", "Simulated extraction must not mutate inventory; honor slot and item limits.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#decrStackSize"),
-    t!("IItemHandler", "getSlotLimit", "int getSlotLimit(int)", "inventory", "Per-slot limits may differ from the inventory-wide stack limit.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#getInventoryStackLimit"),
-    t!("IItemHandler", "isItemValid", "boolean isItemValid(int, ItemStack)", "inventory", "Slot validity is independent of current slot contents.", "net/neoforged/neoforge/items/IItemHandler.html", "IInventory#isItemValidForSlot"),
+    t!("Nameable", "getName", "Component getName()", "inventory_identity", "Convert legacy string names to Component; preserve custom-name versus translation-key behavior.", "net/minecraft/world/Nameable.html", "IWorldNameable#getName"),
+    t!("Nameable", "getDisplayName", "Component getDisplayName()", "inventory_identity", "Return the rendered display Component, preserving custom names and translation components rather than converting to plain strings.", "net/minecraft/world/Nameable.html", "IWorldNameable#getDisplayName"),
+    t!("Nameable", "hasCustomName", "boolean hasCustomName()", "inventory_identity", "Check whether an explicit custom name is present; do not treat a default translation key as custom.", "net/minecraft/world/Nameable.html", "IWorldNameable#hasCustomName"),
+    t!("WorldlyContainer", "getSlotsForFace", "int[] getSlotsForFace(Direction)", "inventory_sided", "Preserve exact per-side slot index array and Direction conversion; slot numbers are relative to the underlying inventory, not the filtered wrapper.", "net/minecraft/world/WorldlyContainer.html", "ISidedInventory#getSlotsForFace"),
+    t!("WorldlyContainer", "canPlaceItemThroughFace", "boolean canPlaceItemThroughFace(int, ItemStack, Direction)", "inventory_sided", "Adapt side-sensitive insertion rules and preserve queried slot, full stack and face; this is not equivalent to IItemHandler#isItemValid without a side wrapper.", "net/minecraft/world/WorldlyContainer.html", "ISidedInventory#canInsertItem"),
+    t!("WorldlyContainer", "canTakeItemThroughFace", "boolean canTakeItemThroughFace(int, ItemStack, Direction)", "inventory_sided", "Adapt side-sensitive extraction rules and preserve queried slot, stack and face; actual extraction still runs through the inventory's removal operation.", "net/minecraft/world/WorldlyContainer.html", "ISidedInventory#canExtractItem"),
+    t!("IItemHandler", "getSlots", "int getSlots()", "inventory", "Expose a stable slot count; do not assume a backing Container exists.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
+    t!("IItemHandler", "getStackInSlot", "ItemStack getStackInSlot(int)", "inventory", "Return a safe stack view/copy according to handler contract.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
+    t!("IItemHandler", "insertItem", "ItemStack insertItem(int, ItemStack, boolean)", "inventory", "Return the remaining stack; simulate must not mutate inventory.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
+    t!("IItemHandler", "extractItem", "ItemStack extractItem(int, int, boolean)", "inventory", "Simulated extraction must not mutate inventory; honor slot and item limits.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
+    t!("IItemHandler", "getSlotLimit", "int getSlotLimit(int)", "inventory", "Per-slot limits may differ from the inventory-wide stack limit.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
+    t!("IItemHandler", "isItemValid", "boolean isItemValid(int, ItemStack)", "inventory", "Slot validity is independent of current slot contents.", "net/neoforged/neoforge/items/IItemHandler.html", ""),
     t!("IFluidHandler", "getTanks", "int getTanks()", "fluids", "Tank count and per-tank properties should be preserved.", "net/neoforged/neoforge/fluids/capability/IFluidHandler.html", "IFluidHandler#getTankProperties"),
     t!("IFluidHandler", "getFluidInTank", "FluidStack getFluidInTank(int)", "fluids", "Return the contents of an indexed tank without mutating it.", "net/neoforged/neoforge/fluids/capability/IFluidHandler.html", "IFluidHandler#getTankProperties"),
     t!("IFluidHandler", "getTankCapacity", "int getTankCapacity(int)", "fluids", "Capacity is per tank and uses Forge/NeoForge fluid units.", "net/neoforged/neoforge/fluids/capability/IFluidHandler.html", "IFluidHandler#getTankProperties"),
@@ -419,14 +425,30 @@ const DEFINITIONS: &[Definition] = &[
     t!("StreamCodec", "decode", "V decode(B)", "networking", "Decode a typed payload and validate lengths, enum ordinals and registry references.", "net/minecraft/network/codec/StreamCodec.html", "IMessage#fromBytes; PacketBuffer#readItemStackFromBuffer; PacketBuffer#readChatComponent; PacketBuffer#readTextComponent"),
 
     // Menus, slots and recipes.
+    t!("Container", "getContainerSize", "int getContainerSize()", "inventory", "Return the number of addressable inventory slots; preserve the distinction between storage slots and menu/quick-access slots.", "net/minecraft/world/Container.html", "IInventory#getSizeInventory"),
+    t!("Container", "getItem", "ItemStack getItem(int)", "inventory", "Read the stack at an inventory index; the returned stack is live container content, so do not mutate it without setItem/setChanged semantics.", "net/minecraft/world/Container.html", "IInventory#getStackInSlot"),
+    t!("Container", "setItem", "void setItem(int, ItemStack)", "inventory", "Replace the complete stack in a slot; this is not an insertion/remainder operation. Preserve legacy count clamping and change notifications.", "net/minecraft/world/Container.html", "IInventory#setInventorySlotContents"),
+    t!("Container", "removeItem", "ItemStack removeItem(int, int)", "inventory", "Extract up to the requested count while preserving inventory callbacks and splitting semantics.", "net/minecraft/world/Container.html", "IInventory#decrStackSize"),
+    t!("Container", "removeItemNoUpdate", "ItemStack removeItemNoUpdate(int)", "inventory", "Remove the entire slot stack without a normal change notification; preserve the source distinction from decrStackSize.", "net/minecraft/world/Container.html", "IInventory#removeStackFromSlot"),
+    t!("Container", "getMaxStackSize", "int getMaxStackSize()", "inventory", "Return the container-wide maximum stack size; per-slot limits may still be narrower.", "net/minecraft/world/Container.html", "IInventory#getInventoryStackLimit"),
+    t!("Container", "canPlaceItem", "boolean canPlaceItem(int, ItemStack)", "inventory", "Validate item placement in the specified slot; do not confuse this with sided automation insertion or a menu Slot predicate.", "net/minecraft/world/Container.html", "IInventory#isItemValidForSlot"),
+    t!("Container", "isEmpty", "boolean isEmpty()", "inventory", "Check every storage slot and preserve empty-stack semantics; do not infer emptiness from slot count.", "net/minecraft/world/Container.html", "IInventory#isEmpty"),
+    t!("Container", "clearContent", "void clearContent()", "inventory", "Clear all inventory stacks and preserve setChanged/dirty notifications expected by the backing container.", "net/minecraft/world/Container.html", "IInventory#clear"),
+    t!("Container", "setChanged", "void setChanged()", "inventory", "Mark backing inventory state dirty; this does not send menu slot packets by itself.", "net/minecraft/world/Container.html", "IInventory#markDirty"),
+    t!("Container", "stillValid", "boolean stillValid(Player)", "inventory_lifecycle", "Preserve player-specific usability checks, distance/ownership and world validity; menu validity is not simply block identity.", "net/minecraft/world/Container.html", "IInventory#isUsableByPlayer"),
+    t!("Container", "startOpen", "void startOpen(Player)", "inventory_lifecycle", "Preserve per-player open hooks and viewer counts; this may trigger chest sounds or lock/viewer behavior.", "net/minecraft/world/Container.html", "IInventory#openInventory"),
+    t!("Container", "stopOpen", "void stopOpen(Player)", "inventory_lifecycle", "Preserve close hooks and viewer counts when the final player stops viewing; do not substitute AbstractContainerMenu#removed.", "net/minecraft/world/Container.html", "IInventory#closeInventory"),
+    t!("ContainerData", "get", "int get(int)", "menus", "Expose synchronized integer data such as furnace progress; preserve field indices and signed integer interpretation.", "net/minecraft/world/inventory/ContainerData.html", "IInventory#getField"),
+    t!("ContainerData", "set", "void set(int, int)", "menus", "Write synchronized menu data using stable indices; do not treat field index as an inventory slot.", "net/minecraft/world/inventory/ContainerData.html", "IInventory#setField"),
+    t!("ContainerData", "getCount", "int getCount()", "menus", "Return the number of synchronized integer fields and keep it separate from inventory slot count.", "net/minecraft/world/inventory/ContainerData.html", "IInventory#getFieldCount"),
     t!("AbstractContainerMenu", "quickMoveStack", "ItemStack quickMoveStack(Player, int)", "menus", "Translate slot ranges and merge direction; preserve the empty-stack return contract.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#transferStackInSlot"),
     t!("AbstractContainerMenu", "stillValid", "boolean stillValid(Player)", "menus", "Validate distance, block identity, ownership and spectator access.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#canInteractWith"),
     t!("AbstractContainerMenu", "slotsChanged", "void slotsChanged(Container)", "menus", "Recompute crafting and other derived state after backing inventory changes.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#detectAndSendChanges"),
     t!("AbstractContainerMenu", "removed", "void removed(Player)", "menus", "Close menu and return/drop carried items where needed.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#onContainerClosed"),
     t!("AbstractContainerMenu", "broadcastChanges", "void broadcastChanges()", "menus", "Synchronize slots and data slots to listeners.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#detectAndSendChanges"),
     t!("AbstractContainerMenu", "clicked", "void clicked(int, int, ClickType, Player)", "menus", "Preserve click type, carried stack and slot index semantics.", "net/minecraft/world/inventory/AbstractContainerMenu.html", "Container#slotClick"),
-    t!("Slot", "mayPlace", "boolean mayPlace(ItemStack)", "menus", "Slot-specific insertion filter; inventory-wide validity is not enough.", "net/minecraft/world/inventory/Slot.html", "IInventory#isItemValidForSlot"),
-    t!("Slot", "mayPickup", "boolean mayPickup(Player)", "menus", "Preserve ownership, lock and extraction restrictions.", "net/minecraft/world/inventory/Slot.html", "ISidedInventory#canExtractItem"),
+    t!("Slot", "mayPlace", "boolean mayPlace(ItemStack)", "menus", "Slot-specific insertion filter; inventory-wide validity is not enough.", "net/minecraft/world/inventory/Slot.html", ""),
+    t!("Slot", "mayPickup", "boolean mayPickup(Player)", "menus", "Preserve ownership, lock and extraction restrictions.", "net/minecraft/world/inventory/Slot.html", ""),
     t!("Recipe", "matches", "boolean matches(I, Level)", "recipes", "Use the correct RecipeInput type and level context.", "net/minecraft/world/item/crafting/Recipe.html", "IRecipe#matches"),
     t!("Recipe", "assemble", "ItemStack assemble(I, HolderLookup.Provider)", "recipes", "Return the crafting result and use registry-aware lookup for dynamic outputs.", "net/minecraft/world/item/crafting/Recipe.html", "IRecipe#getCraftingResult"),
     t!("Recipe", "canCraftInDimensions", "boolean canCraftInDimensions(int, int)", "recipes", "Preserve shaped/shapeless dimension constraints.", "net/minecraft/world/item/crafting/Recipe.html", "IRecipe#getRecipeSize"),
@@ -1781,6 +1803,59 @@ mod tests {
         assert_eq!(factory.len(), 1);
         assert!(factory[0].semantic_contract.contains("select a ticker"));
         assert!(!factory[0].legacy_aliases.contains(&"TileEntity#updateEntity".to_string()));
+    }
+
+    #[test]
+    fn legacy_inventory_and_sided_inventory_contracts_map_to_container_interfaces() {
+        for (alias, owner, method) in [
+            ("IInventory#getSizeInventory", "Container", "getContainerSize"),
+            ("IInventory#getStackInSlot", "Container", "getItem"),
+            ("IInventory#setInventorySlotContents", "Container", "setItem"),
+            ("IInventory#decrStackSize", "Container", "removeItem"),
+            ("IInventory#removeStackFromSlot", "Container", "removeItemNoUpdate"),
+            ("IInventory#getInventoryStackLimit", "Container", "getMaxStackSize"),
+            ("IInventory#isItemValidForSlot", "Container", "canPlaceItem"),
+            ("IInventory#isEmpty", "Container", "isEmpty"),
+            ("IInventory#clear", "Container", "clearContent"),
+            ("IInventory#markDirty", "Container", "setChanged"),
+            ("IInventory#isUsableByPlayer", "Container", "stillValid"),
+            ("IInventory#openInventory", "Container", "startOpen"),
+            ("IInventory#closeInventory", "Container", "stopOpen"),
+            ("IInventory#getField", "ContainerData", "get"),
+            ("IInventory#setField", "ContainerData", "set"),
+            ("IInventory#getFieldCount", "ContainerData", "getCount"),
+            ("IWorldNameable#getName", "Nameable", "getName"),
+            ("IWorldNameable#getDisplayName", "Nameable", "getDisplayName"),
+            ("IWorldNameable#hasCustomName", "Nameable", "hasCustomName"),
+            ("ISidedInventory#getSlotsForFace", "WorldlyContainer", "getSlotsForFace"),
+            ("ISidedInventory#canInsertItem", "WorldlyContainer", "canPlaceItemThroughFace"),
+            ("ISidedInventory#canExtractItem", "WorldlyContainer", "canTakeItemThroughFace"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing inventory conversion for {alias} -> {owner}#{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn vanilla_inventory_methods_are_not_misclassified_as_item_handler_operations() {
+        for alias in [
+            "IInventory#getSizeInventory",
+            "IInventory#getStackInSlot",
+            "IInventory#setInventorySlotContents",
+            "IInventory#decrStackSize",
+            "IInventory#getInventoryStackLimit",
+            "IInventory#isItemValidForSlot",
+            "ISidedInventory#canExtractItem",
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().all(|entry| entry.owner != "IItemHandler" && entry.owner != "Slot"),
+                "legacy vanilla inventory alias {alias} incorrectly points at a capability/slot API"
+            );
+        }
     }
 
 }
