@@ -4922,11 +4922,11 @@ mod tests {
         let bedrock_copy = report.blocks.iter().find(|entry| entry.registry_name == "bedrock_copy").unwrap();
         assert_eq!(bedrock_copy.hardness, -1.0);
         let ruby_ore = report.blocks.iter().find(|entry| entry.registry_name == "ruby_ore").unwrap();
-        assert_eq!(ruby_ore.properties["resistance"], 15.0);
+        assert_eq!(ruby_ore.resistance, 15.0);
         assert!(bedrock_copy.random_ticks);
         assert_eq!(bedrock_copy.light_level, 12);
         let ice_copy = report.blocks.iter().find(|entry| entry.registry_name == "ice_copy").unwrap();
-        assert_eq!(ice_copy.properties["friction"], 0.98);
+        assert_eq!(ice_copy.recovered_properties["friction"], 0.98);
         let stone_ore = report.blocks.iter().find(|entry| entry.registry_name == "stone_ore").unwrap();
         assert_eq!(stone_ore.harvest_level, 1);
         assert_eq!(stone_ore.destroy_tool.as_deref(), Some("Pickaxe"));
@@ -4994,7 +4994,7 @@ mod tests {
         ).unwrap()).unwrap();
         assert_eq!(no_drop_loot["pools"].as_array().unwrap().len(), 0);
         let no_drop = report.blocks.iter().find(|entry| entry.registry_name == "no_drop").unwrap();
-        assert_eq!(no_drop.properties["has_gravity"], true);
+        assert_eq!(no_drop.has_gravity, true);
         assert!(no_drop.generated_as.contains("FallingBlock"));
         let class_declaration = blocks_java.find("public final class ModBlocks").unwrap();
         let color_import = blocks_java.find("import net.minecraft.util.ColorRGBA;").unwrap();
@@ -5456,7 +5456,7 @@ mod tests {
             source_path: "CompiledFoodItem.class".to_owned(),
             source_text: "public double getHealAmount() { return 12.0; }\\npublic double getSaturationModifier() { return 0.8; }".to_owned(),
         };
-        let food = recover_food_properties(&food_source).unwrap();
+        let food = recover_food_properties(&food_source, "").unwrap();
         assert_eq!(food.nutrition, 12);
         assert!((food.saturation - 0.8).abs() < 0.001);
 
