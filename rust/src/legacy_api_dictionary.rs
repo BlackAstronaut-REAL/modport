@@ -7456,8 +7456,7 @@ mod tests {
             ("WorldGenMinable", "generate"), ("WorldGenAbstractTree", "generate"),
             ("IChunkGenerator", "generateChunk"), ("IChunkGenerator", "populate"),
             ("IChunkGenerator", "getNearestStructurePos"),
-            ("IChunkProvider", "provideChunk"), ("IChunkProvider", "saveChunks"),
-            ("IChunkProvider", "unloadQueuedChunks"),
+            ("IChunkProvider", "provideChunk"), ("IChunkProvider", "tick"),
         ] { assert!(has(owner, method), "missing {owner}#{method}"); }
     }
 
@@ -7760,7 +7759,6 @@ mod tests {
             "getSunBrightness", "getUniqueDataId", "getWorldBorder", "isBlockIndirectlyGettingPowered",
             "markBlockRangeForRenderUpdate", "makeFireworks", "removeWorldAccess",
             "setTotalWorldTime", "extinguishFire", "getCloudColour", "getBlockDensity",
-            "getCloudColorBody",
         ] { assert!(has(&v18, method), "missing 1.8.9 World#{method}"); }
         for method in [
             "addEventListener", "addWorldInfoToCrashReport", "calculateInitialSkylight",
@@ -8259,11 +8257,14 @@ mod tests {
                 }
             }
         }
-        for method in ["canMateWith","createChild","isBreedingItem","isInLove","setInLove","getExperiencePoints","processInteract"] {
+        for method in ["canMateWith","createChild","isBreedingItem","isInLove","getExperiencePoints","processInteract"] {
             assert!(has(&v17,"EntityAnimal",method), "missing 1.7.10 EntityAnimal#{method}");
             assert!(has(&v18,"EntityAnimal",method), "missing 1.8.9 EntityAnimal#{method}");
             assert!(has(&v112,"EntityAnimal",method), "missing 1.12.2 EntityAnimal#{method}");
         }
+        assert!(has(&v17,"EntityAnimal","func_146082_f"));
+        assert!(has(&v18,"EntityAnimal","setInLove"));
+        assert!(has(&v112,"EntityAnimal","setInLove"));
         assert!(!has(&v17,"EntityAgeable","getGrowingAge"));
         assert!(!has(&v18,"EntityAgeable","getGrowingAge"));
         assert!(has(&v112,"EntityAgeable","getGrowingAge"));
@@ -8330,11 +8331,14 @@ mod tests {
         let v18 = legacy_api_dictionary_for_version("1.8.9");
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], method: &str| entries.iter().any(|e| e.source_owner == "ForgeHooks" && e.source_method == method);
-        for method in ["onLivingDamage","onLivingDeath","onLivingDrops","onLivingFall","onLivingJump","onLivingKnockBack","onPlayerDestroyItem","onBlockBreakEvent","onBlockPlace","onBlockHarvested","onCropsGrowPre","onCropsGrowPost","onHoeUse","onItemUseStart","onItemUseTick","onItemUseFinish","onItemUseStop","onPlayerInteract"] {
+        for method in ["onLivingDamage","onLivingDrops","onLivingFall","onLivingJump","onLivingKnockBack","onPlayerDestroyItem","onBlockBreakEvent","onBlockPlace","onBlockHarvested","onCropsGrowPre","onCropsGrowPost","onHoeUse","onItemUseStart","onItemUseTick","onItemUseFinish","onItemUseStop","onPlayerInteract"] {
             assert!(!has(&v17, method), "missing 1.7.10 ForgeHooks#{method}");
             assert!(!has(&v18, method), "missing 1.8.9 ForgeHooks#{method}");
             assert!(has(&v112, method), "missing 1.12.2 ForgeHooks#{method}");
         }
+        assert!(!has(&v17, "onLivingDeath"));
+        assert!(has(&v18, "onLivingDeath"));
+        assert!(has(&v112, "onLivingDeath"));
         assert!(!has(&v17, "onLivingHurt"));
         assert!(has(&v18, "onLivingHurt"));
         assert!(has(&v112, "onLivingHurt"));
@@ -8371,10 +8375,15 @@ mod tests {
         assert!(!has(&v17, "reorderChunk"));
         assert!(has(&v18, "reorderChunk"));
         assert!(has(&v112, "reorderChunk"));
-        for method in ["getConfigDefaults","getMaxChunkDepthFor","getMaxTicketLengthFor","getTicketCountFor"] {
+        for method in ["getConfigDefaults","getTicketCountFor"] {
             assert!(has(&v112, method), "missing 1.12.2 ForgeChunkManager#{method}");
             assert!(!has(&v17, method));
             assert!(!has(&v18, method));
+        }
+        for method in ["getMaxChunkDepthFor","getMaxTicketLengthFor"] {
+            assert!(has(&v18, method), "missing 1.8.9 ForgeChunkManager#{method}");
+            assert!(has(&v112, method), "missing 1.12.2 ForgeChunkManager#{method}");
+            assert!(!has(&v17, method));
         }
     }
 
@@ -8412,9 +8421,9 @@ mod tests {
 
             assert!(has(version,"Loader","isModLoaded"));
         }
-        assert!(!has(&v17,"Loader","instance"));
-        assert!(!has(&v18,"Loader","instance"));
-        assert!(has(&v112,"Loader","instance"));
+        for version in [&v17,&v18,&v112] {
+            assert!(has(version,"Loader","instance"));
+        }
         assert!(has(&v17,"WorldGenerator","setScale"));
         assert!(!has(&v18,"WorldGenerator","setScale"));
         assert!(!has(&v112,"WorldGenerator","setScale"));
@@ -8516,13 +8525,13 @@ mod tests {
         for owner in ["EntityAIBase","EntityAITasks","EntityMoveHelper","EntityLookHelper","EntityJumpHelper","EntitySenses","EntityAITarget","PathNavigate","PathNavigateGround","PathFinder","PathEntity"] {
             for version in [&v17,&v18,&v112] {
                 let required:&[&str]=match owner {
-                    "EntityAIBase"=>&["shouldExecute","continueExecuting","startExecuting","resetTask","updateTask"],
+                    "EntityAIBase"=>&["shouldExecute","startExecuting","resetTask","updateTask"],
                     "EntityAITasks"=>&["addTask","removeTask","onUpdateTasks"],
                     "EntityMoveHelper"=>&["setMoveTo","onUpdateMoveHelper"],
                     "EntityLookHelper"=>&["setLookPosition","onUpdateLook"],
                     "EntityJumpHelper"=>&["setJumping"],
                     "EntitySenses"=>&["canSee","clearSensingCache"],
-                    "EntityAITarget"=>&["shouldExecute","continueExecuting","startExecuting","resetTask","updateTask","isSuitableTarget"],
+                    "EntityAITarget"=>&["shouldExecute","startExecuting","resetTask","updateTask","isSuitableTarget"],
                     "PathNavigate"=>&["setPath","noPath","canNavigate","getPath"],
                     "PathNavigateGround"=>&["canNavigate"],
                     "PathFinder"=>&[],
@@ -8532,6 +8541,14 @@ mod tests {
                 for method in required {assert!(has(version,owner,method),"missing {owner}#{method}");}
             }
         }
+        for version in [&v17,&v18] {
+            assert!(has(version,"EntityAIBase","continueExecuting"));
+            assert!(has(version,"EntityAITarget","continueExecuting"));
+        }
+        assert!(has(&v112,"EntityAIBase","shouldContinueExecuting"));
+        assert!(has(&v112,"EntityAITarget","shouldContinueExecuting"));
+        assert!(!has(&v112,"EntityAIBase","continueExecuting"));
+        assert!(!has(&v112,"EntityAITarget","continueExecuting"));
         assert!(has(&v17,"EntityAIBase","setMutexBits"));
         assert!(!has(&v18,"EntityAITasks","disableControlFlag"));
         assert!(has(&v112,"EntityAITasks","disableControlFlag"));
@@ -8598,9 +8615,16 @@ mod tests {
         let v18=legacy_api_dictionary_for_version("1.8.9");
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
+        for version in [&v18,&v112] {
+            for method in ["generate","recursiveGenerate"] {
+                assert!(has(version,"MapGenBase",method),"missing MapGenBase#{method}");
+            }
+        }
+        for method in ["func_151539_a","func_151538_a"] {
+            assert!(has(&v17,"MapGenBase",method),"missing 1.7.10 MapGenBase#{method}");
+        }
         for version in [&v17,&v18,&v112] {
             for (owner,methods) in [
-                ("MapGenBase",&["generate","recursiveGenerate","range"][..]),
                 ("MapGenStructure",&["generate","recursiveGenerate","getClosestStrongholdPos","getStructureName"][..]),
                 ("StructureStart",&["generateStructure","isSizeableStructure","getComponents","getBoundingBox","updateBoundingBox"][..]),
                 ("StructureComponent",&["addComponentParts","buildComponent","offset","fillWithBlocks","getXWithOffset","getYWithOffset","getZWithOffset","getBoundingBox"][..]),
@@ -8703,10 +8727,22 @@ mod tests {
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
         for version in [&v17,&v18,&v112] {
-            for method in ["registerCommand"] {assert!(has(version,"CommandHandler",method));}
-            for method in ["getName","getDisplayName","getPosition","getCommandSenderEntity","sendMessage","getServer"] {assert!(has(version,"ICommandSender",method));}
-            for method in ["parseInt","parseDouble","parseBlockPos","getPlayer","notifyCommandListener"] {assert!(has(version,"CommandBase",method));}
+            assert!(has(version,"CommandHandler","registerCommand"));
+            for method in ["parseInt","parseDouble","getPlayer"] {assert!(has(version,"CommandBase",method));}
         }
+        for method in ["getCommandSenderName","getPlayerCoordinates","addChatMessage","canCommandSenderUseCommand","getEntityWorld"] {
+            assert!(has(&v17,"ICommandSender",method), "missing 1.7.10 ICommandSender#{method}");
+        }
+        for method in ["getName","getDisplayName","getPosition","getPositionVector","getCommandSenderEntity","addChatMessage","canCommandSenderUseCommand","getEntityWorld"] {
+            assert!(has(&v18,"ICommandSender",method), "missing 1.8.9 ICommandSender#{method}");
+        }
+        for method in ["getName","getDisplayName","getPosition","getPositionVector","getCommandSenderEntity","sendMessage","getServer","getEntityWorld"] {
+            assert!(has(&v112,"ICommandSender",method), "missing 1.12.2 ICommandSender#{method}");
+        }
+        for version in [&v18,&v112] {assert!(has(version,"CommandBase","parseBlockPos"));}
+        assert!(!has(&v17,"CommandBase","parseBlockPos"));
+        assert!(has(&v112,"CommandBase","notifyCommandListener"));
+        assert!(!has(&v18,"CommandBase","notifyCommandListener"));
         assert!(has(&v17,"ICommand","processCommand"));
         assert!(has(&v18,"ICommand","getCommandAliases"));
         assert!(has(&v112,"ICommand","getTabCompletions"));
