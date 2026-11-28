@@ -114,7 +114,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "isValidArmor", target: "IItemExtension#canEquip(ItemStack, EquipmentSlot, LivingEntity)", category: "equipment", status: "signature_adapter_required", notes: "Translate the legacy EntityEquipmentSlot and Entity values to EquipmentSlot and LivingEntity. Preserve entity-specific slot eligibility rather than relying only on a static equippable component.", docs: "items/tools.md" },
     Definition { source: "getEquipmentSlot", target: "IItemExtension#getEquipmentSlot(ItemStack)", category: "equipment", status: "direct_extension", notes: "Preserve the stack-sensitive non-default equipment-slot selection; return null when the modern default slot inference should apply.", docs: "items/tools.md" },
     Definition { source: "isBeaconPayment", target: "ItemTags#BEACON_PAYMENT_ITEMS", category: "tags", status: "tag_adapter", notes: "Translate stack-sensitive beacon payment eligibility into the minecraft:beacon_payment_items tag when it is static. Dynamic source predicates require retaining the beacon payment decision in a behavior adapter.", docs: "items/index.md" },
-    Definition { source: "getTileEntityItemStackRenderer", target: "IClientItemExtensions#getCustomRenderer() / BlockEntityWithoutLevelRenderer", category: "item_rendering", status: "client_adapter_required", notes: "Move the legacy per-item stack renderer into a client-only BlockEntityWithoutLevelRenderer and mark/register the item model for custom rendering. Preserve stack-aware transforms and lighting.", docs: "items/index.md" },
+    Definition { source: "setTileEntityItemStackRenderer", target: "Item#initializeClient(Consumer<IClientItemExtensions>) / IClientItemExtensions#getCustomRenderer()", category: "item_rendering", status: "client_adapter_required", notes: "The legacy API exposes a setter, while getTileEntityItemStackRenderer() is final and cannot be overridden. Move the supplied TileEntityItemStackRenderer into a client-only IClientItemExtensions#getCustomRenderer implementation and mark/register the item model for custom rendering.", docs: "items/index.md" },
     Definition { source: "getHorseArmorType", target: "AnimalArmorItem(Holder<ArmorMaterial>, AnimalArmorItem.BodyType.EQUESTRIAN, boolean, Item.Properties)", category: "animal_equipment", status: "property_recovery", notes: "Translate legacy HorseArmorType into the appropriate armor material values and equestrian body type. The old enum combines protection/material identity that must not be reduced to BodyType alone.", docs: "items/tools.md" },
     Definition { source: "getHorseArmorTexture", target: "AnimalArmorItem#getTexture() / AnimalArmorItem#getOverlayTexture()", category: "animal_equipment", status: "resource_adapter_required", notes: "Recover the legacy texture path as the target animal-armor texture and optional overlay resource. If the source chooses a texture dynamically from the wearer or stack, a static AnimalArmorItem resource is insufficient and needs a custom renderer/behavior adapter.", docs: "items/tools.md" },
     Definition { source: "getMetadata", target: "DataComponents#CUSTOM_MODEL_DATA / DataComponents#DAMAGE / item model overrides", category: "item_variants", status: "semantic_adapter_required", notes: "Legacy metadata is overloaded between durability and subtype/model selection. Inspect its callers: use DAMAGE for true wear, CUSTOM_MODEL_DATA plus model definitions for visual variants, and preserve any NBT-specific mapping instead of treating every metadata value as damage.", docs: "items/datacomponents.md" },
@@ -123,7 +123,7 @@ const DEFINITIONS: &[Definition] = &[
 fn property_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible)\s*\("
+        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer)\s*\("
     ).expect("static legacy item property-call regex"))
 }
 
@@ -193,7 +193,7 @@ mod tests {
             "getCreatorModId", "getSubItems", "getCreativeTab", "getCreativeTabs",
             "getFontRenderer", "getSmeltingExperience", "getDamage", "setDamage",
             "isDamaged", "isDamageable", "getXpRepairRatio", "isValidArmor",
-            "getEquipmentSlot", "isBeaconPayment", "getTileEntityItemStackRenderer",
+            "getEquipmentSlot", "isBeaconPayment", "setTileEntityItemStackRenderer",
             "getHorseArmorType", "getHorseArmorTexture", "getMetadata",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(target("isValidArmor"), "IItemExtension#canEquip(ItemStack, EquipmentSlot, LivingEntity)");
         assert_eq!(target("getEquipmentSlot"), "IItemExtension#getEquipmentSlot(ItemStack)");
         assert_eq!(target("isBeaconPayment"), "ItemTags#BEACON_PAYMENT_ITEMS");
-        assert_eq!(target("getTileEntityItemStackRenderer"), "IClientItemExtensions#getCustomRenderer() / BlockEntityWithoutLevelRenderer");
+        assert_eq!(target("setTileEntityItemStackRenderer"), "Item#initializeClient(Consumer<IClientItemExtensions>) / IClientItemExtensions#getCustomRenderer()");
 
         for unsupported_legacy_override in [
             "getArmorColor", "canElytraFly", "elytraFlightTick", "onItemExpire",
@@ -327,7 +327,7 @@ mod tests {
                 public boolean isValidArmor(ItemStack stack, EntityEquipmentSlot slot, Entity entity) { return false; }
                 public EntityEquipmentSlot getEquipmentSlot(ItemStack stack) { return null; }
                 public boolean isBeaconPayment(ItemStack stack) { return false; }
-                public TileEntityItemStackRenderer getTileEntityItemStackRenderer() { return null; }
+                ExtendedLegacyItem() { setTileEntityItemStackRenderer(new TileEntityItemStackRenderer()); }
                 public HorseArmorType getHorseArmorType(ItemStack stack) { return HorseArmorType.NONE; }
                 public String getHorseArmorTexture(EntityLiving horse, ItemStack stack) { return ""; }
                 public int getMetadata(ItemStack stack) { return 0; }
@@ -358,6 +358,7 @@ mod tests {
                     setMaxStackSize(16);
                     setNoRepair();
                     setContainerItem(Items.BUCKET);
+                    setTileEntityItemStackRenderer(new TileEntityItemStackRenderer());
                 }
             }
         "#);
@@ -366,6 +367,7 @@ mod tests {
         assert!(called.contains("setMaxStackSize"));
         assert!(called.contains("setNoRepair"));
         assert!(called.contains("setContainerItem"));
+        assert!(called.contains("setTileEntityItemStackRenderer"));
         let food_calls = map_legacy_item_methods(r#"
             class FoodItem extends ItemFood {
                 FoodItem() {
