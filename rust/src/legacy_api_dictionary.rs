@@ -3195,6 +3195,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("CraftingManager", "registerRecipe", V_112, "crafting_register_recipe", "RecipeManager registration / recipe serializer", "recipes", "registration_adapter_required", "Preserve recipe ID, serializer, recipe ordering and duplicate-key behavior.", "net/minecraft/item/crafting/CraftingManager.html"),
 
     d!("FurnaceRecipes", "smelting", V_17, "furnace_recipes_singleton", "RecipeManager smelting registry", "recipes", "automatic_rename_candidate", "Preserve singleton registry identity and registration lifecycle.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
+    d!("FurnaceRecipes", "instance", V_18, "furnace_recipes_instance", "RecipeManager smelting recipe registry", "recipes", "automatic_rename_candidate", "Preserve the static singleton identity and do not create parallel recipe registries.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
     d!("FurnaceRecipes", "getSmeltingResult", V_ALL, "furnace_smelting_result", "RecipeManager furnace recipe lookup", "recipes", "adapter_required", "Preserve item metadata matching, NBT behavior, output stack and recipe precedence.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
     d!("FurnaceRecipes", "getSmeltingList", V_ALL, "furnace_smelting_list", "Furnace recipe registry", "recipes", "adapter_required", "Preserve mutable registry map iteration and exact input-to-output mapping.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
     d!("FurnaceRecipes", "getSmeltingExperience", V_18, "furnace_smelting_experience", "AbstractFurnaceBlockEntity experience storage", "recipes", "adapter_required", "Preserve per-output XP values and fractional XP accumulation.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
@@ -8269,24 +8270,26 @@ mod tests {
         assert!(!has(&v17,"EntityAnimal","processInteract"));
         assert!(!has(&v18,"EntityAnimal","processInteract"));
         assert!(has(&v112,"EntityAnimal","processInteract"));
-        assert!(!has(&v17,"EntityAgeable","getGrowingAge"));
-        assert!(!has(&v18,"EntityAgeable","getGrowingAge"));
-        assert!(has(&v112,"EntityAgeable","getGrowingAge"));
-        assert!(!has(&v17,"EntityAnimal","resetInLove"));
-        assert!(has(&v18,"EntityAnimal","resetInLove"));
-        assert!(has(&v112,"EntityAnimal","resetInLove"));
+        for version in [&v17,&v18,&v112] {
+            assert!(has(version,"EntityAgeable","getGrowingAge"));
+            assert!(has(version,"EntityAnimal","resetInLove"));
+        }
         for method in ["createChild","getScaleForAge","isChild","setGrowingAge","setScaleForAge"] {
             assert!(has(&v17,"EntityAgeable",method), "missing 1.7.10 EntityAgeable#{method}");
             assert!(has(&v18,"EntityAgeable",method), "missing 1.8.9 EntityAgeable#{method}");
             assert!(has(&v112,"EntityAgeable",method), "missing 1.12.2 EntityAgeable#{method}");
         }
-        for method in ["getOwner","isSitting","isTamed","setSitting","setTamed","shouldAttackEntity","shouldAttackPlayer"] {
+        for method in ["getOwner","isSitting","isTamed","setSitting","setTamed","shouldAttackPlayer"] {
             assert!(has(&v17,"EntityTameable",method), "missing 1.7.10 EntityTameable#{method}");
             assert!(has(&v18,"EntityTameable",method), "missing 1.8.9 EntityTameable#{method}");
             assert!(has(&v112,"EntityTameable",method), "missing 1.12.2 EntityTameable#{method}");
         }
-        assert!(has(&v112,"EntityTameable","getOwnerId"));
+        assert!(!has(&v17,"EntityTameable","shouldAttackEntity"));
+        assert!(has(&v18,"EntityTameable","shouldAttackEntity"));
+        assert!(has(&v112,"EntityTameable","shouldAttackEntity"));
         assert!(!has(&v17,"EntityTameable","getOwnerId"));
+        assert!(has(&v18,"EntityTameable","getOwnerId"));
+        assert!(has(&v112,"EntityTameable","getOwnerId"));
     }
 
     #[test]
@@ -8690,10 +8693,13 @@ mod tests {
             for method in ["matches","getCraftingResult","getRecipeOutput"] {
                 assert!(has(version,"IRecipe",method),"missing IRecipe#{method}");
             }
-            assert!(has(version,"FurnaceRecipes","smelting"));
             assert!(has(version,"FurnaceRecipes","getSmeltingResult"));
             assert!(has(version,"IFuelHandler","getBurnTime"));
         }
+        assert!(has(&v17,"FurnaceRecipes","smelting"));
+        assert!(!has(&v17,"FurnaceRecipes","instance"));
+        assert!(has(&v18,"FurnaceRecipes","instance"));
+        assert!(has(&v112,"FurnaceRecipes","instance"));
         assert!(has(&v17,"FurnaceRecipes","func_151398_b"));
         assert!(has(&v18,"FurnaceRecipes","getSmeltingExperience"));
         assert!(has(&v112,"FurnaceRecipes","getSmeltingExperience"));
