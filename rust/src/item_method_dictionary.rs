@@ -135,6 +135,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
     Definition { source: "getDefaultInstance", target: "Item#getDefaultInstance() -> ItemStack", category: "item_stack", status: "direct_override", notes: "Preserve any non-empty default stack data, count, custom name, components, or NBT initialized by the legacy override. Do not assume the empty/default ItemStack is equivalent when a mod supplies a configured template.", docs: "items/index.md" },
+    Definition { source: "getDisplayDamage", target: "ItemStack#getDamageValue() / DataComponents#DAMAGE", category: "durability", status: "signature_adapter_required", notes: "This deprecated 1.7.10 display-damage query returns the stack damage used for UI/model selection. Map it to the modern stack damage value only when the source uses the returned value for wear; when it represents subtypes, use CUSTOM_MODEL_DATA/model dispatch instead.", docs: "items/datacomponents.md" },
     Definition { source: "getDestroySpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "direct_override", notes: "This is the 1.12.2 name of the stack- and block-state-sensitive mining-speed method. Keep it distinct from getStrVsBlock/getDigSpeed in older releases and preserve all custom per-stack/state calculations.", docs: "items/tools.md" },
     Definition { source: "getDigSpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "signature_adapter_required", notes: "The 1.7.10 method receives Block plus metadata rather than a BlockState. Resolve the matching target state without losing metadata-sensitive variants, and preserve any source behavior that differs by block metadata.", docs: "items/tools.md" },
     Definition { source: "getPropertyGetter", target: "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction", category: "item_rendering", status: "client_registry_adapter_required", notes: "Legacy IItemPropertyGetter instances are registered under ResourceLocation keys. Resolve the equivalent modern client ItemPropertyFunction from ItemProperties for the specific stack and key; do not attempt to transfer the server-side getter object across the network.", docs: "items/index.md" },
@@ -262,6 +263,7 @@ mod tests {
             "isWolfsFavoriteMeat", "isShield",
             "getMovingObjectPositionFromPlayer", "getChestGenBase",
             "getDefaultInstance", "getDestroySpeed", "getDigSpeed",
+            "getDisplayDamage",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
             "doesContainerItemLeaveCraftingGrid",
         ] {
@@ -340,6 +342,7 @@ mod tests {
         assert_eq!(target("getMovingObjectPositionFromPlayer"), "Entity#pick(double, float, boolean) -> HitResult");
         assert_eq!(target("getChestGenBase"), "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier");
         assert_eq!(target("getDefaultInstance"), "Item#getDefaultInstance() -> ItemStack");
+        assert_eq!(target("getDisplayDamage"), "ItemStack#getDamageValue() / DataComponents#DAMAGE");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
         assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
@@ -553,6 +556,19 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 13);
+    }
+
+    #[test]
+    fn detects_legacy_display_damage_hook() {
+        let source = r#"
+            class OldDisplayDamageItem extends Item {
+                public int getDisplayDamage(ItemStack stack) { return stack.getItemDamageForDisplay(); }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        assert!(detected.contains("getDisplayDamage"));
+        assert_eq!(detected.len(), 1);
     }
 
     #[test]
