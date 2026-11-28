@@ -82,7 +82,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "setMaxDamage", target: "Item.Properties#durability(int) / DataComponents#MAX_DAMAGE", category: "durability", status: "automatic_property", notes: "Static max-damage values can be transferred to Item.Properties#durability; per-stack dynamic behavior requires a component adapter.", docs: "items/index.md" },
     Definition { source: "setMaxStackSize", target: "Item.Properties#stacksTo(int) / DataComponents#MAX_STACK_SIZE", category: "stacking", status: "automatic_property", notes: "Static stack limits can be transferred to Item.Properties#stacksTo.", docs: "items/index.md" },
     Definition { source: "setContainerItem", target: "Item.Properties#craftRemainder(Item) / IItemExtension#getCraftingRemainingItem(ItemStack)", category: "crafting", status: "automatic_or_dynamic_adapter", notes: "Use a property for fixed vanilla remainder items; dynamic stack-dependent remainder behavior needs the extension hook.", docs: "items/index.md" },
-    Definition { source: "onPlayerStoppedUsing", target: "Item#releaseUsing(ItemStack, Level, LivingEntity, int)", category: "use_animation", status: "signature_adapter_required", notes: "Preserve the remaining-use-ticks countdown passed by the legacy hook; derive elapsed charge as useDuration minus timeLeft only where the legacy body does so. Retain bow release events and side-specific effects.", docs: "items/index.md" },
+    Definition { source: "onPlayerStoppedUsing", target: "IItemExtension#onStopUsing(ItemStack, LivingEntity, int)", category: "use_animation", status: "signature_adapter_required", notes: "This is the closest NeoForge 21.1 hook for the legacy stop-using callback and receives the stack, living entity, and remaining-use count. Preserve the countdown convention. If the source separately overrides completion behavior, map that to Item#finishUsingItem; do not conflate finishing with stopping.", docs: "items/index.md" },
     Definition { source: "getToolClasses", target: "Item.Properties#component(DataComponents.TOOL, Tool) / Tool.Rule", category: "mining", status: "manual_adapter_required", notes: "Translate the legacy stack-sensitive tool-class set into block tags and Tool.Rule entries. NeoForge 1.21.1 has no Item.Properties#tool method; write the Tool data component with component(DataComponents.TOOL, tool). Preserve custom tool classes through generated tags.", docs: "items/tools.md" },
     Definition { source: "getHarvestLevel", target: "Item.Properties#component(DataComponents.TOOL, Tool) / Tool.Rule#correctForDrops", category: "mining", status: "manual_adapter_required", notes: "Modern Tool.Rule has a correctForDrops boolean, not a numeric harvest-level field. Reconstruct level thresholds by generating tier/tool-class block tags and correctForDrops predicates, or retain a runtime query where exact source semantics require it. The 1.12.2 overload also receives player and block state, so player- or state-dependent decisions cannot be represented by a static Tool component alone.", docs: "items/tools.md" },
     Definition { source: "getArmorModel", target: "IClientItemExtensions#getHumanoidArmorModel(LivingEntity, ItemStack, EquipmentSlot, HumanoidModel<?>)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate the wearing entity, stack, armor slot, and original model in the exact target order. Convert legacy numeric armor slots (1.8.9) or EntityEquipmentSlot values (1.12.2) to EquipmentSlot. Preserve model properties or use getGenericArmorModel when a non-humanoid model is required.", docs: "items/tools.md" },
@@ -136,6 +136,10 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
     Definition { source: "getDefaultInstance", target: "Item#getDefaultInstance() -> ItemStack", category: "item_stack", status: "direct_override", notes: "Preserve any non-empty default stack data, count, custom name, components, or NBT initialized by the legacy override. Do not assume the empty/default ItemStack is equivalent when a mod supplies a configured template.", docs: "items/index.md" },
     Definition { source: "getDisplayDamage", target: "ItemStack#getDamageValue() / DataComponents#DAMAGE", category: "durability", status: "signature_adapter_required", notes: "This deprecated 1.7.10 display-damage query returns the stack damage used for UI/model selection. Map it to the modern stack damage value only when the source uses the returned value for wear; when it represents subtypes, use CUSTOM_MODEL_DATA/model dispatch instead.", docs: "items/datacomponents.md" },
+    Definition { source: "getByNameOrId", target: "BuiltInRegistries.ITEM#getOptional(ResourceLocation)", category: "registry_lookup", status: "registry_adapter_required", notes: "Parse the legacy string into a namespaced ResourceLocation, preserving the source default-namespace rule for unqualified names. Keep the optional/unknown-name behavior explicit; do not silently return AIR when the old code expected null.", docs: "registries/index.md" },
+    Definition { source: "getIdFromItem", target: "BuiltInRegistries.ITEM#getId(Item)", category: "registry_lookup", status: "runtime_id_adapter_required", notes: "Modern registries still expose runtime integer IDs, but they are not durable identifiers and may change with registry composition. Use getKey(item) for saves, configs, networking, and cross-world references; keep getId only for code that truly needs the current session's numeric ID.", docs: "registries/index.md" },
+    Definition { source: "getItemById", target: "Item#byId(int) / BuiltInRegistries.ITEM.byId(int)", category: "registry_lookup", status: "runtime_id_adapter_required", notes: "This legacy numeric lookup only preserves the current runtime registry mapping. Never persist the integer across worlds or versions; when the call originates from stored data, replace it with a ResourceLocation registry lookup and retain out-of-range behavior.", docs: "registries/index.md" },
+    Definition { source: "getItemFromBlock", target: "Block#asItem()", category: "registry_lookup", status: "direct_adapter", notes: "Translate the static legacy Block-to-Item lookup to the modern block's asItem accessor. Preserve AIR as the fallback for blocks without a corresponding placeable item.", docs: "registries/index.md" },
     Definition { source: "getDestroySpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "direct_override", notes: "This is the 1.12.2 name of the stack- and block-state-sensitive mining-speed method. Keep it distinct from getStrVsBlock/getDigSpeed in older releases and preserve all custom per-stack/state calculations.", docs: "items/tools.md" },
     Definition { source: "getDigSpeed", target: "Item#getDestroySpeed(ItemStack, BlockState) -> float", category: "mining", status: "signature_adapter_required", notes: "The 1.7.10 method receives Block plus metadata rather than a BlockState. Resolve the matching target state without losing metadata-sensitive variants, and preserve any source behavior that differs by block metadata.", docs: "items/tools.md" },
     Definition { source: "getPropertyGetter", target: "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction", category: "item_rendering", status: "client_registry_adapter_required", notes: "Legacy IItemPropertyGetter instances are registered under ResourceLocation keys. Resolve the equivalent modern client ItemPropertyFunction from ItemProperties for the specific stack and key; do not attempt to transfer the server-side getter object across the network.", docs: "items/index.md" },
@@ -181,6 +185,13 @@ fn property_call_regex() -> &'static Regex {
     ).expect("static legacy item property-call regex"))
 }
 
+fn registry_lookup_call_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\\b(?:net\\.minecraft\\.item\\.)?Item\\s*\\.\\s*(?P<name>getByNameOrId|getIdFromItem|getItemById|getItemFromBlock)\\s*\\("
+    ).expect("static legacy Item registry lookup call regex"))
+}
+
 fn declaration_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
@@ -204,9 +215,17 @@ pub fn map_legacy_item_methods(source: &str) -> Vec<ItemMethodMapping> {
         .captures_iter(source)
         .filter_map(|capture| capture.name("name").map(|value| value.as_str().to_owned()))
         .collect();
+    // Static Item registry helpers are commonly called rather than overridden.
+    // Only accept explicitly Item-qualified calls to avoid matching unrelated helpers.
+    let registry_calls: BTreeSet<String> = registry_lookup_call_regex()
+        .captures_iter(source)
+        .filter_map(|capture| capture.name("name").map(|value| value.as_str().to_owned()))
+        .collect();
 
     DEFINITIONS.iter()
-        .filter(|definition| declared.contains(definition.source) || property_calls.contains(definition.source))
+        .filter(|definition| declared.contains(definition.source)
+            || property_calls.contains(definition.source)
+            || registry_calls.contains(definition.source))
         .map(to_mapping)
         .collect()
 }
@@ -264,6 +283,7 @@ mod tests {
             "getMovingObjectPositionFromPlayer", "getChestGenBase",
             "getDefaultInstance", "getDestroySpeed", "getDigSpeed",
             "getDisplayDamage",
+            "getByNameOrId", "getIdFromItem", "getItemById", "getItemFromBlock",
             "getPropertyGetter", "hasCustomProperties", "rayTrace",
             "doesContainerItemLeaveCraftingGrid",
         ] {
@@ -343,6 +363,11 @@ mod tests {
         assert_eq!(target("getChestGenBase"), "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier");
         assert_eq!(target("getDefaultInstance"), "Item#getDefaultInstance() -> ItemStack");
         assert_eq!(target("getDisplayDamage"), "ItemStack#getDamageValue() / DataComponents#DAMAGE");
+        assert_eq!(target("onPlayerStoppedUsing"), "IItemExtension#onStopUsing(ItemStack, LivingEntity, int)");
+        assert_eq!(target("getByNameOrId"), "BuiltInRegistries.ITEM#getOptional(ResourceLocation)");
+        assert_eq!(target("getIdFromItem"), "BuiltInRegistries.ITEM#getId(Item)");
+        assert_eq!(target("getItemById"), "Item#byId(int) / BuiltInRegistries.ITEM.byId(int)");
+        assert_eq!(target("getItemFromBlock"), "Block#asItem()");
         assert_eq!(target("getDestroySpeed"), "Item#getDestroySpeed(ItemStack, BlockState) -> float");
         assert_eq!(target("getPropertyGetter"), "ItemProperties#getProperty(ItemStack, ResourceLocation) -> ItemPropertyFunction");
         assert_eq!(target("hasCustomProperties"), "ItemProperties property registration catalog / item model property dispatch");
@@ -556,6 +581,26 @@ mod tests {
             assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 13);
+    }
+
+    #[test]
+    fn detects_qualified_static_item_registry_helpers() {
+        let source = r#"
+            class LegacyRegistryCalls {
+                void resolve(String id, int numericId, Item item, Block block) {
+                    Item byName = Item.getByNameOrId(id);
+                    int runtimeId = Item.getIdFromItem(item);
+                    Item byId = Item.getItemById(numericId);
+                    Item fromBlock = Item.getItemFromBlock(block);
+                }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in ["getByNameOrId", "getIdFromItem", "getItemById", "getItemFromBlock"] {
+            assert!(detected.contains(expected), "registry-call scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 4);
     }
 
     #[test]
