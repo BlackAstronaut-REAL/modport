@@ -296,7 +296,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -347,7 +347,11 @@ pub fn map_legacy_item_methods(source: &str) -> Vec<ItemMethodMapping> {
     let item_stack_calls: BTreeSet<String> = item_stack_method_call_regex()
         .captures_iter(source)
         .filter(|capture| capture.name("receiver")
-            .map(|value| item_stack_variables.contains(value.as_str()))
+            .map(|value| {
+                let receiver: String = value.as_str().chars().filter(|ch| !ch.is_whitespace()).collect();
+                let variable = receiver.strip_prefix("this.").unwrap_or(&receiver);
+                item_stack_variables.contains(variable)
+            })
             .unwrap_or(false))
         .filter_map(|capture| capture.name("name")
             .map(|value| format!("ItemStack#{}", value.as_str())))
@@ -905,7 +909,9 @@ mod tests {
     fn detects_methods_called_on_declared_itemstack_variables() {
         let source = r#"
             class LegacyStackUser extends Item {
+                private ItemStack held;
                 public ItemStack mutateStack(ItemStack stack, EntityPlayer player, World world, IBlockState state) {
+                    this.held.getCount();
                     Item item = stack.getItem();
                     int count = stack.getCount();
                     stack.grow(2);
