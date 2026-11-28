@@ -67,7 +67,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "onDroppedByPlayer", target: "ItemTossEvent / player item-drop event adapter", category: "events", status: "event_adapter_required", notes: "Move behavior to the relevant NeoForge event path and preserve cancellation semantics.", docs: "items/index.md" },
     Definition { source: "onItemPickup", target: "Player/item pickup event adapter", category: "events", status: "event_adapter_required", notes: "Move pickup behavior to the relevant event and preserve cancellation and stack-transfer semantics.", docs: "items/index.md" },
     Definition { source: "onBlockStartBreak", target: "PlayerInteractEvent.LeftClickBlock / block-break event adapter", category: "events", status: "event_adapter_required", notes: "This is not a direct Item override in the target API. Reconstruct intended timing and cancellation behavior with the appropriate event.", docs: "items/interactionpipeline.md" },
-    Definition { source: "setPotionEffect", target: "FoodProperties.Builder#effect(Supplier<MobEffectInstance>, float)", category: "food_effects", status: "effect_adapter_required", notes: "Recover the effect registry entry, duration, amplifier, and chance. Use the supplier overload to avoid premature effect classloading.", docs: "items/index.md" },
+    Definition { source: "setPotionEffect", target: "Overload split: Item#setPotionEffect(String) -> RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...); ItemFood#setPotionEffect(...) -> FoodProperties.Builder#effect(Supplier<MobEffectInstance>, float) / Consumable#onConsume(...)", category: "potion_and_food_effects", status: "overload_adapter_required", notes: "This name has two incompatible legacy meanings. Item#setPotionEffect(String) (1.7.10) stores an ingredient-to-potion transformation string; reconstruct the input potion, reagent, and output potion and register it through RegisterBrewingRecipesEvent#getBuilder().addMix or addRecipe. ItemFood#setPotionEffect(int, int, int, float) (1.7.10) and ItemFood#setPotionEffect(PotionEffect, float) (1.12.2) apply a probabilistic status effect after eating; migrate that to FoodProperties effects or a Consumable ApplyStatusEffectsConsumeEffect. The name-only scanner cannot resolve the overload, so inspect owner and parameter types before selecting either path.", docs: "items/index.md" },
     Definition { source: "setAlwaysEdible", target: "FoodProperties.Builder#alwaysEdible()", category: "food", status: "automatic_property", notes: "A static always-edible flag can be emitted on the modern food builder.", docs: "items/index.md" },
     Definition { source: "getItemStackDisplayName", target: "Item#getName(ItemStack) -> Component", category: "localization", status: "signature_adapter_required", notes: "Translate the legacy String-returning display name to a text Component and preserve stack-sensitive naming.", docs: "items/index.md" },
     Definition { source: "getMaxDamage", target: "Item#getMaxDamage(ItemStack) / DataComponents#MAX_DAMAGE", category: "durability", status: "stack_sensitive_adapter_required", notes: "The maximum damage is represented by the stack's MAX_DAMAGE component in the modern item model; preserve any dynamic per-stack calculation.", docs: "items/datacomponents.md" },
@@ -134,6 +134,19 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "shouldCauseBlockBreakReset", target: "IItemExtension#shouldCauseBlockBreakReset(ItemStack, ItemStack)", category: "mining", status: "signature_adapter_required", notes: "Preserve old-stack/new-stack comparison semantics so switching equivalent stacks does not unnecessarily reset block breaking. The modern hook is exposed through the item-stack extension.", docs: "items/interactionpipeline.md" },
     Definition { source: "renderHelmetOverlay", target: "IClientItemExtensions#renderHelmetOverlay(ItemStack, Player, GuiGraphics, DeltaTracker)", category: "armor_rendering", status: "client_adapter_required", notes: "Translate ScaledResolution and partialTicks to GuiGraphics and DeltaTracker. Keep all overlay rendering client-only and preserve the legacy condition that the item is currently worn in the helmet slot.", docs: "items/tools.md" },
     Definition { source: "getAnimationParameters", target: "ItemProperties#register / client item model properties / custom renderer", category: "item_rendering", status: "client_adapter_required", notes: "The Forge ITimeValue map has no direct modern counterpart. Recover each time value and its update source, then expose the required float predicates to item model dispatch or evaluate them in a client renderer; preserve world/entity nullability.", docs: "items/index.md" },
+    Definition { source: "getPotionEffect", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...) or #addRecipe(IBrewingRecipe)", category: "brewing", status: "recipe_recovery_adapter_required", notes: "The 1.7.10 Item method returns a legacy potion-effect transformation string for a brewing reagent. Parse the legacy PotionHelper expression into potion input, ingredient, and output definitions and register an equivalent modern brewing recipe; do not confuse this with MobEffectInstance applied by eating food.", docs: "items/index.md" },
+    Definition { source: "isPotionIngredient", target: "RegisterBrewingRecipesEvent / PotionBrewing.Builder recipe registration", category: "brewing", status: "semantic_adapter_required", notes: "Legacy true means the item has potion-ingredient transformation data, not merely that it appears as a reagent in any recipe. Preserve this distinction in the migration report or a generated ingredient registry; the modern brewing API has no per-Item isPotionIngredient flag.", docs: "items/index.md" },
+    Definition { source: "isItemTool", target: "ItemStack#has(DataComponents.TOOL) / ItemStack#isDamageableItem() / ItemStack#getMaxStackSize()", category: "mining", status: "semantic_adapter_required", notes: "The 1.7.10 predicate is a convenience test based on damageability and stack-size constraints, not the modern correct-drops query. Recreate the original boolean expression from the source/API release instead of substituting isCorrectToolForDrops.", docs: "items/tools.md" },
+    Definition { source: "setTextureName", target: "assets/<modid>/models/item/<item>.json#textures / item model resource", category: "item_rendering", status: "resource_adapter_required", notes: "Translate the legacy namespace:path texture name into a modern item model JSON texture reference and ensure the matching texture resource is copied. This is a resource property, not a modern Item.Properties setter.", docs: "items/index.md" },
+    Definition { source: "getIconFromDamage", target: "Item model dispatch / DataComponents#CUSTOM_MODEL_DATA and item model definitions", category: "item_rendering", status: "resource_adapter_required", notes: "Convert metadata-to-icon selection into explicit model dispatch cases. If the metadata is true durability rather than a subtype, use the damage property instead of CUSTOM_MODEL_DATA.", docs: "items/index.md" },
+    Definition { source: "getIconFromDamageForRenderPass", target: "Item model dispatch / item model tint and layer definitions", category: "item_rendering", status: "resource_adapter_required", notes: "Preserve both metadata and render-pass inputs. Generate separate model/layer or tint entries for each pass; do not flatten multi-pass items to one texture when passes carry separate geometry or colors.", docs: "items/index.md" },
+    Definition { source: "getRenderPasses", target: "Item model dispatch / multi-layer item model definitions", category: "item_rendering", status: "resource_adapter_required", notes: "Translate the metadata-dependent pass count into explicit model variants or a custom ItemModel. Each legacy render pass may contribute a distinct layer, tint, or transform.", docs: "items/index.md" },
+    Definition { source: "requiresMultipleRenderPasses", target: "Item model dispatch / multi-layer item model definitions", category: "item_rendering", status: "resource_adapter_required", notes: "Preserve the legacy gate that decides whether multiple render passes are used. Modern item rendering has no matching Item boolean; encode the actual layers in the selected client item/model or custom renderer.", docs: "items/index.md" },
+    Definition { source: "registerIcons", target: "Item model JSON and ResourceLocation texture registration", category: "item_rendering", status: "resource_adapter_required", notes: "Recover every atlas sprite registered by the legacy method and emit model texture references plus copied texture resources. This method is a resource-registration callback and cannot be translated into a runtime Item override.", docs: "items/index.md" },
+    Definition { source: "getIconString", target: "Item model JSON texture ResourceLocation", category: "item_rendering", status: "resource_adapter_required", notes: "Translate the legacy icon string (including its namespace and path) to the texture resource used by the generated model JSON. Do not mistake it for a translation key or registry ID.", docs: "items/index.md" },
+    Definition { source: "getSpriteNumber", target: "Item model atlas resource / ResourceLocation", category: "item_rendering", status: "resource_adapter_required", notes: "The old terrain-versus-items atlas integer has no equivalent item API in modern rendering. Route the recovered sprite to the correct modern atlas/model resource and avoid carrying the numeric atlas index forward.", docs: "items/index.md" },
+    Definition { source: "onEaten", target: "Item#finishUsingItem(ItemStack, Level, LivingEntity) -> ItemStack", category: "food", status: "signature_adapter_required", notes: "The 1.7.10 ItemFood callback returns the resulting stack after consumption; preserve stack decrement, food-stat updates, sounds, effect application, and logical-side checks. In 1.12.2, inspect onFoodEaten separately because it is a protected post-consumption hook rather than this return-valued override.", docs: "items/index.md" },
+    Definition { source: "onFoodEaten", target: "Consumable#onConsume(ConsumeEffect) / Item#finishUsingItem(ItemStack, Level, LivingEntity)", category: "food_effects", status: "consume_effect_adapter_required", notes: "The 1.12.2 ItemFood hook runs after the food is consumed and is commonly overridden for custom status effects. Convert standard effects to ApplyStatusEffectsConsumeEffect with the original chance; arbitrary world/player mutations need a registered custom ConsumeEffect or finishUsingItem adapter.", docs: "items/index.md" },
     Definition { source: "getNBTShareTag", target: "DataComponents#CUSTOM_DATA / DataComponentType network codec", category: "networking", status: "component_codec_adapter_required", notes: "The 1.12.2 method supplies the stack's outgoing share payload. Move the state into an explicit persistent and network-synchronized DataComponentType; preserve which fields are synchronized to clients rather than copying all private NBT blindly.", docs: "items/datacomponents.md" },
     Definition { source: "readNBTShareTag", target: "DataComponents#CUSTOM_DATA / DataComponentType network codec", category: "networking", status: "component_codec_adapter_required", notes: "Translate the inbound NBTTagCompound into the same registered component schema used by getNBTShareTag. Preserve null handling and server/client ownership; do not implement a second independent codec.", docs: "items/datacomponents.md" },
     Definition { source: "updateItemStackNBT", target: "ItemStack#applyComponents(DataComponentPatch) / DataComponents#CUSTOM_DATA", category: "item_variants", status: "nbt_migration_adapter_required", notes: "This legacy loader hook mutates stack NBT before normal use. Recover only the fields it initializes and migrate them into typed data components or CUSTOM_DATA; retain registry lookups and defaulting behavior.", docs: "items/datacomponents.md" },
@@ -146,7 +159,7 @@ const DEFINITIONS: &[Definition] = &[
 fn property_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer|setHasSubtypes|setFull3D|setCreativeTab|setUnlocalizedName|setHarvestLevel|addPropertyOverride)\s*\("
+        r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer|setHasSubtypes|setFull3D|setCreativeTab|setUnlocalizedName|setHarvestLevel|addPropertyOverride|setTextureName)\s*\("
     ).expect("static legacy item property-call regex"))
 }
 
@@ -224,6 +237,10 @@ mod tests {
             "renderHelmetOverlay", "getAnimationParameters",
             "getNBTShareTag", "readNBTShareTag", "updateItemStackNBT",
             "getUnlocalizedName", "getUnlocalizedNameInefficiently", "isInCreativeTab", "isMap",
+            "getPotionEffect", "isPotionIngredient", "isItemTool", "setTextureName",
+            "getIconFromDamage", "getIconFromDamageForRenderPass", "getRenderPasses",
+            "requiresMultipleRenderPasses", "registerIcons", "getIconString", "getSpriteNumber",
+            "onEaten", "onFoodEaten",
         ] {
             assert!(names.contains(expected), "missing dictionary entry: {expected}");
         }
@@ -283,6 +300,14 @@ mod tests {
         assert_eq!(target("getUnlocalizedName"), "Item#getDescriptionId() / Item#getDescriptionId(ItemStack)");
         assert_eq!(target("isInCreativeTab"), "BuildCreativeModeTabContentsEvent#getTabKey() / CreativeModeTab.DisplayItemsGenerator");
         assert_eq!(target("isMap"), "ItemStack#has(DataComponents.MAP_ID) / MapItem behavior");
+        assert_eq!(target("getPotionEffect"), "RegisterBrewingRecipesEvent / PotionBrewing.Builder#addMix(...) or #addRecipe(IBrewingRecipe)");
+        assert_eq!(target("isPotionIngredient"), "RegisterBrewingRecipesEvent / PotionBrewing.Builder recipe registration");
+        assert_eq!(target("isItemTool"), "ItemStack#has(DataComponents.TOOL) / ItemStack#isDamageableItem() / ItemStack#getMaxStackSize()");
+        assert_eq!(target("setTextureName"), "assets/<modid>/models/item/<item>.json#textures / item model resource");
+        assert_eq!(target("onEaten"), "Item#finishUsingItem(ItemStack, Level, LivingEntity) -> ItemStack");
+        assert!(target("setPotionEffect").contains("Overload split:"));
+        assert!(target("setPotionEffect").contains("Item#setPotionEffect(String)"));
+        assert!(target("setPotionEffect").contains("ItemFood#setPotionEffect"));
 
         for unsupported_legacy_override in [
             "getArmorColor", "canElytraFly", "elytraFlightTick", "onItemExpire",
@@ -456,6 +481,38 @@ mod tests {
             assert!(detected.contains(expected), "declaration scanner missed: {expected}");
         }
         assert_eq!(detected.len(), 7);
+    }
+
+    #[test]
+    fn detects_legacy_brewing_food_and_render_resource_hooks() {
+        let source = r#"
+            class LegacyItemExtras extends Item {
+                public String getPotionEffect(ItemStack stack) { return null; }
+                public boolean isPotionIngredient(ItemStack stack) { return false; }
+                public boolean isItemTool(ItemStack stack) { return false; }
+                public IIcon getIconFromDamage(int metadata) { return null; }
+                public IIcon getIconFromDamageForRenderPass(int metadata, int pass) { return null; }
+                public int getRenderPasses(int metadata) { return 1; }
+                public boolean requiresMultipleRenderPasses() { return false; }
+                public void registerIcons(IIconRegister register) { }
+                protected String getIconString() { return "example:item"; }
+                public int getSpriteNumber() { return 1; }
+                public ItemStack onEaten(ItemStack stack, World world, EntityPlayer player) { return stack; }
+                protected void onFoodEaten(ItemStack stack, World world, EntityPlayer player) { }
+                LegacyItemExtras() { setTextureName("example:item"); }
+            }
+        "#;
+        let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
+            .map(|entry| entry.source_method).collect();
+        for expected in [
+            "getPotionEffect", "isPotionIngredient", "isItemTool", "getIconFromDamage",
+            "getIconFromDamageForRenderPass", "getRenderPasses", "requiresMultipleRenderPasses",
+            "registerIcons", "getIconString", "getSpriteNumber", "onEaten", "onFoodEaten",
+            "setTextureName",
+        ] {
+            assert!(detected.contains(expected), "declaration/call scanner missed: {expected}");
+        }
+        assert_eq!(detected.len(), 13);
     }
 
     #[test]
