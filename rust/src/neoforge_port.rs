@@ -3438,7 +3438,8 @@ public final class ModBlocks {{
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
 "#);
     if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
-        body.push_str("import net.minecraft.world.level.block.FallingBlock;\n");
+        body.push_str("import net.minecraft.util.ColorRGBA;\n");
+        body.push_str("import net.minecraft.world.level.block.ColoredFallingBlock;\n");
     }
     for block in blocks {
         let field = java_field_name(&block.id, "BLOCK");
@@ -3468,7 +3469,7 @@ public final class ModBlocks {{
         let entity = block_entities.iter()
             .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
         let block_parent = if has_gravity {
-            "FallingBlock"
+            "ColoredFallingBlock"
         } else {
             match block.shape.as_str() {
                 "slab" => "SlabBlock",
@@ -3476,12 +3477,16 @@ public final class ModBlocks {{
                 _ => "Block",
             }
         };
-        let constructor_super = match block.shape.as_str() {
-            "stairs" if !has_gravity => "super(Blocks.STONE_STAIRS.defaultBlockState(), properties);",
-            _ => "super(properties);",
+        let constructor_super = if has_gravity {
+            "super(new ColorRGBA(0xFFFFFFFF), properties);"
+        } else {
+            match block.shape.as_str() {
+                "stairs" => "super(Blocks.STONE_STAIRS.defaultBlockState(), properties);",
+                _ => "super(properties);",
+            }
         };
         let block_factory = if has_gravity {
-            format!("new FallingBlock({properties})")
+            format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties})")
         } else {
             match block.shape.as_str() {
                 "slab" => format!("new SlabBlock({properties})"),
@@ -4989,7 +4994,11 @@ mod tests {
         let no_drop = report.blocks.iter().find(|entry| entry.registry_name == "no_drop").unwrap();
         assert_eq!(no_drop.properties["has_gravity"], true);
         assert!(no_drop.generated_as.contains("FallingBlock"));
-        assert!(blocks_java.contains("new FallingBlock(BlockBehaviour.Properties.of()"));
+        assert!(blocks_java.contains("import net.minecraft.util.ColorRGBA;"));
+        assert!(blocks_java.contains("import net.minecraft.world.level.block.ColoredFallingBlock;"));
+        assert!(blocks_java.contains("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), BlockBehaviour.Properties.of()"));
+        assert!(!blocks_java.contains("import net.minecraft.world.level.block.FallingBlock;"));
+        assert!(!blocks_java.contains("new FallingBlock("));
         let items_java = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java")).unwrap();
         assert!(items_java.contains("ITEMS.register(\"ruby\""));
         assert!(items_java.contains("new BlockItem"));
