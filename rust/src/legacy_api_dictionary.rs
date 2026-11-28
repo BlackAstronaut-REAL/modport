@@ -7038,9 +7038,10 @@ mod tests {
         }
         assert!(has(&v112, "ISpecialArmor", "handleUnblockableDamage"));
         assert!(!has(&v17, "ISpecialArmor", "handleUnblockableDamage"));
-        assert!(has(&v17, "IThrowableEntity", "getThrower"));
-        assert!(has(&v18, "IThrowableEntity", "setThrower"));
-        assert!(!has(&v112, "IThrowableEntity", "getThrower"));
+        for version in [&v17,&v18,&v112] {
+            assert!(has(version, "IThrowableEntity", "getThrower"));
+            assert!(has(version, "IThrowableEntity", "setThrower"));
+        }
     }
 
 
@@ -7508,7 +7509,7 @@ mod tests {
             e.source_owner == owner && e.source_method == method);
         for (owner, method) in [
             ("ChunkProviderServer", "provideChunk"), ("ChunkProviderServer", "queueUnload"),
-            ("ChunkProviderServer", "unloadQueuedChunks"),
+            ("ChunkProviderServer", "tick"),
             ("ChunkProviderClient", "getLoadedChunks"),
             ("ChunkCache", "getBlockState"), ("ChunkCache", "getTileEntity"),
             ("WorldBorder", "setTransition"), ("WorldBorder", "contains"),
@@ -8141,7 +8142,7 @@ mod tests {
         for method in [
             "getAbsorptionAmount", "setAbsorptionAmount", "getAlwaysRenderNameTagForRender",
             "getArmorInventoryList", "getArmorVisibility", "getDeathSound", "getDefaultEyeHeight",
-            "getDisplayNameString", "getHeldEquipment", "getItemStackFromSlot", "getMaxInPortalTime",
+            "getDisplayNameString", "getHeldEquipment", "getMaxInPortalTime",
             "getName", "getOfflineUUID", "getPortalCooldown", "getSpawnDimension", "getSplashSound",
             "getSwimSound", "getTeam", "getWorldScoreboard", "getYOffset", "getUUID",
             "handleStatusUpdate", "hasSpawnDimension", "interactOn", "isAllowEdit",
@@ -8158,6 +8159,7 @@ mod tests {
         assert!(!has(&v17, "handleStatusUpdate"));
         assert!(!has(&v112, "handleHealthUpdate"));
         assert!(!has(&v112, "interactWith"));
+        assert!(v112.iter().any(|entry| entry.source_owner == "EntityLivingBase" && entry.source_method == "getItemStackFromSlot"));
     }
 
 
@@ -8225,9 +8227,11 @@ mod tests {
             "getLeashed", "getLeashedToEntity", "getLivingSound", "getMaxSpawnedInChunk",
             "getTalkInterval", "hasHome", "getHomePosition", "getMaximumHomeDistance",
             "setAttackTarget", "getAttackTarget", "setLeashedToEntity", "clearLeashed",
-            "detachHome", "isWithinHomeDistanceFromPosition", "onSpawnWithEgg", "despawnEntity",
+            "detachHome", "isWithinHomeDistanceFromPosition", "despawnEntity",
             "canDespawn", "updateAITasks", "updateEntityActionState",
         ] { assert!(has(&v18, method), "missing 1.8.9 EntityLiving#{method}"); }
+        assert!(has(&v18,"EntityLiving","onInitialSpawn"));
+        assert!(!has(&v18,"EntityLiving","onSpawnWithEgg"));
         for method in [
             "getBlockPathWeight", "getCanSpawnHere", "getLivingSound", "getMaxSpawnedInChunk",
             "getTalkInterval", "hasHome", "getHomePosition", "getMaximumHomeDistance",
@@ -8287,10 +8291,12 @@ mod tests {
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], method: &str| entries.iter().any(|e| e.source_owner == "EntityVillager" && e.source_method == method);
         for version in [&v17,&v18,&v112] {
-            for method in ["getCustomer","getProfession","getRecipes","getVillagerInventory","setCustomer","setRecipes","updateAITasks"] {
+            for method in ["getCustomer","getProfession","getRecipes","setCustomer","setRecipes","updateAITasks"] {
                 assert!(has(version,method), "missing shared villager API {method}");
             }
         }
+        for version in [&v18,&v112] { assert!(has(version,"getVillagerInventory")); }
+        assert!(!has(&v17,"getVillagerInventory"));
         assert!(has(&v112,"getProfessionForge"));
         assert!(!has(&v17,"getProfessionForge"));
     }
@@ -8440,9 +8446,13 @@ mod tests {
             assert!(!has(&v17, "DimensionManager", method));
             assert!(!has(&v112, "DimensionManager", method));
         }
-        for method in ["createProviderFor", "getCurrentSaveRootDirectory", "getDimensions", "getIDs", "getProvider", "getRegisteredDimensions", "getWorld", "getWorlds", "init", "initDimension", "isDimensionRegistered", "isWorldQueuedToUnload", "keepDimensionLoaded", "loadDimensionDataMap", "saveDimensionDataMap", "setWorld", "unloadWorld", "unloadWorlds", "shouldLoadSpawn"] {
+        for method in ["createProviderFor", "getCurrentSaveRootDirectory", "getDimensions", "getIDs", "getProvider", "getRegisteredDimensions", "getWorld", "getWorlds", "init", "initDimension", "isDimensionRegistered", "isWorldQueuedToUnload", "keepDimensionLoaded", "loadDimensionDataMap", "saveDimensionDataMap", "setWorld", "unloadWorld", "unloadWorlds"] {
             assert!(has(&v112, "DimensionManager", method), "missing 1.12.2 DimensionManager#{}", method);
         }
+        assert!(has(&v18, "DimensionManager", "shouldLoadSpawn"));
+        assert!(!has(&v17, "DimensionManager", "shouldLoadSpawn"));
+        assert!(!has(&v112, "DimensionManager", "shouldLoadSpawn"));
+        assert!(has(&v112, "DimensionType", "shouldLoadSpawn"));
         assert!(!has(&v17, "DimensionManager", "getNextFreeDimId"));
         assert!(has(&v18, "DimensionManager", "getNextFreeDimId"));
         assert!(has(&v112, "DimensionManager", "getNextFreeDimId"));
@@ -8457,9 +8467,14 @@ mod tests {
         let v18 = legacy_api_dictionary_for_version("1.8.9");
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], owner: &str, method: &str| entries.iter().any(|e| e.source_owner == owner && e.source_method == method);
-        for version in [&v17,&v18,&v112] {
-            for method in ["registerBiomeType","getTypesForBiome","getBiomesForType","isBiomeOfType"] { assert!(has(version,"BiomeDictionary",method)); }
-            for method in ["addBiome","addSpawnBiome","removeSpawnBiome","addVillageBiome","getBiomes","getBiomesToSpawnIn"] { assert!(has(version,"BiomeManager",method)); }
+        for method in ["registerBiomeType","getTypesForBiome","getBiomesForType","isBiomeOfType"] {
+            assert!(has(&v18,"BiomeDictionary",method), "missing 1.8.9 BiomeDictionary#{method}");
+        }
+        for method in ["addTypes","getTypes","getBiomes","hasType","hasAnyType","areSimilar"] {
+            assert!(has(&v112,"BiomeDictionary",method), "missing 1.12.2 BiomeDictionary#{method}");
+        }
+        for version in [&v18,&v112] {
+            for method in ["addBiome","addSpawnBiome","removeSpawnBiome","addVillageBiome","getBiomes"] { assert!(has(version,"BiomeManager",method)); }
         }
     }
 
@@ -8470,12 +8485,21 @@ mod tests {
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], owner: &str, method: &str| entries.iter().any(|e| e.source_owner == owner && e.source_method == method);
         for version in [&v17,&v18,&v112] {
-            for method in ["registerVillageTradeHandler","registerVillageCreationHandler","getRegisteredVillagers","getVillagerSkin","getVillageCreationHandlerList"] {
+                for method in ["registerVillageCreationHandler","getVillageComponent"] {
                 assert!(has(version,"VillagerRegistry",method));
             }
             assert!(has(version,"FMLInterModComms","sendMessage"));
             assert!(has(version,"FMLInterModComms.IMCEvent","getMessages"));
         }
+        assert!(has(&v17,"VillagerRegistry","registerVillageTradeHandler"));
+        assert!(!has(&v18,"VillagerRegistry","registerVillageTradeHandler"));
+        assert!(!has(&v112,"VillagerRegistry","registerVillageTradeHandler"));
+        for version in [&v17,&v18] {
+            assert!(has(version,"VillagerRegistry","getRegisteredVillagers"));
+            assert!(has(version,"VillagerRegistry","getVillagerSkin"));
+        }
+        assert!(!has(&v112,"VillagerRegistry","getRegisteredVillagers"));
+        assert!(!has(&v112,"VillagerRegistry","getVillagerSkin"));
         assert!(has(&v112,"NetworkRegistry","newSimpleChannel"));
         assert!(has(&v112,"NetworkRegistry","newEventDrivenChannel"));
         assert!(has(&v17,"NetworkRegistry","registerGuiHandler"));
@@ -8547,12 +8571,15 @@ mod tests {
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
         for version in [&v17,&v18] {
-            for method in ["addObject","updateObject","getAllWatched","getChanged","hasObjectChanged","setObjectWatched","updateWatchedObjectsFromList"] {
+            for method in ["addObject","updateObject","getAllWatched","getChanged","setObjectWatched","updateWatchedObjectsFromList"] {
                 assert!(has(version,"DataWatcher",method),"missing legacy DataWatcher#{method}");
             }
             assert!(has(version,"AttributeModifier","getID"));
             assert!(has(version,"IAttribute","getShouldWatch"));
         }
+        assert!(has(&v17,"DataWatcher","hasChanges"));
+        assert!(!has(&v17,"DataWatcher","hasObjectChanged"));
+        assert!(has(&v18,"DataWatcher","hasObjectChanged"));
         for method in ["createKey","register","get","set","isDirty","getDirty","getAll","setEntryValues","clearDirty","getEntry"] {
             assert!(has(&v112,"EntityDataManager",method),"missing EntityDataManager#{method}");
         }
@@ -8651,7 +8678,7 @@ mod tests {
             for method in ["load","save","get","getCategory","getFloat","getDouble","getString","hasChanged"] {
                 assert!(has(version,"Configuration",method),"missing Configuration#{method}");
             }
-            for method in ["getString","getBoolean","getInt","getDouble","getType","isDefault","getName","getComment","set","setToDefault"] {
+            for method in ["getString","getBoolean","getInt","getDouble","getType","isDefault","getName","set","setToDefault"] {
                 assert!(has(version,"Property",method),"missing Property#{method}");
             }
         }
@@ -8665,6 +8692,8 @@ mod tests {
         assert!(has(&v18,"Configuration","hasCategory"));
         assert!(has(&v112,"Configuration","hasCategory"));
         assert!(has(&v112,"Configuration","getChangedConfigFile"));
+        assert!(has(&v112,"Property","getComment"));
+        assert!(!has(&v18,"Property","getComment"));
     }
 
     #[test]
@@ -8692,11 +8721,14 @@ mod tests {
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
         for version in [&v17,&v18,&v112] {
-            for method in ["render","setModelAttributes"] {assert!(has(version,"ModelBase",method));}
+            assert!(has(version,"ModelBase","render"));
             for method in ["addBox","setRotationPoint","render","setTextureSize","setTextureOffset"] {assert!(has(version,"ModelRenderer",method));}
             for method in ["doRender","shouldRender"] {assert!(has(version,"Render",method));}
             assert!(has(version,"TileEntitySpecialRenderer","renderTileEntityAt") || has(version,"TileEntitySpecialRenderer","render"));
         }
+        assert!(has(&v18,"ModelBase","setModelAttributes"));
+        assert!(has(&v112,"ModelBase","setModelAttributes"));
+        assert!(!has(&v17,"ModelBase","setModelAttributes"));
         assert!(has(&v17,"IIconRegister","registerIcon"));
         assert!(has(&v18,"IIcon","getInterpolatedU"));
         assert!(has(&v18,"IItemRenderer","renderItem"));
