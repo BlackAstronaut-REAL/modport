@@ -3410,6 +3410,11 @@ fn generate_blocks_java(
     blocks: &[BlockRecord],
     block_entities: &[NativeBlockEntityPlan],
 ) -> String {
+    let gravity_imports = if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
+        "import net.minecraft.util ColorRGBA;\\nimport net.minecraft.world.level.block.ColoredFallingBlock;\\n"
+    } else {
+        ""
+    };
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
@@ -3434,13 +3439,10 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
+{gravity_imports}
 public final class ModBlocks {{
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
 "#);
-    if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
-        body.push_str("import net.minecraft.util.ColorRGBA;\n");
-        body.push_str("import net.minecraft.world.level.block.ColoredFallingBlock;\n");
-    }
     for block in blocks {
         let field = java_field_name(&block.id, "BLOCK");
         let hardness = block.properties.get("hardness").and_then(Value::as_f64).unwrap_or(1.0).clamp(-1.0, 3600000.0);
@@ -4994,8 +4996,13 @@ mod tests {
         let no_drop = report.blocks.iter().find(|entry| entry.registry_name == "no_drop").unwrap();
         assert_eq!(no_drop.properties["has_gravity"], true);
         assert!(no_drop.generated_as.contains("FallingBlock"));
-        assert!(blocks_java.contains("import net.minecraft.util.ColorRGBA;"));
-        assert!(blocks_java.contains("import net.minecraft.world.level.block.ColoredFallingBlock;"));
+        let class_declaration = blocks_java.find("public final class ModBlocks").unwrap();
+        let color_import = blocks_java.find("import net.minecraft.util.ColorRGBA;").unwrap();
+        let falling_import = blocks_java.find("import net.minecraft.world.level.block.ColoredFallingBlock;").unwrap();
+        assert!(color_import < class_declaration, "ColorRGBA import must remain in the Java import section");
+        assert!(falling_import < class_declaration, "ColoredFallingBlock import must remain in the Java import section");
+        assert!(blocks_java[class_declaration..].find("import net.minecraft.util.ColorRGBA;").is_none());
+        assert!(blocks_java[class_declaration..].find("import net.minecraft.world.level.block.ColoredFallingBlock;").is_none());
         assert!(blocks_java.contains("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), BlockBehaviour.Properties.of()"));
         assert!(!blocks_java.contains("import net.minecraft.world.level.block.FallingBlock;"));
         assert!(!blocks_java.contains("new FallingBlock("));
