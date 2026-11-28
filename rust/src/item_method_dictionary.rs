@@ -410,7 +410,7 @@ mod tests {
             "getFontRenderer", "getSmeltingExperience", "getDamage", "setDamage",
             "isDamaged", "isDamageable", "getXpRepairRatio", "isValidArmor",
             "getEquipmentSlot", "isBeaconPayment", "setTileEntityItemStackRenderer",
-            "getTileEntityItemStackRenderer",
+            "getTileEntityItemStackRenderer", "setTileEntityItemStackRenderer",
             "getHorseArmorType", "getHorseArmorTexture", "getMetadata",
             "itemInteractionForEntity", "isEnchantable", "getRarity", "getForgeRarity",
             "getHasSubtypes", "setHasSubtypes", "isFull3D", "setFull3D",
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(target("getArmorModel"),
             "IClientItemExtensions#getHumanoidArmorModel(LivingEntity, ItemStack, EquipmentSlot, HumanoidModel<?>)");
         assert_eq!(target("getColorFromItemStack"),
-            "RegisterColorHandlersEvent.Item#register(ItemColor, ItemLike...)");
+            "RegisterColorHandlersEvent.Item#register(ItemColor, ItemLike...) / ItemArmor: IClientItemExtensions#getArmorLayerTintColor(ItemStack, LivingEntity, ArmorMaterial.Layer, int, int)");
         assert_eq!(target("shouldCauseReequipAnimation"),
             "IItemExtension#shouldCauseReequipAnimation(ItemStack, ItemStack, boolean)");
         assert_eq!(target("isRepairable"), "IItemExtension#isRepairable(ItemStack)");
@@ -697,7 +697,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "declaration scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 24);
+        assert_eq!(detected.len(), 25);
     }
 
     #[test]
@@ -971,7 +971,8 @@ mod tests {
         let detected: BTreeSet<String> = map_legacy_item_methods(source).into_iter()
             .map(|entry| entry.source_method).collect();
         assert!(detected.contains("getDisplayDamage"));
-        assert_eq!(detected.len(), 1);
+        assert!(detected.contains("ItemStack#getItemDamageForDisplay"));
+        assert_eq!(detected.len(), 2);
     }
 
     #[test]
