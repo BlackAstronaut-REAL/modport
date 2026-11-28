@@ -4915,7 +4915,7 @@ mod tests {
         assert_eq!(report.source_mod_id, "oldmod");
         assert_eq!(report.target_mod_id, "oldmod");
         assert_eq!(report.items.iter().map(|entry| entry.registry_name.as_str()).collect::<Vec<_>>(), vec!["ruby", "ruby_orb"]);
-        assert_eq!(report.native_projectiles.len(), 1);
+        assert_eq!(report.native_projectiles.len(), 1, "unexpected generated projectile sources: {:?}", report.native_projectiles.iter().map(|entry| entry.source_class.as_str()).collect::<Vec<_>>());
         assert_eq!(report.native_projectiles[0].registry_name, "ruby_orb_projectile");
         assert_eq!(report.native_projectiles[0].bound_item.as_deref(), Some("ruby_orb"));
         assert_eq!(report.blocks.iter().map(|entry| entry.registry_name.as_str()).collect::<Vec<_>>(), vec!["bedrock_copy", "ice_copy", "no_drop", "ruby_flower", "ruby_ore", "stone_ore"]);
@@ -5177,7 +5177,7 @@ mod tests {
         let java_root = output.join("src/main/java/com/modport/machinemod");
         let blocks = fs::read_to_string(java_root.join("registry/ModBlocks.java")).unwrap();
         assert!(blocks.contains("implements EntityBlock"));
-        assert!(blocks.contains("new ConvertedRubyMachineBlockEntity"));
+        assert!(blocks.contains("new com.modport.machinemod.blockentity.ConvertedRubyMachineBlockEntity"));
         let registry = fs::read_to_string(java_root.join("registry/ModBlockEntities.java")).unwrap();
         assert!(registry.contains("BlockEntityType.Builder.of"));
         assert!(registry.contains("ModBlocks.BLOCK_RUBY_MACHINE.get()"));
