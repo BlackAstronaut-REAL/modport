@@ -5297,9 +5297,11 @@ mod tests {
         let block_model: Value = serde_json::from_slice(&fs::read(
             resources.path().join("assets/lostinfinity/models/block/cthulhu_spawner.json")
         ).unwrap()).unwrap();
-        assert!(block_model["textures"]["all"].as_str().is_some_and(|value| {
-            value.starts_with("lostinfinity:blocks/")
-        }), "block texture was not bound: {block_model}");
+        assert_eq!(
+            block_model["textures"]["all"].as_str(),
+            Some("lostinfinity:blocks/cthulhu_spawner_front"),
+            "the class has no texture literal, so its named front-face asset must be recovered generically: {block_model}"
+        );
     }
 
     #[test]
