@@ -5223,6 +5223,24 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn resolves_blockstate_model_textures_before_unrelated_compiled_literals() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let textures = TextureIndex::build(&fixture.join("assets/lostinfinity/textures"));
+        let state = fixture.join("assets/lostinfinity/blockstates/cthulhu_spawner.json");
+        let resolved = find_block_texture_from_blockstate(
+            &textures,
+            "lostinfinity",
+            &state.to_string_lossy(),
+        );
+        assert_eq!(
+            resolved.as_deref(),
+            Some("lostinfinity:blocks/cthulhu_spawner_front"),
+            "the blockstate's referenced model must win over unrelated entity texture literals"
+        );
+    }
+
+    #[test]
     fn finds_legacy_namespaced_armor_texture_paths_with_leading_slash() {
         let references = texture_references_from_source(
             r#"return "/lostinfinity:textures/armor/filtration_mask.png";"#,
