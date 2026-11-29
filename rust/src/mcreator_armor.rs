@@ -1194,7 +1194,7 @@ mod tests {
             methods: vec![MemberInfo {
                 access_flags: 0,
                 name: "<init>".into(),
-                descriptor: "(Ljava/lang/String;Lnet/minecraft/inventory/EntityEquipmentSlot;)V".into(),
+                descriptor: "(Lnet/minecraft/item/ItemArmor$ArmorMaterial;ILnet/minecraft/inventory/EntityEquipmentSlot;Ljava/lang/String;)V".into(),
                 attributes: Vec::new(),
                 code: None,
             }],
@@ -1215,7 +1215,7 @@ mod tests {
         };
 
         assert_eq!(compiled_armor_slot(&class), Some("helmet"));
-        assert!(compiled_uses_dynamic_armor_slots(&class));
+        assert!(!compiled_uses_dynamic_armor_slots(&class), "Filtration Mask has a fixed equipment slot");
         assert_eq!(
             compiled_armor_model_class(&class).as_deref(),
             Some("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask")
