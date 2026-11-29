@@ -843,6 +843,17 @@ mod tests {
     }
 
     #[test]
+    fn emits_custom_armor_model_with_equipment_slot_visibility_hook() {
+        let generated = generate_neoforge_armor_model_sources(
+            &model(), "ConvertedModelArmorWing", "demo_mod", "demo.mod"
+        ).unwrap();
+        assert!(generated.source.contains("import net.minecraft.world.entity.EquipmentSlot;"));
+        assert!(generated.source.contains("public void setArmorSlot(EquipmentSlot equipmentSlot)"));
+        assert!(generated.source.contains("this.body.visible = equipmentSlot == EquipmentSlot.CHEST;"));
+        assert!(generated.source.contains("this.wing.visible = equipmentSlot == EquipmentSlot.CHEST;"));
+    }
+
+    #[test]
     fn converts_blockbench_clips_to_split_animation_definitions_and_cloned_bones() {
         let mut model = model();
         let mut clone = model.parts[1].clone();
