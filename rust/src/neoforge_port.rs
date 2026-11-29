@@ -798,10 +798,10 @@ pub fn port_to_neoforge(
                     .unwrap_or_default();
                 (piece.id.clone(), mappings)
             }).collect(),
-            generated_as: if custom_model_classes.is_empty() {
-                "registered native ArmorMaterial and wearable ArmorItem pieces".to_owned()
-            } else {
+            generated_as: if armor.pieces.iter().any(|piece| piece.generated_model_class.is_some()) {
                 "registered native ArmorMaterial and wearable ArmorItem pieces with reconstructed custom model geometry and slot-aware rendering".to_owned()
+            } else {
+                "registered native ArmorMaterial and wearable ArmorItem pieces".to_owned()
             },
             warnings: armor.warnings.clone(),
         }
