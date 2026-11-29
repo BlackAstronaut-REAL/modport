@@ -343,7 +343,83 @@ pub struct GeneratedAnimationJava {
     pub records: Vec<McreatorAnimationRecord>,
 }
 
-pub fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> Result<Option<GeneratedAnimationJava>> {
+pub fn inferred_armor_slot_for_part(
+    model: &ParsedModel,
+    index: usize,
+    by_name: &HashMap<String, usize>,
+    visited: &mut BTreeSet<usize>,
+) -> Option<&'static str> {
+    if !visited.insert(index) {
+        return None;
+    }
+    let part = model.parts.get(index)?;
+    let source = format!("{} {} {}", part.variable, part.name, part.source_name).to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| source.contains(word));
+    if has(&["helmet", "headguard", "head", "helm", "mask", "visor", "goggle", "face", "crown"]) {
+        return Some("HEAD");
+    }
+    if has(&["boot", "foot", "feet", "shoe", "ankle", "toe"]) {
+        return Some("FEET");
+    }
+    if has(&["leg", "thigh", "shin", "knee", "pants", "greave"]) {
+        return Some("LEGS");
+    }
+    if has(&["body", "torso", "chest", "breast", "arm", "shoulder", "wing", "back", "spine", "belt"]) {
+        return Some("CHEST");
+    }
+    part.parent.as_ref()
+        .and_then(|parent| by_name.get(parent))
+        .and_then(|parent| inferred_armor_slot_for_part(model, *parent, by_name, visited))
+}
+
+/// Emit the legacy armor model with per-equipment-slot visibility groups. Model
+/// classes such as Lost Infinity's reusable four-piece ArmorSet contain all
+/// four slots in one geometry class; the generated item extension selects the
+/// relevant groups while the armor renderer is drawing each item.
+pub fn generate_neoforge_armor_model_sources(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+) -> Result<NeoForgeEntityModelExport> {
+    let mut export = generate_neoforge_entity_model_sources(model, class_name, modid, package)?;
+    let by_name: HashMap<String, usize> = model.parts.iter().enumerate()
+        .map(|(index, part)| (part.name.clone(), index)).collect();
+    let identifiers = part_identifiers(&model.parts);
+    let slots: Vec<Option<&'static str>> = (0..model.parts.len()).map(|index| {
+        inferred_armor_slot_for_part(model, index, &by_name, &mut BTreeSet::new())
+    }).collect();
+
+    if slots.iter().all(Option::is_none) {
+        return Ok(export);
+    }
+
+    let mut method = String::from(
+        "\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n\t\tthis.root.getAllParts().forEach(part -> part.visible = false);\n"
+    );
+    for (index, slot) in slots.iter().enumerate() {
+        if let Some(slot) = slot {
+            method.push_str(&format!(
+                "\t\tthis.{}.visible = equipmentSlot == EquipmentSlot.{};\n",
+                identifiers[index], slot
+            ));
+        } else {
+            // Unknown accessories remain visible with any part of the set.
+            method.push_str(&format!("\t\tthis.{}.visible = true;\n", identifiers[index]));
+        }
+    }
+    method.push_str("\t}\n");
+    export.source = export.source.replacen(
+        "import net.minecraft.world.entity.Entity;\n",
+        "import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EquipmentSlot;\n",
+        1,
+    );
+    let closing = export.source.rfind("\n}").context("Generated armor model has no class terminator")?;
+    export.source.insert_str(closing, &method);
+    Ok(export)
+}
+
+fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> Result<Option<GeneratedAnimationJava>> {
     if model.blockbench_animations.is_empty() { return Ok(None); }
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
     let animation_class = format!("{class_name}Animation");
