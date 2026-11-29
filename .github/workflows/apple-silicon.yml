@@ -98,24 +98,54 @@ jobs:
               <string>4.0.0</string>
               <key>CFBundleVersion</key>
               <string>4.0.0</string>
+              <key>CFBundleSupportedPlatforms</key>
+              <array>
+                  <string>MacOSX</string>
+              </array>
               <key>LSMinimumSystemVersion</key>
               <string>12.0</string>
+              <key>LSApplicationCategoryType</key>
+              <string>public.app-category.developer-tools</string>
+              <key>NSPrincipalClass</key>
+              <string>NSApplication</string>
               <key>NSHighResolutionCapable</key>
               <true/>
           </dict>
           </plist>
           PLIST
+          printf 'APPL????' > dist/MojModelBridge.app/Contents/PkgInfo
 
           plutil -lint dist/MojModelBridge.app/Contents/Info.plist
+          test -x dist/MojModelBridge.app/Contents/MacOS/MojModelBridge
           codesign --force --deep --sign - dist/MojModelBridge.app
-          ditto -c -k --sequesterRsrc --keepParent dist/MojModelBridge.app dist/MojModelBridge-Apple-Silicon.app.zip
+          codesign --verify --deep --strict --verbose=2 dist/MojModelBridge.app
+
+          cat > dist/README-MACOS.txt <<'README'
+          MojModelBridge for Apple Silicon (arm64)
+
+          This app is ad-hoc signed for local use. It is not signed with an
+          Apple Developer ID and is not notarized, so Gatekeeper may block it
+          when downloaded from the internet.
+
+          To remove the download quarantine after moving the app to Applications,
+          open Terminal and run:
+
+              xattr -dr com.apple.quarantine "/Applications/MojModelBridge.app"
+
+          Then launch it with:
+
+              open "/Applications/MojModelBridge.app"
+
+          This build requires an Apple Silicon Mac and macOS 12 or newer.
+          README
 
       - name: Upload Apple Silicon builds
         uses: actions/upload-artifact@v4
         with:
           name: MojModelBridge-macOS-Apple-Silicon-arm64
           path: |
-            dist/MojModelBridge-Apple-Silicon.app.zip
+            dist/MojModelBridge.app/
             dist/MojModelBridgeCLI
+            dist/README-MACOS.txt
           if-no-files-found: error
           retention-days: 30
