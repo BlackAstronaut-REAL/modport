@@ -4676,14 +4676,42 @@ fn read_compiled_source_bytes(source_path: &str) -> Option<Vec<u8>> {
     fs::read(source_path).ok()
 }
 
-fn source_with_compiled_texture_references(source_path: &str, source_text: &str) -> String {
-    let mut enriched = source_text.to_owned();
-    if !Path::new(source_path).extension().and_then(|value| value.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
-        return enriched;
+fn read_compiled_parent_class_bytes(
+    source_path: &str,
+    current_internal_name: &str,
+    parent_internal_name: &str,
+) -> Option<Vec<u8>> {
+    if let Some((archive_path, source_entry)) = source_path.split_once("!/") {
+        let archive_file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(archive_file).ok()?;
+        let current_suffix = format!("{current_internal_name}.class");
+        let prefix = source_entry.strip_suffix(&current_suffix).unwrap_or("");
+        let preferred = format!("{prefix}{parent_internal_name}.class");
+        let mut candidates = vec![preferred];
+        candidates.push(format!("{parent_internal_name}.class"));
+        for candidate in candidates {
+            if let Ok(mut entry) = archive.by_name(&candidate) {
+                let mut bytes = Vec::new();
+                if std::io::Read::read_to_end(&mut entry, &mut bytes).is_ok() {
+                    return Some(bytes);
+                }
+            }
+        }
+        return None;
     }
-    let Some(bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
-    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return enriched; };
+
+    for ancestor in Path::new(source_path).ancestors() {
+        let candidate = ancestor.join(format!("{parent_internal_name}.class"));
+        if candidate.is_file() {
+            if let Ok(bytes) = fs::read(candidate) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+fn append_compiled_texture_constants(enriched: &mut String, class: &crate::bytecode::ClassFile) {
     for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
         let Some(value) = class.string_constant(index as u16) else { continue; };
         let lower = value.to_ascii_lowercase();
@@ -4699,6 +4727,37 @@ fn source_with_compiled_texture_references(source_path: &str, source_text: &str)
             enriched.push('\n');
         }
     }
+}
+
+fn source_with_compiled_texture_references(source_path: &str, source_text: &str) -> String {
+    let mut enriched = source_text.to_owned();
+    if !Path::new(source_path).extension().and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
+        return enriched;
+    }
+    let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
+    let mut current_internal_name = String::new();
+    let mut visited = BTreeSet::new();
+    for _ in 0..12 {
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
+        let internal_name = class.this_name().unwrap_or("").to_owned();
+        if internal_name.is_empty() || !visited.insert(internal_name.clone()) {
+            break;
+        }
+        append_compiled_texture_constants(&mut enriched, &class);
+        let Some(parent_internal_name) = class.super_name().map(str::to_owned) else { break; };
+        if parent_internal_name.is_empty() {
+            break;
+        }
+        let Some(parent_bytes) = read_compiled_parent_class_bytes(
+            source_path, &internal_name, &parent_internal_name
+        ) else {
+            break;
+        };
+        current_internal_name = parent_internal_name;
+        bytes = parent_bytes;
+    }
+    let _ = current_internal_name;
     enriched
 }
 
