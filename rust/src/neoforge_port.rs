@@ -5345,6 +5345,11 @@ mod tests {
         }));
         assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_1.png").is_file());
         assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_2.png").is_file());
+
+        let mut model_warnings = Vec::new();
+        let models = collect_native_armor_models(&armors, "lostinfinity", "com.example.converted", &mut model_warnings);
+        assert_eq!(models.len(), 1, "the compiled armor geometry should be emitted: {model_warnings:?}");
+        assert!(models[0].model_java.contains("class ConvertedModelArmorFiltrationMask"));
     }
 
     #[test]
