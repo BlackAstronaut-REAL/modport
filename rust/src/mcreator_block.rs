@@ -117,12 +117,19 @@ fn strip_comments(source: &str) -> String {
     crate::source::java::strip_java_comments(source)
 }
 
-fn class_headers(source: &str) -> Vec<(String, String)> {
+fn class_headers(source: &str) -> Vec<(String, String, String)> {
     let regex = crate::regex_cache::cached_regex(
         r"\b(?:(?:public|protected|private|abstract|final|static)\s+)*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     regex.captures_iter(source).filter_map(|capture| {
-        Some((capture.get(1)?.as_str().to_owned(), simple_name(capture.get(2)?.as_str())))
+        let declaration = capture.get(0)?;
+        let open = declaration.end() + source[declaration.end()..].find('{')?;
+        let (_, end) = crate::source::java::extract_balanced(source, open, '{', '}').ok()?;
+        Some((
+            capture.get(1)?.as_str().to_owned(),
+            simple_name(capture.get(2)?.as_str()),
+            source[declaration.start()..end].to_owned(),
+        ))
     }).collect()
 }
 
@@ -329,8 +336,8 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
     for path in &files {
         let Ok(bytes) = fs::read(path) else { continue };
         let text = strip_comments(&String::from_utf8_lossy(&bytes));
-        for (class, parent) in class_headers(&text) {
-            class_texts.entry(class.clone()).or_insert_with(|| text.clone());
+        for (class, parent, class_source) in class_headers(&text) {
+            class_texts.entry(class.clone()).or_insert(class_source);
             class_paths.entry(class.clone()).or_insert_with(|| path.clone());
             parents.insert(class, parent);
         }
@@ -1113,6 +1120,36 @@ mod tests{
         assert_eq!(found.len(),2);
         assert!(found.iter().any(|b|b.class_name=="DemoBlock"&&b.registry_name=="demo_block"));
         assert!(found.iter().any(|b|b.class_name=="ModernBlock"&&b.registry_name=="modern"));
+    }
+
+    #[test]
+    fn isolates_properties_for_multiple_block_classes_in_one_source_file() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("Registry.java"), r#"
+            class Registry {
+                static Block STONE = new StoneBlock();
+                static Block RUBY = new RubyBlock();
+                static void register() {
+                    GameRegistry.registerBlock(STONE, "stone");
+                    GameRegistry.registerBlock(RUBY, "ruby");
+                }
+            }
+            class StoneBlock extends Block {
+                StoneBlock() { setHarvestLevel("pickaxe", 1); }
+            }
+            class RubyBlock extends Block {
+                RubyBlock() { setHarvestLevel("pickaxe", 2); }
+            }
+        "#).unwrap();
+
+        let found = discover_block_sources(&[temp.path().to_path_buf()]).unwrap();
+        let stone = found.iter().find(|block| block.registry_name == "stone").unwrap();
+        let ruby = found.iter().find(|block| block.registry_name == "ruby").unwrap();
+
+        assert!(!stone.source_text.contains("class RubyBlock"));
+        assert!(!ruby.source_text.contains("class StoneBlock"));
+        assert_eq!(source_block_properties(stone)["harvest_level"], 1);
+        assert_eq!(source_block_properties(ruby)["harvest_level"], 2);
     }
 
     #[test]
