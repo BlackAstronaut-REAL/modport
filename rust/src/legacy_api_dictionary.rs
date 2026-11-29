@@ -6669,7 +6669,8 @@ mod tests {
             entries.iter().any(|entry| entry.source_owner == owner && entry.source_method == method)
         };
         assert!(has(&v17, "Event", "setCanceled"));
-        assert!(has(&v18, "LivingFallEvent", "setDamageMultiplier"));
+        assert!(!has(&v18, "LivingFallEvent", "setDamageMultiplier"));
+        assert!(has(&v112, "LivingFallEvent", "setDamageMultiplier"));
         assert!(has(&v18, "ArrowLooseEvent", "getCharge"));
         assert!(has(&v18, "BlockEvent.HarvestDropsEvent", "getDrops"));
         assert!(has(&v112, "LivingEntityUseItemEvent", "setDuration"));
