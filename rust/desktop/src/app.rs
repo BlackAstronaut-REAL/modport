@@ -2046,19 +2046,24 @@ mod output_directory_tests {
 
     #[test]
     fn default_output_uses_user_home_instead_of_process_working_directory() {
-        let home = PathBuf::from("/Users/example");
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("example-home");
         let output = home.join("MojModelBridge").join("modport-output");
+        let fallback = temp.path().join("fallback");
         assert_eq!(
-            resolve_default_port_output_directory(Some(home), PathBuf::from("/tmp")),
+            resolve_default_port_output_directory(Some(home), fallback),
             output
         );
     }
 
     #[test]
-    fn root_home_falls_back_to_writable_temp_location() {
-        let fallback = PathBuf::from("/tmp");
+    fn filesystem_root_falls_back_to_writable_temp_location() {
+        let temp = tempfile::tempdir().unwrap();
+        let fallback = temp.path().join("fallback");
+        let current = std::env::current_dir().unwrap();
+        let filesystem_root = current.ancestors().last().unwrap().to_path_buf();
         assert_eq!(
-            resolve_default_port_output_directory(Some(PathBuf::from("/")), fallback.clone()),
+            resolve_default_port_output_directory(Some(filesystem_root), fallback.clone()),
             fallback.join("MojModelBridge").join("modport-output")
         );
     }
