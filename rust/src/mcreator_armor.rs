@@ -1224,6 +1224,45 @@ mod tests {
     }
 
     #[test]
+    fn discovers_compiled_lost_infinity_armor_sets_and_model_sources_from_fixture() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let sources = discover_armor_sources(&[fixture]).unwrap();
+
+        let bionic = sources.iter()
+            .find(|source| source.prefix.eq_ignore_ascii_case("BionicVeggitron"))
+            .expect("compiled Bionic Veggitron armor set should be discovered");
+        for part in ["helmet", "body", "leggings", "boots"] {
+            assert_eq!(
+                bionic.fields.get(part).map(String::as_str),
+                Some("ItemBionicVeggitronArmor"),
+                "compiled armor class should supply the {part} slot"
+            );
+            assert_eq!(
+                bionic.registered_piece_ids.get(&format!("ItemBionicVeggitronArmor::{part}")),
+                Some(&format!("bionic_veggitron_{}", match part {
+                    "body" => "chestplate",
+                    other => other,
+                }))
+            );
+        }
+        assert!(bionic.source_paths.iter().any(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ModelArmorBionicVeggitron.class")
+        }));
+        assert!(bionic.source_paths.iter().any(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ItemBionicVeggitronArmor.class")
+        }));
+
+        let vampyreon = sources.iter()
+            .find(|source| source.prefix.eq_ignore_ascii_case("Vampyreon"))
+            .expect("compiled Vampyreon armor set should be discovered");
+        assert_eq!(vampyreon.fields.len(), 4);
+        assert!(vampyreon.fields.values().all(|class| class == "ItemVampyreonArmor"));
+    }
+
+    #[test]
     fn groups_legacy_armor_fields_into_one_set() {
         let source = r#"
             public class ModItems {
