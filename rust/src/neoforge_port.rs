@@ -1570,6 +1570,44 @@ fn collect_items(
     items
 }
 
+fn find_compiled_armor_texture_file(
+    resources_root: &Path,
+    mod_id: &str,
+    source: &ArmorSetSource,
+) -> Option<PathBuf> {
+    let textures_root = resources_root.join("assets").join(mod_id).join("textures");
+    for source_path in &source.source_paths {
+        if !Path::new(source_path).extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(source_path) else { continue; };
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
+        for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
+            let Some(value) = class.string_constant(index as u16) else { continue; };
+            let normalized = value.replace('\\', "/");
+            let lower = normalized.to_ascii_lowercase();
+            let Some(marker) = lower.find("textures/armor/") else { continue; };
+            let relative = normalized[marker + "textures/".len()..]
+                .trim_start_matches('/')
+                .trim_start_matches(':');
+            let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
+            let relative = &relative[..end + 4];
+            let relative_path = Path::new(relative);
+            if relative_path.components().any(|part| {
+                matches!(part, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+            }) {
+                continue;
+            }
+            let candidate = textures_root.join(relative_path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 fn collect_native_armors(
     sources: &[ArmorSetSource],
     equipment: &[EquipmentSource],
@@ -1654,8 +1692,16 @@ fn collect_native_armors(
         texture_bases.dedup();
 
         let texture_root = resources_root.join("assets").join(mod_id);
-        let layer_one = find_armor_layer(&texture_root, &texture_bases, 1);
-        let layer_two = find_armor_layer(&texture_root, &texture_bases, 2);
+        let mut layer_one = find_armor_layer(&texture_root, &texture_bases, 1);
+        let mut layer_two = find_armor_layer(&texture_root, &texture_bases, 2);
+        // Many 1.12 mods use getArmorTexture() to point directly at one
+        // custom atlas under textures/armor instead of supplying vanilla
+        // *_layer_1/2 files. Recover that path from the compiled item class
+        // and use it as the material layer fallback.
+        if let Some(custom_texture) = find_compiled_armor_texture_file(resources_root, mod_id, source) {
+            if layer_one.is_none() { layer_one = Some(custom_texture.clone()); }
+            if layer_two.is_none() { layer_two = Some(custom_texture); }
+        }
         let texture_asset = asset_base;
 
         let canonical_armor_dir = texture_root.join("textures/models/armor");
@@ -4361,7 +4407,9 @@ fn write_native_resources(
             localize_generated_entry(&mut localization, key, mod_id, "item", &piece.id, source_text);
             let model_path = namespace_root.join(format!("models/item/{}.json", piece.id));
             if !model_path.exists() {
-                let texture = find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name)
+                let texture = find_texture_reference_for_source_indexed(
+                    &texture_index, mod_id, &piece.source_path, "", false
+                ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name))
                     .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
                 write_json_file(&model_path, &json!({
                     "parent": "minecraft:item/generated",
