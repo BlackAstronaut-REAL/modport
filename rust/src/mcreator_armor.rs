@@ -428,7 +428,11 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
         }
         let Ok(bytes) = fs::read(&info.path) else { continue; };
         let Ok(parsed) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
-        let class_suffix = class_name.strip_prefix("Item").unwrap_or(class_name);
+        // ClassFile names may be package-qualified JVM internal names.
+        // Keep group fields and derived IDs in simple Java-name form so they
+        // join consistently with source declarations and equipment records.
+        let simple_class = compiled_simple_class_name(class_name);
+        let class_suffix = simple_class.strip_prefix("Item").unwrap_or(simple_class);
 
         if compiled_uses_dynamic_armor_slots(&parsed) {
             let prefix = class_suffix.strip_suffix("Armor").unwrap_or(class_suffix);
@@ -440,20 +444,26 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
                 ("leggings", "leggings"),
                 ("boots", "boots"),
             ] {
-                group.fields.insert(part.to_owned(), class_name.clone());
-                derived_piece_ids.insert(format!("{class_name}::{part}"), format!("{}_{}", snake(prefix), suffix));
+                group.fields.insert(part.to_owned(), simple_class.to_owned());
+                derived_piece_ids.insert(
+                    format!("{simple_class}::{part}"),
+                    format!("{}_{}", snake(prefix), suffix),
+                );
             }
             group.paths.insert(info.path.clone());
         } else {
-            let (part, prefix) = if let Some((part, prefix)) = field_part(class_suffix) {
-                (part.to_owned(), prefix)
+            let (part, prefix, registry_fallback) = if let Some((part, prefix)) = field_part(class_suffix) {
+                (part.to_owned(), prefix, None)
             } else if let Some(part) = compiled_armor_slot(&parsed) {
-                (part.to_owned(), class_suffix.to_owned())
+                (part.to_owned(), class_suffix.to_owned(), Some(snake(class_suffix)))
             } else {
                 continue;
             };
             let group = groups.entry(prefix).or_default();
-            group.fields.insert(part, class_name.clone());
+            group.fields.insert(part.clone(), simple_class.to_owned());
+            if let Some(registry) = registry_fallback {
+                derived_piece_ids.insert(format!("{simple_class}::{part}"), registry);
+            }
             group.paths.insert(info.path.clone());
         }
 
@@ -479,7 +489,11 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
     let mut compiled_piece_ids = BTreeMap::<String, String>::new();
     for (class_name, registries) in &compiled.registries {
         if let Some(registry) = registries.iter().next() {
+            // Retain the index's original key and a normalized alias; registry
+            // data can use JVM names while armor groups use simple names.
             compiled_piece_ids.insert(class_name.clone(), registry.clone());
+            let simple = compiled_simple_class_name(class_name);
+            compiled_piece_ids.entry(simple.to_owned()).or_insert_with(|| registry.clone());
         }
     }
     compiled_piece_ids.extend(derived_piece_ids);
