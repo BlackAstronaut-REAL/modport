@@ -339,6 +339,26 @@ fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<Stri
     }).map(str::to_owned)
 }
 
+fn compiled_class_exposes_wearable_armor_api(
+    class_name: &str,
+    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+) -> bool {
+    let Some(info) = compiled.classes.get(class_name) else { return false; };
+    let Ok(bytes) = fs::read(&info.path) else { return false; };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return false; };
+
+    let has_equipment_slot = class.methods.iter().any(|method| {
+        method.descriptor.contains("EntityEquipmentSlot")
+    });
+    let has_armor_texture = class.methods.iter().any(|method| {
+        method.name.eq_ignore_ascii_case("getArmorTexture")
+    });
+    let has_armor_model = class.methods.iter().any(|method| {
+        method.name.eq_ignore_ascii_case("getArmorModel")
+    });
+    has_equipment_slot && has_armor_texture && has_armor_model
+}
+
 fn compiled_is_item_armor(class_name: &str, compiled: &crate::compiled_registry::CompiledRegistryIndex) -> bool {
     let mut parent = compiled.classes.get(class_name).map(|info| info.superclass.clone()).unwrap_or_default();
     let mut visited = BTreeSet::new();
@@ -355,7 +375,10 @@ fn compiled_is_item_armor(class_name: &str, compiled: &crate::compiled_registry:
         let Some(next) = next else { break; };
         parent = next.superclass.clone();
     }
-    false
+    // A curated source bundle may omit a custom intermediate base class.
+    // Concrete subclasses still expose the legacy armor contract through their
+    // equipment-slot, armor-texture, and armor-model method signatures.
+    compiled_class_exposes_wearable_armor_api(class_name, compiled)
 }
 
 pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSource>> {
