@@ -8341,9 +8341,14 @@ mod tests {
         let v18 = legacy_api_dictionary_for_version("1.8.9");
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], method: &str| entries.iter().any(|e| e.source_owner == "ForgeHooks" && e.source_method == method);
-        for method in ["onLivingDamage","onLivingDrops","onLivingFall","onLivingJump","onLivingKnockBack","onPlayerDestroyItem","onBlockBreakEvent","onBlockPlace","onBlockHarvested","onCropsGrowPre","onCropsGrowPost","onHoeUse","onItemUseStart","onItemUseTick","onItemUseFinish","onItemUseStop","onPlayerInteract"] {
-            assert!(!has(&v17, method), "missing 1.7.10 ForgeHooks#{method}");
-            assert!(!has(&v18, method), "missing 1.8.9 ForgeHooks#{method}");
+        for method in ["onLivingDrops","onLivingFall","onLivingJump","onBlockBreakEvent"] {
+            assert!(!has(&v17, method), "unexpected 1.7.10 ForgeHooks#{method}");
+            assert!(has(&v18, method), "missing 1.8.9 ForgeHooks#{method}");
+            assert!(has(&v112, method), "missing 1.12.2 ForgeHooks#{method}");
+        }
+        for method in ["onLivingDamage","onLivingKnockBack","onPlayerDestroyItem","onBlockPlace","onBlockHarvested","onCropsGrowPre","onCropsGrowPost","onHoeUse","onItemUseStart","onItemUseTick","onItemUseFinish","onItemUseStop","onPlayerInteract"] {
+            assert!(!has(&v17, method), "unexpected 1.7.10 ForgeHooks#{method}");
+            assert!(!has(&v18, method), "unexpected 1.8.9 ForgeHooks#{method}");
             assert!(has(&v112, method), "missing 1.12.2 ForgeHooks#{method}");
         }
         assert!(!has(&v17, "onLivingDeath"));
