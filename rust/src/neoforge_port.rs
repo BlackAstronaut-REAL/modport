@@ -2438,11 +2438,11 @@ fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSou
     // generated class explicitly so the registration method can resolve its
     // layer location and method reference from the client package.
     let model_imports = models.iter()
-        .map(|model| format!("import {package}.client.model.{};\\n", model.generated_class))
+        .map(|model| format!("import {package}.client.model.{};", model.generated_class))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>()
-        .join("");
+        .join("\n");
     let mut body = format!(r#"package {package}.client;
 
 {model_imports}import {package}.NeoForgeMod;
@@ -3080,7 +3080,7 @@ fn generate_custom_armor_item_java(
         .flat_map(|line| lore_component_expressions(line))
         .collect();
     let formatting_import = if components.iter().any(|component| component.contains("ChatFormatting.")) {
-        "import net.minecraft.ChatFormatting;\\n"
+        "import net.minecraft.ChatFormatting;\n"
     } else {
         ""
     };
