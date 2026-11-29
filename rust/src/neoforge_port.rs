@@ -4689,14 +4689,14 @@ fn read_compiled_source_bytes(source_path: &str) -> Option<Vec<u8>> {
 
 fn read_compiled_parent_class_bytes(
     source_path: &str,
-    current_internal_name: &str,
+    origin_internal_name: &str,
     parent_internal_name: &str,
 ) -> Option<Vec<u8>> {
     if let Some((archive_path, source_entry)) = source_path.split_once("!/") {
         let archive_file = fs::File::open(archive_path).ok()?;
         let mut archive = zip::ZipArchive::new(archive_file).ok()?;
-        let current_suffix = format!("{current_internal_name}.class");
-        let prefix = source_entry.strip_suffix(&current_suffix).unwrap_or("");
+        let origin_suffix = format!("{origin_internal_name}.class");
+        let prefix = source_entry.strip_suffix(&origin_suffix).unwrap_or("");
         let preferred = format!("{prefix}{parent_internal_name}.class");
         let mut candidates = vec![preferred];
         candidates.push(format!("{parent_internal_name}.class"));
@@ -4748,19 +4748,21 @@ fn source_with_compiled_texture_references(source_path: &str, source_text: &str)
     }
     let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
     let mut visited = BTreeSet::new();
+    let mut origin_internal_name = None::<String>;
     for _ in 0..12 {
         let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
         let internal_name = class.this_name().unwrap_or("").to_owned();
         if internal_name.is_empty() || !visited.insert(internal_name.clone()) {
             break;
         }
+        let origin = origin_internal_name.get_or_insert_with(|| internal_name.clone()).clone();
         append_compiled_texture_constants(&mut enriched, &class);
         let Some(parent_internal_name) = class.super_name().map(str::to_owned) else { break; };
         if parent_internal_name.is_empty() {
             break;
         }
         let Some(parent_bytes) = read_compiled_parent_class_bytes(
-            source_path, &internal_name, &parent_internal_name
+            source_path, &origin, &parent_internal_name
         ) else {
             break;
         };
