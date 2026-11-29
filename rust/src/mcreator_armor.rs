@@ -1552,7 +1552,12 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
         let simple_class = compiled_simple_class_name(class_name);
         let class_suffix = simple_class.strip_prefix("Item").unwrap_or(simple_class);
 
-        if compiled_uses_dynamic_armor_slots(&parsed) {
+        let explicit_slot = compiled_armor_slot(&parsed);
+        // A constructor can accept an equipment slot because the class is a
+        // general-purpose armor base, while a concrete item can still lock
+        // itself to one slot through an enum constant. Prefer that concrete
+        // slot over expanding the class into a fictitious four-piece set.
+        if compiled_uses_dynamic_armor_slots(&parsed) && explicit_slot.is_none() {
             let prefix = class_suffix.strip_suffix("Armor").unwrap_or(class_suffix);
             if prefix.is_empty() { continue; }
             let group = groups.entry(prefix.to_owned()).or_default();
@@ -1567,15 +1572,18 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
             }
             group.paths.insert(info.path.clone());
         } else {
-            let (part, prefix) = if let Some((part, prefix)) = field_part(class_suffix) {
-                (part.to_owned(), prefix)
-            } else if let Some(part) = compiled_armor_slot(&parsed) {
-                (part.to_owned(), class_suffix.to_owned())
+            let (part, prefix, registry_fallback) = if let Some((part, prefix)) = field_part(class_suffix) {
+                (part.to_owned(), prefix, None)
+            } else if let Some(part) = explicit_slot {
+                (part.to_owned(), class_suffix.to_owned(), Some(snake(class_suffix)))
             } else {
                 continue;
             };
             let group = groups.entry(prefix).or_default();
-            group.fields.insert(part, simple_class.to_owned());
+            group.fields.insert(part.clone(), simple_class.to_owned());
+            if let Some(registry) = registry_fallback {
+                derived_piece_ids.insert(format!("{}::{part}", simple_class), registry);
+            }
             group.paths.insert(info.path.clone());
         }
 
