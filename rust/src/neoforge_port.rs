@@ -4736,7 +4736,6 @@ fn source_with_compiled_texture_references(source_path: &str, source_text: &str)
         return enriched;
     }
     let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
-    let mut current_internal_name = String::new();
     let mut visited = BTreeSet::new();
     for _ in 0..12 {
         let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
@@ -4754,10 +4753,8 @@ fn source_with_compiled_texture_references(source_path: &str, source_text: &str)
         ) else {
             break;
         };
-        current_internal_name = parent_internal_name;
         bytes = parent_bytes;
     }
-    let _ = current_internal_name;
     enriched
 }
 
