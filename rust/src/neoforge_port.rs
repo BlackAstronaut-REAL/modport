@@ -4391,11 +4391,21 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
 
         let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
-        let texture = find_texture_reference_for_source_indexed(
-            &texture_index, mod_id, &block.source_path, &block.source_text, true
-        ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &block.id, &block.class_name))
-            .unwrap_or_else(|| "minecraft:block/stone".to_owned());
         let block_state = namespace_root.join(format!("blockstates/{}.json", block.id));
+        // Use the real copied blockstate/model resources for registered blocks.
+        // A block's source_path points at Java or bytecode, not at its JSON model.
+        // When a blockstate exists but cannot be resolved, preserve an obvious
+        // missing-texture marker instead of guessing from unrelated class literals.
+        let texture = if block_state.is_file() {
+            find_block_texture_from_blockstate(&texture_index, mod_id, &namespace_root, &block.id)
+                .unwrap_or_else(|| "minecraft:missingno".to_owned())
+        } else {
+            find_texture_reference_for_source_indexed(
+                &texture_index, mod_id, &block.source_path, &block.source_text, true
+            ).or_else(|| find_texture_reference_indexed(
+                &texture_index, mod_id, &block.id, &block.class_name
+            )).unwrap_or_else(|| "minecraft:missingno".to_owned())
+        };
 
         match block.shape.as_str() {
             "slab" => {
