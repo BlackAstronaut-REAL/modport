@@ -3088,7 +3088,7 @@ d!("EntityLiving", "getLivingSound", V_17_18, "living_ambient_sound", "Mob#getAm
     d!("Path", "getCurrentPathLength", V_112, "path_length_read", "Path#getNodeCount", "entity_ai", "automatic_rename_candidate", "Preserve node count and path trimming semantics after the PathEntity -> Path rename.", "net/minecraft/pathfinding/Path.html"),
     d!("Path", "getCurrentPathIndex", V_112, "path_index_read", "Path#getNextNodeIndex", "entity_ai", "automatic_rename_candidate", "Preserve the current node cursor.", "net/minecraft/pathfinding/Path.html"),
     d!("Path", "setCurrentPathIndex", V_112, "path_index_write", "Path#setNextNodeIndex", "entity_ai", "automatic_rename_candidate", "Preserve cursor mutation and completion state.", "net/minecraft/pathfinding/Path.html"),
-    d!("Path", "setCurrentPathLength", V_112, "path_length_write", "Path#setNodeCount", "entity_ai", "adapter_required", "Preserve legacy path trimming length mutation when source logic changes the active node count.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "setCurrentPathLength", V_112, "path_length_write", "Path#truncateNodes", "entity_ai", "signature_adapter_required", "Adapt the legacy retained-path length to NeoForge's node-list truncation operation; preserve cursor bounds and empty-path behavior.", "net/minecraft/pathfinding/Path.html"),
     d!("Path", "getFinalPathPoint", V_112, "path_final_point", "Path#getEndNode", "entity_ai", "automatic_rename_candidate", "Preserve final node coordinate.", "net/minecraft/pathfinding/Path.html"),
     d!("Path", "getPathPointFromIndex", V_112, "path_point_lookup", "Path#getNode", "entity_ai", "automatic_rename_candidate", "Preserve node index and out-of-range behavior.", "net/minecraft/pathfinding/Path.html"),
     d!("Path", "isFinished", V_112, "path_finished_predicate", "Path#isDone", "entity_ai", "automatic_rename_candidate", "Preserve path completion state.", "net/minecraft/pathfinding/Path.html"),
@@ -8615,6 +8615,12 @@ mod tests {
                 };
                 for method in required {assert!(has(version,owner,method),"missing {owner}#{method} in {release}");}
             }
+        }
+        for method in ["getCurrentPathLength","getCurrentPathIndex","setCurrentPathIndex","getFinalPathPoint","getPathPointFromIndex","isFinished"] {
+            assert!(!has(&v112, "PathEntity", method), "1.12.2 must use Path#{method}, not PathEntity");
+            assert!(has(&v112, "Path", method), "1.12.2 Path is missing {method}");
+            assert!(!has(&v17, "Path", method), "1.7.10 must use PathEntity#{method}, not Path");
+            assert!(!has(&v18, "Path", method), "1.8.9 must use PathEntity#{method}, not Path");
         }
         for version in [&v17,&v18,&v112] {
             assert!(has(version,"EntityAIBase","continueExecuting"));
