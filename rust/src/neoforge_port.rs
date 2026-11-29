@@ -2445,7 +2445,8 @@ fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSou
         .join("\n");
     let mut body = format!(r#"package {package}.client;
 
-{model_imports}import {package}.NeoForgeMod;
+{model_imports}
+import {package}.NeoForgeMod;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -5412,12 +5413,24 @@ mod tests {
             model_java: String::new(),
             animation_java: None,
         };
-        let event_java = generate_armor_models_event_java("com.example.converted", &[model]);
+        let second_model = NativeArmorModelSource {
+            source_path: "ModelArmorMask.class".to_owned(),
+            generated_class: "ConvertedModelArmorMask".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let event_java = generate_armor_models_event_java(
+            "com.example.converted",
+            &[model, second_model],
+        );
         assert!(event_java.contains(
-            "import com.example.converted.client.model.ConvertedModelArmorWing;"
+            "import com.example.converted.client.model.ConvertedModelArmorWing;\\nimport com.example.converted.client.model.ConvertedModelArmorMask;\\nimport com.example.converted.NeoForgeMod;"
         ));
         assert!(event_java.contains(
             "event.registerLayerDefinition(ConvertedModelArmorWing.LAYER_LOCATION, ConvertedModelArmorWing::createBodyLayer);"
+        ));
+        assert!(event_java.contains(
+            "event.registerLayerDefinition(ConvertedModelArmorMask.LAYER_LOCATION, ConvertedModelArmorMask::createBodyLayer);"
         ));
 
         let item_java = generate_custom_armor_item_java(
