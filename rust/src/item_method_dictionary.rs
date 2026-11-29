@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(target("hasOverlay"), "ArmorMaterial.Layer#dyeable() / IClientItemExtensions#getArmorLayerTintColor(...)");
         assert_eq!(target("isWolfsFavoriteMeat"), "ItemTags#WOLF_FOOD");
         assert_eq!(target("isShield"), "IItemExtension#canPerformAction(ItemStack, ItemAbility.SHIELD_BLOCK)");
-        assert_eq!(target("getMovingObjectPositionFromPlayer"), "Entity#pick(double, float, boolean) -> HitResult");
+        assert_eq!(target("getMovingObjectPositionFromPlayer"), "Item#getPlayerPOVHitResult(Level, Player, ClipContext.Fluid) -> BlockHitResult");
         assert_eq!(target("getChestGenBase"), "LootTable JSON / LootTableLoadEvent / IGlobalLootModifier");
         assert_eq!(target("getDefaultInstance"), "Item#getDefaultInstance() -> ItemStack");
         assert_eq!(target("getDisplayDamage"), "ItemStack#getDamageValue() / DataComponents#DAMAGE");
