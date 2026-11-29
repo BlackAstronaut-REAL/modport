@@ -301,6 +301,63 @@ fn armor_group_registry(prefix: &str, fields: &BTreeMap<String, String>, ids: &B
     format!("{}_armor", snake(prefix))
 }
 
+fn compiled_armor_slot(class: &crate::bytecode::ClassFile) -> Option<&'static str> {
+    let mut slots = BTreeSet::new();
+    for (index, entry) in class.constant_pool.iter().enumerate().skip(1) {
+        if !matches!(entry, Some(crate::bytecode::ConstantPoolEntry::Fieldref { .. })) {
+            continue;
+        }
+        let Some((owner, field, _)) = class.member_reference(index as u16) else { continue; };
+        if !owner.ends_with("EntityEquipmentSlot") {
+            continue;
+        }
+        match field.as_str() {
+            "HEAD" => { slots.insert("helmet"); }
+            "CHEST" => { slots.insert("body"); }
+            "LEGS" => { slots.insert("leggings"); }
+            "FEET" => { slots.insert("boots"); }
+            _ => {}
+        }
+    }
+    if slots.len() == 1 { slots.into_iter().next() } else { None }
+}
+
+fn compiled_uses_dynamic_armor_slots(class: &crate::bytecode::ClassFile) -> bool {
+    class.methods.iter().any(|method| {
+        method.name == "<init>"
+            && method.descriptor.contains("Ljava/lang/String;Lnet/minecraft/inventory/EntityEquipmentSlot;")
+    })
+}
+
+fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<String> {
+    class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
+        crate::bytecode::ConstantPoolEntry::Class { name_index } => class.utf8(*name_index),
+        _ => None,
+    }).find(|name| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("/model/") && lower.rsplit('/').next().is_some_and(|simple| simple.starts_with("modelarmor"))
+    }).map(str::to_owned)
+}
+
+fn compiled_is_item_armor(class_name: &str, compiled: &crate::compiled_registry::CompiledRegistryIndex) -> bool {
+    let mut parent = compiled.classes.get(class_name).map(|info| info.superclass.clone()).unwrap_or_default();
+    let mut visited = BTreeSet::new();
+    for _ in 0..16 {
+        if parent.is_empty() || !visited.insert(parent.clone()) { break; }
+        let simple = parent.rsplit('/').next().unwrap_or(&parent);
+        if simple.eq_ignore_ascii_case("ItemArmor") || simple.eq_ignore_ascii_case("ArmorItem") {
+            return true;
+        }
+        let next = compiled.classes.get(&parent)
+            .or_else(|| compiled.classes.values().find(|info| {
+                info.class_name == parent || info.class_name.rsplit('/').next() == Some(simple)
+            }));
+        let Some(next) = next else { break; };
+        parent = next.superclass.clone();
+    }
+    false
+}
+
 pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSource>> {
     let files = java_files(source_roots);
     let mut groups = BTreeMap::<String, ArmorGroup>::new();
@@ -324,28 +381,63 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
     }
 
     // Compiled-only mods often expose no Java declarations for their static
-    // armor pieces. Reconstruct a set from registered ItemArmor subclasses and
-    // their concrete registry IDs, grouping the conventional piece suffixes.
+    // armor pieces. Walk every concrete ItemArmor subclass, not only classes
+    // with directly recognized registry calls: legacy ArmorSet classes use
+    // reflection to construct slot-specific pieces, and their constructor
+    // classes have no conventional "Helmet"/"Chestplate" suffix.
     let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
-    for (class_name, registries) in &compiled.registries {
-        let Some(info) = compiled.classes.get(class_name) else { continue };
-        let mut parent = info.superclass.clone();
-        let mut armor_class = false;
-        for _ in 0..12 {
-            if parent.to_ascii_lowercase().contains("armor") {
-                armor_class = true;
-                break;
-            }
-            let Some(next) = compiled.classes.get(&parent) else { break };
-            parent = next.superclass.clone();
+    let mut derived_piece_ids = BTreeMap::<String, String>::new();
+    for (class_name, info) in &compiled.classes {
+        if info.access_flags & 0x0400 != 0 || !compiled_is_item_armor(class_name, &compiled) {
+            continue;
         }
-        if !armor_class { continue; }
+        let Ok(bytes) = fs::read(&info.path) else { continue; };
+        let Ok(parsed) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
         let class_suffix = class_name.strip_prefix("Item").unwrap_or(class_name);
-        let Some((part, raw_prefix)) = field_part(class_suffix) else { continue };
-        let prefix = raw_prefix.strip_prefix("Item").unwrap_or(&raw_prefix).to_owned();
-        let group = groups.entry(prefix).or_default();
-        group.fields.insert(part.to_owned(), class_name.clone());
-        group.paths.insert(info.path.clone());
+
+        if compiled_uses_dynamic_armor_slots(&parsed) {
+            let prefix = class_suffix.strip_suffix("Armor").unwrap_or(class_suffix);
+            if prefix.is_empty() { continue; }
+            let group = groups.entry(prefix.to_owned()).or_default();
+            for (part, suffix) in [
+                ("helmet", "helmet"),
+                ("body", "chestplate"),
+                ("leggings", "leggings"),
+                ("boots", "boots"),
+            ] {
+                group.fields.insert(part.to_owned(), class_name.clone());
+                derived_piece_ids.insert(format!("{class_name}::{part}"), format!("{}_{}", snake(prefix), suffix));
+            }
+            group.paths.insert(info.path.clone());
+        } else {
+            let (part, prefix) = if let Some((part, prefix)) = field_part(class_suffix) {
+                (part.to_owned(), prefix)
+            } else if let Some(part) = compiled_armor_slot(&parsed) {
+                (part.to_owned(), class_suffix.to_owned())
+            } else {
+                continue;
+            };
+            let group = groups.entry(prefix).or_default();
+            group.fields.insert(part, class_name.clone());
+            group.paths.insert(info.path.clone());
+        }
+
+        // The legacy getArmorModel method points at the exact custom geometry
+        // class. Retain that class file beside its owning armor source so the
+        // native exporter can parse and generate it rather than leaving it in
+        // the preview-only inventory.
+        if let Some(model_internal) = compiled_armor_model_class(&parsed) {
+            let model_simple = model_internal.rsplit('/').next().unwrap_or(&model_internal);
+            if let Some(model_info) = compiled.classes.get(model_simple)
+                .or_else(|| compiled.classes.values().find(|candidate| {
+                    candidate.class_name == model_internal
+                        || candidate.class_name.rsplit('/').next() == Some(model_simple)
+                })) {
+                if let Some(group) = groups.values_mut().find(|group| group.paths.contains(&info.path)) {
+                    group.paths.insert(model_info.path.clone());
+                }
+            }
+        }
     }
 
     // Keep per-piece registry IDs separate from the source field-name map.
@@ -355,6 +447,7 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
             compiled_piece_ids.insert(class_name.clone(), registry.clone());
         }
     }
+    compiled_piece_ids.extend(derived_piece_ids);
 
     let mut results = Vec::new();
     let combined_registry_source = all_texts.join("\n");
