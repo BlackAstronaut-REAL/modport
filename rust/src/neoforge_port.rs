@@ -130,6 +130,14 @@ struct NativeEntityModelSource {
     animation_java: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct NativeArmorModelSource {
+    source_path: String,
+    generated_class: String,
+    model_java: String,
+    animation_java: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeEntityPlan {
     pub registry_name: String,
@@ -568,6 +576,9 @@ pub fn port_to_neoforge(
         &resources_root,
         &target_mod_id,
     )?;
+    let native_armor_models = collect_native_armor_models(
+        &native_armors, &target_mod_id, &target_package, &mut warnings
+    );
     let native_entities = collect_native_entities(&graph.entities);
     let native_entity_model_sources = collect_native_entity_models(
         &graph, &native_entities, &target_mod_id, &target_package, &mut warnings
@@ -643,6 +654,7 @@ pub fn port_to_neoforge(
         &creative_tab_assignments,
         &native_guis,
         &native_entity_model_sources,
+        &native_armor_models,
     )?;
     let generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
@@ -2271,6 +2283,82 @@ fn deduplicate_blocks(blocks: &mut Vec<BlockRecord>, warnings: &mut Vec<String>)
     });
 }
 
+fn collect_native_armor_models(
+    armors: &[ArmorSetRecord],
+    mod_id: &str,
+    package: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<NativeArmorModelSource> {
+    let mut output = Vec::new();
+    let mut seen = BTreeSet::new();
+    for armor in armors {
+        for piece in &armor.pieces {
+            let (Some(source_path), Some(generated_class)) = (
+                piece.model_source_path.as_ref(),
+                piece.generated_model_class.as_ref(),
+            ) else { continue; };
+            if !seen.insert(source_path.clone()) { continue; }
+            let model_path = Path::new(source_path);
+            let parsed = match crate::mcreator_model::parse_model_source_with_args(model_path, &[]) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    warnings.push(format!(
+                        "Custom armor model '{}' was discovered but could not be reconstructed: {error:#}",
+                        model_path.display()
+                    ));
+                    continue;
+                }
+            };
+            let generated = match crate::mcreator_model::generate_neoforge_armor_model_sources(
+                &parsed, generated_class, mod_id, package
+            ) {
+                Ok(generated) => generated,
+                Err(error) => {
+                    warnings.push(format!(
+                        "Custom armor model '{}' could not be emitted as a NeoForge model: {error:#}",
+                        model_path.display()
+                    ));
+                    continue;
+                }
+            };
+            output.push(NativeArmorModelSource {
+                source_path: source_path.clone(),
+                generated_class: generated.class_name,
+                model_java: generated.source,
+                animation_java: generated.animation_source,
+            });
+        }
+    }
+    output.sort_by(|a, b| a.generated_class.cmp(&b.generated_class));
+    output
+}
+
+fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSource]) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModArmorModels {{
+    private ModArmorModels() {{}}
+
+    @SubscribeEvent
+    public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {{
+"#);
+    for model in models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({}.LAYER_LOCATION, {}::createBodyLayer);\n",
+            model.generated_class, model.generated_class
+        ));
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
 fn write_native_registries(
     output_root: &Path,
     resources_root: &Path,
@@ -2286,6 +2374,7 @@ fn write_native_registries(
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
     guis: &[NativeGuiPlan],
     entity_models: &[NativeEntityModelSource],
+    armor_models: &[NativeArmorModelSource],
 ) -> Result<Vec<String>> {
     let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
     let registry_root = java_base.join("registry");
@@ -2346,6 +2435,31 @@ fn write_native_registries(
     if !armors.is_empty() {
         fs::write(registry_root.join("ModArmorMaterials.java"), generate_armor_materials_java(package, armors))?;
         generated.push(format!("src/main/java/{}/registry/ModArmorMaterials.java", package.replace('.', "/")));
+    }
+
+    if !armor_models.is_empty() {
+        let client_root = java_base.join("client");
+        let model_root = client_root.join("model");
+        fs::create_dir_all(&model_root)?;
+        let animation_root = model_root.join("animation");
+        for model in armor_models {
+            fs::write(model_root.join(format!("{}.java", model.generated_class)), &model.model_java)?;
+            generated.push(format!(
+                "src/main/java/{}/client/model/{}.java",
+                package.replace('.', "/"), model.generated_class
+            ));
+            if let Some(animation) = model.animation_java.as_ref() {
+                fs::create_dir_all(&animation_root)?;
+                let animation_class = format!("{}Animation", model.generated_class);
+                fs::write(animation_root.join(format!("{animation_class}.java")), animation)?;
+                generated.push(format!(
+                    "src/main/java/{}/client/model/animation/{animation_class}.java",
+                    package.replace('.', "/")
+                ));
+            }
+        }
+        fs::write(client_root.join("ModArmorModels.java"), generate_armor_models_event_java(package, armor_models))?;
+        generated.push(format!("src/main/java/{}/client/ModArmorModels.java", package.replace('.', "/")));
     }
 
     if !entities.is_empty() || !projectiles.is_empty() {
