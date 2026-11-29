@@ -68,8 +68,21 @@ pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
 /// Legacy mods often ship without Java source. In those builds the tooltip strings
 /// and TextFormatting enum references still live in the class constant pool and
 /// bytecode for addInformation/appendHoverText.
+fn read_compiled_lore_class_bytes(class_path: &Path) -> Option<Vec<u8>> {
+    let path_text = class_path.to_string_lossy();
+    if let Some((archive_path, entry_path)) = path_text.split_once("!/") {
+        let file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut entry = archive.by_name(entry_path).ok()?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).ok()?;
+        return Some(bytes);
+    }
+    fs::read(class_path).ok()
+}
+
 pub fn extract_compiled_legacy_lore(class_path: &Path) -> Vec<String> {
-    let Ok(bytes) = fs::read(class_path) else { return Vec::new(); };
+    let Some(bytes) = read_compiled_lore_class_bytes(class_path) else { return Vec::new(); };
     let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return Vec::new(); };
     extract_compiled_legacy_lore_from_class(&class)
 }
