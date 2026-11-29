@@ -5424,7 +5424,7 @@ mod tests {
             &[model, second_model],
         );
         assert!(event_java.contains(
-            "import com.example.converted.client.model.ConvertedModelArmorWing;\\nimport com.example.converted.client.model.ConvertedModelArmorMask;\\nimport com.example.converted.NeoForgeMod;"
+            "import com.example.converted.client.model.ConvertedModelArmorMask;\nimport com.example.converted.client.model.ConvertedModelArmorWing;\nimport com.example.converted.NeoForgeMod;"
         ));
         assert!(event_java.contains(
             "event.registerLayerDefinition(ConvertedModelArmorWing.LAYER_LOCATION, ConvertedModelArmorWing::createBodyLayer);"
