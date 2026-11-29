@@ -3084,6 +3084,16 @@ d!("EntityLiving", "getLivingSound", V_17_18, "living_ambient_sound", "Mob#getAm
     d!("PathEntity", "isFinished", V_17_18, "path_finished_predicate", "Path#isDone", "entity_ai", "automatic_rename_candidate", "Preserve path completion state.", "net/minecraft/pathfinding/PathEntity.html"),
     d!("PathEntity", "isSamePath", V_17_18, "path_same_path_predicate", "Path equality / node sequence compare", "entity_ai", "adapter_required", "Preserve path point sequence comparison rather than object identity.", "net/minecraft/pathfinding/PathEntity.html"),
 
+    // 1.12.2 renamed PathEntity to Path; keep the source owner/version explicit.
+    d!("Path", "getCurrentPathLength", V_112, "path_length_read", "Path#getNodeCount", "entity_ai", "automatic_rename_candidate", "Preserve node count and path trimming semantics after the PathEntity -> Path rename.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "getCurrentPathIndex", V_112, "path_index_read", "Path#getNextNodeIndex", "entity_ai", "automatic_rename_candidate", "Preserve the current node cursor.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "setCurrentPathIndex", V_112, "path_index_write", "Path#setNextNodeIndex", "entity_ai", "automatic_rename_candidate", "Preserve cursor mutation and completion state.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "setCurrentPathLength", V_112, "path_length_write", "Path#setNodeCount", "entity_ai", "adapter_required", "Preserve legacy path trimming length mutation when source logic changes the active node count.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "getFinalPathPoint", V_112, "path_final_point", "Path#getEndNode", "entity_ai", "automatic_rename_candidate", "Preserve final node coordinate.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "getPathPointFromIndex", V_112, "path_point_lookup", "Path#getNode", "entity_ai", "automatic_rename_candidate", "Preserve node index and out-of-range behavior.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "isFinished", V_112, "path_finished_predicate", "Path#isDone", "entity_ai", "automatic_rename_candidate", "Preserve path completion state.", "net/minecraft/pathfinding/Path.html"),
+    d!("Path", "isSamePath", V_112, "path_same_path_predicate", "Path equality / node sequence compare", "entity_ai", "adapter_required", "Preserve path point sequence comparison rather than object identity.", "net/minecraft/pathfinding/Path.html"),
+
     d!("Potion", "getName", V_ALL, "potion_translation_name", "Potion translation key / Component", "localization", "automatic_rename_candidate", "Preserve unlocalized key separately from localized display text.", "net/minecraft/potion/Potion.html"),
     d!("Potion", "setRegistryName", V_112, "potion_registry_name_write", "Forge registry name / ResourceLocation", "registration", "automatic_rename_candidate", "Preserve namespace and path used to register a custom potion effect.", "net/minecraft/potion/Potion.html"),
 
@@ -8582,7 +8592,7 @@ mod tests {
         let v18=legacy_api_dictionary_for_version("1.8.9");
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
-        for owner in ["EntityAIBase","EntityAITasks","EntityMoveHelper","EntityLookHelper","EntityJumpHelper","EntitySenses","EntityAITarget","PathNavigate","PathNavigateGround","PathFinder","PathEntity"] {
+        for owner in ["EntityAIBase","EntityAITasks","EntityMoveHelper","EntityLookHelper","EntityJumpHelper","EntitySenses","EntityAITarget","PathNavigate","PathNavigateGround","PathFinder","PathEntity","Path"] {
             for (version, release) in [(&v17,"1.7.10"),(&v18,"1.8.9"),(&v112,"1.12.2")] {
                 let required:&[&str]=match owner {
                     "EntityAIBase"=>&["shouldExecute","startExecuting","resetTask","updateTask"],
@@ -8597,7 +8607,10 @@ mod tests {
                     "PathNavigateGround" if release == "1.7.10"=>&[],
                     "PathNavigateGround"=>&["canNavigate"],
                     "PathFinder"=>&[],
-                    "PathEntity"=>&["getCurrentPathLength","getCurrentPathIndex","setCurrentPathIndex","getFinalPathPoint","getPathPointFromIndex","isFinished"],
+                    "PathEntity" if release != "1.12.2"=>&["getCurrentPathLength","getCurrentPathIndex","setCurrentPathIndex","getFinalPathPoint","getPathPointFromIndex","isFinished"],
+                    "PathEntity"=>&[],
+                    "Path" if release == "1.12.2"=>&["getCurrentPathLength","getCurrentPathIndex","setCurrentPathIndex","setCurrentPathLength","getFinalPathPoint","getPathPointFromIndex","isFinished","isSamePath"],
+                    "Path"=>&[],
                     _=>&[],
                 };
                 for method in required {assert!(has(version,owner,method),"missing {owner}#{method} in {release}");}
@@ -8861,7 +8874,9 @@ mod tests {
         assert!(has(&v18,"TextureAtlasSprite","getInterpolatedU"));
         assert!(has(&v112,"TextureAtlasSprite","getInterpolatedU"));
         assert!(has(&v18,"IItemRenderer","renderItem"));
-        assert!(has(&v18,"ISimpleBlockRenderingHandler","renderWorldBlock"));
+        assert!(has(&v17,"ISimpleBlockRenderingHandler","renderWorldBlock"));
+        assert!(!has(&v18,"ISimpleBlockRenderingHandler","renderWorldBlock"));
+        assert!(!has(&v112,"ISimpleBlockRenderingHandler","renderWorldBlock"));
         assert!(has(&v112,"LayerRenderer","doRenderLayer"));
         assert!(has(&v18,"RendererLivingEntity","renderLayers"));
         assert!(has(&v112,"RenderLivingBase","renderLayers"));
