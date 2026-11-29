@@ -297,9 +297,14 @@ jobs:
           if (!(Test-Path $itemTextureFile) -or !(Test-Path $blockTextureFile)) { throw "Legacy mixed-case textures were not normalized into valid target paths." }
           $itemModel = Get-Content -Raw $itemModelFile | ConvertFrom-Json
           $blockModel = Get-Content -Raw $blockModelFile | ConvertFrom-Json
-          if ($itemModel.textures.layer0 -ne "smoke_mod:items/ruby_gem") { throw "Held item model texture was not remapped to its real texture." }
+          # Models must reference the flattened block/ and item/ atlas folders; the
+          # legacy items/ and blocks/ folders are not stitched into the block/item atlases.
+          if ($itemModel.textures.layer0 -ne "smoke_mod:item/ruby_gem") { throw "Held item model texture was not remapped into the item atlas folder." }
           if ($itemModel.parent -ne "minecraft:item/handheld") { throw "Held item model parent was not preserved." }
-          if ($blockModel.textures.all -ne "smoke_mod:blocks/ruby_ore") { throw "Block model texture was not remapped to its real texture." }
+          if ($blockModel.textures.all -ne "smoke_mod:block/ruby_ore") { throw "Block model texture was not remapped into the block atlas folder." }
+          $atlasItemTexture = Join-Path $output "src/main/resources/assets/smoke_mod/textures/item/ruby_gem.png"
+          $atlasBlockTexture = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/ruby_ore.png"
+          if (!(Test-Path $atlasItemTexture) -or !(Test-Path $atlasBlockTexture)) { throw "Legacy textures were not copied into the block/item atlas folders the models now reference." }
           $languageFile = Join-Path $output "src/main/resources/assets/smoke_mod/lang/en_us.json"
           if (!(Test-Path $languageFile)) { throw "Legacy .lang file was not migrated into target JSON language data." }
           $language = Get-Content -Raw $languageFile | ConvertFrom-Json
