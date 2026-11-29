@@ -4706,7 +4706,7 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     // against the conventional item/block directories below.
     static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)(?:new\s+)?ResourceLocation\s*(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
+        r#"(?i)(?:new\s+)?ResourceLocation\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
     ).expect("static ResourceLocation texture regex"));
     for capture in resource_location_pattern.captures_iter(source_text) {
         let first = capture.get(1).map(|value| value.as_str()).unwrap_or("");
@@ -4726,7 +4726,7 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     // new ResourceLocation(MOD_ID, "items/ruby"). Recover the literal path.
     static RESLOC_PATH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)(?:new\s+)?(?:ResourceLocation|ModelResourceLocation)\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
+        r#"(?i)(?:new\s+)?ResourceLocation\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
     ).expect("static ResourceLocation path regex"));
     for capture in resource_location_path_pattern.captures_iter(source_text) {
         if let Some(path) = capture.get(1) {
