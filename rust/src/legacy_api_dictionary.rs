@@ -8494,7 +8494,7 @@ mod tests {
         for method in ["registerBiomeType","getTypesForBiome","getBiomesForType","isBiomeOfType"] {
             assert!(has(&v18,"BiomeDictionary",method), "missing 1.8.9 BiomeDictionary#{method}");
         }
-        for method in ["addTypes","getTypes","getBiomes","hasType","hasAnyType","areSimilar"] {
+        for method in ["addTypes","getTypes","getType","hasType","hasAnyType","areSimilar"] {
             assert!(has(&v112,"BiomeDictionary",method), "missing 1.12.2 BiomeDictionary#{method}");
         }
         for version in [&v18,&v112] {
