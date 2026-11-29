@@ -4529,7 +4529,7 @@ const DEFINITIONS: &[Definition] = &[
     // Spawn packet extension interface for custom synchronized entity state.
 
     // GameRegistry registration, item stacks, recipes, fuel, and tile entities.
-    d!("GameRegistry", "addRecipe", V_ALL, "game_registry_add_recipe", "Crafting recipe registration", "registration_recipes", "registration_adapter_required", "Overloads accept IRecipe or shaped/shapeless object arrays; preserve registry name, recipe order and custom recipe serializers.", "net/minecraftforge/fml/common/registry/GameRegistry.html"),
+    d!("GameRegistry", "addRecipe", V_17_18, "game_registry_add_recipe", "Crafting recipe registration", "registration_recipes", "registration_adapter_required", "Overloads accept IRecipe or shaped/shapeless object arrays; preserve registry name, recipe order and custom recipe serializers.", "net/minecraftforge/fml/common/registry/GameRegistry.html"),
     d!("GameRegistry", "registerTileEntityWithAlternatives", V_17_18, "game_registry_tile_entity_alternatives", "TileEntity registry aliases for old IDs", "registration", "registration_adapter_required", "Preserve primary registry ID plus all legacy aliases used by existing world saves.", "net/minecraftforge/fml/common/registry/GameRegistry.html"),
 
     // DimensionManager numeric dimension registration and runtime lifecycle.
@@ -8053,11 +8053,12 @@ mod tests {
             "registerTileEntityWithAlternatives", "registerWorldGenerator",
         ] { assert!(has(&v18, "GameRegistry", method), "missing 1.8.9 GameRegistry#{method}"); }
         for method in [
-            "addRecipe", "addShapedRecipe", "addShapelessRecipe", "addSmelting",
+            "addShapedRecipe", "addShapelessRecipe", "addSmelting",
             "createEntitySelectors", "findRegistry", "generateWorld", "getFuelValue",
             "getFuelValueLegacy", "makeItemStack", "registerEntitySelector",
             "registerFuelHandler", "registerTileEntity", "registerWorldGenerator",
         ] { assert!(has(&v112, "GameRegistry", method), "missing 1.12.2 GameRegistry#{method}"); }
+        assert!(!has(&v112, "GameRegistry", "addRecipe"));
         assert!(!has(&v18, "GameRegistry", "findItemStack"));
         assert!(!has(&v112, "GameRegistry", "findBlock"));
         assert!(!has(&v112, "GameRegistry", "registerBlock"));
