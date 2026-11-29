@@ -5783,8 +5783,20 @@ mod tests {
 
         let mut model_warnings = Vec::new();
         let models = collect_native_armor_models(&armors, "lostinfinity", "com.example.converted", &mut model_warnings);
-        assert_eq!(models.len(), 1, "the compiled armor geometry should be emitted: {model_warnings:?}");
-        assert!(models[0].model_java.contains("class ConvertedModelArmorFiltrationMask"));
+        // The fixture has several armor sets with compiled geometry (Filtration Mask,
+        // Bionic Veggitron, ...); every distinct geometry class must be emitted once.
+        let expected_models: BTreeSet<&str> = armors.iter()
+            .flat_map(|armor| armor.pieces.iter())
+            .filter_map(|piece| piece.model_source_path.as_deref())
+            .collect();
+        assert_eq!(
+            models.len(), expected_models.len(),
+            "each discovered compiled armor geometry should be emitted exactly once: {model_warnings:?}"
+        );
+        let mask_model = models.iter()
+            .find(|model| model.generated_class == "ConvertedModelArmorFiltrationMask")
+            .unwrap_or_else(|| panic!("the Filtration Mask geometry should be emitted: {model_warnings:?}"));
+        assert!(mask_model.model_java.contains("class ConvertedModelArmorFiltrationMask"));
     }
 
     #[test]
