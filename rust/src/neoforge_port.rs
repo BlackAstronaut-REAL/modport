@@ -1618,6 +1618,30 @@ fn find_compiled_armor_texture_file(
     None
 }
 
+fn linked_compiled_armor_model_path(
+    item_class_path: &str,
+    source_paths: &[String],
+) -> Option<String> {
+    let bytes = read_compiled_source_bytes(item_class_path)?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+    let model_internal = class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
+        crate::bytecode::ConstantPoolEntry::Class { name_index } => class.utf8(*name_index),
+        _ => None,
+    }).find(|name| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("/model/")
+            && lower.rsplit('/').next().is_some_and(|simple| simple.to_ascii_lowercase().starts_with("modelarmor"))
+    })?;
+    let model_simple = model_internal.rsplit('/').next().unwrap_or(model_internal);
+    source_paths.iter()
+        .filter(|path| Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("class")))
+        .find(|path| {
+            Path::new(path).file_stem().and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(model_simple))
+        })
+        .cloned()
+}
+
 fn collect_native_armors(
     sources: &[ArmorSetSource],
     equipment: &[EquipmentSource],
@@ -1766,10 +1790,19 @@ fn collect_native_armors(
                     if Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("class")) { 0 }
                     else { 1 }
                 }).cloned().unwrap_or_default();
-            let model_source_path = source.source_paths.iter()
-                .filter(|path| Path::new(path).file_stem().and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("modelarmor")))
-                .min().cloned();
+            // Bind the model referenced by this exact armor class. A set can
+            // contain several distinct custom models, so choosing the first
+            // ModelArmor class in the group can silently paint every slot with
+            // the same geometry.
+            let model_source_path = linked_compiled_armor_model_path(
+                &matching_class_path, &source.source_paths
+            ).or_else(|| {
+                let models: Vec<String> = source.source_paths.iter()
+                    .filter(|path| Path::new(path).file_stem().and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("modelarmor")))
+                    .cloned().collect();
+                (models.len() == 1).then(|| models[0].clone())
+            });
             let generated_model_class = model_source_path.as_deref().map(|path| {
                 let stem = Path::new(path).file_stem().and_then(|value| value.to_str()).unwrap_or("LegacyArmor");
                 format!("Converted{}", java_type_identifier(stem))
