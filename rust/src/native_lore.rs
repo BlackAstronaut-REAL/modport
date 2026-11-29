@@ -103,6 +103,8 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
                             || owner.contains("enumchatformatting")
                             || owner.contains("chatformatting")
                             || owner.ends_with("/formatting")
+                            // Legacy mods sometimes wrap style constants in TextFmt.
+                            || owner.ends_with("/textfmt")
                         {
                             if let Some(code) = formatting_code(&field) {
                                 line.push('§');
