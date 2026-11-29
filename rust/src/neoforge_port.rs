@@ -1466,8 +1466,12 @@ fn collect_source_lore(
     registry: &str,
 ) -> Vec<String> {
     let mut lore = extract_legacy_lore(source_text);
-    lore.extend(crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path))
-        .into_iter().filter(|line| !lore.contains(line)));
+    let compiled_lore = crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
+    for line in compiled_lore {
+        if !lore.contains(&line) {
+            lore.push(line);
+        }
+    }
     for line in language_lore.for_registry(registry) {
         if !lore.contains(&line) {
             lore.push(line);
@@ -3953,7 +3957,7 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &item.id, &item.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_from_source_indexed(
+            let texture = find_texture_reference_for_source_indexed(
                 &texture_index, mod_id, &item.source_path, &item.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
@@ -3970,7 +3974,7 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &tool.id, &tool.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_from_source_indexed(
+            let texture = find_texture_reference_for_source_indexed(
                 &texture_index, mod_id, &tool.source_path, &tool.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
@@ -3993,7 +3997,7 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
 
         let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
-        let texture = find_texture_reference_from_source_indexed(
+        let texture = find_texture_reference_for_source_indexed(
             &texture_index, mod_id, &block.source_path, &block.source_text, true
         ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &block.id, &block.class_name))
             .unwrap_or_else(|| "minecraft:block/stone".to_owned());
