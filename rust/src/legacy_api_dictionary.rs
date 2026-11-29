@@ -497,7 +497,10 @@ const DEFINITIONS: &[Definition] = &[
     d!("World", "getEntityByUuid", V_18, "entity_uuid_lookup", "ServerLevel#getEntity / Entity#getUUID", "world", "adapter_required", "Use the appropriate server-level lookup and unloaded-entity behavior.", "net/minecraft/world/World.html"),
     d!("World", "spawnParticle", V_ALL, "spawn_particle", "Level#addParticle / sendParticles", "particles", "signature_adapter_required", "Choose client-only or server-broadcast particle dispatch and preserve particle arguments.", "net/minecraft/world/World.html"),
     d!("World", "isRemote", V_ALL, "logical_client_side", "Level#isClientSide", "sides", "automatic_rename_candidate", "Preserve logical-side checks; do not substitute physical Dist checks.", "net/minecraft/world/World.html"),
-    d!("WorldProvider", "calculateInitialWeather", V_18, "dimension_initial_weather", "Dimension initial weather setup", "dimension_weather", "adapter_required", "Preserve weather initialization timing and provider-specific initial rain/thunder state.", "net/minecraft/world/WorldProvider.html"),
+    d!("WorldProvider", "initCapabilities", V_112, "dimension_capability_initialization", "World capability / attachment initialization", "capabilities", "adapter_required", "Preserve capability construction and initialization order for each provider/world instance.", "net/minecraft/world/WorldProvider.html"),
+d!("WorldProvider", "onPlayerAdded", V_112, "dimension_player_added", "ServerLevel player-added lifecycle", "dimensions_lifecycle", "adapter_required", "Preserve per-player provider callbacks and the order relative to player world registration.", "net/minecraft/world/WorldProvider.html"),
+d!("WorldProvider", "onPlayerRemoved", V_112, "dimension_player_removed", "ServerLevel player-removed lifecycle", "dimensions_lifecycle", "adapter_required", "Preserve provider cleanup when a player leaves a dimension.", "net/minecraft/world/WorldProvider.html"),
+d!("WorldProvider", "calculateInitialWeather", V_18, "dimension_initial_weather", "Dimension initial weather setup", "dimension_weather", "adapter_required", "Preserve weather initialization timing and provider-specific initial rain/thunder state.", "net/minecraft/world/WorldProvider.html"),
     d!("WorldProvider", "canSleepAt", V_112, "dimension_sleep_permission", "DimensionType#bedWorks / sleep rules", "dimensions", "adapter_required", "Preserve the provider-specific sleep permission predicate and its world/position context; do not assume every dimension allows beds.", "net/minecraft/world/WorldProvider.html"),
     d!("WorldProvider", "canDropChunk", V_112, "dimension_chunk_drop_policy", "WorldProvider chunk unload policy", "dimensions", "adapter_required", "Preserve provider-specific decision for whether a dimension chunk may be dropped from memory.", "net/minecraft/world/WorldProvider.html"),
     d!("WorldProvider", "getMusicType", V_112, "dimension_music_type", "DimensionType / biome music selection", "dimension_audio", "adapter_required", "Preserve the provider-specific music selection and its interaction with biome ambience and client sound playback.", "net/minecraft/world/WorldProvider.html"),
@@ -521,19 +524,47 @@ const DEFINITIONS: &[Definition] = &[
     d!("Chunk", "addEntity", V_ALL, "chunk_add_entity", "ServerLevel#addFreshEntity / Level#addFreshEntity", "chunk", "adapter_required", "Entity insertion is controlled by the level/entity manager, not direct chunk lists.", "net/minecraft/world/chunk/Chunk.html"),
     d!("Chunk", "onLoad", V_112, "chunk_load_lifecycle", "ChunkEvent.Load / LevelChunk lifecycle", "chunk", "event_adapter_required", "Move work to chunk load events/ticking lifecycle and preserve once-only execution.", "net/minecraft/world/chunk/Chunk.html"),
     d!("Chunk", "onUnload", V_112, "chunk_unload_lifecycle", "ChunkEvent.Unload / LevelChunk lifecycle", "chunk", "event_adapter_required", "Move cleanup to unload events and invalidate attached capabilities.", "net/minecraft/world/chunk/Chunk.html"),
-    d!("BiomeGenBase", "func_76733_a", V_17, "legacy_biome_srg_func_76733_a", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Keep the exact SRG name/signature and inspect the decompiled body before assigning semantics or translating it.", "net/minecraft/world/biome/BiomeGenBase.html"),
+        d!("Biome", "addDefaultFlowers", V_112, "biome_default_flower_registration", "Biome default flower feature registration", "biomes_worldgen", "adapter_required", "Preserve the default weighted flower entries and their ordering.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "addFlower", V_112, "biome_weighted_flower_registration", "Biome#addFlower / flower feature list", "biomes_worldgen", "adapter_required", "Preserve the IBlockState and weight pair and its insertion order for flower selection.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "canRain", V_112, "biome_precipitation_rain_predicate", "Biome rain precipitation check", "biomes_worldgen", "automatic_rename_candidate", "Preserve temperature and biome precipitation logic independently from rainfall strength.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "createBiomeDecorator", V_112, "biome_decorator_factory", "BiomeDecorator factory", "biomes_worldgen", "adapter_required", "Preserve decorator class selection and feature ordering.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "decorate", V_112, "biome_decoration", "Biome#decorate / placed features", "biomes_worldgen", "manual_adapter_required", "Preserve the random stream, world position and feature ordering for deterministic biome decoration.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "generateBiomeTerrain", V_112, "biome_base_terrain_generation", "Biome#generateBiomeTerrain", "biomes_worldgen", "adapter_required", "Preserve ChunkPrimer writes, coordinates and noise input.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "genTerrainBlocks", V_112, "biome_terrain_block_generation", "Biome#genTerrainBlocks", "biomes_worldgen", "adapter_required", "Preserve chunk primer writes, metadata and deterministic biome noise.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getBiome", V_112, "biome_numeric_id_lookup", "Biome#getBiome / numeric registry lookup", "biomes_worldgen", "adapter_required", "Preserve fallback behavior and registry identity.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getBiomeClass", V_112, "biome_runtime_class", "Biome#getBiomeClass", "biomes_worldgen", "automatic_rename_candidate", "Preserve exact subclass identity for custom biome dispatch.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getBiomeName", V_112, "biome_name_read", "Biome#getBiomeName", "biomes_worldgen", "automatic_rename_candidate", "Preserve the display/name value separately from the stable registry key.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getEnableSnow", V_112, "biome_snow_enable_flag", "Biome#getEnableSnow", "biomes_worldgen", "automatic_rename_candidate", "Preserve the biome snowfall flag separately from current weather.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getFoliageColorAtPos", V_112, "biome_foliage_color", "Biome#getFoliageColor", "biomes_worldgen", "client_adapter_required", "Preserve position tinting through the modern biome color resolver.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getGrassColorAtPos", V_112, "biome_grass_color", "Biome#getGrassColor", "biomes_worldgen", "client_adapter_required", "Preserve position tinting through the modern biome color resolver.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getModdedBiomeDecorator", V_112, "biome_forge_decorator_event", "Biome#getModdedBiomeDecorator", "biomes_worldgen", "adapter_required", "Preserve the Forge-modified decorator returned from the original decorator input.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getModdedBiomeFoliageColor", V_112, "biome_forge_foliage_color_event", "Biome#getModdedBiomeFoliageColor", "biomes_worldgen", "client_adapter_required", "Preserve original foliage tint as Forge event input and the event-modified RGB result.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getModdedBiomeGrassColor", V_112, "biome_forge_grass_color_event", "Biome#getModdedBiomeGrassColor", "biomes_worldgen", "client_adapter_required", "Preserve original grass tint as Forge event input and the event-modified RGB result.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getRandomWorldGenForGrass", V_112, "biome_random_grass_feature", "Biome#getRandomWorldGenForGrass", "biomes_worldgen", "adapter_required", "Preserve random state consumption and the selected vegetation feature.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getSkyColorByTemp", V_112, "biome_sky_color_temperature", "Biome#getSkyColor", "biomes_worldgen", "adapter_required", "Preserve the temperature-to-sky-RGB calculation.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getSpawnableList", V_112, "biome_spawn_list", "Biome#getSpawnableList / biome spawn settings", "biomes_worldgen", "manual_adapter_required", "Preserve creature category, weighted entries and list ordering.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getSpawningChance", V_112, "biome_spawn_chance", "Biome#getSpawningChance / MobSpawnSettings", "biomes_worldgen", "adapter_required", "Preserve biome-specific spawn probability and category rules.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getTempCategory", V_112, "biome_temperature_category", "Biome.TempCategory", "biomes_worldgen", "automatic_rename_candidate", "Preserve COLD/MEDIUM/WARM threshold classification used by precipitation and snow.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getWaterColorMultiplier", V_112, "biome_water_color_multiplier", "Biome#getWaterColorMultiplier", "biomes_worldgen", "automatic_rename_candidate", "Preserve the packed RGB water color multiplier used by water models.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "isHighHumidity", V_112, "biome_high_humidity_predicate", "Biome#isHighHumidity", "biomes_worldgen", "automatic_rename_candidate", "Preserve the explicit humidity flag separately from rainfall amount.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "isSnowyBiome", V_112, "biome_snowy_predicate", "Biome#isSnowyBiome", "biomes_worldgen", "automatic_rename_candidate", "Preserve temperature and precipitation type behavior for snowfall.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "pickRandomFlower", V_112, "biome_random_flower_selection", "Biome#pickRandomFlower", "biomes_worldgen", "adapter_required", "Preserve random state, position and selected flower type.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "plantFlower", V_112, "biome_plant_flower", "Biome#plantFlower", "biomes_worldgen", "adapter_required", "Preserve random state, BlockPos and flower placement calls.", "net/minecraft/world/biome/Biome.html"),
+
+    d!("Biome", "registerBiomes", V_112, "biome_registry_bootstrap", "Biome#registerBiomes", "biomes_worldgen", "registration_adapter_required", "Preserve static registry bootstrap timing and registration order.", "net/minecraft/world/biome/Biome.html"),
+d!("BiomeGenBase", "func_76733_a", V_17, "legacy_biome_srg_func_76733_a", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Keep the exact SRG name/signature and inspect the decompiled body before assigning semantics or translating it.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "func_150572_a", V_17, "legacy_biome_srg_func_150572_a", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Keep the exact SRG name and signature; inspect decompiled body before assigning semantics or translating this obfuscated method.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "func_150567_a", V_17, "legacy_biome_srg_func_150567_a", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Preserve exact SRG name/signature and inspect the decompiled method body before assigning semantics or translating it.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "func_150559_j", V_17, "legacy_biome_srg_func_150559_j", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Keep exact name and signature; inspect the decompiled body before deriving semantics or translating this obfuscated legacy method.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "func_150563_c", V_17_18, "legacy_biome_srg_func_150563_c", "Biome legacy SRG method", "worldgen", "manual_adapter_required", "Preserve exact SRG name and signature; inspect the decompiled implementation before assigning a semantic target.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "func_150557_a", V_17_18, "legacy_biome_srg_func_150557_a", "Biome variant metadata mutation", "worldgen", "manual_adapter_required", "Keep the exact SRG alias and argument semantics until the decompiled body is inspected; do not infer behavior from the obfuscated name.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenForest", "func_150557_a", V_17_18, "legacy_forest_biome_srg_func_150557_a", "Forest biome variant mutation override", "worldgen", "manual_adapter_required", "Preserve the forest override independently from the base biome method until the decompiled body is inspected.", "net/minecraft/world/biome/BiomeGenForest.html"),
-    d!("BiomeGenBase", "getTemperature", V_112, "biome_temperature", "Biome#getModifiedClimateSettings", "biomes", "adapter_required", "Temperature is climate settings and may be position-adjusted.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getRainfall", V_112, "biome_downfall", "Biome#getModifiedClimateSettings", "biomes", "adapter_required", "Map rainfall to downfall and preserve precipitation type.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("Biome", "getTemperature", V_112, "biome_temperature", "Biome#getModifiedClimateSettings", "biomes", "adapter_required", "Temperature is climate settings and may be position-adjusted.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getRainfall", V_112, "biome_downfall", "Biome#getModifiedClimateSettings", "biomes", "adapter_required", "Map rainfall to downfall and preserve precipitation type.", "net/minecraft/world/biome/Biome.html"),
 
     d!("BiomeGenBase", "getSpawnableList", V_17_18, "biome_spawn_list", "Biome spawner settings / biome modifiers", "biomes", "manual_adapter_required", "Rebuild weighted spawn entries as biome spawner data or biome modifier additions.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getGrassColorAtPos", V_18, "biome_grass_color", "Biome#getGrassColor", "biomes", "client_adapter_required", "Preserve position tinting through biome color resolvers.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getFoliageColorAtPos", V_18, "biome_foliage_color", "Biome#getFoliageColor", "biomes", "client_adapter_required", "Preserve position tinting through biome color resolvers.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "getGrassColorAtPos", V_189, "biome_grass_color", "Biome#getGrassColor", "biomes", "client_adapter_required", "Preserve position tinting through biome color resolvers.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "getFoliageColorAtPos", V_189, "biome_foliage_color", "Biome#getFoliageColor", "biomes", "client_adapter_required", "Preserve position tinting through biome color resolvers.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("Block", "getBlockFaceShape", V_112, "block_face_shape", "BlockState#isFaceSturdy / SupportType", "block_shape", "adapter_required", "Map EnumBlockFaceShape to modern face-sturdiness support queries.", "net/minecraft/block/Block.html"),
     d!("Block", "isSideSolid", V_18, "block_side_solid", "BlockState#isFaceSturdy", "block_shape", "adapter_required", "Translate direction and support type; old boolean solidity combined multiple meanings.", "net/minecraft/block/Block.html"),
     d!("Block", "isSideInvisible", V_18, "block_face_culling", "Block#skipRendering", "block_rendering", "adapter_required", "Preserve neighbor-state culling and face-specific render behavior.", "net/minecraft/block/Block.html"),
@@ -2117,7 +2148,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("Configuration", "getConfigFile", V_18, "config_file_path", "Configuration backing File", "configuration", "automatic_rename_candidate", "Preserve actual backing file and configuration child/parent relationships.", "net/minecraftforge/common/config/Configuration.html"),
     d!("Configuration", "getDefinedConfigVersion", V_18, "config_defined_version", "Configuration declared version string", "configuration", "automatic_rename_candidate", "Preserve target config version used to decide whether migration is required.", "net/minecraftforge/common/config/Configuration.html"),
     d!("Configuration", "getFloat", V_18, "config_float_value", "Configuration float property with min/max bounds", "configuration", "automatic_rename_candidate", "Preserve min/max clamping and lang-key overload behavior.", "net/minecraftforge/common/config/Configuration.html"),
-    d!("Configuration", "getInt", V_18, "config_integer_value", "Configuration integer property with min/max bounds", "configuration", "automatic_rename_candidate", "Preserve min/max clamping, defaults and language-key overload behavior.", "net/minecraftforge/common/config/Configuration.html"),
+    d!("Configuration", "getInt", V_112, "config_integer_value", "Configuration integer property with min/max bounds", "configuration", "automatic_rename_candidate", "Preserve min/max clamping, defaults and language-key overload behavior.", "net/minecraftforge/common/config/Configuration.html"),
     d!("Configuration", "getLoadedConfigVersion", V_18, "config_loaded_version", "Configuration loaded version string", "configuration", "automatic_rename_candidate", "Preserve loaded file version separately from the current defined target version.", "net/minecraftforge/common/config/Configuration.html"),
     d!("Configuration", "getString", V_18, "config_string_value", "Configuration string property", "configuration", "automatic_rename_candidate", "Preserve validation Pattern, valid values, language key and display labels for overloads.", "net/minecraftforge/common/config/Configuration.html"),
     d!("Configuration", "getStringList", V_18, "config_string_list_value", "Configuration string list Property", "configuration", "automatic_rename_candidate", "Preserve valid values, display labels, language key and array ordering.", "net/minecraftforge/common/config/Configuration.html"),
@@ -2702,7 +2733,9 @@ const DEFINITIONS: &[Definition] = &[
     d!("BiomeGenBase", "getBiomeGenArray", V_17_18, "biome_legacy_id_array", "Biome registry / biome source mapping", "biomes_worldgen", "adapter_required", "Preserve numeric biome array order for old world-generation and save data.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getBiomeFoliageColor", V_17, "biome_legacy_foliage_color", "Biome#getFoliageColor", "biomes_render", "client_adapter_required", "1.7 integer-coordinate foliage tint with X/Y/Z sampling.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getBiomeGrassColor", V_17, "biome_legacy_grass_color", "Biome#getGrassColor", "biomes_render", "client_adapter_required", "1.7 integer-coordinate grass tint with X/Y/Z sampling.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getFloatRainfall", V_17_18, "biome_legacy_rainfall_float", "Biome#getDownfall", "biomes_weather", "automatic_rename_candidate", "1.7/1.8 floating rainfall getter, distinct from integer rainfall and 1.12 getRainfall.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "isEqualTo", V_17_18, "biome_identity_compare", "Biome registry identity comparison", "biomes", "automatic_rename_candidate", "Preserve the legacy null handling and identity semantics used by biome equality checks.", "net/minecraft/world/biome/BiomeGenBase.html"),
+d!("BiomeGenBase", "addFlower", V_189, "biome_weighted_flower_registration", "Biome#addFlower / flower feature list", "biomes_worldgen", "adapter_required", "Preserve the IBlockState and weight pair and its insertion order for flower selection.", "net/minecraft/world/biome/BiomeGenBase.html"),
+d!("BiomeGenBase", "getFloatRainfall", V_17_18, "biome_legacy_rainfall_float", "Biome#getDownfall", "biomes_weather", "automatic_rename_candidate", "1.7/1.8 floating rainfall getter, distinct from integer rainfall and 1.12 getRainfall.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getFloatTemperature", V_17_18, "biome_legacy_temperature_float", "Biome#getTemperature", "biomes_weather", "adapter_required", "1.7/1.8 position-sensitive temperature; preserve altitude and biome modifiers.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getIntRainfall", V_17_18, "biome_legacy_rainfall_integer", "Biome#getDownfall", "biomes_weather", "automatic_rename_candidate", "Preserve legacy integer-scaled rainfall separately from float rainfall.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getSkyColorByTemp", V_17_18, "biome_sky_color_temperature", "Biome#getSkyColor", "biomes_render", "adapter_required", "Preserve temperature-to-sky-RGB calculation.", "net/minecraft/world/biome/BiomeGenBase.html"),
@@ -2724,14 +2757,14 @@ const DEFINITIONS: &[Definition] = &[
     d!("BiomeGenBase", "getModdedBiomeFoliageColor", V_189, "biome_forge_foliage_color_event", "Biome#getFoliageColor / color resolver", "biomes_render", "client_adapter_required", "Preserve original foliage tint as Forge event input and event-modified RGB result.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getModdedBiomeGrassColor", V_189, "biome_forge_grass_color_event", "Biome#getGrassColor / color resolver", "biomes_render", "client_adapter_required", "Preserve original grass tint as Forge event input and event-modified RGB result.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "pickRandomFlower", V_189, "biome_random_flower_selection", "Biome flower feature selection", "biomes_worldgen", "adapter_required", "Preserve Random state, position and selected flower type.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getBaseHeight", V_112, "biome_base_height", "Biome generation depth/base height", "biomes_worldgen", "automatic_rename_candidate", "Preserve base generation height separately from height variation.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getHeightVariation", V_112, "biome_height_variation", "Biome generation scale / depth variation", "biomes_worldgen", "automatic_rename_candidate", "Preserve height variation separately from base height.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getIdForBiome", V_112, "biome_numeric_id_reverse_lookup", "Biome registry numeric identity", "biomes", "automatic_rename_candidate", "Preserve registry-to-numeric-ID lookup for legacy metadata migration.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getBiomeForId", V_112, "biome_numeric_id_lookup", "Biome registry numeric lookup", "biomes", "automatic_rename_candidate", "Preserve 1.12 numeric ID lookup and fallback behavior.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getMutationForBiome", V_112, "biome_mutation_lookup", "Biome mutation registry / parent biome association", "biomes_worldgen", "automatic_rename_candidate", "Preserve mutated-biome-to-base-biome mapping.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "getWaterColor", V_112, "biome_water_color", "Biome water color / water tint resolver", "biomes_render", "automatic_rename_candidate", "Preserve packed RGB water color separately from legacy multiplier.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "ignorePlayerSpawnSuitability", V_112, "biome_spawn_suitability_override", "Biome spawn suitability policy", "biomes_spawning", "adapter_required", "Preserve override that bypasses player spawn-suitability checks.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "isMutation", V_112, "biome_is_mutation", "Biome mutation parent relationship", "biomes_worldgen", "automatic_rename_candidate", "Preserve mutation-variant state and parent mapping.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("Biome", "getBaseHeight", V_112, "biome_base_height", "Biome generation depth/base height", "biomes_worldgen", "automatic_rename_candidate", "Preserve base generation height separately from height variation.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getHeightVariation", V_112, "biome_height_variation", "Biome generation scale / depth variation", "biomes_worldgen", "automatic_rename_candidate", "Preserve height variation separately from base height.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getIdForBiome", V_112, "biome_numeric_id_reverse_lookup", "Biome registry numeric identity", "biomes", "automatic_rename_candidate", "Preserve registry-to-numeric-ID lookup for legacy metadata migration.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getBiomeForId", V_112, "biome_numeric_id_lookup", "Biome registry numeric lookup", "biomes", "automatic_rename_candidate", "Preserve 1.12 numeric ID lookup and fallback behavior.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getMutationForBiome", V_112, "biome_mutation_lookup", "Biome mutation registry / parent biome association", "biomes_worldgen", "automatic_rename_candidate", "Preserve mutated-biome-to-base-biome mapping.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getWaterColor", V_112, "biome_water_color", "Biome water color / water tint resolver", "biomes_render", "automatic_rename_candidate", "Preserve packed RGB water color separately from legacy multiplier.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "ignorePlayerSpawnSuitability", V_112, "biome_spawn_suitability_override", "Biome spawn suitability policy", "biomes_spawning", "adapter_required", "Preserve override that bypasses player spawn-suitability checks.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "isMutation", V_112, "biome_is_mutation", "Biome mutation parent relationship", "biomes_worldgen", "automatic_rename_candidate", "Preserve mutation-variant state and parent mapping.", "net/minecraft/world/biome/Biome.html"),
 
     d!("Chunk", "canBlockSeeTheSky", V_17, "chunk_legacy_sky_visibility", "Chunk#canSeeSky / Level#canSeeSky", "world_lighting", "signature_adapter_required", "1.7 integer-coordinate sky visibility query; preserve local chunk bounds and skylight presence.", "net/minecraft/world/chunk/Chunk.html"),
     d!("Chunk", "canSeeSky", V_18, "chunk_sky_visibility", "Chunk#canSeeSky / LevelChunk sky visibility", "world_lighting", "automatic_rename_candidate", "1.8/1.12 BlockPos-based sky visibility query.", "net/minecraft/world/chunk/Chunk.html"),
@@ -2826,7 +2859,9 @@ const DEFINITIONS: &[Definition] = &[
     d!("EntityPlayer", "getItemInUseCount", V_17_18, "player_item_use_count", "LivingEntity#getTicksUsingItem / item-use state", "items", "automatic_rename_candidate", "Preserve remaining use-count value independently of total item-use duration.", "net/minecraft/entity/player/EntityPlayer.html"),
     d!("EntityPlayer", "getLastActiveItems", V_17, "player_legacy_active_equipment", "LivingEntity#getArmorSlots / equipment iteration", "inventory", "adapter_required", "1.7.10 array of last active equipment stacks; preserve exact slot ordering and empty-stack values.", "net/minecraft/entity/player/EntityPlayer.html"),
     d!("EntityPlayer", "getMaxInPortalTime", V_ALL, "player_portal_time_limit", "Entity#getPortalWaitTime / portal travel", "dimension_travel", "automatic_rename_candidate", "Preserve the player's portal dwell-time override.", "net/minecraft/entity/player/EntityPlayer.html"),
-    d!("EntityPlayer", "getName", V_18, "player_profile_name", "Player#getGameProfile / Player#getName", "localization", "automatic_rename_candidate", "1.8.9/1.12.2 player name accessor; 1.7.10 uses getCommandSenderName.", "net/minecraft/entity/player/EntityPlayer.html"),
+    d!("EntityPlayer", "replaceItemInInventory", V_18, "player_inventory_slot_replace", "Player inventory slot replacement / Inventory#setItem", "player_inventory", "signature_adapter_required", "Translate the integer legacy slot index to the corresponding inventory slot and preserve false when the slot cannot accept the stack.", "net/minecraft/entity/player/EntityPlayer.html"),
+d!("EntityPlayer", "sendCommandFeedback", V_18, "command_feedback_enabled", "ICommandSource#shouldInformAdmins / command source feedback policy", "commands", "automatic_rename_candidate", "Preserve the player/server command-feedback rule and its permission/configuration inputs.", "net/minecraft/entity/player/EntityPlayer.html"),
+d!("EntityPlayer", "getName", V_18, "player_profile_name", "Player#getGameProfile / Player#getName", "localization", "automatic_rename_candidate", "1.8.9/1.12.2 player name accessor; 1.7.10 uses getCommandSenderName.", "net/minecraft/entity/player/EntityPlayer.html"),
     d!("EntityPlayer", "getPortalCooldown", V_ALL, "player_portal_cooldown", "Entity#getPortalCooldown", "dimension_travel", "automatic_rename_candidate", "Preserve the player's portal cooldown override.", "net/minecraft/entity/player/EntityPlayer.html"),
     d!("EntityPlayer", "getSplashSound", V_ALL, "player_splash_sound", "Entity#playSound / SoundEvent", "audio", "automatic_rename_candidate", "Preserve the player's splash sound override and string-to-SoundEvent conversion.", "net/minecraft/entity/player/EntityPlayer.html"),
     d!("EntityPlayer", "getSwimSound", V_ALL, "player_swim_sound", "Entity#playSound / SoundEvent", "audio", "automatic_rename_candidate", "Preserve the player's swim sound override and string-to-SoundEvent conversion.", "net/minecraft/entity/player/EntityPlayer.html"),
@@ -2862,7 +2897,8 @@ const DEFINITIONS: &[Definition] = &[
 
     d!("EntityLiving", "canSpawnUsingCurrentDifficulty", V_17_18, "living_difficulty_spawn_predicate", "Mob#checkSpawnRules / difficulty spawn logic", "spawning", "adapter_required", "Legacy difficulty-aware spawn predicate; 1.12 uses separate spawn-rule checks.", "net/minecraft/entity/EntityLiving.html"),
     d!("EntityLiving", "getBlockPathWeight", V_ALL, "living_path_weight", "Mob#getWalkTargetValue / pathfinding weight", "entity_ai", "adapter_required", "Preserve block/biome-dependent path weight used by creature navigation.", "net/minecraft/entity/EntityLiving.html"),
-    d!("EntityLiving", "getLivingSound", V_17_18, "living_ambient_sound", "Mob#getAmbientSound", "audio", "automatic_rename_candidate", "Preserve ambient sound selection.", "net/minecraft/entity/EntityLiving.html"),
+    d!("EntityLiving", "getAmbientSound", V_112, "living_ambient_sound", "Mob#getAmbientSound", "audio", "automatic_rename_candidate", "Preserve ambient sound selection on the 1.12 Mob API; older EntityLiving versions use getLivingSound.", "net/minecraft/entity/EntityLiving.html"),
+d!("EntityLiving", "getLivingSound", V_17_18, "living_ambient_sound", "Mob#getAmbientSound", "audio", "automatic_rename_candidate", "Preserve ambient sound selection.", "net/minecraft/entity/EntityLiving.html"),
     d!("EntityLiving", "hasHome", V_ALL, "living_home_presence", "Mob home position / restriction radius", "entity_ai", "automatic_rename_candidate", "Preserve home restriction enablement.", "net/minecraft/entity/EntityLiving.html"),
     d!("EntityLiving", "getHomePosition", V_ALL, "living_home_position", "Mob#getHomePos", "entity_ai", "automatic_rename_candidate", "Preserve home BlockPos.", "net/minecraft/entity/EntityLiving.html"),
     d!("EntityLiving", "getMaximumHomeDistance", V_ALL, "living_home_radius", "Mob#getHomeRadius", "entity_ai", "automatic_rename_candidate", "Preserve home restriction radius in blocks.", "net/minecraft/entity/EntityLiving.html"),
@@ -3073,7 +3109,11 @@ const DEFINITIONS: &[Definition] = &[
     d!("EntityDataManager", "clearDirty", V_112, "entity_data_clear_dirty", "SynchedEntityData#clearDirty", "entity_data", "automatic_rename_candidate", "Reset the dirty flag without modifying accessor values.", "net/minecraft/network/datasync/EntityDataManager.html"),
     d!("EntityDataManager", "getEntry", V_112, "entity_data_entry_lookup", "SynchedEntityData#getItem", "entity_data", "automatic_rename_candidate", "Preserve accessor-key lookup and missing-entry behavior.", "net/minecraft/network/datasync/EntityDataManager.html"),
 
-    d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeModifier#getId / UUID", "attributes", "automatic_rename_candidate", "Preserve modifier UUID identity across save/load and equipment changes.", "net/minecraft/entity/ai/attributes/AttributeModifier.html"),
+    d!("IAttribute", "getAttributeUnlocalizedName", V_17_18, "attribute_name", "Attribute#getDescriptionId / attribute key", "attributes", "automatic_rename_candidate", "Preserve the legacy unlocalized attribute key; do not substitute the localized display name.", "net/minecraft/entity/ai/attributes/IAttribute.html"),
+d!("BaseAttributeMap", "registerAttribute", V_17_18, "attribute_register", "AttributeMap#registerAttribute", "attributes", "adapter_required", "Preserve attribute identity, default value and duplicate-registration behavior when rebuilding the modern attribute supplier.", "net/minecraft/entity/ai/attributes/BaseAttributeMap.html"),
+d!("BaseAttributeMap", "getAttributeInstance", V_17_18, "attribute_instance_lookup", "AttributeMap#getInstance", "attributes", "automatic_rename_candidate", "Preserve identity lookup and the legacy null result when an attribute is not registered.", "net/minecraft/entity/ai/attributes/BaseAttributeMap.html"),
+d!("BaseAttributeMap", "getAllAttributes", V_17_18, "attribute_all_instances", "AttributeMap#getSyncableAttributes / all instances", "attributes", "adapter_required", "Preserve all registered mutable attribute instances and their iteration semantics.", "net/minecraft/entity/ai/attributes/BaseAttributeMap.html"),
+d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeModifier#getId / UUID", "attributes", "automatic_rename_candidate", "Preserve modifier UUID identity across save/load and equipment changes.", "net/minecraft/entity/ai/attributes/AttributeModifier.html"),
     d!("AttributeModifier", "getUUID", V_112, "attribute_modifier_uuid", "AttributeModifier#getId / UUID", "attributes", "automatic_rename_candidate", "Preserve UUID identity for modern attribute modifier mapping.", "net/minecraft/entity/ai/attributes/AttributeModifier.html"),
     d!("AttributeModifier", "getName", V_ALL, "attribute_modifier_name", "AttributeModifier#getName", "attributes", "automatic_rename_candidate", "Preserve debug/display modifier name separately from UUID.", "net/minecraft/entity/ai/attributes/AttributeModifier.html"),
     d!("AttributeModifier", "getAmount", V_ALL, "attribute_modifier_amount", "AttributeModifier#getAmount", "attributes", "automatic_rename_candidate", "Preserve raw modifier amount before operation-specific evaluation.", "net/minecraft/entity/ai/attributes/AttributeModifier.html"),
@@ -4129,31 +4169,21 @@ const DEFINITIONS: &[Definition] = &[
 
     // BiomeGenBase public gameplay, color, spawn and feature hooks.
     d!("BiomeGenBase", "addDefaultFlowers", V_189, "biome_default_flower_registration", "Biome default flower feature registration", "biomes_worldgen", "adapter_required", "Preserve weighted flower state/weight list and decoration order.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "addDefaultExtraVegetation", V_112, "biome_extra_vegetation_registration", "Biome extra vegetation feature registration", "biomes_worldgen", "adapter_required", "Preserve vegetation feature list and decorator priority.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "addDefaultCarvers", V_112, "biome_default_carver_registration", "Biome cave/ravine carver registration", "biomes_worldgen", "adapter_required", "Preserve carver configuration and generation stage order.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "addSpawn", V_ALL, "biome_spawn_entry_add", "Biome creature spawn list entry", "biomes_worldgen", "adapter_required", "Preserve EntityEntry, weight and min/max group size and creature category.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "addStructure", V_112, "biome_structure_feature_add", "Biome structure feature registration", "biomes_worldgen", "adapter_required", "Preserve StructureFeature identity and biome generation-stage ordering.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "canRain", V_18, "biome_precipitation_rain_predicate", "Biome rain precipitation check", "biomes_weather", "automatic_rename_candidate", "Preserve temperature/biome precipitation logic independently from rainfall strength.", "net/minecraft/world/biome/Biome.html"),
+    d!("BiomeGenBase", "addSpawn", V_17_18, "biome_spawn_entry_add", "Biome creature spawn list entry", "biomes_worldgen", "adapter_required", "Preserve EntityEntry, weight and min/max group size and creature category.", "net/minecraft/world/biome/Biome.html"),
+    d!("BiomeGenBase", "canRain", V_189, "biome_precipitation_rain_predicate", "Biome rain precipitation check", "biomes_weather", "automatic_rename_candidate", "Preserve temperature/biome precipitation logic independently from rainfall strength.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "canSpawnLightningBolt", V_17_18, "biome_lightning_predicate", "Biome lightning generation eligibility", "biomes_weather", "automatic_rename_candidate", "Preserve temperature and precipitation type logic for thunder generation.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "doesWaterFreeze", V_ALL, "biome_water_freeze_predicate", "Water freezing at biome/position", "biomes_weather", "automatic_rename_candidate", "Preserve world, position and check-neighbor flag for ice generation.", "net/minecraft/world/biome/Biome.html"),
+    d!("BiomeGenBase", "doesWaterFreeze", V_17_18, "biome_water_freeze_predicate", "Water freezing at biome/position", "biomes_weather", "automatic_rename_candidate", "Preserve world, position and check-neighbor flag for ice generation.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "getBiomeClass", V_17_18, "biome_runtime_class", "Biome implementation class", "biomes", "automatic_rename_candidate", "Preserve exact subclass identity for custom biome dispatch.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getBiomeProvider", V_112, "biome_provider", "BiomeProvider associated with world biome", "biomes_worldgen", "automatic_rename_candidate", "Preserve provider identity and exact world-specific biome mapping.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getBiomeSize", V_112, "biome_size_setting", "Biome size generation parameter", "biomes_worldgen", "automatic_rename_candidate", "Preserve biome generator size separate from base weight and biome edge blending.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getDefaultTemperature", V_112, "biome_default_temperature", "Base biome temperature value", "biomes_weather", "automatic_rename_candidate", "Preserve raw temperature independently from position-adjusted getTemperature.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getModdedBiomeSize", V_112, "biome_modded_size", "Forge biome size event-adjusted value", "biomes_worldgen", "automatic_rename_candidate", "Preserve biome and original size through Forge biome size modification hooks.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getRandomTreeFeature", V_112, "biome_random_tree_feature", "Biome random tree WorldGenerator", "biomes_worldgen", "automatic_rename_candidate", "Preserve Random input and selected tree feature; random state consumption affects worldgen parity.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getRegistryName", V_112, "biome_registry_name", "Biome ResourceLocation registry identity", "biomes", "automatic_rename_candidate", "Preserve stable namespaced biome identifier for world save and registry lookups.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getSpawns", V_112, "biome_spawn_list", "Biome creature category spawn list", "biomes_worldgen", "automatic_rename_candidate", "Preserve EnumCreatureType, current mutable list and category-specific spawn entries.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getDefaultTemperature", V_112, "biome_default_temperature", "Base biome temperature value", "biomes_weather", "automatic_rename_candidate", "Preserve raw temperature independently from position-adjusted getTemperature.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getRandomTreeFeature", V_112, "biome_random_tree_feature", "Biome random tree WorldGenerator", "biomes_worldgen", "automatic_rename_candidate", "Preserve Random input and selected tree feature; random state consumption affects worldgen parity.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "getRegistryName", V_112, "biome_registry_name", "Biome ResourceLocation registry identity", "biomes", "automatic_rename_candidate", "Preserve stable namespaced biome identifier for world save and registry lookups.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "getTempCategory", V_17_18, "biome_temperature_category", "Biome TempCategory classification", "biomes_weather", "automatic_rename_candidate", "Preserve COLD/MEDIUM/WARM threshold classification used by precipitation and snow.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "getWaterColorMultiplier", V_189, "biome_water_color_multiplier", "Biome water tint color", "biomes_render", "automatic_rename_candidate", "Preserve packed RGB water color multiplier used by water models.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "getWaterfallSound", V_112, "biome_waterfall_sound", "Biome waterfall ambient sound", "audio", "automatic_rename_candidate", "Preserve biome-specific ambient waterfall event selection.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "isHighHumidity", V_17_18, "biome_high_humidity_predicate", "Biome high humidity classification", "biomes_weather", "automatic_rename_candidate", "Preserve explicit humidity flag separately from rainfall amount.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "isSnowyBiome", V_189, "biome_snowy_predicate", "Biome snow precipitation classification", "biomes_weather", "automatic_rename_candidate", "Preserve temperature and precipitation type behavior for snowfall.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "isValidBiome", V_112, "biome_validity_predicate", "Biome registry/generation validity", "biomes_worldgen", "automatic_rename_candidate", "Preserve world generation validity check for a position and biome provider.", "net/minecraft/world/biome/Biome.html"),
     d!("BiomeGenBase", "plantFlower", V_189, "biome_plant_flower", "Biome flower placement feature", "biomes_worldgen", "adapter_required", "Preserve Random, BlockPos and flower list selection.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "plantGrass", V_112, "biome_plant_grass", "Biome grass/vegetation placement feature", "biomes_worldgen", "adapter_required", "Preserve Random and BlockPos placement calls including tall-grass variants.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "registerBiome", V_112, "biome_registry_register", "Biome registry registration", "registration", "registration_adapter_required", "Preserve ResourceLocation identity and duplicate registration failure behavior.", "net/minecraft/world/biome/Biome.html"),
-    d!("BiomeGenBase", "setRegistryName", V_112, "biome_registry_name_write", "Biome registry key registration", "registration", "registration_adapter_required", "Preserve namespace/path and registry entry naming constraints.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "registerBiome", V_112, "biome_registry_register", "Biome registry registration", "registration", "registration_adapter_required", "Preserve ResourceLocation identity and duplicate registration failure behavior.", "net/minecraft/world/biome/Biome.html"),
+    d!("Biome", "setRegistryName", V_112, "biome_registry_name_write", "Biome registry key registration", "registration", "registration_adapter_required", "Preserve namespace/path and registry entry naming constraints.", "net/minecraft/world/biome/Biome.html"),
 
     // Container menu methods for slot synchronization, crafting and transfer.
     d!("Container", "addListener", V_112, "container_listener_add", "IContainerListener menu synchronization registration", "inventory_gui", "adapter_required", "Preserve listener identity and immediate full-state sync when the listener joins.", "net/minecraft/inventory/Container.html"),
@@ -5443,8 +5473,8 @@ const DEFINITIONS: &[Definition] = &[
     d!("EntityBoat", "updatePassenger", V_112, "boat_passenger_position", "Boat#positionRider", "vehicle_passengers", "adapter_required", "Use modern passenger move callback while preserving boat seat and rider offsets.", "net/minecraft/entity/item/EntityBoat.html"),
     // Verified release-specific API names and renamed hooks.
     d!("BiomeGenBase", "genBiomeTerrain", V_17, "biome_terrain_generation", "Biome#generateBiomeTerrain / biome surface builder", "biomes_worldgen", "adapter_required", "Preserve the 1.7.10 World, Random, block and metadata arrays plus biome noise input.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "genTerrainBlocks", V_ALL, "biome_terrain_block_generation", "Biome#genTerrainBlocks", "biomes_worldgen", "adapter_required", "Preserve chunk primer/block array writes, metadata and deterministic biome noise.", "net/minecraft/world/biome/BiomeGenBase.html"),
-    d!("BiomeGenBase", "generateBiomeTerrain", V_18, "biome_base_terrain_generation", "Biome#generateBiomeTerrain", "biomes_worldgen", "adapter_required", "Preserve the 1.8.9/1.12.2 ChunkPrimer, coordinates and noise value.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "genTerrainBlocks", V_17_18, "biome_terrain_block_generation", "Biome#genTerrainBlocks", "biomes_worldgen", "adapter_required", "Preserve chunk primer/block array writes, metadata and deterministic biome noise.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "generateBiomeTerrain", V_189, "biome_base_terrain_generation", "Biome#generateBiomeTerrain", "biomes_worldgen", "adapter_required", "Preserve the 1.8.9/1.12.2 ChunkPrimer, coordinates and noise value.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeDictionary", "addTypes", V_112, "biome_dictionary_add_types", "BiomeDictionary#addTypes / biome tags", "biomes", "adapter_required", "Preserve all custom and built-in types added to a biome without dropping prior memberships.", "net/minecraftforge/common/BiomeDictionary.html"),
     d!("BiomeDictionary", "hasType", V_112, "biome_dictionary_has_type", "BiomeDictionary#hasType / biome tags", "biomes", "automatic_rename_candidate", "Preserve exact type membership for modded and vanilla biomes.", "net/minecraftforge/common/BiomeDictionary.html"),
     d!("BiomeDictionary", "hasAnyType", V_112, "biome_dictionary_has_any_type", "BiomeDictionary#hasAnyType / biome tags", "biomes", "automatic_rename_candidate", "Preserve any-of semantics across the supplied biome type set.", "net/minecraftforge/common/BiomeDictionary.html"),
@@ -6672,10 +6702,12 @@ mod tests {
         assert!(has(&v17, "Event", "setCanceled"));
         assert!(!has(&v18, "LivingFallEvent", "setDamageMultiplier"));
         assert!(has(&v112, "LivingFallEvent", "setDamageMultiplier"));
-        assert!(has(&v18, "ArrowLooseEvent", "getCharge"));
-        assert!(has(&v18, "BlockEvent.HarvestDropsEvent", "getDrops"));
+        assert!(!has(&v18, "ArrowLooseEvent", "getCharge"));
+        assert!(!has(&v18, "BlockEvent.HarvestDropsEvent", "getDrops"));
         assert!(has(&v112, "LivingEntityUseItemEvent", "setDuration"));
         assert!(has(&v112, "CriticalHitEvent", "setDamageModifier"));
+        assert!(has(&v112, "ArrowLooseEvent", "getCharge"));
+        assert!(has(&v112, "BlockEvent.HarvestDropsEvent", "getDrops"));
         assert!(has(&v112, "ItemFishedEvent", "damageRodBy"));
         assert!(has(&v112, "BlockEvent.CropGrowEvent.Pre", "getState"));
         assert!(has(&v112, "ExplosionEvent.Detonate", "getAffectedBlocks"));
@@ -7291,16 +7323,14 @@ mod tests {
             ("WorldProvider", "getDimensionType"),
             ("WorldProvider", "getMovementFactor"),
             ("WorldProvider", "hasSkyLight"),
-            ("WorldProvider", "isValidSpawn"),
-            ("BiomeGenBase", "doesWaterFreeze"),
-            ("BiomeGenBase", "getFoliageColorAtPos"),
-            ("BiomeGenBase", "getGrassColorAtPos"),
-            ("BiomeGenBase", "getRandomTreeFeature"),
-            ("BiomeGenBase", "getSpawns"),
-            ("BiomeGenBase", "getTemperature"),
-            ("BiomeGenBase", "isSnowyBiome"),
-            ("BiomeGenBase", "plantFlower"),
-            ("BiomeGenBase", "plantGrass"),
+            ("WorldProvider", "canCoordinateBeSpawn"),
+            ("Biome", "getFoliageColorAtPos"),
+            ("Biome", "getGrassColorAtPos"),
+            ("Biome", "getRandomTreeFeature"),
+            ("Biome", "getSpawnableList"),
+            ("Biome", "getTemperature"),
+            ("Biome", "isSnowyBiome"),
+            ("Biome", "plantFlower"),
         ] {
             assert!(has(owner, method), "missing {owner}#{method}");
         }
@@ -7911,12 +7941,11 @@ mod tests {
         let v17 = legacy_api_dictionary_for_version("1.7.10");
         let v18 = legacy_api_dictionary_for_version("1.8.9");
         let v112 = legacy_api_dictionary_for_version("1.12.2");
-        let has = |entries: &[LegacyApiMethodMapping], owner: &str, method: &str| entries.iter().any(|e| e.source_owner == owner && e.source_method == method);
-        assert!(has(&legacy_api_dictionary_for_version("1.7.10"), "BiomeGenBase", "func_150557_a"));
-        assert!(has(&legacy_api_dictionary_for_version("1.8.9"), "BiomeGenBase", "func_150557_a"));
-        let has = |entries: &[LegacyApiMethodMapping], method: &str| {
-            entries.iter().any(|entry| entry.source_owner == "BiomeGenBase" && entry.source_method == method)
+        let has = |entries: &[LegacyApiMethodMapping], owner: &str, method: &str| {
+            entries.iter().any(|entry| entry.source_owner == owner && entry.source_method == method)
         };
+        assert!(has(&v17, "BiomeGenBase", "func_150557_a"));
+        assert!(has(&v18, "BiomeGenBase", "func_150557_a"));
         for method in [
             "canSpawnLightningBolt", "createBiomeDecorator", "createMutation", "decorate",
             "func_150557_a", "func_150559_j", "func_150563_c", "func_150567_a",
@@ -7927,22 +7956,23 @@ mod tests {
             "getSpawnableList", "getSpawningChance", "getTempCategory", "isEqualTo",
             "isHighHumidity", "setBiomeName", "setColor", "setDisableRain", "setEnableSnow",
             "setHeight", "setTemperatureRainfall",
-        ] { assert!(has(&v17, method), "missing 1.7.10 BiomeGenBase#{method}"); }
+        ] { assert!(has(&v17, "BiomeGenBase", method), "missing 1.7.10 BiomeGenBase#{method}"); }
         for method in [
-            "addDefaultFlowers", "addFlower", "canSpawnLightningBolt", "createBiomeDecorator",
-            "createMutatedBiome", "createMutation", "decorate", "func_150557_a",
-            "func_150563_c", "genBigTreeChance", "generateBiomeTerrain", "genTerrainBlocks",
-            "getBiome", "getBiomeClass", "getBiomeFromBiomeList", "getBiomeGenArray",
-            "getEnableSnow", "getFloatRainfall", "getFloatTemperature", "getFoliageColorAtPos",
-            "getGrassColorAtPos", "getIntRainfall", "getModdedBiomeDecorator",
-            "getModdedBiomeFoliageColor", "getModdedBiomeGrassColor", "getRandomWorldGenForGrass",
-            "getSkyColorByTemp", "getSpawnableList", "getSpawningChance", "getTempCategory",
-            "getWaterColorMultiplier", "isEqualTo", "isHighHumidity", "isSnowyBiome",
-            "pickRandomFlower", "plantFlower", "setBiomeName", "setColor", "setDisableRain",
-            "setEnableSnow", "setFillerBlockMetadata", "setHeight", "setTemperatureRainfall",
-        ] { assert!(has(&v18, method), "missing 1.8.9 BiomeGenBase#{method}"); }
+            "addFlower", "addDefaultFlowers", "canRain", "canSpawnLightningBolt",
+            "createBiomeDecorator", "createMutatedBiome", "createMutation", "decorate",
+            "func_150557_a", "func_150563_c", "genBigTreeChance", "generateBiomeTerrain",
+            "genTerrainBlocks", "getBiome", "getBiomeClass", "getBiomeFromBiomeList",
+            "getBiomeGenArray", "getEnableSnow", "getFloatRainfall", "getFloatTemperature",
+            "getFoliageColorAtPos", "getGrassColorAtPos", "getIntRainfall",
+            "getModdedBiomeDecorator", "getModdedBiomeFoliageColor", "getModdedBiomeGrassColor",
+            "getRandomWorldGenForGrass", "getSkyColorByTemp", "getSpawnableList",
+            "getSpawningChance", "getTempCategory", "getWaterColorMultiplier", "isEqualTo",
+            "isHighHumidity", "isSnowyBiome", "pickRandomFlower", "plantFlower",
+            "setBiomeName", "setColor", "setDisableRain", "setEnableSnow",
+            "setFillerBlockMetadata", "setHeight", "setTemperatureRainfall",
+        ] { assert!(has(&v18, "BiomeGenBase", method), "missing 1.8.9 BiomeGenBase#{method}"); }
         for method in [
-            "canRain", "canSpawnLightningBolt", "createBiomeDecorator", "decorate",
+            "addDefaultFlowers", "addFlower", "canRain", "createBiomeDecorator", "decorate",
             "generateBiomeTerrain", "genTerrainBlocks", "getBaseHeight", "getBiome",
             "getBiomeClass", "getBiomeForId", "getBiomeName", "getDefaultTemperature",
             "getEnableSnow", "getFoliageColorAtPos", "getGrassColorAtPos", "getHeightVariation",
@@ -7953,17 +7983,15 @@ mod tests {
             "getWaterColor", "getWaterColorMultiplier", "ignorePlayerSpawnSuitability",
             "isHighHumidity", "isMutation", "isSnowyBiome", "pickRandomFlower", "plantFlower",
             "registerBiome", "registerBiomes", "getRegistryName", "setRegistryName",
-        ] { assert!(has(&v112, method), "missing 1.12.2 Biome#{method}"); }
-        assert!(!has(&v17, "getTemperature"));
-        assert!(!has(&v17, "getRainfall"));
-        assert!(!has(&v17, "getGrassColorAtPos"));
-        assert!(!has(&v112, "getFloatTemperature"));
-        assert!(!has(&v112, "getFloatRainfall"));
-        assert!(!has(&v112, "setBiomeName"));
-        assert!(!has(&v17, "getRegistryName"));
+        ] { assert!(has(&v112, "Biome", method), "missing 1.12.2 Biome#{method}"); }
+        assert!(!has(&v17, "BiomeGenBase", "getTemperature"));
+        assert!(!has(&v17, "BiomeGenBase", "getRainfall"));
+        assert!(!has(&v17, "BiomeGenBase", "getGrassColorAtPos"));
+        assert!(!has(&v112, "Biome", "getFloatTemperature"));
+        assert!(!has(&v112, "Biome", "getFloatRainfall"));
+        assert!(!has(&v112, "Biome", "setBiomeName"));
+        assert!(!has(&v17, "BiomeGenBase", "getRegistryName"));
     }
-
-
     #[test]
     fn chunk_dictionary_matches_all_three_forge_javadocs_and_srg_aliases() {
         let v17 = legacy_api_dictionary_for_version("1.7.10");
@@ -8237,7 +8265,7 @@ mod tests {
         assert!(has(&v18, "onInitialSpawn"));
         assert!(!has(&v18, "onSpawnWithEgg"));
         for method in [
-            "getBlockPathWeight", "getCanSpawnHere", "getLivingSound", "getMaxSpawnedInChunk",
+            "getBlockPathWeight", "getCanSpawnHere", "getAmbientSound", "getMaxSpawnedInChunk",
             "getTalkInterval", "hasHome", "getHomePosition", "getMaximumHomeDistance",
             "setAttackTarget", "getAttackTarget", "detachHome", "isWithinHomeDistanceFromPosition",
             "updateAITasks", "getLeashHolder", "setNoAI",
@@ -8622,10 +8650,21 @@ mod tests {
         }
         for version in [&v17,&v18,&v112] {
             for method in ["getName","getAmount","getOperation","isSaved"] {assert!(has(version,"AttributeModifier",method));}
-            for method in ["getName","getDefaultValue"] {assert!(has(version,"IAttribute",method));}
-            for method in ["registerAttribute","getAttributeInstance","getAllAttributes"] {assert!(has(version,"AttributeMap",method));}
-            for method in ["applyModifier","removeModifier","removeAllModifiers","getModifier","getModifiers","getAttributeValue","getBaseValue","setBaseValue"] {assert!(has(version,"ModifiableAttributeInstance",method));}
+            for method in ["getDefaultValue","getShouldWatch"] {assert!(has(version,"IAttribute",method));}
+            for method in ["applyModifier","removeModifier","removeAllModifiers","getModifier","getAttributeValue","getBaseValue","setBaseValue"] {assert!(has(version,"ModifiableAttributeInstance",method));}
         }
+        for version in [&v17,&v18] {
+            assert!(has(version,"IAttribute","getAttributeUnlocalizedName"));
+            for method in ["registerAttribute","getAttributeInstance","getAllAttributes"] {
+                assert!(has(version,"BaseAttributeMap",method),"missing legacy BaseAttributeMap#{method}");
+            }
+            assert!(has(version,"ModifiableAttributeInstance","getAttributeModifiers"));
+        }
+        assert!(has(&v112,"IAttribute","getName"));
+        for method in ["registerAttribute","getAttributeInstance","getAllAttributes"] {
+            assert!(has(&v112,"AttributeMap",method),"missing 1.12.2 AttributeMap#{method}");
+        }
+        assert!(has(&v112,"ModifiableAttributeInstance","getModifiers"));
     }
 
 
@@ -8795,7 +8834,11 @@ mod tests {
         for version in [&v17,&v18,&v112] {
             assert!(has(version,"ModelBase","render"));
             for method in ["addBox","setRotationPoint","render","setTextureSize","setTextureOffset"] {assert!(has(version,"ModelRenderer",method));}
-            for method in ["doRender","shouldRender"] {assert!(has(version,"Render",method));}
+            assert!(has(version,"Render","doRender"));
+        }
+        assert!(has(&v17,"TileEntitySpecialRenderer","renderTileEntityAt") || has(&v17,"TileEntitySpecialRenderer","render"));
+        for version in [&v18,&v112] {
+            assert!(has(version,"Render","shouldRender"));
             assert!(has(version,"TileEntitySpecialRenderer","renderTileEntityAt") || has(version,"TileEntitySpecialRenderer","render"));
         }
         assert!(has(&v18,"ModelBase","setModelAttributes"));
