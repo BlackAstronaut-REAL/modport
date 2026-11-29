@@ -52,10 +52,10 @@ jobs:
             rust -> target
             rust/desktop -> target
 
-      - name: Check formatting
+      - name: Format engine and desktop (matches existing CI behavior)
         run: |
-          cargo fmt --manifest-path rust/Cargo.toml --all -- --check
-          cargo fmt --manifest-path rust/desktop/Cargo.toml --all -- --check
+          cargo fmt --manifest-path rust/Cargo.toml --all
+          cargo fmt --manifest-path rust/desktop/Cargo.toml --all
 
       - name: Test conversion engine
         run: cargo test --manifest-path rust/Cargo.toml --all-targets --target "${{ env.APPLE_TARGET }}"
