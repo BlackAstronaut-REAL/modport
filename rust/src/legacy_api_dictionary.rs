@@ -8304,11 +8304,16 @@ mod tests {
         let v112 = legacy_api_dictionary_for_version("1.12.2");
         let has = |entries: &[LegacyApiMethodMapping], method: &str| entries.iter().any(|e| e.source_owner == "EntityVillager" && e.source_method == method);
         for version in [&v17,&v18,&v112] {
-            for method in ["getCustomer","getProfession","getRecipes","setCustomer","setRecipes","updateAITasks"] {
+            for method in ["getCustomer","getProfession","getRecipes","setCustomer","setRecipes"] {
                 assert!(has(version,method), "missing shared villager API {method}");
             }
         }
-        for version in [&v18,&v112] { assert!(has(version,"getVillagerInventory")); }
+        for version in [&v18,&v112] {
+            assert!(has(version,"getVillagerInventory"));
+            assert!(has(version,"updateAITasks"));
+        }
+        assert!(!has(&v17,"getVillagerInventory"));
+        assert!(!has(&v17,"updateAITasks"));
         assert!(!has(&v17,"getVillagerInventory"));
         assert!(has(&v112,"getProfessionForge"));
         assert!(!has(&v17,"getProfessionForge"));
