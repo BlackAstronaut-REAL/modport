@@ -143,6 +143,24 @@ fn record_compiled_lore_line(line: LoreValue, lines: &mut Vec<String>) {
     }
 }
 
+fn merge_direct_formatting_receiver(receiver: &LoreValue, value: &LoreValue) -> LoreValue {
+    let LoreValue::Format(code) = receiver else {
+        return value.clone();
+    };
+    let mut text = value.render();
+    // Some older transformers emit the formatting constant adjacent to the
+    // literal instead of materializing a StringBuilder. When the literal
+    // already starts with a formatting pair, the explicit enum field is the
+    // authoritative color for this tooltip entry.
+    if text.starts_with('§') && text.len() >= 3 {
+        let mut chars = text.chars();
+        let _ = chars.next();
+        let _ = chars.next();
+        text = chars.collect();
+    }
+    LoreValue::Text(format!("§{code}{text}"))
+}
+
 fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -> Vec<String> {
     use crate::bytecode::parse_method_descriptor;
 
@@ -291,7 +309,8 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
                             || owner_lower.ends_with("/arraylist"))
                     {
                         if let Some(value) = arguments.first() {
-                            record_compiled_lore_line(value.clone(), &mut method_lines);
+                            let line = merge_direct_formatting_receiver(&receiver, value);
+                            record_compiled_lore_line(line, &mut method_lines);
                         }
                         if signature.return_type != crate::bytecode::JvmType::Void {
                             stack.push(LoreValue::Unknown);
