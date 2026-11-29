@@ -355,18 +355,35 @@ pub fn port_to_neoforge(
         bail!("port-neoforge requires at least one source folder, JAR, ZIP, Java file, or class file");
     }
 
+    // The docs index does not depend on the mod being ported, so load it on a
+    // background thread while the source scans run. It is joined before output
+    // is touched, exactly where it used to be loaded.
+    let docs_path = docs_root.map(Path::to_path_buf).unwrap_or_else(default_docs_root);
+    let docs_loader = std::thread::spawn(move || NeoForgeDocsIndex::load(docs_path));
+
     let prepared = prepare_sources(input_roots)?;
     let roots = &prepared.roots;
-    let scan = scan_project(roots)?;
+    let primary = roots.first().context("No prepared source root")?;
+    // Project scan and mod-graph scan are independent; so are the four content
+    // discoveries. Results are unwrapped in the original order so the first
+    // reported error is unchanged.
+    let (scan_result, graph_result) = rayon::join(
+        || scan_project(roots),
+        || scan_mod_graph(primary, &roots[1..]),
+    );
+    let scan = scan_result?;
     let source_metadata = scan.metadata.clone();
     let source_version = detect_source_version(roots, Some(&source_metadata));
-    let primary = roots.first().context("No prepared source root")?;
-    let graph = scan_mod_graph(primary, &roots[1..])?;
+    let graph = graph_result?;
 
-    let equipment = discover_equipment_sources(roots)?;
-    let block_sources = discover_block_sources(roots)?;
-    let armor_sources = discover_armor_sources(roots)?;
-    let projectile_sources = discover_projectile_sources(roots)?;
+    let ((equipment_result, block_result), (armor_result, projectile_result)) = rayon::join(
+        || rayon::join(|| discover_equipment_sources(roots), || discover_block_sources(roots)),
+        || rayon::join(|| discover_armor_sources(roots), || discover_projectile_sources(roots)),
+    );
+    let equipment = equipment_result?;
+    let block_sources = block_result?;
+    let armor_sources = armor_result?;
+    let projectile_sources = projectile_result?;
 
     let source_mod_id = if !source_metadata.modid.trim().is_empty() {
         source_metadata.modid.trim().to_owned()
@@ -394,9 +411,8 @@ pub fn port_to_neoforge(
 
     // Resolve docs and source metadata before touching output. Invalid input
     // should not leave a half-created target project behind.
-    let docs = NeoForgeDocsIndex::load(
-        docs_root.map(Path::to_path_buf).unwrap_or_else(default_docs_root)
-    )?;
+    let docs = docs_loader.join()
+        .map_err(|_| anyhow::anyhow!("NeoForge docs loader thread panicked"))??;
     let detected_domains = detect_domains(roots, &scan, &graph, &equipment, &block_sources, &armor_sources, &projectile_sources);
     let mut docs_guidance = BTreeMap::new();
     for domain in &detected_domains {

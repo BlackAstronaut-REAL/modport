@@ -1273,7 +1273,65 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     metadata
 }
 
+static GRAPH_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (u64, ModGraph)>>> = std::sync::OnceLock::new();
+
+/// Cached front-end for [`scan_mod_graph_uncached`]. A port run asks for the same
+/// graph from several stages (the port itself and projectile discovery); each
+/// scan decodes every class and Java file, so identical requests are served from
+/// a cache keyed by the canonical roots and invalidated by any change to a
+/// scanned file's path, size or modification time.
 pub fn scan_mod_graph(root: &Path, source_roots: &[PathBuf]) -> Result<ModGraph> {
+    use std::hash::{Hash, Hasher};
+    let canonical_root = canonical_path(root);
+    let mut roots = vec![canonical_root];
+    for candidate in source_roots {
+        let path = canonical_path(candidate);
+        if !roots.contains(&path) { roots.push(path); }
+    }
+    let key = roots.iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>().join("|");
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    for root in &roots {
+        if root.is_file() {
+            hash_file_state(root, &mut hasher);
+            continue;
+        }
+        let mut files: Vec<PathBuf> = WalkDir::new(root).follow_links(false).into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| entry.into_path())
+            .collect();
+        files.sort();
+        for file in &files { hash_file_state(file, &mut hasher); }
+    }
+    let fingerprint = hasher.finish();
+    let cache = GRAPH_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached, graph)) = guard.get(&key) {
+            if *cached == fingerprint { return Ok(graph.clone()); }
+        }
+    }
+    let graph = scan_mod_graph_uncached(root, source_roots)?;
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, (fingerprint, graph.clone()));
+    }
+    Ok(graph)
+}
+
+fn hash_file_state<H: std::hash::Hasher>(path: &Path, hasher: &mut H) {
+    use std::hash::Hash;
+    path.hash(hasher);
+    if let Ok(metadata) = fs::metadata(path) {
+        metadata.len().hash(hasher);
+        if let Ok(modified) = metadata.modified() {
+            if let Ok(elapsed) = modified.duration_since(std::time::UNIX_EPOCH) {
+                elapsed.as_nanos().hash(hasher);
+            }
+        }
+    }
+}
+
+fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModGraph> {
     let root = canonical_path(root);
     let roots = {
         let mut result = vec![root.clone()];

@@ -450,65 +450,120 @@ fn contains_generated_data_directory(relative: &Path) -> bool {
 }
 
 /// Native port of oldVer/mcreator_source_bridge.py::_copy_source_resources.
+/// What to do with one source resource file. Jobs are planned sequentially, in
+/// the same order and with the same first-wins de-duplication as the original
+/// single-threaded implementation, and then executed in parallel.
+enum ResourceJobKind {
+    /// Legacy `.lang` file merged into a `<locale>.json` destination.
+    Lang,
+    /// Asset JSON: namespace rewrite (+ language / sounds.json handling).
+    AssetJson { is_language_file: bool, is_sounds_json: bool },
+    /// Data JSON: namespace rewrite, biome-modifier and recipe migration.
+    DataJson { is_recipe: bool },
+    /// Plain copy-if-missing.
+    Plain,
+}
+
+struct ResourceJob {
+    index: usize,
+    source: PathBuf,
+    destination: PathBuf,
+    kind: ResourceJobKind,
+}
+
+fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -> Result<usize> {
+    let source = &job.source;
+    let destination = &job.destination;
+    match &job.kind {
+        ResourceJobKind::Lang => {
+            merge_legacy_lang_file(source, destination, source_modid, target_modid)?;
+            Ok(1)
+        }
+        ResourceJobKind::AssetJson { is_language_file, is_sounds_json } => {
+            if let Some(mut payload) = read_json(source) {
+                payload = rewrite_namespace(payload, source_modid, target_modid);
+                if *is_language_file {
+                    payload = rewrite_language_payload(payload, source_modid, target_modid);
+                }
+                if *is_sounds_json && payload.is_object() {
+                    payload = rewrite_sound_json(payload, source_modid, target_modid);
+                }
+                write_json(destination, &payload)?;
+                return Ok(1);
+            }
+            Ok(copy_if_missing(source, destination)? as usize)
+        }
+        ResourceJobKind::DataJson { is_recipe } => {
+            if let Some(payload) = read_json(source) {
+                let mut payload = rewrite_biome_modifier_type(rewrite_namespace(payload, source_modid, target_modid));
+                if *is_recipe {
+                    payload = migrate_legacy_recipe_result(payload);
+                }
+                write_json(destination, &payload)?;
+                return Ok(1);
+            }
+            Ok(copy_if_missing(source, destination)? as usize)
+        }
+        ResourceJobKind::Plain => Ok(copy_if_missing(source, destination)? as usize),
+    }
+}
+
 pub fn copy_source_resources(
     source_root: &Path,
     output_resources: &Path,
     source_modid: Option<&str>,
     target_modid: Option<&str>,
 ) -> Result<usize> {
+    use rayon::prelude::*;
+
     let source_modid = source_modid.unwrap_or("").trim();
     let target_modid = target_modid.unwrap_or("").trim();
-    let mut copied = 0usize;
+    let has_modids = !source_modid.is_empty() && !target_modid.is_empty();
+    let mut jobs = Vec::<ResourceJob>::new();
     let mut seen = HashSet::<String>::new();
 
+    // ---- Plan: assets (sequential, preserves first-wins precedence) ----
     for assets_root in resource_roots(source_root, "assets") {
         for source in files_under(&assets_root) {
             let Ok(relative) = source.strip_prefix(&assets_root) else { continue };
             if !seen.insert(relative_key(relative)) { continue; }
             let mut relative = relative.to_path_buf();
-            if !source_modid.is_empty() && !target_modid.is_empty() {
+            if has_modids {
                 relative = remap_first_component(&relative, source_modid, target_modid);
             }
             let relative_parts = relative_components(&relative);
             let is_language_file = relative_parts.len() >= 3
                 && relative_parts[1].eq_ignore_ascii_case("lang");
-            if is_language_file
-                && source.extension().and_then(|v| v.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("lang")) {
+            let extension_is = |ext: &str| source.extension().and_then(|v| v.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case(ext));
+            if is_language_file && extension_is("lang") {
                 let locale = source.file_stem().and_then(|value| value.to_str()).unwrap_or("en_us").to_ascii_lowercase();
                 let mut language_relative = relative.clone();
                 language_relative.set_file_name(format!("{locale}.json"));
                 let destination = output_resources.join("assets").join(language_relative);
-                merge_legacy_lang_file(&source, &destination, source_modid, target_modid)?;
-                copied += 1;
+                jobs.push(ResourceJob { index: jobs.len(), source, destination, kind: ResourceJobKind::Lang });
                 continue;
             }
-            let mut destination = output_resources.join("assets").join(&relative);
-            if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("json"))
-                && !source_modid.is_empty() && !target_modid.is_empty() {
-                if let Some(mut payload) = read_json(&source) {
-                    payload = rewrite_namespace(payload, source_modid, target_modid);
-                    if is_language_file {
-                        payload = rewrite_language_payload(payload, source_modid, target_modid);
-                    }
-                    if relative.file_name().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("sounds.json"))
-                        && payload.is_object() {
-                        payload = rewrite_sound_json(payload, source_modid, target_modid);
-                    }
-                    write_json(&destination, &payload)?;
-                    copied += 1;
-                    continue;
-                }
+            if extension_is("json") && has_modids {
+                let is_sounds_json = relative.file_name().and_then(|v| v.to_str())
+                    .is_some_and(|v| v.eq_ignore_ascii_case("sounds.json"));
+                let destination = output_resources.join("assets").join(&relative);
+                jobs.push(ResourceJob {
+                    index: jobs.len(), source, destination,
+                    kind: ResourceJobKind::AssetJson { is_language_file, is_sounds_json },
+                });
+                continue;
             }
             let parts = relative_components(&relative);
-            if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("sounds")
-                && source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("ogg")) {
+            if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("sounds") && extension_is("ogg") {
                 relative = lowercase_sound_path(&relative);
-                destination = output_resources.join("assets").join(&relative);
             }
-            if copy_if_missing(&source, &destination)? { copied += 1; }
+            let destination = output_resources.join("assets").join(&relative);
+            jobs.push(ResourceJob { index: jobs.len(), source, destination, kind: ResourceJobKind::Plain });
         }
     }
 
+    // ---- Plan: data ----
     seen.clear();
     for data_root in resource_roots(source_root, "data") {
         for source in files_under(&data_root) {
@@ -516,8 +571,7 @@ pub fn copy_source_resources(
             if !seen.insert(relative_key(relative)) || contains_generated_data_directory(relative) { continue; }
             let mut relative = relative.to_path_buf();
             let parts = relative_components(&relative);
-            if !source_modid.is_empty() && !target_modid.is_empty()
-                && parts.first().is_some_and(|part| part.eq_ignore_ascii_case(source_modid)) {
+            if has_modids && parts.first().is_some_and(|part| part.eq_ignore_ascii_case(source_modid)) {
                 relative = remap_first_component(&relative, source_modid, target_modid);
             }
             let parts = relative_components(&relative);
@@ -530,21 +584,35 @@ pub fn copy_source_resources(
                 relative = migrated;
             }
             let destination = output_resources.join("data").join(&relative);
-            if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("json"))
-                && !source_modid.is_empty() && !target_modid.is_empty() {
-                if let Some(payload) = read_json(&source) {
-                    let mut payload = rewrite_biome_modifier_type(rewrite_namespace(payload, source_modid, target_modid));
-                    let relative_parts = relative_components(&relative);
-                    if relative_parts.len() >= 2 && relative_parts[1].eq_ignore_ascii_case("recipes") {
-                        payload = migrate_legacy_recipe_result(payload);
-                    }
-                    write_json(&destination, &payload)?;
-                    copied += 1;
-                    continue;
-                }
+            let is_json = source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("json"));
+            if is_json && has_modids {
+                let relative_parts = relative_components(&relative);
+                let is_recipe = relative_parts.len() >= 2 && relative_parts[1].eq_ignore_ascii_case("recipes");
+                jobs.push(ResourceJob { index: jobs.len(), source, destination, kind: ResourceJobKind::DataJson { is_recipe } });
+                continue;
             }
-            if copy_if_missing(&source, &destination)? { copied += 1; }
+            jobs.push(ResourceJob { index: jobs.len(), source, destination, kind: ResourceJobKind::Plain });
         }
+    }
+
+    // ---- Execute ----
+    // Jobs that target the same destination (case-insensitively, so case-folding
+    // filesystems behave too) stay in plan order on one thread; everything else
+    // runs concurrently.
+    let mut groups = BTreeMap::<String, Vec<&ResourceJob>>::new();
+    for job in &jobs {
+        groups.entry(job.destination.to_string_lossy().to_ascii_lowercase()).or_default().push(job);
+    }
+    let groups: Vec<Vec<&ResourceJob>> = groups.into_values().collect();
+    let mut outcomes: Vec<(usize, Result<usize>)> = groups.par_iter().flat_map_iter(|group| {
+        group.iter().map(|job| (job.index, run_resource_job(job, source_modid, target_modid))).collect::<Vec<_>>()
+    }).collect();
+
+    // Report the first error in plan order, like the sequential version did.
+    outcomes.sort_by_key(|(index, _)| *index);
+    let mut copied = 0usize;
+    for (_, outcome) in outcomes {
+        copied += outcome?;
     }
     Ok(copied)
 }
