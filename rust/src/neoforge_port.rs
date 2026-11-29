@@ -4875,9 +4875,12 @@ fn find_texture_reference_from_compiled_literals(
             } else {
                 30
             };
-            let reference_hint = if lower.contains('/') && lower_path.ends_with(
-                &lower.rsplit('/').next().unwrap_or(&lower).replace(".png", ".png")
-            ) { 20 } else { 0 };
+            let reference_filename = basename.to_ascii_lowercase();
+            let reference_hint = if lower.contains('/') && lower_path.ends_with(reference_filename.as_str()) {
+                20
+            } else {
+                0
+            };
             matches.push((folder_score + reference_hint, path.clone()));
         }
     }
