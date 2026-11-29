@@ -178,8 +178,8 @@ pub fn unquote_java_string(value: &str) -> String {
 }
 
 fn normalize_java_number(expression: &str) -> String {
-    let cast = Regex::new(r"\((?:float|double|int|long|short|byte)\)\s*").unwrap();
-    let suffix = Regex::new(r"(?i)([0-9])([fFdDlL])\b").unwrap();
+    let cast = crate::regex_cache::cached_regex(r"\((?:float|double|int|long|short|byte)\)\s*").unwrap();
+    let suffix = crate::regex_cache::cached_regex(r"(?i)([0-9])([fFdDlL])\b").unwrap();
     let mut expr = suffix.replace_all(&cast.replace_all(expression.trim(), ""), "$1").to_string();
     let replacements = [
         ("StrictMath.PI", std::f64::consts::PI),
@@ -333,7 +333,7 @@ pub fn eval_int(expression: &str, constants: &BTreeMap<String, f64>) -> Result<i
 
 /// Recover primitive numeric constants over repeated passes, as in Beta 12.
 pub fn find_numeric_constants(text: &str) -> BTreeMap<String, f64> {
-    let pattern = Regex::new(
+    let pattern = crate::regex_cache::cached_regex(
         r"(?:public|protected|private)?\s*(?:static\s+)?(?:final\s+)?(?:float|double|int|long|short|byte)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+);"
     ).unwrap();
     let mut constants = BTreeMap::new();

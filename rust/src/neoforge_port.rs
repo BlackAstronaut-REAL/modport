@@ -355,18 +355,35 @@ pub fn port_to_neoforge(
         bail!("port-neoforge requires at least one source folder, JAR, ZIP, Java file, or class file");
     }
 
+    // The docs index does not depend on the mod being ported, so load it on a
+    // background thread while the source scans run. It is joined before output
+    // is touched, exactly where it used to be loaded.
+    let docs_path = docs_root.map(Path::to_path_buf).unwrap_or_else(default_docs_root);
+    let docs_loader = std::thread::spawn(move || NeoForgeDocsIndex::load(docs_path));
+
     let prepared = prepare_sources(input_roots)?;
     let roots = &prepared.roots;
-    let scan = scan_project(roots)?;
+    let primary = roots.first().context("No prepared source root")?;
+    // Project scan and mod-graph scan are independent; so are the four content
+    // discoveries. Results are unwrapped in the original order so the first
+    // reported error is unchanged.
+    let (scan_result, graph_result) = rayon::join(
+        || scan_project(roots),
+        || scan_mod_graph(primary, &roots[1..]),
+    );
+    let scan = scan_result?;
     let source_metadata = scan.metadata.clone();
     let source_version = detect_source_version(roots, Some(&source_metadata));
-    let primary = roots.first().context("No prepared source root")?;
-    let graph = scan_mod_graph(primary, &roots[1..])?;
+    let graph = graph_result?;
 
-    let equipment = discover_equipment_sources(roots)?;
-    let block_sources = discover_block_sources(roots)?;
-    let armor_sources = discover_armor_sources(roots)?;
-    let projectile_sources = discover_projectile_sources(roots)?;
+    let ((equipment_result, block_result), (armor_result, projectile_result)) = rayon::join(
+        || rayon::join(|| discover_equipment_sources(roots), || discover_block_sources(roots)),
+        || rayon::join(|| discover_armor_sources(roots), || discover_projectile_sources(roots)),
+    );
+    let equipment = equipment_result?;
+    let block_sources = block_result?;
+    let armor_sources = armor_result?;
+    let projectile_sources = projectile_result?;
 
     let source_mod_id = if !source_metadata.modid.trim().is_empty() {
         source_metadata.modid.trim().to_owned()
@@ -394,9 +411,8 @@ pub fn port_to_neoforge(
 
     // Resolve docs and source metadata before touching output. Invalid input
     // should not leave a half-created target project behind.
-    let docs = NeoForgeDocsIndex::load(
-        docs_root.map(Path::to_path_buf).unwrap_or_else(default_docs_root)
-    )?;
+    let docs = docs_loader.join()
+        .map_err(|_| anyhow::anyhow!("NeoForge docs loader thread panicked"))??;
     let detected_domains = detect_domains(roots, &scan, &graph, &equipment, &block_sources, &armor_sources, &projectile_sources);
     let mut docs_guidance = BTreeMap::new();
     for domain in &detected_domains {
@@ -1049,7 +1065,7 @@ fn display_name_from_id(value: &str) -> String {
 }
 
 fn source_unlocalized_name(source_text: &str) -> Option<String> {
-    let pattern = Regex::new(
+    let pattern = crate::regex_cache::cached_regex(
         r#"(?i)\b(?:setUnlocalizedName|setBlockName|setTranslationKey|setDescriptionId)\s*\(\s*["']([^"']+)["']"#
     ).expect("static unlocalized name regex");
     let raw = pattern.captures(source_text)?.get(1)?.as_str().trim();
@@ -1110,19 +1126,19 @@ fn java_field_name(value: &str, prefix: &str) -> String {
 }
 
 fn recover_constant_getter(source_text: &str, method_name: &str) -> Option<f64> {
-    let declaration = Regex::new(&format!(
+    let declaration = crate::regex_cache::cached_regex(&format!(
         r"(?i)\b{}\s*\(\s*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
     let body_start = declaration.find(source_text)?.end();
     let body_end = source_text[body_start..].find('}')? + body_start;
     let body = &source_text[body_start..body_end];
-    let returned = Regex::new(r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;").ok()?;
+    let returned = crate::regex_cache::cached_regex(r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;").ok()?;
     returned.captures(body)?.get(1)?.as_str().parse::<f64>().ok()
 }
 
 fn legacy_food_effect_name(expression: &str) -> Option<&'static str> {
-    let numeric_id = Regex::new(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
+    let numeric_id = crate::regex_cache::cached_regex(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
         .expect("static potion ID lookup regex")
         .captures(expression)
         .and_then(|capture| capture.get(1))
@@ -1200,7 +1216,7 @@ fn legacy_food_effect_name(expression: &str) -> Option<&'static str> {
 }
 
 fn legacy_food_number(expression: &str) -> Option<f64> {
-    let pattern = Regex::new(
+    let pattern = crate::regex_cache::cached_regex(
         r"(?i)^\s*(?:\(\s*(?:float|double|int)\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$",
     ).expect("static food numeric literal regex");
     pattern.captures(expression)
@@ -1210,7 +1226,7 @@ fn legacy_food_number(expression: &str) -> Option<f64> {
 }
 
 fn recover_food_effects(source_text: &str) -> (Vec<FoodEffectRecord>, Vec<String>) {
-    let setter = Regex::new(r"(?i)\bsetPotionEffect\s*\(")
+    let setter = crate::regex_cache::cached_regex(r"(?i)\bsetPotionEffect\s*\(")
         .expect("static food effect setter regex");
     let mut effects = Vec::new();
     let mut warnings = Vec::new();
@@ -1232,7 +1248,7 @@ fn recover_food_effects(source_text: &str) -> (Vec<FoodEffectRecord>, Vec<String
         // 1.12.2 passes a PotionEffect object and probability.
         // 1.7.10/1.8.9 pass potion ID, duration in seconds, amplifier, probability.
         let (effect_expression, duration_expression, amplifier_expression, probability_expression, seconds_duration) =
-            if let Some(constructor) = Regex::new(r"(?i)\bnew\s+PotionEffect\s*\(")
+            if let Some(constructor) = crate::regex_cache::cached_regex(r"(?i)\bnew\s+PotionEffect\s*\(")
                 .expect("static PotionEffect constructor regex")
                 .find(&arguments[0]) {
                 let Some(open) = arguments[0][constructor.start()..constructor.end()].rfind('(')
@@ -1314,7 +1330,7 @@ fn recover_food_properties(source: &EquipmentSource, source_release: &str) -> Op
     let class_marker = format!("class {}", source.class_name);
     let class_start = source.source_text.find(&class_marker).unwrap_or(0);
     let class_source = &source.source_text[class_start..];
-    let super_call = Regex::new(r"(?s)\bsuper\s*\(([^)]*)\)")
+    let super_call = crate::regex_cache::cached_regex(r"(?s)\bsuper\s*\(([^)]*)\)")
         .expect("static food superclass constructor regex");
     let args = super_call.captures(class_source)
         .and_then(|capture| capture.get(1))
@@ -1348,7 +1364,7 @@ fn recover_food_properties(source: &EquipmentSource, source_release: &str) -> Op
         fast: lower.contains("fastfood") || lower.contains("fast_eating") || lower.contains("fastfood()"),
         wolf_favorite_meat: lower.contains(".meat()")
             || wolf_constructor_flag
-            || Regex::new(r"(?is)\bisWolfsFavoriteMeat\s*\(\s*\)\s*\{[^}]*\breturn\s+true\s*;")
+            || crate::regex_cache::cached_regex(r"(?is)\bisWolfsFavoriteMeat\s*\(\s*\)\s*\{[^}]*\breturn\s+true\s*;")
                 .expect("static wolf-food override regex")
                 .is_match(&source.source_text),
         effects: Vec::new(),
@@ -1383,7 +1399,7 @@ struct RecoveredItemProperties {
 
 fn recover_item_properties(source: &EquipmentSource) -> RecoveredItemProperties {
     let text = &source.source_text;
-    let durability = Regex::new(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)")
+    let durability = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)")
         .expect("static item durability regex")
         .captures(text)
         .and_then(|capture| capture.get(1))
@@ -1394,7 +1410,7 @@ fn recover_item_properties(source: &EquipmentSource) -> RecoveredItemProperties 
             .filter(|value| value.is_finite() && *value > 0.0)
             .map(|value| value.round().clamp(1.0, 100_000.0) as u32));
 
-    let rarity = Regex::new(
+    let rarity = crate::regex_cache::cached_regex(
         r"(?i)(?:setRarity|\.rarity)\s*\(\s*(?:(?:EnumRarity|Rarity)\s*\.\s*)?([A-Z_]+)"
     ).expect("static item rarity regex")
         .captures(text)
@@ -1402,17 +1418,17 @@ fn recover_item_properties(source: &EquipmentSource) -> RecoveredItemProperties 
         .map(|value| value.as_str().to_ascii_uppercase())
         .filter(|value| matches!(value.as_str(), "COMMON" | "UNCOMMON" | "RARE" | "EPIC"));
 
-    let fire_resistant = Regex::new(r"(?i)(?:setFireResistant|fireResistant)\s*\(")
+    let fire_resistant = crate::regex_cache::cached_regex(r"(?i)(?:setFireResistant|fireResistant)\s*\(")
         .expect("static fire resistance regex")
         .is_match(text);
 
-    let craft_remainder = Regex::new(
+    let craft_remainder = crate::regex_cache::cached_regex(
         r"(?i)setContainerItem\s*\(\s*(?:net\.minecraft\.init\.)?Items\s*\.\s*([A-Za-z0-9_]+)"
     ).expect("static container item regex")
         .captures(text)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_ascii_uppercase());
-    let no_repair = Regex::new(r"(?i)setNoRepair\s*\(\s*\)")
+    let no_repair = crate::regex_cache::cached_regex(r"(?i)setNoRepair\s*\(\s*\)")
         .expect("static no-repair regex")
         .is_match(text);
 
@@ -1468,7 +1484,7 @@ fn collect_items(
         .flat_map(|armor| armor.fields.values())
         .map(|class| compact(class))
         .collect();
-    let stack_regex = Regex::new(r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)").expect("static regex");
+    let stack_regex = crate::regex_cache::cached_regex(r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)").expect("static regex");
     let mut items = Vec::new();
     for source in equipment {
         // Armor is handled by the dedicated ArmorMaterial/ArmorItem path below;
@@ -1776,7 +1792,7 @@ fn collect_native_tools(
 ) -> Vec<ToolRecord> {
     let numeric_field = |source: &str, names: &[&str]| -> Option<f64> {
         for name in names {
-            let regex = Regex::new(&format!(
+            let regex = crate::regex_cache::cached_regex(&format!(
                 r"(?is)(?:this\s*\.\s*)?\b{}\s*=\s*(-?\d+(?:\.\d+)?)\s*[fFdD]?",
                 regex::escape(name)
             )).ok()?;
@@ -1787,7 +1803,7 @@ fn collect_native_tools(
         }
         None
     };
-    let durability_call = Regex::new(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)").expect("static durability regex");
+    let durability_call = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)").expect("static durability regex");
     let mut tools = Vec::new();
     let mut seen = BTreeSet::new();
 
@@ -2870,7 +2886,7 @@ fn collect_native_projectiles(
         let id = normalized_id(&source.registry_name);
         if id.is_empty() || !seen.insert(id.clone()) { continue; }
 
-        let constructor_pattern = Regex::new(&format!(
+        let constructor_pattern = crate::regex_cache::cached_regex(&format!(
             r"(?s)\bnew\s+{}\s*\(",
             regex::escape(&source.class_name)
         )).expect("static projectile constructor regex");
@@ -3172,7 +3188,7 @@ fn collect_native_entity_models(
                     .map(|(_, path)| path);
                 if let Some(renderer_path) = renderer_path {
                     if let Ok(renderer_source) = fs::read_to_string(renderer_path) {
-                        let model_reference = Regex::new(r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\(")
+                        let model_reference = crate::regex_cache::cached_regex(r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\(")
                             .expect("static renderer model fallback regex");
                         if let Some(found) = model_reference.captures(&renderer_source)
                             .and_then(|capture| capture.get(1)) {
@@ -3919,6 +3935,7 @@ fn write_native_resources(
 ) -> Result<Vec<String>> {
     let namespace_root = resources_root.join("assets").join(mod_id);
     let textures_root = namespace_root.join("textures");
+    let texture_index = TextureIndex::build(&textures_root);
     let mut written = Vec::new();
 
     let lang = namespace_root.join("lang/en_us.json");
@@ -3933,9 +3950,9 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &item.id, &item.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_from_source(
-                &textures_root, mod_id, &item.source_text, false
-            ).or_else(|| find_texture_reference(&textures_root, mod_id, &item.id, &item.class_name))
+            let texture = find_texture_reference_from_source_indexed(
+                &texture_index, mod_id, &item.source_text, false
+            ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             write_json_file(&model_path, &json!({
                 "parent": "minecraft:item/generated",
@@ -3950,9 +3967,9 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &tool.id, &tool.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_from_source(
-                &textures_root, mod_id, &tool.source_text, false
-            ).or_else(|| find_texture_reference(&textures_root, mod_id, &tool.id, &tool.class_name))
+            let texture = find_texture_reference_from_source_indexed(
+                &texture_index, mod_id, &tool.source_text, false
+            ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             let parent = match tool.kind.as_str() {
                 "Bow" => "minecraft:item/bow",
@@ -3973,9 +3990,9 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
 
         let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
-        let texture = find_texture_reference_from_source(
-            &textures_root, mod_id, &block.source_text, true
-        ).or_else(|| find_texture_reference(&textures_root, mod_id, &block.id, &block.class_name))
+        let texture = find_texture_reference_from_source_indexed(
+            &texture_index, mod_id, &block.source_text, true
+        ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &block.id, &block.class_name))
             .unwrap_or_else(|| "minecraft:block/stone".to_owned());
         let block_state = namespace_root.join(format!("blockstates/{}.json", block.id));
 
@@ -4070,7 +4087,7 @@ fn write_native_resources(
             localize_generated_entry(&mut localization, key, mod_id, "item", &piece.id, source_text);
             let model_path = namespace_root.join(format!("models/item/{}.json", piece.id));
             if !model_path.exists() {
-                let texture = find_texture_reference(&textures_root, mod_id, &piece.id, &piece.class_name)
+                let texture = find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name)
                     .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
                 write_json_file(&model_path, &json!({
                     "parent": "minecraft:item/generated",
@@ -4238,9 +4255,12 @@ fn write_native_block_data(
 
 fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<String> {
     let mut references = Vec::new();
-    let literal_pattern = Regex::new(
+    static LITERAL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static CALL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let literal_pattern = LITERAL.get_or_init(|| crate::regex_cache::cached_regex(
         r#"(?i)["']((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
-    ).expect("static texture reference regex");
+    ).expect("static texture reference regex"));
     for capture in literal_pattern.captures_iter(source_text) {
         if let Some(value) = capture.get(1) {
             let reference = value.as_str().replace('\\', "/");
@@ -4249,9 +4269,9 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
             }
         }
     }
-    let call_pattern = Regex::new(
+    let call_pattern = CALL.get_or_init(|| crate::regex_cache::cached_regex(
         r#"(?i)\b(setTextureName|setBlockTextureName|registerIcon)\s*\(\s*["']([^"']+)["']"#
-    ).expect("static legacy texture call regex");
+    ).expect("static legacy texture call regex"));
     for capture in call_pattern.captures_iter(source_text) {
         let method = capture.get(1).map(|value| value.as_str().to_ascii_lowercase()).unwrap_or_default();
         let Some(value) = capture.get(2).map(|value| value.as_str().trim().replace('\\', "/")) else { continue };
@@ -4266,9 +4286,9 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
             references.push(normalized);
         }
     }
-    let resource_location_pattern = Regex::new(
+    let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
         r#"(?i)new\s+ResourceLocation\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']"#
-    ).expect("static ResourceLocation texture regex");
+    ).expect("static ResourceLocation texture regex"));
     for capture in resource_location_pattern.captures_iter(source_text) {
         let namespace = capture.get(1).map(|value| value.as_str()).unwrap_or("");
         let path = capture.get(2).map(|value| value.as_str()).unwrap_or("");
@@ -4280,24 +4300,53 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     references
 }
 
+/// One-time scan of a textures directory so per-item/block lookups don't each
+/// re-walk the whole tree.
+struct TextureIndex {
+    /// lowercase relative path (with `.png`) -> actual relative path
+    by_lower: BTreeMap<String, String>,
+    /// compact(file stem) -> relative paths (with `.png`) sharing that stem
+    by_stem: BTreeMap<String, Vec<String>>,
+    exists: bool,
+}
+
+impl TextureIndex {
+    fn build(textures_root: &Path) -> Self {
+        let mut index = TextureIndex { by_lower: BTreeMap::new(), by_stem: BTreeMap::new(), exists: textures_root.is_dir() };
+        if !index.exists { return index; }
+        for entry in WalkDir::new(textures_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().and_then(|value| value.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+                continue;
+            }
+            let Ok(relative) = entry.path().strip_prefix(textures_root) else { continue };
+            let actual = relative.to_string_lossy().replace('\\', "/");
+            let stem = compact(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""));
+            index.by_stem.entry(stem).or_default().push(actual.clone());
+            index.by_lower.entry(actual.to_ascii_lowercase()).or_insert(actual);
+        }
+        index
+    }
+}
+
 fn find_texture_reference_from_source(
     textures_root: &Path,
     mod_id: &str,
     source_text: &str,
     is_block: bool,
 ) -> Option<String> {
-    if !textures_root.is_dir() { return None; }
-    let mut files = BTreeMap::<String, String>::new();
-    for entry in WalkDir::new(textures_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
-        if !entry.file_type().is_file()
-            || !entry.path().extension().and_then(|value| value.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
-            continue;
-        }
-        let Ok(relative) = entry.path().strip_prefix(textures_root) else { continue };
-        let actual = relative.to_string_lossy().replace('\\', "/");
-        files.entry(actual.to_ascii_lowercase()).or_insert(actual);
-    }
+    find_texture_reference_from_source_indexed(&TextureIndex::build(textures_root), mod_id, source_text, is_block)
+}
+
+fn find_texture_reference_from_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    if !textures.exists { return None; }
+    let files = &textures.by_lower;
 
     let mut candidates = Vec::<String>::new();
     for reference in texture_references_from_source(source_text, is_block) {
@@ -4333,20 +4382,22 @@ fn find_texture_reference_from_source(
 }
 
 fn find_texture_reference(textures_root: &Path, mod_id: &str, registry_id: &str, class_name: &str) -> Option<String> {
-    if !textures_root.is_dir() { return None; }
+    find_texture_reference_indexed(&TextureIndex::build(textures_root), mod_id, registry_id, class_name)
+}
+
+fn find_texture_reference_indexed(textures: &TextureIndex, mod_id: &str, registry_id: &str, class_name: &str) -> Option<String> {
+    if !textures.exists { return None; }
     let wanted = BTreeSet::from([compact(registry_id), compact(class_name)]);
-    let mut candidates: Vec<PathBuf> = WalkDir::new(textures_root).follow_links(false).into_iter()
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| entry.path().extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("png")))
-        .filter(|entry| wanted.contains(&compact(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""))))
-        .map(|entry| entry.into_path()).collect();
+    let mut candidates: Vec<&String> = wanted.iter()
+        .filter_map(|stem| textures.by_stem.get(stem))
+        .flatten()
+        .collect();
     candidates.sort_by_key(|path| {
-        let stem = compact(path.file_stem().and_then(|value| value.to_str()).unwrap_or(""));
-        (stem != compact(registry_id), path.to_string_lossy().to_ascii_lowercase())
+        let stem = compact(Path::new(path.as_str()).file_stem().and_then(|value| value.to_str()).unwrap_or(""));
+        (stem != compact(registry_id), path.to_ascii_lowercase())
     });
     let path = candidates.first()?;
-    let relative = path.strip_prefix(textures_root).ok()?.with_extension("");
+    let relative = Path::new(path.as_str()).with_extension("");
     Some(format!("{mod_id}:{}", relative.to_string_lossy().replace('\\', "/")))
 }
 fn write_json_file(path: &Path, value: &Value) -> Result<()> {

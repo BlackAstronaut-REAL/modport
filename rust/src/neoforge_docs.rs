@@ -4,6 +4,7 @@
 //! title, heading, path, and body fields, plus Java-identifier-aware tokenizing.
 //! It requires no network access or embedding service.
 
+use rayon::prelude::*;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -108,31 +109,35 @@ impl NeoForgeDocsIndex {
         ensure!(manifest.minecraft_version == "1.21.1", "expected NeoForge docs for Minecraft 1.21.1, found {}", manifest.minecraft_version);
         ensure!(manifest.page_count == manifest.pages.len(), "manifest declares {} pages but lists {}", manifest.page_count, manifest.pages.len());
 
-        let mut pages = Vec::with_capacity(manifest.pages.len());
+        // Validate paths sequentially (cheap, and keeps error messages deterministic),
+        // then read + tokenize pages in parallel. Page order is preserved.
         let mut seen = HashSet::new();
+        let mut page_paths = Vec::with_capacity(manifest.pages.len());
         for meta in &manifest.pages {
             ensure!(seen.insert(meta.path.clone()), "duplicate documentation path '{}'", meta.path);
-            let path = safe_page_path(&root, &meta.path)?;
-            let body = fs::read_to_string(&path)
+            page_paths.push((meta, safe_page_path(&root, &meta.path)?));
+        }
+        let pages: Vec<IndexedPage> = page_paths.par_iter().map(|(meta, path)| -> Result<IndexedPage> {
+            let body = fs::read_to_string(path)
                 .with_context(|| format!("reading NeoForge documentation page {}", path.display()))?;
             let title = extract_title(&body, &meta.path);
             let headings = extract_headings(&body);
             let heading_text = headings.join(" ");
             let domains = classify_domains(&meta.path, &body);
             let api_symbols = extract_api_symbols(&body);
-            pages.push(IndexedPage {
+            Ok(IndexedPage {
                 title_terms: term_counts(&title),
                 heading_terms: term_counts(&heading_text),
                 path_terms: term_counts(&meta.path.replace('/', " ")),
                 body_terms: term_counts(&body),
-                meta: meta.clone(),
+                meta: (*meta).clone(),
                 title,
                 body,
                 domains,
                 headings,
                 api_symbols,
-            });
-        }
+            })
+        }).collect::<Result<Vec<_>>>()?;
 
         // Do not silently accept an incomplete vendor snapshot.
         let on_disk = WalkDir::new(&root)
@@ -451,10 +456,10 @@ fn extract_headings(body: &str) -> Vec<String> {
 }
 
 fn extract_api_symbols(body: &str) -> Vec<String> {
-    let qualified_identifier = Regex::new(
+    let qualified_identifier = crate::regex_cache::cached_regex(
         r"@?[A-Z][A-Za-z0-9_$]*(?:(?:\.|#|::)[A-Za-z_$][A-Za-z0-9_$]*)*"
     ).expect("static qualified identifier regex is valid");
-    let method_reference = Regex::new(r"#[a-z_][A-Za-z0-9_]*")
+    let method_reference = crate::regex_cache::cached_regex(r"#[a-z_][A-Za-z0-9_]*")
         .expect("static method reference regex is valid");
     let mut symbols = BTreeSet::new();
     let mut in_fenced_code = false;

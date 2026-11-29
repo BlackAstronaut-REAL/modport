@@ -90,7 +90,7 @@ fn from_json_metadata(path: &Path, fabric: bool) -> Option<ModMetadata> {
 
 fn toml_string(text: &str, key: &str) -> String {
     let escaped = regex::escape(key);
-    Regex::new(&format!(r#"(?m)^\s*{escaped}\s*=\s*["']([^"']*)["']"#))
+    crate::regex_cache::cached_regex(&format!(r#"(?m)^\s*{escaped}\s*=\s*["']([^"']*)["']"#))
         .ok().and_then(|re| re.captures(text))
         .and_then(|c| c.get(1)).map(|m| m.as_str().trim().to_owned()).unwrap_or_default()
 }
@@ -122,7 +122,7 @@ pub(crate) fn dependency_version_range(text: &str, dependency_id: &str) -> Strin
 }
 
 fn version_from_range(value: &str) -> String {
-    Regex::new(r"(?i)(?:\[|\()\s*(\d+\.\d+(?:\.\d+)?)")
+    crate::regex_cache::cached_regex(r"(?i)(?:\[|\()\s*(\d+\.\d+(?:\.\d+)?)")
         .ok()
         .and_then(|regex| regex.captures(value))
         .and_then(|capture| capture.get(1))
@@ -154,14 +154,14 @@ fn from_mods_toml(path: &Path) -> Option<ModMetadata> {
 }
 
 fn from_java(root: &Path) -> Option<ModMetadata> {
-    let pattern = Regex::new(r"(?s)@Mod\s*\((.*?)\)").ok()?;
+    let pattern = crate::regex_cache::cached_regex(r"(?s)@Mod\s*\((.*?)\)").ok()?;
     let mut best: Option<ModMetadata> = None;
     for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() || entry.path().extension().and_then(|x| x.to_str()) != Some("java") { continue; }
         let Ok(text) = fs::read_to_string(entry.path()) else { continue; };
         for block in pattern.captures_iter(&text).filter_map(|c| c.get(1)) {
             let value = |key: &str| {
-                let re = Regex::new(&format!(r#"\b{}\s*=\s*["']([^"']+)["']"#, regex::escape(key))).ok();
+                let re = crate::regex_cache::cached_regex(&format!(r#"\b{}\s*=\s*["']([^"']+)["']"#, regex::escape(key))).ok();
                 re.and_then(|r| r.captures(block.as_str()))
                     .and_then(|c| c.get(1)).map(|m| m.as_str().trim().to_owned()).unwrap_or_default()
             };
@@ -227,7 +227,7 @@ pub fn infer_mod_metadata(root: &Path) -> ModMetadata {
                 if let Ok(children) = fs::read_dir(entry.path()) {
                     for child in children.flatten().filter(|child| child.path().is_dir()) {
                         let name = child.file_name().to_string_lossy().to_string();
-                        if Regex::new(r"^[a-z0-9_.-]+$").unwrap().is_match(&name) {
+                        if crate::regex_cache::cached_regex(r"^[a-z0-9_.-]+$").unwrap().is_match(&name) {
                             namespaces.push(name);
                         }
                     }

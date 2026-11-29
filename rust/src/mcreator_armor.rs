@@ -171,7 +171,7 @@ fn field_part(field: &str) -> Option<(&'static str, String)> {
 
 fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut groups = BTreeMap::<String, BTreeMap<String, String>>::new();
-    let field_regex = Regex::new(
+    let field_regex = crate::regex_cache::cached_regex(
         r"\b(?:[A-Za-z_$][A-Za-z0-9_$.]*Armor|ItemArmor)\s+([A-Za-z0-9_]+)\s*;"
     ).unwrap();
     for capture in field_regex.captures_iter(source) {
@@ -183,7 +183,7 @@ fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>
 
     // The legacy engine also groups nested ArmorSet containers that expose no
     // top-level four-piece declarations. Keep the inferred piece aliases explicit.
-    let set_regex = Regex::new(r"\b[A-Za-z0-9_.$]*ArmorSet\s+([A-Za-z0-9_]+?)(?:Set)?\s*;").unwrap();
+    let set_regex = crate::regex_cache::cached_regex(r"\b[A-Za-z0-9_.$]*ArmorSet\s+([A-Za-z0-9_]+?)(?:Set)?\s*;").unwrap();
     for capture in set_regex.captures_iter(source) {
         let Some(prefix) = capture.get(1).map(|value| value.as_str()) else { continue };
         let fields = groups.entry(prefix.to_owned()).or_default();
@@ -196,7 +196,7 @@ fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>
 }
 
 fn quoted_values(source: &str) -> Vec<String> {
-    let regex = Regex::new(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
+    let regex = crate::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
     regex.captures_iter(source)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect()
@@ -269,7 +269,7 @@ fn field_registry_map(source: &str) -> BTreeMap<String, String> {
 
     // Modernized source may assign an item reference via BuiltInRegistries rather
     // than an explicit registration helper.
-    let modern = Regex::new(
+    let modern = crate::regex_cache::cached_regex(
         r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:\([^;]+?\)\s*)?BuiltInRegistries\.ITEM\.get\s*\(\s*ResourceLocation\.fromNamespaceAndPath\s*\(\s*[^,]+,\s*"([^"]+)""#
     ).unwrap();
     for capture in modern.captures_iter(source) {
@@ -782,7 +782,7 @@ pub fn compiled_armor_stats(source_roots: &[PathBuf]) -> Result<BTreeMap<String,
                 let (numbers, label) = compiled_stat_arguments(&class, &instructions, index, 14);
                 let Some(stats) = armor_stats_from_numbers(&numbers) else { continue; };
                 let target = compiled_stat_next_field(&class, &instructions, index, 12).unwrap_or_default();
-                let stripped = Regex::new(r"(?i)_?armorstats$").unwrap()
+                let stripped = crate::regex_cache::cached_regex(r"(?i)_?armorstats$").unwrap()
                     .replace(&target, "").to_string();
                 for key in [&label, &target, &stripped] {
                     let key = compact_id(key);
@@ -804,8 +804,8 @@ pub fn compiled_armor_stats(source_roots: &[PathBuf]) -> Result<BTreeMap<String,
 pub fn source_armor_stats(source_roots: &[PathBuf]) -> BTreeMap<String, BTreeMap<String, f64>> {
     use crate::source::java::{extract_balanced, split_top_level};
 
-    let call = Regex::new(r"(?i)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:get|load)_armorstats\s*\(").unwrap();
-    let numeric = Regex::new(r"^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*$").unwrap();
+    let call = crate::regex_cache::cached_regex(r"(?i)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:get|load)_armorstats\s*\(").unwrap();
+    let numeric = crate::regex_cache::cached_regex(r"^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*$").unwrap();
     let mut result = BTreeMap::<String, BTreeMap<String, f64>>::new();
 
     for path in java_files(source_roots) {

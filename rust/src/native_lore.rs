@@ -18,15 +18,15 @@ static JAVA_STRING: OnceLock<Regex> = OnceLock::new();
 
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\(")
+        crate::regex_cache::cached_regex(r"(?i)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\(")
             .expect("static tooltip add regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
-        Regex::new(r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+        crate::regex_cache::cached_regex(r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
             .expect("static tooltip formatting regex")
     });
     let string_pattern = JAVA_STRING.get_or_init(|| {
-        Regex::new(r#""((?:\\.|[^"\\])*)""#).expect("static Java string regex")
+        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("static Java string regex")
     });
 
     let mut result = Vec::new();
@@ -193,7 +193,7 @@ impl LegacyLanguageLoreIndex {
 
         // Older Forge code often creates localization entries in Java instead
         // of packaging en_US.lang; recover addStringLocalization once per mod.
-        let localize = Regex::new(
+        let localize = crate::regex_cache::cached_regex(
             r#"(?is)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("static Java localization regex");
         for path in java_files {

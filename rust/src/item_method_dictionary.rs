@@ -273,14 +273,14 @@ const DEFINITIONS: &[Definition] = &[
 
 fn property_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"\b(?P<name>setMaxDamage|setMaxStackSize|setNoRepair|setContainerItem|setPotionEffect|setAlwaysEdible|setTileEntityItemStackRenderer|setHasSubtypes|setFull3D|setCreativeTab|setUnlocalizedName|setHarvestLevel|addPropertyOverride|setTextureName)\s*\("
     ).expect("static legacy item property-call regex"))
 }
 
 fn registry_lookup_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"\b(?:net\.minecraft\.item\.)?Item\s*\.\s*(?P<name>getByNameOrId|getIdFromItem|getItemById|getItemFromBlock)\s*\("
     ).expect("static legacy Item registry lookup call regex"))
 }
@@ -288,14 +288,14 @@ fn registry_lookup_call_regex() -> &'static Regex {
 
 fn item_stack_variable_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"\b(?:final\s+)?(?:net\.minecraft\.item\.)?ItemStack\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\b"
     ).expect("static ItemStack variable declaration regex"))
 }
 
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
@@ -303,14 +303,14 @@ fn item_stack_method_call_regex() -> &'static Regex {
 
 fn item_stack_static_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*(?P<name>areItemsEqual|areItemsEqualIgnoreDurability|areItemStacksEqual|areItemStackTagsEqual|areItemStackShareTagsEqual|areItemStacksEqualUsingNBTShareTag|copyItemStack|loadItemStackFromNBT)\s*\("
     ).expect("static ItemStack comparison helper regex"))
 }
 
 fn declaration_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
         r"(?m)^[ \t]*(?:(?:@[A-Za-z_$][A-Za-z0-9_$.]*(?:\([^)]*\))?)[ \t]*\r?\n[ \t]*)*(?:(?:public|protected|private)\s+)(?:(?:static|final|synchronized|native|abstract)\s+)*(?:<[^>\r\n]+>\s*)?[A-Za-z_$][A-Za-z0-9_$.<>\[\], ?]*[ \t]+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\("
     ).expect("static legacy item method declaration regex"))
 }

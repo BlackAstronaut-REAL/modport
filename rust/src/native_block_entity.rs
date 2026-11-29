@@ -76,7 +76,7 @@ fn simple_class(value: &str) -> String {
 }
 
 fn mapped_block_ids(block_expression: &str, blocks: &[(String, String)]) -> Vec<String> {
-    let field_pattern = Regex::new(r"(?:ModBlocks\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)")
+    let field_pattern = crate::regex_cache::cached_regex(r"(?:ModBlocks\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("static block field regex");
     let mut identifiers = BTreeSet::new();
     for capture in field_pattern.captures_iter(block_expression) {
@@ -107,7 +107,7 @@ pub fn discover_block_entities(
     roots: &[PathBuf],
     blocks: &[(String, String)],
 ) -> Result<Vec<BlockEntitySourceRecord>> {
-    let registration = Regex::new(
+    let registration = crate::regex_cache::cached_regex(
         r#"(?is)(?:BLOCK_ENTITY_TYPES|TILE_ENTITY_TYPES|BLOCKENTITIES)\s*\.\s*register\s*\(\s*"([^"]+)"[\s\S]{0,2200}?BlockEntityType(?:\s*\.\s*Builder)?\s*\.\s*of\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*::\s*new\s*,\s*([^)]*)\)"#
     ).expect("static block-entity registration regex");
     let mut output = Vec::new();
@@ -149,7 +149,7 @@ pub fn discover_block_entities(
     // Legacy Forge registration: GameRegistry.registerTileEntity(Class.class, "id").
     // Associate only when the corresponding block source explicitly constructs
     // or returns the tile entity from its block-entity factory methods.
-    let legacy_registration = Regex::new(
+    let legacy_registration = crate::regex_cache::cached_regex(
         r#"(?i)GameRegistry\s*\.\s*registerTileEntity\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.class\s*,\s*"([^"]+)""#
     ).expect("static legacy tile entity registration regex");
     for path in &source_files {
