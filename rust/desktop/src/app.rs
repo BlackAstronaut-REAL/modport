@@ -150,6 +150,19 @@ fn port_ui_summary(report: &NeoForgePortReport) -> PortUiSummary {
     }
 }
 
+fn resolve_default_port_output_directory(home: Option<PathBuf>, fallback: PathBuf) -> PathBuf {
+    let home = home.filter(|path| path.is_absolute() && path.parent().is_some());
+    let base = home.unwrap_or(fallback);
+    base.join("MojModelBridge").join("modport-output")
+}
+
+fn default_port_output_directory() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    resolve_default_port_output_directory(home, std::env::temp_dir())
+}
+
 pub struct MojModelBridgeApp {
     active_page: String,
     sidebar_collapsed: bool,
@@ -320,9 +333,7 @@ impl MojModelBridgeApp {
             .map(|saved| saved.sources.paths().into_iter()
                 .map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>())
             .unwrap_or_default();
-        let default_port_output = std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join("modport-output")
+        let default_port_output = default_port_output_directory()
             .to_string_lossy().to_string();
         Self {
             active_page: "Project Converter".to_owned(),
@@ -2025,5 +2036,30 @@ mod armor_texture_selection_tests {
             ..leggings
         };
         assert_eq!(preferred_texture_index(&chestplate, &textures), 0);
+    }
+}
+
+
+#[cfg(test)]
+mod output_directory_tests {
+    use super::*;
+
+    #[test]
+    fn default_output_uses_user_home_instead_of_process_working_directory() {
+        let home = PathBuf::from("/Users/example");
+        let output = home.join("MojModelBridge").join("modport-output");
+        assert_eq!(
+            resolve_default_port_output_directory(Some(home), PathBuf::from("/tmp")),
+            output
+        );
+    }
+
+    #[test]
+    fn root_home_falls_back_to_writable_temp_location() {
+        let fallback = PathBuf::from("/tmp");
+        assert_eq!(
+            resolve_default_port_output_directory(Some(PathBuf::from("/")), fallback.clone()),
+            fallback.join("MojModelBridge").join("modport-output")
+        );
     }
 }
