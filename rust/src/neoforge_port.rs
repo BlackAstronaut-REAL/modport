@@ -4161,14 +4161,16 @@ fn block_loot_table(block: &BlockRecord, mod_id: &str) -> Value {
                 }
             }))
         .unwrap_or_else(|| format!("{mod_id}:{}", block.id));
-    let amount = block.properties.get("drop_amount")
+    let amount_value = block.properties.get("drop_amount")
         .and_then(Value::as_f64).unwrap_or(1.0);
-    if amount <= 0.0 {
+    if amount_value <= 0.0 {
         return json!({"type":"minecraft:block","pools":[]});
     }
-    let amount = amount.clamp(1.0, 64.0);
+    // Loot table set_count expects an integer item count. Keep the serialized
+    // JSON integer-typed instead of turning source count 2 into the decimal 2.0.
+    let amount = amount_value.clamp(1.0, 64.0).round() as i64;
     let mut entry = json!({"type":"minecraft:item","name":drop});
-    if (amount - 1.0).abs() > 0.001 {
+    if amount > 1 {
         entry["functions"] = json!([{
             "function":"minecraft:set_count",
             "count":amount
@@ -5035,11 +5037,13 @@ mod tests {
         ).unwrap()).unwrap();
         assert_eq!(loot["pools"][0]["entries"][0]["name"], "oldmod:ruby");
         assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"], 2);
+        assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(2));
         let vanilla_loot: Value = serde_json::from_slice(&fs::read(
             output.join("src/main/resources/data/oldmod/loot_tables/blocks/stone_ore.json")
         ).unwrap()).unwrap();
         assert_eq!(vanilla_loot["pools"][0]["entries"][0]["name"], "minecraft:diamond_block");
         assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"], 3);
+        assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(3));
         let no_drop_loot: Value = serde_json::from_slice(&fs::read(
             output.join("src/main/resources/data/oldmod/loot_tables/blocks/no_drop.json")
         ).unwrap()).unwrap();
