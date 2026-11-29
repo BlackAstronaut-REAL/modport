@@ -1298,6 +1298,27 @@ mod tests {
     }
 
     #[test]
+    fn discovers_lost_infinity_filtration_mask_as_a_single_slot_armor_item() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let sources = discover_armor_sources(&[fixture]).unwrap();
+        let mask = sources.iter()
+            .find(|source| source.prefix.eq_ignore_ascii_case("FiltrationMask"))
+            .expect("compiled Filtration Mask must be discovered as wearable armor");
+
+        assert_eq!(mask.fields.len(), 1, "the standalone mask must not become a fake four-piece set");
+        assert_eq!(mask.fields.get("helmet").map(String::as_str), Some("ItemFiltrationMask"));
+        assert!(mask.source_paths.iter().any(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ItemFiltrationMask.class")
+        }));
+        assert!(mask.source_paths.iter().any(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ModelArmorFiltrationMask.class")
+        }));
+    }
+
+    #[test]
     fn groups_legacy_armor_fields_into_one_set() {
         let source = r#"
             public class ModItems {
