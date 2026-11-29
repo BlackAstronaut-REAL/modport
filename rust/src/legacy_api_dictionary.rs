@@ -7666,7 +7666,7 @@ mod tests {
         ] { assert!(has(&v17, method), "missing 1.7.10 Block#{method}"); }
         for method in [
             "canBeReplacedByLeaves", "canConnectRedstone", "canCreatureSpawn", "canEntityDestroy",
-            "canEntitySpawn", "canHarvestBlock", "canPlaceTorchOnTop", "canRenderInLayer",
+            "canHarvestBlock", "canPlaceTorchOnTop", "canRenderInLayer",
             "canSustainLeaves", "canSustainPlant", "getBlockState", "getEnchantPowerBonus",
             "getFireSpreadSpeed", "getFlammability", "getHarvestTool", "isBurning", "isCollidable",
             "isEntityInsideMaterial", "isFertile", "isFireSource", "isFlammable", "isFoliage",
@@ -7680,6 +7680,8 @@ mod tests {
             "canBeConnectedTo", "addInformation", "addRunningEffects", "getBlockLiquidHeight",
             "getBlockFaceShape", "getRenderLayer", "getStateForPlacement", "onLoad",
         ] { assert!(has(&v112, method), "missing 1.12.2 Block#{method}"); }
+        assert!(has(&v112, "canEntitySpawn"));
+        assert!(!has(&v18, "canEntitySpawn"));
         for method in ["getRenderBlockPass", "getTextureName", "setBlockName", "setStepSound"] {
             assert!(!has(&v112, method), "unexpected 1.12.2 Block#{method}");
         }
