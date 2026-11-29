@@ -3333,6 +3333,16 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("IIcon", "getIconHeight", V_17, "legacy_icon_height", "TextureAtlasSprite#getHeight", "rendering", "automatic_rename_candidate", "Preserve sprite pixel height independently from atlas dimensions.", "net/minecraft/util/IIcon.html"),
     d!("IIcon", "getInterpolatedU", V_17, "legacy_icon_interpolated_u", "TextureAtlasSprite#getU", "rendering", "adapter_required", "Preserve legacy 0-16 UV interpolation semantics.", "net/minecraft/util/IIcon.html"),
     d!("IIcon", "getInterpolatedV", V_17, "legacy_icon_interpolated_v", "TextureAtlasSprite#getV", "rendering", "adapter_required", "Preserve legacy 0-16 UV interpolation semantics.", "net/minecraft/util/IIcon.html"),
+    // 1.8.9 replaced IIcon with TextureAtlasSprite; keep the owner/version split explicit.
+    d!("TextureAtlasSprite", "getMinU", V_18, "legacy_sprite_min_u", "TextureAtlasSprite#getU0", "rendering", "automatic_rename_candidate", "Preserve atlas-space U minimum.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getMaxU", V_18, "legacy_sprite_max_u", "TextureAtlasSprite#getU1", "rendering", "automatic_rename_candidate", "Preserve atlas-space U maximum.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getMinV", V_18, "legacy_sprite_min_v", "TextureAtlasSprite#getV0", "rendering", "automatic_rename_candidate", "Preserve atlas-space V minimum.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getMaxV", V_18, "legacy_sprite_max_v", "TextureAtlasSprite#getV1", "rendering", "automatic_rename_candidate", "Preserve atlas-space V maximum.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getInterpolatedU", V_18, "legacy_sprite_interpolated_u", "TextureAtlasSprite#getU(float)", "rendering", "signature_adapter_required", "Preserve legacy 0-16 UV interpolation while adapting the argument type and coordinate scale.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getInterpolatedV", V_18, "legacy_sprite_interpolated_v", "TextureAtlasSprite#getV(float)", "rendering", "signature_adapter_required", "Preserve legacy 0-16 UV interpolation while adapting the argument type and coordinate scale.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getIconName", V_18, "legacy_sprite_name", "TextureAtlasSprite#contents().name()", "rendering", "signature_adapter_required", "Resolve the sprite's resource identifier from its SpriteContents.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getIconWidth", V_18, "legacy_sprite_width", "TextureAtlasSprite#contents().width()", "rendering", "signature_adapter_required", "Read the sprite's source pixel width from SpriteContents.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
+    d!("TextureAtlasSprite", "getIconHeight", V_18, "legacy_sprite_height", "TextureAtlasSprite#contents().height()", "rendering", "signature_adapter_required", "Read the sprite's source pixel height from SpriteContents.", "net/minecraft/client/renderer/texture/TextureAtlasSprite.html"),
 
     d!("IItemRenderer", "handleRenderType", V_17_18, "forge_item_renderer_type", "Item model predicate / item render dispatch", "rendering", "adapter_required", "Preserve item stack and render context distinctions for entity, equipped, first-person and inventory views.", "net/minecraftforge/client/IItemRenderer.html"),
     d!("IItemRenderer", "shouldUseRenderHelper", V_17_18, "forge_item_render_helper", "Item model transformation / render context", "rendering", "adapter_required", "Preserve helper-dependent transformations such as block, entity, armor and 3D inventory transforms.", "net/minecraftforge/client/IItemRenderer.html"),
@@ -8573,7 +8583,7 @@ mod tests {
         let v112=legacy_api_dictionary_for_version("1.12.2");
         let has=|entries:&[LegacyApiMethodMapping],owner:&str,method:&str| entries.iter().any(|e|e.source_owner==owner&&e.source_method==method);
         for owner in ["EntityAIBase","EntityAITasks","EntityMoveHelper","EntityLookHelper","EntityJumpHelper","EntitySenses","EntityAITarget","PathNavigate","PathNavigateGround","PathFinder","PathEntity"] {
-            for version in [&v17,&v18,&v112] {
+            for (version, release) in [(&v17,"1.7.10"),(&v18,"1.8.9"),(&v112,"1.12.2")] {
                 let required:&[&str]=match owner {
                     "EntityAIBase"=>&["shouldExecute","startExecuting","resetTask","updateTask"],
                     "EntityAITasks"=>&["addTask","removeTask","onUpdateTasks"],
@@ -8582,13 +8592,15 @@ mod tests {
                     "EntityJumpHelper"=>&["setJumping"],
                     "EntitySenses"=>&["canSee","clearSensingCache"],
                     "EntityAITarget"=>&["shouldExecute","startExecuting","resetTask","updateTask","isSuitableTarget"],
+                    "PathNavigate" if release == "1.7.10"=>&["setPath","noPath","getPath"],
                     "PathNavigate"=>&["setPath","noPath","canNavigate","getPath"],
+                    "PathNavigateGround" if release == "1.7.10"=>&[],
                     "PathNavigateGround"=>&["canNavigate"],
                     "PathFinder"=>&[],
                     "PathEntity"=>&["getCurrentPathLength","getCurrentPathIndex","setCurrentPathIndex","getFinalPathPoint","getPathPointFromIndex","isFinished"],
                     _=>&[],
                 };
-                for method in required {assert!(has(version,owner,method),"missing {owner}#{method}");}
+                for method in required {assert!(has(version,owner,method),"missing {owner}#{method} in {release}");}
             }
         }
         for version in [&v17,&v18,&v112] {
@@ -8845,7 +8857,9 @@ mod tests {
         assert!(has(&v112,"ModelBase","setModelAttributes"));
         assert!(!has(&v17,"ModelBase","setModelAttributes"));
         assert!(has(&v17,"IIconRegister","registerIcon"));
-        assert!(has(&v18,"IIcon","getInterpolatedU"));
+        assert!(has(&v17,"IIcon","getInterpolatedU"));
+        assert!(has(&v18,"TextureAtlasSprite","getInterpolatedU"));
+        assert!(has(&v112,"TextureAtlasSprite","getInterpolatedU"));
         assert!(has(&v18,"IItemRenderer","renderItem"));
         assert!(has(&v18,"ISimpleBlockRenderingHandler","renderWorldBlock"));
         assert!(has(&v112,"LayerRenderer","doRenderLayer"));
