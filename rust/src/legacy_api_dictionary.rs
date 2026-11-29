@@ -8234,8 +8234,8 @@ mod tests {
             "detachHome", "isWithinHomeDistanceFromPosition", "despawnEntity",
             "canDespawn", "updateAITasks", "updateEntityActionState",
         ] { assert!(has(&v18, method), "missing 1.8.9 EntityLiving#{method}"); }
-        assert!(has(&v18,"EntityLiving","onInitialSpawn"));
-        assert!(!has(&v18,"EntityLiving","onSpawnWithEgg"));
+        assert!(has(&v18, "onInitialSpawn"));
+        assert!(!has(&v18, "onSpawnWithEgg"));
         for method in [
             "getBlockPathWeight", "getCanSpawnHere", "getLivingSound", "getMaxSpawnedInChunk",
             "getTalkInterval", "hasHome", "getHomePosition", "getMaximumHomeDistance",
