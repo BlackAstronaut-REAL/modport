@@ -4660,51 +4660,107 @@ fn write_native_block_data(
 
 fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<String> {
     let mut references = Vec::new();
-    static LITERAL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let mut push_reference = |value: String| {
+        let value = value.trim().replace('\\', "/");
+        if !value.is_empty() && !references.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&value)) {
+            references.push(value);
+        }
+    };
+
+    // Prefer calls that explicitly set the registered item's/block's icon.
+    // Include MCP and SRG names used by Forge 1.12.2 source and compiled code.
     static CALL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let call_pattern = CALL.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)\b(setTextureName|func_111206_d|setBlockTextureName|func_149658_d|registerIcon|func_94245_a|registerBlockIcons|registerIcons|func_94581_a)\s*\([^)]*?["']([^"']+)["']"#
+    ).expect("static legacy texture API regex"));
+    for capture in call_pattern.captures_iter(source_text) {
+        let method = capture.get(1).map(|value| value.as_str().to_ascii_lowercase()).unwrap_or_default();
+        let Some(raw) = capture.get(2).map(|value| value.as_str()) else { continue };
+        let mut value = raw.trim().replace('\\', "/");
+        if !value.contains('/') && !value.contains(':') {
+            if method.contains("block") || method == "func_149658_d" || is_block {
+                value = format!("blocks/{value}");
+            } else {
+                value = format!("items/{value}");
+            }
+        }
+        push_reference(value);
+    }
+
+    // Texture and sprite identifiers are often stored in constants/fields
+    // rather than passed directly to setTextureName/registerIcon. The preview
+    // resolves these too; the native port must use the same source evidence.
+    static FIELD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let field_pattern = FIELD.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)\b(?:texture(?:name|location|path|file)?|icon(?:name|path)?|sprite(?:name|location)?|particletexture|guiTexture)\s*(?:=|:)\s*["']([^"']+)["']"#
+    ).expect("static texture field regex"));
+    for capture in field_pattern.captures_iter(source_text) {
+        if let Some(value) = capture.get(1) {
+            push_reference(value.as_str().to_owned());
+        }
+    }
+
+    // Both one- and two-argument ResourceLocation constructors are common in
+    // 1.12.2 Forge. Also accept ModelResourceLocation literals used by client
+    // registration helpers; values without a texture folder are resolved
+    // against the conventional item/block directories below.
     static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)(?:new\s+)?(?:ResourceLocation|ModelResourceLocation)\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
+    ).expect("static ResourceLocation texture regex"));
+    for capture in resource_location_pattern.captures_iter(source_text) {
+        let first = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+        let value = if let Some(path) = capture.get(2) {
+            if first.contains(':') {
+                format!("{}:{}", first.split(':').next().unwrap_or(first), path.as_str())
+            } else {
+                format!("{first}:{}", path.as_str())
+            }
+        } else {
+            first.to_owned()
+        };
+        push_reference(value);
+    }
+
+    // Some mods use a namespace constant for the first argument, e.g.
+    // new ResourceLocation(MOD_ID, "items/ruby"). Recover the literal path.
+    static RESLOC_PATH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)(?:new\s+)?(?:ResourceLocation|ModelResourceLocation)\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
+    ).expect("static ResourceLocation path regex"));
+    for capture in resource_location_path_pattern.captures_iter(source_text) {
+        if let Some(path) = capture.get(1) {
+            push_reference(path.as_str().to_owned());
+        }
+    }
+
+    // Literal resource paths are a weaker signal than API calls, but cover
+    // helper methods, constants and generated source that inlines a path.
+    static LITERAL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let literal_pattern = LITERAL.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)["']/?((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?|armor)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
+        r#"(?i)["']/?((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?|armor|gui|particle|particles|font)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
     ).expect("static texture reference regex"));
     for capture in literal_pattern.captures_iter(source_text) {
         if let Some(value) = capture.get(1) {
-            let reference = value.as_str().replace('\\', "/");
-            if !references.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&reference)) {
-                references.push(reference);
-            }
+            push_reference(value.as_str().to_owned());
         }
     }
-    let call_pattern = CALL.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)\b(setTextureName|setBlockTextureName|registerIcon)\s*\(\s*["']([^"']+)["']"#
-    ).expect("static legacy texture call regex"));
-    for capture in call_pattern.captures_iter(source_text) {
-        let method = capture.get(1).map(|value| value.as_str().to_ascii_lowercase()).unwrap_or_default();
-        let Some(value) = capture.get(2).map(|value| value.as_str().trim().replace('\\', "/")) else { continue };
-        let normalized = if value.contains('/') || value.contains(':') || value.starts_with("textures/") {
-            value
-        } else if method == "setblocktexturename" || is_block {
-            format!("blocks/{value}")
-        } else {
-            format!("items/{value}")
-        };
-        if !references.iter().any(|existing| existing.eq_ignore_ascii_case(&normalized)) {
-            references.push(normalized);
+
+    static PNG: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let png_pattern = PNG.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)["']([^"\n]{1,240}\.png)["']"#
+    ).expect("static PNG texture reference regex"));
+    for capture in png_pattern.captures_iter(source_text) {
+        if let Some(value) = capture.get(1) {
+            push_reference(value.as_str().to_owned());
         }
     }
-    let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)new\s+ResourceLocation\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']"#
-    ).expect("static ResourceLocation texture regex"));
-    for capture in resource_location_pattern.captures_iter(source_text) {
-        let namespace = capture.get(1).map(|value| value.as_str()).unwrap_or("");
-        let path = capture.get(2).map(|value| value.as_str()).unwrap_or("");
-        let value = if namespace.is_empty() { path.to_owned() } else { format!("{namespace}:{path}") };
-        if !references.iter().any(|existing| existing.eq_ignore_ascii_case(&value)) {
-            references.push(value);
-        }
-    }
+
+    // Preserve the source order because earlier API-backed references are
+    // stronger than incidental PNG literals found elsewhere in the class.
+    drop(push_reference);
     references
 }
-
 /// One-time scan of a textures directory so per-item/block lookups don't each
 /// re-walk the whole tree.
 struct TextureIndex {
@@ -5357,6 +5413,101 @@ mod tests {
             false,
         );
         assert_eq!(bare_name.as_deref(), Some("converted:items/ruby_icon"));
+    }
+
+    #[test]
+    fn links_forge_112_item_and_block_texture_apis_to_native_121_models() {
+        let temp = tempdir().unwrap();
+        let textures = temp.path().join("assets/targetmod/textures");
+        for relative in [
+            "items/custom_item_icon.png",
+            "items/obfuscated_item_icon.png",
+            "blocks/custom_block_icon.png",
+            "blocks/obfuscated_block_icon.png",
+        ] {
+            let path = textures.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"png").unwrap();
+        }
+
+        let items = vec![
+            ItemRecord {
+                id: "registered_item".to_owned(),
+                class_name: "RegisteredItem".to_owned(),
+                source_path: "RegisteredItem.java".to_owned(),
+                source_text: r#"
+                    public class RegisteredItem extends Item {
+                        private static final String iconName = "targetmod:items/custom_item_icon";
+                    }
+                "#.to_owned(),
+                stack_size: 64, kind: "item".to_owned(), lore: Vec::new(),
+                projectile_entity: None, food: None, durability: None, rarity: None,
+                fire_resistant: false, craft_remainder: None, no_repair: false,
+                warnings: Vec::new(),
+            },
+            ItemRecord {
+                id: "obfuscated_item".to_owned(),
+                class_name: "ObfuscatedItem".to_owned(),
+                source_path: "ObfuscatedItem.java".to_owned(),
+                source_text: r#"
+                    public class ObfuscatedItem extends Item {
+                        public ObfuscatedItem() { func_111206_d("targetmod:items/obfuscated_item_icon"); }
+                    }
+                "#.to_owned(),
+                stack_size: 64, kind: "item".to_owned(), lore: Vec::new(),
+                projectile_entity: None, food: None, durability: None, rarity: None,
+                fire_resistant: false, craft_remainder: None, no_repair: false,
+                warnings: Vec::new(),
+            },
+        ];
+        let blocks = vec![
+            BlockRecord {
+                id: "registered_block".to_owned(),
+                class_name: "RegisteredBlock".to_owned(),
+                source_path: "RegisteredBlock.java".to_owned(),
+                properties: Map::new(), plant_like: false, shape: "cube".to_owned(),
+                source_text: r#"
+                    public class RegisteredBlock extends Block {
+                        private static final ResourceLocation TEXTURE =
+                            new ResourceLocation("targetmod:blocks/custom_block_icon");
+                    }
+                "#.to_owned(),
+                warnings: Vec::new(),
+            },
+            BlockRecord {
+                id: "obfuscated_block".to_owned(),
+                class_name: "ObfuscatedBlock".to_owned(),
+                source_path: "ObfuscatedBlock.java".to_owned(),
+                properties: Map::new(), plant_like: false, shape: "cube".to_owned(),
+                source_text: r#"
+                    public class ObfuscatedBlock extends Block {
+                        public ObfuscatedBlock() { func_149658_d("targetmod:blocks/obfuscated_block_icon"); }
+                    }
+                "#.to_owned(),
+                warnings: Vec::new(),
+            },
+        ];
+
+        write_native_resources(temp.path(), "targetmod", &items, &[], &blocks, &[]).unwrap();
+
+        for (id, expected) in [
+            ("registered_item", "targetmod:items/custom_item_icon"),
+            ("obfuscated_item", "targetmod:items/obfuscated_item_icon"),
+        ] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                temp.path().join(format!("assets/targetmod/models/item/{id}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["layer0"], expected, "{id} model: {model}");
+        }
+        for (id, expected) in [
+            ("registered_block", "targetmod:blocks/custom_block_icon"),
+            ("obfuscated_block", "targetmod:blocks/obfuscated_block_icon"),
+        ] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                temp.path().join(format!("assets/targetmod/models/block/{id}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["all"], expected, "{id} model: {model}");
+        }
     }
 
     #[test]
