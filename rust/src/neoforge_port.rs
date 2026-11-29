@@ -166,6 +166,7 @@ pub struct NativeArmorPlan {
     pub armor_texture: String,
     pub piece_classes: Vec<String>,
     pub registry_names: Vec<String>,
+    pub custom_model_classes: Vec<String>,
     pub durability_multiplier: u32,
     pub enchantability: u32,
     pub defense: BTreeMap<String, u32>,
@@ -774,12 +775,17 @@ pub fn port_to_neoforge(
         let mut registry_names: Vec<String> = armor.pieces.iter().map(|piece| piece.id.clone()).collect();
         registry_names.sort();
         registry_names.dedup();
+        let mut custom_model_classes: Vec<String> = armor.pieces.iter()
+            .filter_map(|piece| piece.generated_model_class.clone()).collect();
+        custom_model_classes.sort();
+        custom_model_classes.dedup();
         NativeArmorPlan {
             source_prefix: armor.source_prefix.clone(),
             material_id: armor.material_id.clone(),
             armor_texture: armor.texture_asset.clone(),
             piece_classes,
             registry_names,
+            custom_model_classes,
             durability_multiplier: armor.durability_multiplier,
             enchantability: armor.enchantability,
             defense: armor.defense.clone(),
@@ -792,7 +798,11 @@ pub fn port_to_neoforge(
                     .unwrap_or_default();
                 (piece.id.clone(), mappings)
             }).collect(),
-            generated_as: "registered native ArmorMaterial and wearable ArmorItem pieces".to_owned(),
+            generated_as: if custom_model_classes.is_empty() {
+                "registered native ArmorMaterial and wearable ArmorItem pieces".to_owned()
+            } else {
+                "registered native ArmorMaterial and wearable ArmorItem pieces with reconstructed custom model geometry and slot-aware rendering".to_owned()
+            },
             warnings: armor.warnings.clone(),
         }
     }).collect();
