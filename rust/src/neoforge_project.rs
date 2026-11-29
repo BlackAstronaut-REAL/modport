@@ -765,7 +765,7 @@ mod tests {
         let legacy_launcher = temp.path().join("gradlew");
         fs::write(
             &legacy_launcher,
-            "#!/usr/bin/env sh\\n# Modport: downloading Gradle 9.2.1\\nGRADLE_VERSION=\\\"9.2.1\\\"\\n",
+            "#!/usr/bin/env sh\n# Modport: downloading Gradle 9.2.1\nGRADLE_VERSION=\"9.2.1\"\n",
         ).unwrap();
 
         ensure_gradle_launcher(temp.path()).unwrap();
@@ -777,9 +777,9 @@ mod tests {
         let custom_root = temp.path().join("custom");
         fs::create_dir_all(&custom_root).unwrap();
         let custom_launcher = custom_root.join("gradlew");
-        fs::write(&custom_launcher, "#!/bin/sh\\necho user launcher\\n").unwrap();
+        fs::write(&custom_launcher, "#!/bin/sh\necho user launcher\n").unwrap();
         ensure_gradle_launcher(&custom_root).unwrap();
-        assert_eq!(fs::read_to_string(custom_launcher).unwrap(), "#!/bin/sh\\necho user launcher\\n");
+        assert_eq!(fs::read_to_string(custom_launcher).unwrap(), "#!/bin/sh\necho user launcher\n");
     }
     #[test]
     fn overwrite_replaces_generated_files_but_preserves_unmanaged_files() {
