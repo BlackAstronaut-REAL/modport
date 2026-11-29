@@ -1460,11 +1460,14 @@ fn item_properties_java(item: &ItemRecord) -> String {
 }
 
 fn collect_source_lore(
+    source_path: &str,
     source_text: &str,
     language_lore: &LegacyLanguageLoreIndex,
     registry: &str,
 ) -> Vec<String> {
     let mut lore = extract_legacy_lore(source_text);
+    lore.extend(crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path))
+        .into_iter().filter(|line| !lore.contains(line)));
     for line in language_lore.for_registry(registry) {
         if !lore.contains(&line) {
             lore.push(line);
@@ -1503,7 +1506,7 @@ fn collect_items(
         if source.element_type == "tool" || source.tool_type.is_some() {
             record_warnings.push("Tool/weapon registry recovered, but its legacy combat stats, mining rules, durability and use behavior are not yet transferred.".to_owned());
         }
-        let lore = collect_source_lore(&source.source_text, language_lore, &source.registry_name);
+        let lore = collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name);
         let mut food = recover_food_properties(source, source_release);
         let (food_effects, food_effect_warnings) = recover_food_effects(&source.source_text);
         if let Some(food) = food.as_mut() {
@@ -1885,7 +1888,7 @@ fn collect_native_tools(
             attribute_damage,
             attribute_speed,
             durability,
-            lore: collect_source_lore(&source.source_text, language_lore, &source.registry_name),
+            lore: collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name),
             source_text: source.source_text.clone(),
             warnings: tool_warnings,
         });
