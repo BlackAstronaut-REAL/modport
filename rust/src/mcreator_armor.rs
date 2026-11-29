@@ -323,14 +323,17 @@ fn compiled_armor_slot(class: &crate::bytecode::ClassFile) -> Option<&'static st
 }
 
 fn compiled_uses_dynamic_armor_slots(class: &crate::bytecode::ClassFile) -> bool {
-    class.methods.iter().any(|method| {
+    let accepts_runtime_slot = class.methods.iter().any(|method| {
         if method.name != "<init>" {
             return false;
         }
-        // Legacy custom armor constructors use either parameter order.
+        // Generic legacy armor constructors use either parameter order.
         method.descriptor.contains("Ljava/lang/String;")
             && method.descriptor.contains("EntityEquipmentSlot;")
-    })
+    });
+    // A concrete class that also embeds exactly one equipment-slot enum is a
+    // single wearable item, not a constructor intended to synthesize four slots.
+    accepts_runtime_slot && compiled_armor_slot(class).is_none()
 }
 
 fn compiled_simple_class_name(class_name: &str) -> &str {
