@@ -323,6 +323,9 @@ struct ArmorPieceRecord {
     id: String,
     class_name: String,
     part: String,
+    source_path: String,
+    model_source_path: Option<String>,
+    generated_model_class: Option<String>,
     durability: u32,
     lore: Vec<String>,
 }
@@ -1666,7 +1669,8 @@ fn collect_native_armors(
                 "boots" => "boots",
                 _ => continue,
             };
-            let raw_id = source.registered_piece_ids.get(class)
+            let raw_id = source.registered_piece_ids.get(&format!("{class}::{part}"))
+                .or_else(|| source.registered_piece_ids.get(class))
                 .map(|value| normalized_id(value))
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| format!("{}_{}", snake_id(&source.prefix), suffix));
@@ -1677,8 +1681,29 @@ fn collect_native_armors(
                 ));
                 continue;
             }
+            let matching_class_path = source.source_paths.iter()
+                .filter(|path| Path::new(path).file_stem().and_then(|stem| stem.to_str()) == Some(class.as_str()))
+                .min_by_key(|path| {
+                    if Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("class")) { 0 }
+                    else { 1 }
+                }).cloned().unwrap_or_default();
+            let model_source_path = source.source_paths.iter()
+                .filter(|path| Path::new(path).file_stem().and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("modelarmor")))
+                .min().cloned();
+            let generated_model_class = model_source_path.as_deref().map(|path| {
+                let stem = Path::new(path).file_stem().and_then(|value| value.to_str()).unwrap_or("LegacyArmor");
+                format!("Converted{}", java_type_identifier(stem))
+            });
             let mut piece_lore = equipment_lore.get(&compact(class)).cloned()
                 .unwrap_or_else(|| extract_legacy_lore(&source.source_text));
+            if !matching_class_path.is_empty() {
+                for line in crate::native_lore::extract_compiled_legacy_lore(Path::new(&matching_class_path)) {
+                    if !piece_lore.contains(&line) {
+                        piece_lore.push(line);
+                    }
+                }
+            }
             for line in language_lore.for_registry(&raw_id) {
                 if !piece_lore.contains(&line) {
                     piece_lore.push(line);
@@ -1688,6 +1713,9 @@ fn collect_native_armors(
                 id: raw_id,
                 class_name: class.clone(),
                 part: part.clone(),
+                source_path: matching_class_path,
+                model_source_path,
+                generated_model_class,
                 durability: ArmorItemTypeDurability::for_part(part, durability_multiplier),
                 lore: piece_lore,
             });
