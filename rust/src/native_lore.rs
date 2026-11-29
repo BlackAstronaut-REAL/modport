@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use walkdir::WalkDir;
 
@@ -58,6 +58,100 @@ pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
         // intentional when adjacent styled Java strings form one sentence.
         if !line.trim().is_empty() && !result.contains(&line) {
             result.push(line);
+        }
+    }
+    result
+}
+
+/// Recover formatted tooltip lines directly from a compiled legacy item class.
+///
+/// Legacy mods often ship without Java source. In those builds the tooltip strings
+/// and TextFormatting enum references still live in the class constant pool and
+/// bytecode for addInformation/appendHoverText.
+pub fn extract_compiled_legacy_lore(class_path: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(class_path) else { return Vec::new(); };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return Vec::new(); };
+    extract_compiled_legacy_lore_from_class(&class)
+}
+
+fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -> Vec<String> {
+    let mut result = Vec::new();
+    for method in &class.methods {
+        let name = method.name.to_ascii_lowercase();
+        let descriptor = method.descriptor.to_ascii_lowercase();
+        let tooltip_named = [
+            "addinformation",
+            "func_77624_a",
+            "appendhovertext",
+            "m_6792_",
+        ].iter().any(|candidate| name == *candidate);
+        if !tooltip_named && !descriptor.contains("java/util/list") {
+            continue;
+        }
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        let mut line = String::new();
+        let mut method_lines = Vec::new();
+        for instruction in instructions {
+            match instruction.opcode {
+                // GETSTATIC enum formatting field (TextFormatting.RED, etc.).
+                0xb2 if instruction.operands.len() == 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if let Some((owner, field, _)) = class.member_reference(index) {
+                        let owner = owner.to_ascii_lowercase();
+                        if owner.contains("textformatting")
+                            || owner.contains("enumchatformatting")
+                            || owner.contains("chatformatting")
+                            || owner.ends_with("/formatting")
+                        {
+                            if let Some(code) = formatting_code(&field) {
+                                line.push('§');
+                                line.push(code);
+                            }
+                        }
+                    }
+                }
+                // LDC / LDC_W string constants used to build tooltip entries.
+                0x12 if instruction.operands.len() == 1 => {
+                    let index = instruction.operands[0] as u16;
+                    if let Some(crate::bytecode::ConstantValue::String(value)) = class.constant(index) {
+                        if !value.trim().is_empty() && !value.contains('\u{0001}') {
+                            line.push_str(&value);
+                        }
+                    }
+                }
+                0x13 if instruction.operands.len() == 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if let Some(crate::bytecode::ConstantValue::String(value)) = class.constant(index) {
+                        if !value.trim().is_empty() && !value.contains('\u{0001}') {
+                            line.push_str(&value);
+                        }
+                    }
+                }
+                // A List.add/Collection.add invocation ends one tooltip line.
+                0xb6 | 0xb7 | 0xb8 | 0xb9 if instruction.operands.len() >= 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if let Some((owner, called, _)) = class.member_reference(index) {
+                        let owner = owner.to_ascii_lowercase();
+                        if called == "add" && (owner.ends_with("/list") || owner.ends_with("/collection")) {
+                            if !line.trim().is_empty() && !method_lines.contains(&line) {
+                                method_lines.push(std::mem::take(&mut line));
+                            } else {
+                                line.clear();
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !line.trim().is_empty() && !method_lines.contains(&line) {
+            method_lines.push(line);
+        }
+        for line in method_lines {
+            if !result.contains(&line) {
+                result.push(line);
+            }
         }
     }
     result
@@ -412,6 +506,61 @@ mod tests {
                 "§eUnique",
             ]
         );
+    }
+
+    #[test]
+    fn recovers_compiled_tooltip_strings_and_formatting_fields_in_bytecode_order() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("java/util/List".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("add".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(Ljava/lang/Object;)Z".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
+                Some(ConstantPoolEntry::InterfaceMethodref { class_index: 2, name_and_type_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("net/minecraft/util/TextFormatting".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 7 }),
+                Some(ConstantPoolEntry::Utf8("RED".to_owned())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/TextFormatting;".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
+                Some(ConstantPoolEntry::Utf8("§cFiltration active".to_owned())),
+                Some(ConstantPoolEntry::String { string_index: 13 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0,
+                name: "addInformation".to_owned(),
+                descriptor: "(Ljava/util/List;)V".to_owned(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    code: vec![
+                        0xb2, 0x00, 0x0c, // TextFormatting.RED
+                        0x12, 0x0e,       // LDC "§cFiltration active"
+                        0xb9, 0x00, 0x06, 0x01, 0x00, // List.add
+                        0xb1,             // RETURN
+                    ],
+                    ..CodeAttribute::default()
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert_eq!(
+            extract_compiled_legacy_lore_from_class(&class),
+            vec!["§c§cFiltration active"]
+        );
+        class.methods.clear();
+        assert!(extract_compiled_legacy_lore_from_class(&class).is_empty());
     }
 
     #[test]
