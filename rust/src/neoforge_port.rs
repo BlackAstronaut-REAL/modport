@@ -2437,6 +2437,23 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/registry/ModArmorMaterials.java", package.replace('.', "/")));
     }
 
+    if armors.iter().any(|armor| armor.pieces.iter().any(|piece| piece.generated_model_class.is_some())) {
+        let item_root = java_base.join("item");
+        fs::create_dir_all(&item_root)?;
+        for armor in armors {
+            for piece in &armor.pieces {
+                let Some(model_class) = piece.generated_model_class.as_deref() else { continue; };
+                let class_name = custom_armor_item_class_name(&piece.id);
+                let path = item_root.join(format!("{class_name}.java"));
+                fs::write(&path, generate_custom_armor_item_java(
+                    package, &class_name, model_class, &armor.material_id,
+                    &piece.part, piece.durability, &piece.lore
+                ))?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+    }
+
     if !armor_models.is_empty() {
         let client_root = java_base.join("client");
         let model_root = client_root.join("model");
@@ -2935,6 +2952,110 @@ public final class {class_name} extends BlockEntity implements MenuProvider {{
     }}
 }}
 "#, class_name = entity.generated_class, key = gui.key)
+}
+
+fn custom_armor_item_class_name(registry_id: &str) -> String {
+    format!("CustomArmor{}", java_type_identifier(registry_id))
+}
+
+fn generate_custom_armor_item_java(
+    package: &str,
+    class_name: &str,
+    model_class: &str,
+    _material_id: &str,
+    _part: &str,
+    _durability: u32,
+    lore: &[String],
+) -> String {
+    let components: Vec<String> = lore.iter()
+        .flat_map(|line| lore_component_expressions(line))
+        .collect();
+    let mut source = format!(r#"package {package}.item;
+
+import java.util.List;
+import java.util.function.Consumer;
+import net.minecraft.core.Holder;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.Model;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import {package}.client.model.{model_class};
+import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+
+public final class {class_name} extends ArmorItem {{
+    private static final List<Component> LEGACY_LORE = List.of(
+"#);
+    for (index, component) in components.iter().enumerate() {
+        source.push_str(&format!(
+            "        {component}{}\n",
+            if index + 1 == components.len() { "" } else { "," }
+        ));
+    }
+    source.push_str(&format!(r#"    );
+    
+    public {class_name}(Holder<ArmorMaterial> material, ArmorItem.Type type, Item.Properties properties) {{
+        super(material, type, properties);
+    }}
+
+    @Override
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {{
+        consumer.accept(new IClientItemExtensions() {{
+            private {model_class}<LivingEntity> customModel;
+
+            @Override
+            public Model getGenericArmorModel(
+                LivingEntity livingEntity,
+                ItemStack itemStack,
+                EquipmentSlot equipmentSlot,
+                HumanoidModel<?> original
+            ) {{
+                if (this.customModel == null) {{
+                    this.customModel = new {model_class}<>(
+                        Minecraft.getInstance().getEntityModels().bakeLayer({model_class}.LAYER_LOCATION)
+                    );
+                }}
+                this.customModel.setArmorSlot(equipmentSlot);
+                return this.customModel;
+            }}
+
+            @Override
+            public void setupModelAnimations(
+                LivingEntity livingEntity,
+                ItemStack itemStack,
+                EquipmentSlot equipmentSlot,
+                Model model,
+                float limbSwing,
+                float limbSwingAmount,
+                float partialTick,
+                float ageInTicks,
+                float netHeadYaw,
+                float headPitch
+            ) {{
+                if (model instanceof {model_class}<?> generatedModel) {{
+                    @SuppressWarnings("unchecked")
+                    {model_class}<LivingEntity> typedModel = ({model_class}<LivingEntity>) generatedModel;
+                    typedModel.setArmorSlot(equipmentSlot);
+                    typedModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+                }}
+            }}
+        }});
+    }}
+
+    @Override
+    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, TooltipFlag tooltipFlag) {{
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(LEGACY_LORE);
+    }}
+}}
+"#));
+    source
 }
 
 fn generate_armor_materials_java(package: &str, armors: &[ArmorSetRecord]) -> String {
@@ -4044,7 +4165,17 @@ public final class ModItems {
         for piece in &armor.pieces {
             let field = java_field_name(&piece.id, "ARMOR");
             let item_type = armor_item_type(&piece.part);
-            if piece.lore.is_empty() {
+            if piece.generated_model_class.is_some() || !piece.lore.is_empty() {
+                let class_name = if piece.generated_model_class.is_some() {
+                    custom_armor_item_class_name(&piece.id)
+                } else {
+                    lore_class_name(&piece.id)
+                };
+                body.push_str(&format!(
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability})));\n",
+                    id = piece.id, durability = piece.durability
+                ));
+            } else {
                 body.push_str(&format!(
                     r#"    public static final DeferredItem<ArmorItem> {field} = ITEMS.register("{id}", () -> new ArmorItem(
         ModArmorMaterials.{material_field},
@@ -4054,12 +4185,6 @@ public final class ModItems {
 "#,
                     id = piece.id,
                     durability = piece.durability
-                ));
-            } else {
-                let class_name = lore_class_name(&piece.id);
-                body.push_str(&format!(
-                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability})));\n",
-                    id = piece.id, durability = piece.durability
                 ));
             }
         }
