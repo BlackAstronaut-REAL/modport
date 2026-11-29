@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(target("ItemStack#getIsItemStackEqual"), "ItemStack.matches(ItemStack, ItemStack)");
         assert!(entries.iter().find(|entry| entry.source_method == "ItemStack#getIsItemStackEqual")
             .unwrap().notes.contains("client-only"));
-        assert_eq!(target("ItemStack#getItemDamageForDisplay"), "IItemStackExtension#getDamage(ItemStack) / Item#getBarWidth(ItemStack)");
+        assert_eq!(target("ItemStack#getItemDamageForDisplay"), "IItemExtension#getDamage(ItemStack) / Item#getBarWidth(ItemStack)");
         assert_eq!(target("ItemStack#getItemSpriteNumber"), "Item model atlas / ResourceLocation model resource");
         assert_eq!(target("ItemStack#getStrVsBlock"), "ItemStack#getDestroySpeed(BlockState)");
         assert_eq!(target("ItemStack#getChatComponent"), "ItemStack#getHoverName() / ItemStack#getDisplayName()");
