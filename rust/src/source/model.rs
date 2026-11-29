@@ -33,7 +33,7 @@ fn method_calls(chain: &str) -> Vec<(String, String)> {
 fn parse_inflate(expression: &str, constants: &BTreeMap<String, f64>, warnings: &mut Vec<String>) -> Result<f64> {
     let value = expression.trim();
     if value.is_empty() || value.contains("CubeDeformation.NONE") { return Ok(0.0); }
-    let re = Regex::new(r"(?:new\s+)?CubeDeformation\s*\(").unwrap();
+    let re = crate::regex_cache::cached_regex(r"(?:new\s+)?CubeDeformation\s*\(").unwrap();
     if let Some(found) = re.find(value) {
         let open = value[found.start()..found.end()].rfind('(').unwrap() + found.start();
         let (inner, _) = extract_balanced(value, open, '(', ')')?;
@@ -103,7 +103,7 @@ fn parse_builder(builder: &str, constants: &BTreeMap<String, f64>, warnings: &mu
 
 fn parse_pose(expression: &str, constants: &BTreeMap<String, f64>, warnings: &mut Vec<String>, part_name: &str) -> ([f64; 3], [f64; 3]) {
     if expression.contains("PartPose.ZERO") || expression.contains("ModelTransform.NONE") { return ([0.0; 3], [0.0; 3]); }
-    let re = Regex::new(r"(?:PartPose|ModelTransform)\s*\.\s*(offsetAndRotation|offset|rotation|of|pivot)\s*\(").unwrap();
+    let re = crate::regex_cache::cached_regex(r"(?:PartPose|ModelTransform)\s*\.\s*(offsetAndRotation|offset|rotation|of|pivot)\s*\(").unwrap();
     let Some(found) = re.find(expression) else {
         warnings.push(format!("Unknown PartPose for {part_name}; used zero transform: {}", expression.chars().take(100).collect::<String>()));
         return ([0.0; 3], [0.0; 3]);
@@ -135,7 +135,7 @@ fn preserve_animation_methods(source: &str, class_name: &str) -> (Value, String,
     let mut warnings = Vec::new();
     for name in ["setupAnim", "setAngles", "renderToBuffer", "render"] {
         let prefix = r"(?m)^[ \t]*(?:(?:public|protected|private|static|final|synchronized)\s+)*[\w<>\[\],.? ]+\b";
-        let pattern = Regex::new(&format!(r"{prefix}{name}\s*\([^;{{]*\)\s*(?:throws\s+[^\{{]+)?\{{")).unwrap();
+        let pattern = crate::regex_cache::cached_regex(&format!(r"{prefix}{name}\s*\([^;{{]*\)\s*(?:throws\s+[^\{{]+)?\{{")).unwrap();
         if let Some(found) = pattern.find(source) {
             let open = source[found.start()..found.end()].rfind('{').unwrap() + found.start();
             match extract_balanced(source, open, '{', '}') {
@@ -162,7 +162,7 @@ fn preserve_animation_methods(source: &str, class_name: &str) -> (Value, String,
 fn extract_method_body(source: &str, method_names: &[&str]) -> Option<(String, String)> {
     for name in method_names {
         let escaped = regex::escape(name);
-        let pattern = Regex::new(&format!(
+        let pattern = crate::regex_cache::cached_regex(&format!(
             r"(?m)^[ \t]*(?:(?:public|protected|private|static|final|synchronized)\s+)*[\w<>\[\],.? ]+\b{escaped}\s*\([^;{{}}]*\)\s*(?:throws\s+[^{{}}]+)?\{{"
         )).ok()?;
         let Some(found) = pattern.find(source) else { continue; };
@@ -182,7 +182,7 @@ fn resolve_rendered_parts(
     body: &str,
     aliases: &HashMap<String, String>,
 ) -> BTreeSet<String> {
-    let call_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*render\s*\(").unwrap();
+    let call_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*render\s*\(").unwrap();
     call_pattern.captures_iter(body).filter_map(|capture| {
         let raw = capture.get(1)?.as_str();
         aliases.get(&canonical_part_name(raw)).cloned()
@@ -209,11 +209,11 @@ fn extract_modern_render_instances(
         }
     }
 
-    let loop_pattern = Regex::new(r"for\s*\(([^{}]*)\)\s*\{").unwrap();
-    let increment_pattern = Regex::new(r"\b([A-Za-z_$][\w$]*)\s*\+=\s*([^;]+);").unwrap();
-    let axis_pattern = Regex::new(r"Axis\.([XYZ])P\.rotation(Degrees)?\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\)").unwrap();
-    let direct_rotation_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(xRot|yRot|zRot)\s*=\s*([^;]+);").unwrap();
-    let position_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(x|y|z)\s*=\s*([^;]+);").unwrap();
+    let loop_pattern = crate::regex_cache::cached_regex(r"for\s*\(([^{}]*)\)\s*\{").unwrap();
+    let increment_pattern = crate::regex_cache::cached_regex(r"\b([A-Za-z_$][\w$]*)\s*\+=\s*([^;]+);").unwrap();
+    let axis_pattern = crate::regex_cache::cached_regex(r"Axis\.([XYZ])P\.rotation(Degrees)?\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\)").unwrap();
+    let direct_rotation_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(xRot|yRot|zRot)\s*=\s*([^;]+);").unwrap();
+    let position_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(x|y|z)\s*=\s*([^;]+);").unwrap();
 
     let mut render_instances = BTreeMap::<String, Vec<Value>>::new();
     let mut warnings = Vec::<String>::new();
@@ -237,8 +237,8 @@ fn extract_modern_render_instances(
         let header_parts = split_top_level(&header, ';');
         if header_parts.len() < 2 { continue; }
         let condition = header_parts[1].trim();
-        let inclusive = Regex::new(r"<=\s*([^;]+)$").unwrap();
-        let exclusive = Regex::new(r"<\s*([^;]+)$").unwrap();
+        let inclusive = crate::regex_cache::cached_regex(r"<=\s*([^;]+)$").unwrap();
+        let exclusive = crate::regex_cache::cached_regex(r"<\s*([^;]+)$").unwrap();
         let count = if let Some(capture) = inclusive.captures(condition) {
             eval_int(&capture[1], constants).ok().map(|value| value + 1)
         } else if let Some(capture) = exclusive.captures(condition) {
@@ -385,13 +385,13 @@ fn extract_modern_helper_render_instances(
     parts: &[Part],
     constants: &BTreeMap<String, f64>,
 ) -> BTreeMap<String, Vec<Value>> {
-    let method_pattern = Regex::new(
+    let method_pattern = crate::regex_cache::cached_regex(
         r"(?m)(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?[A-Za-z_$][\w.$<>,?\[\] ]*\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{"
     ).unwrap();
-    let call_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\(([^;{}]*)\)\s*;").unwrap();
-    let render_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*render\s*\(").unwrap();
-    let position_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(x|y|z)\s*=\s*([^;]+);").unwrap();
-    let parameter_pattern = Regex::new(r"([A-Za-z_$][\w$]*)\s*$").unwrap();
+    let call_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\(([^;{}]*)\)\s*;").unwrap();
+    let render_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*render\s*\(").unwrap();
+    let position_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.(x|y|z)\s*=\s*([^;]+);").unwrap();
+    let parameter_pattern = crate::regex_cache::cached_regex(r"([A-Za-z_$][\w$]*)\s*$").unwrap();
 
     let mut definitions = HashMap::<String, (Vec<String>, String)>::new();
     let mut cursor = 0usize;
@@ -463,7 +463,7 @@ fn extract_modern_helper_render_instances(
                     let Some(part) = known.get(&canonical_part_name(&capture[1])).cloned() else { continue; };
                     let mut expression = capture[3].trim().to_owned();
                     for (parameter, argument) in &mapping {
-                        let token = Regex::new(&format!(r"\b{}\b", regex::escape(parameter))).unwrap();
+                        let token = crate::regex_cache::cached_regex(&format!(r"\b{}\b", regex::escape(parameter))).unwrap();
                         expression = token.replace_all(&expression, argument.as_str()).to_string();
                     }
                     let Ok(value) = eval_number(&expression, constants) else { continue; };
@@ -495,7 +495,7 @@ fn extract_modern_helper_render_instances(
 /// Reconstruct modern Mojang-mapped PartDefinition / ModelPartData source.
 pub fn parse_modern_java_model(text: &str, source_name: &str) -> Result<ParsedModel> {
     let clean = strip_java_comments(text);
-    let class_re = Regex::new(r"\b(?:public\s+)?(?:final\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
+    let class_re = crate::regex_cache::cached_regex(r"\b(?:public\s+)?(?:final\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
     let class_name = class_re.captures(&clean).and_then(|c| c.get(1).map(|m| m.as_str().to_owned()))
         .unwrap_or_else(|| Path::new(source_name).file_stem().and_then(|v| v.to_str()).unwrap_or("Model").to_owned());
     if !clean.contains("addOrReplaceChild") && !clean.contains("addChild") {
@@ -504,7 +504,7 @@ pub fn parse_modern_java_model(text: &str, source_name: &str) -> Result<ParsedMo
 
     let constants = find_numeric_constants(&clean);
     let (mut texture_width, mut texture_height) = (64i32, 32i32);
-    let layer_re = Regex::new(r"LayerDefinition\s*\.\s*create\s*\(").unwrap();
+    let layer_re = crate::regex_cache::cached_regex(r"LayerDefinition\s*\.\s*create\s*\(").unwrap();
     for found in layer_re.find_iter(&clean) {
         let open = clean[found.start()..found.end()].rfind('(').unwrap() + found.start();
         if let Ok((inner, _)) = extract_balanced(&clean, open, '(', ')') {
@@ -517,19 +517,19 @@ pub fn parse_modern_java_model(text: &str, source_name: &str) -> Result<ParsedMo
         }
     }
     if texture_width == 64 && texture_height == 32 && !clean.contains("LayerDefinition") {
-        let width_re = Regex::new(r"\btexWidth\s*=\s*([^;]+);").unwrap();
-        let height_re = Regex::new(r"\btexHeight\s*=\s*([^;]+);").unwrap();
+        let width_re = crate::regex_cache::cached_regex(r"\btexWidth\s*=\s*([^;]+);").unwrap();
+        let height_re = crate::regex_cache::cached_regex(r"\btexHeight\s*=\s*([^;]+);").unwrap();
         if let (Some(w), Some(h)) = (width_re.captures(&clean), height_re.captures(&clean)) {
             if let (Ok(w), Ok(h)) = (eval_int(&w[1], &constants), eval_int(&h[1], &constants)) { texture_width = w; texture_height = h; }
         }
     }
 
     let mut root_variables: HashSet<String> = HashSet::from(["root".to_owned(), "partdefinition".to_owned(), "modelPartData".to_owned()]);
-    let root_re = Regex::new(r"(?:PartDefinition|ModelPartData)\s+([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\s*\.\s*getRoot\s*\(\s*\)").unwrap();
+    let root_re = crate::regex_cache::cached_regex(r"(?:PartDefinition|ModelPartData)\s+([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\s*\.\s*getRoot\s*\(\s*\)").unwrap();
     for capture in root_re.captures_iter(&clean) { root_variables.insert(capture[1].to_owned()); }
 
     let mut builders = HashMap::<String, String>::new();
-    let builder_re = Regex::new(r"CubeListBuilder\s+([A-Za-z_$][\w$]*)\s*=").unwrap();
+    let builder_re = crate::regex_cache::cached_regex(r"CubeListBuilder\s+([A-Za-z_$][\w$]*)\s*=").unwrap();
     for capture in builder_re.captures_iter(&clean) {
         let whole = capture.get(0).unwrap();
         if let Some(end) = clean[whole.end()..].find(';') {
@@ -537,8 +537,8 @@ pub fn parse_modern_java_model(text: &str, source_name: &str) -> Result<ParsedMo
         }
     }
 
-    let call_re = Regex::new(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addOrReplaceChild|addChild)\s*\(").unwrap();
-    let assign_re = Regex::new(r"(?:PartDefinition|ModelPartData)?\s*([A-Za-z_$][\w$]*)\s*=\s*$").unwrap();
+    let call_re = crate::regex_cache::cached_regex(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addOrReplaceChild|addChild)\s*\(").unwrap();
+    let assign_re = crate::regex_cache::cached_regex(r"(?:PartDefinition|ModelPartData)?\s*([A-Za-z_$][\w$]*)\s*=\s*$").unwrap();
     let mut parts = Vec::<Part>::new();
     let mut parent_variables = Vec::<String>::new();
     let mut warnings = Vec::new();

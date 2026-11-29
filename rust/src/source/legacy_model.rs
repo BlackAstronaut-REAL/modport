@@ -123,7 +123,7 @@ struct Event {
 }
 
 fn regex(pattern: &str) -> Result<Regex> {
-    Regex::new(pattern).map_err(|error| anyhow::anyhow!("Invalid internal parser pattern {pattern}: {error}"))
+    crate::regex_cache::cached_regex(pattern).map_err(|error| anyhow::anyhow!("Invalid internal parser pattern {pattern}: {error}"))
 }
 
 fn source_class_name(clean: &str, source_name: &str) -> String {

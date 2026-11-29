@@ -151,7 +151,7 @@ fn simple_name(value: &str) -> String {
 }
 
 fn class_headers(source: &str) -> Vec<(String, String, bool)> {
-    let regex = Regex::new(
+    let regex = crate::regex_cache::cached_regex(
         r"\b((?:(?:public|protected|private|static|final|abstract)\s+)*)class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     regex.captures_iter(source).filter_map(|capture| {
@@ -179,7 +179,7 @@ fn is_projectile_super(superclass: &str, parents: &BTreeMap<String,String>, dept
 }
 
 fn source_instantiations(text: &str) -> BTreeSet<String> {
-    let regex = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
+    let regex = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
     regex.captures_iter(text)
         .filter_map(|capture| capture.get(1).map(|value|simple_name(value.as_str())))
         .collect()
@@ -301,7 +301,7 @@ fn unique_element_name(base: &str, used: &mut HashSet<String>) -> String {
 
 fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Option<&'a str> {
     let simple = simple_name(class_name);
-    let declaration = Regex::new(&format!(r"\bclass\s+{}\b",regex::escape(&simple))).ok()?;
+    let declaration = crate::regex_cache::cached_regex(&format!(r"\bclass\s+{}\b",regex::escape(&simple))).ok()?;
     java.iter()
         .find(|(file_name,text)|file_name.eq_ignore_ascii_case(&simple)||declaration.is_match(text))
         .map(|(_,text)|text.as_str())
@@ -341,7 +341,7 @@ fn binding_items(
     for projectile in projectiles {
         let mut candidates=Vec::<(i32,String)>::new();
         for (field,registries) in &field_map {
-            if !Regex::new(&format!(r"\b{}\b",regex::escape(field))).unwrap().is_match(&projectile.source_text) {
+            if !crate::regex_cache::cached_regex(&format!(r"\b{}\b",regex::escape(field))).unwrap().is_match(&projectile.source_text) {
                 continue;
             }
             for registry in registries {
@@ -351,7 +351,7 @@ fn binding_items(
             }
         }
 
-        let constructor=Regex::new(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
+        let constructor=crate::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
         for (source_class,item_name) in &item_source_classes {
             if let Some(text)=source_class_text(&all_java,source_class) {
                 if constructor.is_match(text){
@@ -395,7 +395,7 @@ fn update_ranged_items(
         if definition.get("enableRanged").and_then(Value::as_bool)!=Some(true){continue;}
         let Some(source_text)=source_class_text(&java,source_class) else {continue};
         for projectile in projectiles {
-            let regex=Regex::new(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
+            let regex=crate::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
             if regex.is_match(source_text) {
                 if let Some(projectile_element)=projectile_elements.get(&projectile.class_name){
                     definition.insert("projectile".to_owned(),json!(format!("CUSTOM:{projectile_element}")));

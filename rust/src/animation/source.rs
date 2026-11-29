@@ -40,11 +40,11 @@ pub struct SourceAnimation {
 }
 
 fn collect_methods(source: &str) -> HashMap<String, Vec<JavaMethod>> {
-    let pattern = Regex::new(
+    let pattern = crate::regex_cache::cached_regex(
         r"(?m)^[ \t]*(?:(?:public|protected|private|static|final|synchronized)\s+)*[A-Za-z_$][\w$<>\[\].?, ]*\s+([A-Za-z_$][\w$]*)\s*\(([^;{}]*)\)\s*(?:throws\s+[^{]+)?\{"
     ).unwrap();
-    let parameter_pattern = Regex::new(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\[\])?\s*$").unwrap();
-    let annotation_pattern = Regex::new(r"@\w+(?:\([^)]*\))?\s*").unwrap();
+    let parameter_pattern = crate::regex_cache::cached_regex(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\[\])?\s*$").unwrap();
+    let annotation_pattern = crate::regex_cache::cached_regex(r"@\w+(?:\([^)]*\))?\s*").unwrap();
     let mut methods = HashMap::<String, Vec<JavaMethod>>::new();
     let mut cursor = 0usize;
 
@@ -107,8 +107,8 @@ fn number_text(value: f64) -> String {
 }
 
 fn normalize_expression(expression: &str, substitutions: &HashMap<String, String>) -> String {
-    let casts = Regex::new(r"\((?:float|double|int|long)\)\s*").unwrap();
-    let suffix = Regex::new(r"([0-9])([fFdD])\b").unwrap();
+    let casts = crate::regex_cache::cached_regex(r"\((?:float|double|int|long)\)\s*").unwrap();
+    let suffix = crate::regex_cache::cached_regex(r"([0-9])([fFdD])\b").unwrap();
     let mut result = expression.trim().to_owned();
     result = casts.replace_all(&result, "").to_string();
     result = result.replace("MathHelper.func_76134_b", "cos")
@@ -128,7 +128,7 @@ fn normalize_expression(expression: &str, substitutions: &HashMap<String, String
     pairs.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
     for (name, value) in pairs {
         if name.is_empty() { continue; }
-        let token = Regex::new(&format!(r"\b{}\b", regex::escape(name))).unwrap();
+        let token = crate::regex_cache::cached_regex(&format!(r"\b{}\b", regex::escape(name))).unwrap();
         result = token.replace_all(&result, format!("({value})").as_str()).to_string();
     }
     result
@@ -173,19 +173,19 @@ fn process_body(
         return;
     }
 
-    let local_pattern = Regex::new(
+    let local_pattern = crate::regex_cache::cached_regex(
         r"(?:\b(?:final\s+)?(?:float|double|int|boolean)\s+)?\b([A-Za-z_$][\w$]*)\s*(=|\+=|-=)\s*([^;]+);"
     ).unwrap();
-    let assignment_pattern = Regex::new(
+    let assignment_pattern = crate::regex_cache::cached_regex(
         r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*(=|\+=|-=)\s*([^;]+);"
     ).unwrap();
-    let chain_pattern = Regex::new(
+    let chain_pattern = crate::regex_cache::cached_regex(
         r"((?:(?:this\.)?[A-Za-z_$][\w$]*\s*\.\s*[A-Za-z_$][\w$]*\s*=\s*){2,})([^;]+);"
     ).unwrap();
-    let target_pattern = Regex::new(
+    let target_pattern = crate::regex_cache::cached_regex(
         r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*=\s*"
     ).unwrap();
-    let call_pattern = Regex::new(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\(").unwrap();
+    let call_pattern = crate::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][\w$]*)\s*\(").unwrap();
 
     let chain_ranges: Vec<(usize, usize)> = chain_pattern.find_iter(body)
         .map(|found| (found.start(), found.end())).collect();
@@ -355,7 +355,7 @@ pub fn extract_java_animation(
         .map(|(name, value)| (name.clone(), number_text(*value)))
         .collect();
 
-    let declared_float = Regex::new(
+    let declared_float = crate::regex_cache::cached_regex(
         r"\b(?:private|protected|public)?\s*(?:final\s+)?(?:float|double)\s+([A-Za-z_$][\w$]*)\s*(?:;|=)"
     ).unwrap();
     for capture in declared_float.captures_iter(&clean) {
@@ -364,7 +364,7 @@ pub fn extract_java_animation(
 
     // setupAnim often caches its clock arguments in instance fields consumed by
     // renderToBuffer. Carry those aliases into the render method's environment.
-    let field_cache_pattern = Regex::new(
+    let field_cache_pattern = crate::regex_cache::cached_regex(
         r"(?:this\.)?([A-Za-z_$][\w$]*)\s*=\s*(?:this\.)?([A-Za-z_$][\w$]*)\s*;"
     ).unwrap();
     for methods_for_name in methods.get("setupAnim").into_iter().flatten() {

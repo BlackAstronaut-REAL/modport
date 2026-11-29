@@ -64,9 +64,9 @@ fn unique_existing(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 fn texture_reference_regexes() -> &'static [Regex] {
     static REGEXES: OnceLock<Vec<Regex>> = OnceLock::new();
     REGEXES.get_or_init(|| vec![
-        Regex::new(r"(?i)(?:[a-z0-9_.-]+:)?(?:assets/)?(?:textures/)?[a-z0-9_./\\-]+\.png")
+        crate::regex_cache::cached_regex(r"(?i)(?:[a-z0-9_.-]+:)?(?:assets/)?(?:textures/)?[a-z0-9_./\\-]+\.png")
             .expect("fixed texture reference regex"),
-        Regex::new(r"(?i)(?:[a-z0-9_.-]+:)?textures/[a-z0-9_./\\-]+\.png")
+        crate::regex_cache::cached_regex(r"(?i)(?:[a-z0-9_.-]+:)?textures/[a-z0-9_./\\-]+\.png")
             .expect("fixed texture reference regex"),
     ])
 }
@@ -92,7 +92,7 @@ fn extract_text_references(text: &str) -> Vec<String> {
 fn extract_model_mentions(text: &str) -> Vec<String> {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     let regex = REGEX.get_or_init(|| {
-        Regex::new(r"\bModel[A-Za-z0-9_$]+\b").expect("fixed model mention regex")
+        crate::regex_cache::cached_regex(r"\bModel[A-Za-z0-9_$]+\b").expect("fixed model mention regex")
     });
     let mut mentions: HashSet<String> = regex.find_iter(text)
         .map(|matched| matched.as_str().split('$').next().unwrap_or(matched.as_str()).to_owned())

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn java_package_path(package: &str) -> Result<PathBuf> {
-    let identifier = Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]*$")?;
+    let identifier = crate::regex_cache::cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$]*$")?;
     let parts: Vec<&str> = package.split('.').collect();
     if parts.is_empty() || parts.iter().any(|part| !identifier.is_match(part)) {
         bail!("Invalid Java package name: {package}");

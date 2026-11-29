@@ -198,7 +198,7 @@ fn cached_regex(pattern: &str) -> Result<Regex> {
             return Ok(regex.clone());
         }
     }
-    let compiled = Regex::new(pattern)?;
+    let compiled = crate::regex_cache::cached_regex(pattern)?;
     let mut guard = cache.lock()
         .map_err(|_| anyhow::anyhow!("shared regex cache lock was poisoned"))?;
     Ok(guard.entry(pattern.to_owned()).or_insert(compiled).clone())
@@ -269,13 +269,13 @@ fn compiled_class_is_entity(
 
 fn registry_names(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
-    let modern = Regex::new(
+    let modern = crate::regex_cache::cached_regex(
         r#"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]{0,1200}?\.register\s*\(\s*"([^"]+)""#
     ).unwrap();
-    let old_class_first = Regex::new(
+    let old_class_first = crate::regex_cache::cached_regex(
         r#"(?i)\b[A-Za-z_$][A-Za-z0-9_$]*(?:Entry|Entity|Projectile|Mob|Eggless|Register)[A-Za-z0-9_$]*\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\.class\s*,\s*"([^"]+)""#
     ).unwrap();
-    let old_string_first = Regex::new(
+    let old_string_first = crate::regex_cache::cached_regex(
         r#"(?i)\b[A-Za-z_$][A-Za-z0-9_$]*(?:Entry|Entity|Projectile|Mob|Eggless|Register)[A-Za-z0-9_$]*\s*\(\s*"([^"]+)"\s*,\s*([A-Za-z_$][A-Za-z0-9_$.]*)\.class"#
     ).unwrap();
     for path in java_paths {
@@ -411,8 +411,8 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
 
 fn registry_field_entities(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
     let patterns = [
-        Regex::new(r"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,1200}?\.register\s*\(").unwrap(),
-        Regex::new(r"(?:static\s+final\s+)?EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=").unwrap()
+        crate::regex_cache::cached_regex(r"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,1200}?\.register\s*\(").unwrap(),
+        crate::regex_cache::cached_regex(r"(?:static\s+final\s+)?EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=").unwrap()
     ];
     let mut result = HashMap::new();
     for path in java_paths {
@@ -1338,7 +1338,7 @@ pub fn scan_mod_graph(root: &Path, source_roots: &[PathBuf]) -> Result<ModGraph>
     let field_entities = registry_field_entities(&java_paths, &java_texts);
     let mut registrations = Vec::new();
     let mut warnings = compiled_content.warnings.clone();
-    let call_pattern = Regex::new(r"\b(registerEntityRenderingHandler|registerRender|registerRenderer|registerEntityRenderer)\s*\(").unwrap();
+    let call_pattern = crate::regex_cache::cached_regex(r"\b(registerEntityRenderingHandler|registerRender|registerRenderer|registerEntityRenderer)\s*\(").unwrap();
     let source_registrations: Vec<(PathBuf, Vec<RendererRegistration>)> = java_paths.par_iter()
         .map(|path| {
             let mut found_registrations = Vec::new();

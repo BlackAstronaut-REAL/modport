@@ -95,7 +95,7 @@ impl LocalizationCatalog {
     }
 
     fn add_java_localizations(&mut self, source: &str, field_registry_map: &BTreeMap<String, BTreeSet<String>>) {
-        let add_name = Regex::new(
+        let add_name = crate::regex_cache::cached_regex(
             r#"(?s)\baddNameForObject\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("addNameForObject regex");
         for capture in add_name.captures_iter(source) {
@@ -110,7 +110,7 @@ impl LocalizationCatalog {
             }
         }
 
-        let add_string = Regex::new(
+        let add_string = crate::regex_cache::cached_regex(
             r#"(?s)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("addStringLocalization regex");
         for capture in add_string.captures_iter(source) {
@@ -154,9 +154,9 @@ impl LocalizationCatalog {
     }
 
     pub fn extract_tooltips(source: &str) -> Vec<String> {
-        let calls = Regex::new(r#"(?s)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\((.*?)\)\s*;"#)
+        let calls = crate::regex_cache::cached_regex(r#"(?s)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\((.*?)\)\s*;"#)
             .expect("tooltip call regex");
-        let literals = Regex::new(r#""((?:\\.|[^"\\])*)""#).expect("Java string regex");
+        let literals = crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("Java string regex");
         let formatting = [
             ("BLACK", "§0"), ("DARK_BLUE", "§1"), ("DARK_GREEN", "§2"), ("DARK_AQUA", "§3"),
             ("DARK_RED", "§4"), ("DARK_PURPLE", "§5"), ("GOLD", "§6"), ("GRAY", "§7"),
@@ -173,7 +173,7 @@ impl LocalizationCatalog {
                 let pattern = format!(
                     r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\.{name}\b"
                 );
-                if Regex::new(&pattern).is_ok_and(|regex| regex.is_match(expression)) {
+                if crate::regex_cache::cached_regex(&pattern).is_ok_and(|regex| regex.is_match(expression)) {
                     value.push_str(code);
                 }
             }
@@ -205,7 +205,7 @@ pub struct CreativeTabCatalog {
 impl CreativeTabCatalog {
     pub fn load(roots: &[PathBuf]) -> Self {
         let mut catalog = Self::default();
-        let class_header = Regex::new(
+        let class_header = crate::regex_cache::cached_regex(
             r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w.$]*))?"
         ).expect("Java class header regex");
 
@@ -285,7 +285,7 @@ fn simple_java_name(value: &str) -> String {
 }
 
 fn direct_creative_tab(source: &str) -> Option<String> {
-    let pattern = Regex::new(
+    let pattern = crate::regex_cache::cached_regex(
         r"\b(?:setCreativeTab|func_77637_a|func_149647_a)\s*\(\s*(?:CreativeTabs|CreativeModeTabs)\.([A-Za-z_$][\w$]*)"
     ).ok()?;
     let field = pattern.captures(source)?.get(1)?.as_str();

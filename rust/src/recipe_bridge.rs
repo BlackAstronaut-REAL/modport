@@ -982,7 +982,7 @@ pub fn source_field_registered_names(
 
     // NeoForge DeferredRegister fields are commonly declared as:
     // RegistryObject<Item> RUBY = ITEMS.register("ruby", () -> new RubyItem()).
-    let modern = Regex::new(
+    let modern = crate::regex_cache::cached_regex(
         r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:ITEMS|BLOCKS|ITEM_REGISTRY|BLOCK_REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*[^;]{0,1800}\)\s*;"#
     ).expect("modern deferred registration expression");
     for capture in modern.captures_iter(&combined) {

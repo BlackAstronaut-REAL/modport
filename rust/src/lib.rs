@@ -4,6 +4,7 @@
 //!
 //! This is the active native Rust engine. It does not invoke or depend on a Python engine.
 
+pub mod regex_cache;
 pub mod archive;
 pub mod animation;
 pub mod blockbench;

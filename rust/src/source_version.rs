@@ -53,14 +53,14 @@ impl SourceVersionDetection {
 fn version_pattern() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)(1\.7\.10|1\.8\.9|1\.12\.2|1\.21\.1)").expect("static MC version regex")
+        crate::regex_cache::cached_regex(r"(?i)(1\.7\.10|1\.8\.9|1\.12\.2|1\.21\.1)").expect("static MC version regex")
     })
 }
 
 fn minecraft_key_pattern() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(
+        crate::regex_cache::cached_regex(
             r#"(?im)^\s*(?:ext\.)?(?:minecraft_version|minecraftVersion|mc_version|mcVersion|mcversion|minecraft)\s*[:=]\s*["']?\s*(1\.\d+(?:\.\d+)?)"#
         ).expect("static Minecraft property regex")
     })
@@ -69,7 +69,7 @@ fn minecraft_key_pattern() -> &'static Regex {
 fn forge_coordinate_pattern() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(
+        crate::regex_cache::cached_regex(
             r#"(?i)(?:net\.minecraftforge:forge|minecraftforge:forge|forge)\s*[:= ]\s*['"]?(1\.\d+(?:\.\d+)?)-(10\.13\.4|11\.15\.1|14\.23\.5)(?:\.\d+)?"#
         ).expect("static Forge dependency coordinate regex")
     })
@@ -78,7 +78,7 @@ fn forge_coordinate_pattern() -> &'static Regex {
 fn neoforge_version_pattern() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(?:net\.neoforged:neoforge|neoforge)\s*[:= ]\s*['"]?(\d+\.\d+(?:\.\d+)?)"#)
+        crate::regex_cache::cached_regex(r#"(?i)(?:net\.neoforged:neoforge|neoforge)\s*[:= ]\s*['"]?(\d+\.\d+(?:\.\d+)?)"#)
             .expect("static NeoForge dependency coordinate regex")
     })
 }
@@ -86,7 +86,7 @@ fn neoforge_version_pattern() -> &'static Regex {
 fn forge_version_pattern() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)(10\.13\.4|11\.15\.1|14\.23\.5)(?:\.\d+)?")
+        crate::regex_cache::cached_regex(r"(?i)(10\.13\.4|11\.15\.1|14\.23\.5)(?:\.\d+)?")
             .expect("static Forge version regex")
     })
 }
