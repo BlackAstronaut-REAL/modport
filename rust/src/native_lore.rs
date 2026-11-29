@@ -87,7 +87,65 @@ pub fn extract_compiled_legacy_lore(class_path: &Path) -> Vec<String> {
     extract_compiled_legacy_lore_from_class(&class)
 }
 
+#[derive(Debug, Clone)]
+enum LoreValue {
+    Text(String),
+    Builder(String),
+    Format(char),
+    Unknown,
+}
+
+impl LoreValue {
+    fn render(&self) -> String {
+        match self {
+            Self::Text(value) | Self::Builder(value) => value.clone(),
+            Self::Format(code) => format!("§{code}"),
+            Self::Unknown => String::new(),
+        }
+    }
+
+    fn append_to(&mut self, value: &LoreValue) {
+        let suffix = value.render();
+        match self {
+            Self::Text(current) | Self::Builder(current) => current.push_str(&suffix),
+            Self::Format(code) => {
+                let mut current = format!("§{code}");
+                current.push_str(&suffix);
+                *self = Self::Text(current);
+            }
+            Self::Unknown => *self = Self::Text(suffix),
+        }
+    }
+}
+
+fn pop_lore_value(stack: &mut Vec<LoreValue>) -> LoreValue {
+    stack.pop().unwrap_or(LoreValue::Unknown)
+}
+
+fn compiled_lore_string(class: &crate::bytecode::ClassFile, operands: &[u8], wide: bool) -> LoreValue {
+    let index = if wide && operands.len() >= 2 {
+        u16::from_be_bytes([operands[0], operands[1]])
+    } else {
+        operands.first().copied().unwrap_or_default() as u16
+    };
+    match class.constant(index) {
+        Some(crate::bytecode::ConstantValue::String(value)) if !value.contains('\u{0001}') => {
+            LoreValue::Text(value)
+        }
+        _ => LoreValue::Unknown,
+    }
+}
+
+fn record_compiled_lore_line(line: LoreValue, lines: &mut Vec<String>) {
+    let rendered = line.render();
+    if !rendered.trim().is_empty() && !lines.contains(&rendered) {
+        lines.push(rendered);
+    }
+}
+
 fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -> Vec<String> {
+    use crate::bytecode::parse_method_descriptor;
+
     let mut result = Vec::new();
     for method in &class.methods {
         let name = method.name.to_ascii_lowercase();
@@ -103,66 +161,180 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
         }
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
-        let mut line = String::new();
+
+        // Track the portion of JVM values used by legacy tooltip code. javac
+        // commonly builds entries with StringBuilder.append, stores partial
+        // strings in locals, and passes only the finished value to List.add.
+        let mut stack = Vec::<LoreValue>::new();
+        let mut locals = vec![LoreValue::Unknown; code.max_locals.max(4) as usize];
         let mut method_lines = Vec::new();
+
         for instruction in instructions {
-            match instruction.opcode {
-                // GETSTATIC enum formatting field (TextFormatting.RED, etc.).
+            let op = instruction.opcode;
+            match op {
+                0x12 => stack.push(compiled_lore_string(class, &instruction.operands, false)),
+                0x13 => stack.push(compiled_lore_string(class, &instruction.operands, true)),
+                0x01 | 0x02..=0x0f | 0x10 | 0x11 => stack.push(LoreValue::Unknown),
+
+                // Local loads, including the compact _0.._3 forms.
+                0x19 | 0x15..=0x18 => {
+                    let index = instruction.operands.first().copied().unwrap_or_default() as usize;
+                    stack.push(locals.get(index).cloned().unwrap_or(LoreValue::Unknown));
+                }
+                0x2a..=0x2d => {
+                    let index = (op - 0x2a) as usize;
+                    stack.push(locals.get(index).cloned().unwrap_or(LoreValue::Unknown));
+                }
+                0x1a..=0x29 => stack.push(LoreValue::Unknown),
+
+                // Local stores.
+                0x3a | 0x36..=0x39 => {
+                    let index = instruction.operands.first().copied().unwrap_or_default() as usize;
+                    let value = pop_lore_value(&mut stack);
+                    if let Some(local) = locals.get_mut(index) { *local = value; }
+                }
+                0x4b..=0x4e => {
+                    let index = (op - 0x4b) as usize;
+                    let value = pop_lore_value(&mut stack);
+                    if let Some(local) = locals.get_mut(index) { *local = value; }
+                }
+                0x3b..=0x4a => { let _ = pop_lore_value(&mut stack); }
+
+                // Stack manipulation used by new StringBuilder expressions.
+                0x57 => { let _ = pop_lore_value(&mut stack); }
+                0x58 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0x59 => {
+                    if let Some(value) = stack.last().cloned() { stack.push(value); }
+                }
+                0x5a => {
+                    if stack.len() >= 2 {
+                        let value = stack.pop().unwrap();
+                        let below = stack.len() - 1;
+                        stack.insert(below, value.clone());
+                        stack.push(value);
+                    }
+                }
+                0x5b..=0x5f => {
+                    if let Some(value) = stack.last().cloned() { stack.push(value); }
+                }
+
+                // Formatting enum/static fields and StringBuilder allocation.
                 0xb2 if instruction.operands.len() == 2 => {
                     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-                    if let Some((owner, field, _)) = class.member_reference(index) {
+                    let value = if let Some((owner, field, _)) = class.member_reference(index) {
                         let owner = owner.to_ascii_lowercase();
                         if owner.contains("textformatting")
                             || owner.contains("enumchatformatting")
                             || owner.contains("chatformatting")
                             || owner.ends_with("/formatting")
-                            // Legacy mods sometimes wrap style constants in TextFmt.
                             || owner.ends_with("/textfmt")
                         {
-                            if let Some(code) = formatting_code(&field) {
-                                line.push('§');
-                                line.push(code);
-                            }
+                            formatting_code(&field).map(LoreValue::Format).unwrap_or(LoreValue::Unknown)
+                        } else {
+                            LoreValue::Unknown
                         }
-                    }
+                    } else {
+                        LoreValue::Unknown
+                    };
+                    stack.push(value);
                 }
-                // LDC / LDC_W string constants used to build tooltip entries.
-                0x12 if instruction.operands.len() == 1 => {
-                    let index = instruction.operands[0] as u16;
-                    if let Some(crate::bytecode::ConstantValue::String(value)) = class.constant(index) {
-                        if !value.trim().is_empty() && !value.contains('\u{0001}') {
-                            line.push_str(&value);
-                        }
-                    }
+                0xb3 => { let _ = pop_lore_value(&mut stack); }
+                0xb4 => {
+                    let _ = pop_lore_value(&mut stack);
+                    stack.push(LoreValue::Unknown);
                 }
-                0x13 if instruction.operands.len() == 2 => {
+                0xb5 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0xbb if instruction.operands.len() == 2 => {
                     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-                    if let Some(crate::bytecode::ConstantValue::String(value)) = class.constant(index) {
-                        if !value.trim().is_empty() && !value.contains('\u{0001}') {
-                            line.push_str(&value);
+                    let owner = match class.constant_pool.get(index as usize).and_then(Option::as_ref) {
+                        Some(crate::bytecode::ConstantPoolEntry::Class { name_index }) => {
+                            class.utf8(*name_index).unwrap_or("").to_ascii_lowercase()
                         }
+                        _ => String::new(),
+                    };
+                    if owner.ends_with("stringbuilder") || owner.ends_with("stringbuffer") {
+                        stack.push(LoreValue::Builder(String::new()));
+                    } else {
+                        stack.push(LoreValue::Unknown);
                     }
                 }
-                // A List.add/Collection.add invocation ends one tooltip line.
+
+                // Resolve receiver/arguments and collect only values passed to List.add.
                 0xb6 | 0xb7 | 0xb8 | 0xb9 if instruction.operands.len() >= 2 => {
                     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-                    if let Some((owner, called, _)) = class.member_reference(index) {
-                        let owner = owner.to_ascii_lowercase();
-                        if called == "add" && (owner.ends_with("/list") || owner.ends_with("/collection")) {
-                            if !line.trim().is_empty() && !method_lines.contains(&line) {
-                                method_lines.push(std::mem::take(&mut line));
-                            } else {
-                                line.clear();
-                            }
+                    let Some((owner, called, descriptor)) = class.member_reference(index) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let Ok(signature) = parse_method_descriptor(&descriptor) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let mut arguments = Vec::with_capacity(signature.argument_value_count());
+                    for _ in 0..signature.argument_value_count() {
+                        arguments.push(pop_lore_value(&mut stack));
+                    }
+                    arguments.reverse();
+                    let is_static = op == 0xb8;
+                    let receiver = if is_static { LoreValue::Unknown } else { pop_lore_value(&mut stack) };
+                    let owner_lower = owner.to_ascii_lowercase();
+
+                    if called == "<init>" && (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer")) {
+                        let initial = arguments.first().map(LoreValue::render).unwrap_or_default();
+                        // javac's duplicated reference remains on the stack after initialization.
+                        if let Some(LoreValue::Builder(value)) = stack.last_mut() {
+                            *value = initial;
                         }
+                    } else if called == "add"
+                        && (owner_lower.ends_with("/list")
+                            || owner_lower.ends_with("/collection")
+                            || owner_lower.ends_with("/arraylist"))
+                    {
+                        if let Some(value) = arguments.first() {
+                            record_compiled_lore_line(value.clone(), &mut method_lines);
+                        }
+                        if signature.return_type != crate::bytecode::JvmType::Void {
+                            stack.push(LoreValue::Unknown);
+                        }
+                    } else if (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer"))
+                        && called == "append"
+                    {
+                        let mut builder = receiver;
+                        if let Some(argument) = arguments.first() {
+                            builder.append_to(argument);
+                        }
+                        stack.push(builder);
+                    } else if (owner_lower == "java/lang/string" || owner_lower.ends_with("/string"))
+                        && called == "concat"
+                    {
+                        let mut combined = receiver;
+                        if let Some(argument) = arguments.first() {
+                            combined.append_to(argument);
+                        }
+                        stack.push(combined);
+                    } else if called == "toString" {
+                        stack.push(LoreValue::Text(receiver.render()));
+                    } else if owner_lower == "java/lang/string" && called == "valueOf" {
+                        stack.push(LoreValue::Text(arguments.first().map(LoreValue::render).unwrap_or_default()));
+                    } else if signature.return_type != crate::bytecode::JvmType::Void {
+                        stack.push(LoreValue::Unknown);
                     }
                 }
+
+                // Preserve both conditional tooltip alternatives without executing just one branch.
+                0x99..=0x9e | 0xc6 | 0xc7 => { let _ = pop_lore_value(&mut stack); }
+                0x9f..=0xa6 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0xaa | 0xab => { let _ = pop_lore_value(&mut stack); }
+
+                // Casts preserve symbolic string values.
+                0xc0 => {}
+                0xc1 => { let _ = pop_lore_value(&mut stack); stack.push(LoreValue::Unknown); }
+
+                0x84 | 0x00 | 0xa7 | 0xa8 | 0xa9 | 0xb1 | 0xac..=0xb0 | 0xc8 | 0xc9 => {}
                 _ => {}
             }
         }
-        if !line.trim().is_empty() && !method_lines.contains(&line) {
-            method_lines.push(line);
-        }
+
         for line in method_lines {
             if !result.contains(&line) {
                 result.push(line);
@@ -171,7 +343,6 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
     }
     result
 }
-
 fn formatting_code(name: &str) -> Option<char> {
     Some(match name.to_ascii_uppercase().as_str() {
         "BLACK" => '0',
