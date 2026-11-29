@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
@@ -213,14 +213,43 @@ fn relative_texture_map(textures_root: &Path) -> BTreeMap<String, String> {
     output
 }
 
+/// Where a model texture has to live so the block/item atlas stitches it.
+///
+/// Since the 1.13 flattening the block and item atlases only load textures from
+/// `textures/block/` and `textures/item/`. Legacy 1.7-1.12 mods keep them in
+/// `blocks/` and `items/` (and sometimes in ad-hoc folders such as `3d/`); a
+/// model that points there renders as the missing-texture checkerboard even
+/// though the file was copied. Entity, armor and GUI textures are loaded by
+/// direct path rather than through the atlas, so they are unaffected.
+fn atlas_texture_path(lower_path: &str, default_dir: &str) -> String {
+    for (legacy, modern) in [("blocks/", "block/"), ("items/", "item/")] {
+        if let Some(rest) = lower_path.strip_prefix(legacy) {
+            return format!("{modern}{rest}");
+        }
+    }
+    if lower_path.starts_with("block/") || lower_path.starts_with("item/") {
+        return lower_path.to_owned();
+    }
+    format!("{default_dir}/{lower_path}")
+}
+
+/// `(texture file relative to textures/, destination relative to textures/)`
+type TextureRelocations = BTreeSet<(String, String)>;
+
 fn normalize_texture_resource(
     reference: &str,
     source_modid: &str,
     target_modid: &str,
     texture_map: &BTreeMap<String, String>,
+    default_dir: &str,
+    relocations: &mut TextureRelocations,
 ) -> Option<String> {
     if reference.trim().is_empty() || reference.trim_start().starts_with('#') { return None; }
     let reference = reference.trim().replace('\\', "/");
+    // An unprefixed texture reference means `minecraft:` to the game, but it is
+    // resolved against this mod first because legacy assets often omit the prefix
+    // for their own textures too.
+    let implicit_namespace = !reference.contains(':');
     let (namespace, raw_path) = reference.split_once(':').unwrap_or((target_modid, reference.as_str()));
     if namespace != target_modid && !namespace.eq_ignore_ascii_case(source_modid) {
         return None;
@@ -248,10 +277,22 @@ fn normalize_texture_resource(
         let key = format!("{}.png", candidate).to_ascii_lowercase();
         if let Some(actual) = texture_map.get(&key) {
             let without_extension = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
-            return Some(format!("{target_modid}:{}", without_extension.to_ascii_lowercase()));
+            let lower_actual = without_extension.to_ascii_lowercase();
+            let atlas_path = atlas_texture_path(&lower_actual, default_dir);
+            if atlas_path != lower_actual || atlas_path != without_extension {
+                relocations.insert((actual.clone(), format!("{atlas_path}.png")));
+            }
+            return Some(format!("{target_modid}:{atlas_path}"));
         }
     }
-    Some(format!("{target_modid}:{}", lower_path))
+    // No such file in this mod. An unprefixed reference into a block/item folder is
+    // a vanilla texture (e.g. `blocks/dirt`); point it at `minecraft:` in the
+    // flattened folder name instead of leaving a dangling mod-namespace reference.
+    let vanilla_like = ["blocks/", "items/", "block/", "item/"].iter().any(|prefix| lower_path.starts_with(prefix));
+    if implicit_namespace && vanilla_like {
+        return Some(format!("minecraft:{}", atlas_texture_path(&lower_path, default_dir)));
+    }
+    Some(format!("{target_modid}:{}", atlas_texture_path(&lower_path, default_dir)))
 }
 
 fn normalize_texture_values(
@@ -259,6 +300,8 @@ fn normalize_texture_values(
     source_modid: &str,
     target_modid: &str,
     texture_map: &BTreeMap<String, String>,
+    default_dir: &str,
+    relocations: &mut TextureRelocations,
 ) -> bool {
     let mut changed = false;
     match value {
@@ -268,7 +311,7 @@ fn normalize_texture_values(
                     if let Value::Object(textures) = child {
                         for texture in textures.values_mut() {
                             if let Some(reference) = texture.as_str() {
-                                if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map) {
+                                if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map, default_dir, relocations) {
                                     if normalized != reference {
                                         *texture = Value::String(normalized);
                                         changed = true;
@@ -280,7 +323,7 @@ fn normalize_texture_values(
                 } else if (key.eq_ignore_ascii_case("texture") || key.eq_ignore_ascii_case("particle"))
                     && child.is_string() {
                     if let Some(reference) = child.as_str() {
-                        if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map) {
+                        if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map, default_dir, relocations) {
                             if normalized != reference {
                                 *child = Value::String(normalized);
                                 changed = true;
@@ -288,11 +331,11 @@ fn normalize_texture_values(
                         }
                     }
                 }
-                changed |= normalize_texture_values(child, source_modid, target_modid, texture_map);
+                changed |= normalize_texture_values(child, source_modid, target_modid, texture_map, default_dir, relocations);
             }
         }
         Value::Array(values) => {
-            for child in values { changed |= normalize_texture_values(child, source_modid, target_modid, texture_map); }
+            for child in values { changed |= normalize_texture_values(child, source_modid, target_modid, texture_map, default_dir, relocations); }
         }
         _ => {}
     }
@@ -341,12 +384,34 @@ pub fn normalize_model_texture_references(
         }
     }
 
+    let block_models = model_root.join("block");
+    let mut relocations = TextureRelocations::new();
     let mut rewritten = 0usize;
     for path in files {
         let Some(mut value) = read_json(&path) else { continue };
-        if normalize_texture_values(&mut value, source_modid, target_modid, &texture_map) {
+        // Textures outside block/ and item/ follow the kind of model that uses them.
+        let default_dir = if path.starts_with(&block_models) { "block" } else { "item" };
+        if normalize_texture_values(&mut value, source_modid, target_modid, &texture_map, default_dir, &mut relocations) {
             write_json(&path, &value)?;
             rewritten += 1;
+        }
+    }
+
+    // Copy (not move) textures into the atlas folders: entities, GUIs or code may
+    // still load the legacy location directly.
+    for (actual_relative, atlas_relative) in &relocations {
+        let source = textures_root.join(actual_relative);
+        let destination = textures_root.join(atlas_relative);
+        if source == destination { continue; }
+        if source.is_file() && !destination.exists() {
+            if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+            fs::copy(&source, &destination)
+                .with_context(|| format!("Relocating texture {} into atlas folder {}", source.display(), destination.display()))?;
+        }
+        let source_meta = PathBuf::from(format!("{}.mcmeta", source.to_string_lossy()));
+        let destination_meta = PathBuf::from(format!("{}.mcmeta", destination.to_string_lossy()));
+        if source_meta.is_file() && !destination_meta.exists() {
+            fs::copy(&source_meta, &destination_meta)?;
         }
     }
     Ok(rewritten)
@@ -781,9 +846,85 @@ mod tests {
 
         assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 1);
         let rewritten: Value = serde_json::from_slice(&fs::read(model).unwrap()).unwrap();
-        assert_eq!(rewritten["textures"]["layer0"], "newmod:items/rubysword");
+        assert_eq!(rewritten["textures"]["layer0"], "newmod:item/rubysword");
+        assert!(resources.join("assets/newmod/textures/item/rubysword.png").is_file(),
+            "legacy items/ texture must be copied into the item atlas folder");
         assert_eq!(rewritten["textures"]["particle"], "minecraft:item/diamond");
         assert!(resources.join("assets/newmod/textures/items/rubysword.png").is_file());
+    }
+
+    #[test]
+    fn relocates_legacy_block_item_and_adhoc_textures_into_atlas_folders() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures");
+        for (path, body) in [
+            ("blocks/acid_lantern.png", "block"),
+            ("blocks/acid_lantern.png.mcmeta", "{\"animation\":{}}"),
+            ("items/abyssal_curse.png", "item"),
+            ("3d/sword_of_insanity.png", "sword"),
+            ("entity/deviant/skin.png", "entity"),
+        ] {
+            let file = textures.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, body).unwrap();
+        }
+        let write_model = |relative: &str, value: Value| {
+            let model = resources.join("assets/newmod/models").join(relative);
+            fs::create_dir_all(model.parent().unwrap()).unwrap();
+            fs::write(&model, serde_json::to_vec(&value).unwrap()).unwrap();
+            model
+        };
+        let block = write_model("block/acid_lantern.json", json!({
+            "parent":"block/cube_all","textures":{"all":"newmod:blocks/acid_lantern"}}));
+        let item = write_model("item/abyssal_curse.json", json!({
+            "parent":"item/generated","textures":{"layer0":"newmod:items/abyssal_curse"}}));
+        let adhoc = write_model("item/sword_of_insanity.json", json!({
+            "parent":"item/handheld","textures":{"layer0":"newmod:3d/sword_of_insanity"}}));
+        let already_modern = write_model("block/fine.json", json!({
+            "parent":"block/cube_all","textures":{"all":"newmod:block/fine","particle":"minecraft:block/stone"}}));
+        fs::create_dir_all(textures.join("block")).unwrap();
+        fs::write(textures.join("block/fine.png"), b"fine").unwrap();
+
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 3);
+        let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+        assert_eq!(read(&block)["textures"]["all"], "newmod:block/acid_lantern");
+        assert_eq!(read(&item)["textures"]["layer0"], "newmod:item/abyssal_curse");
+        assert_eq!(read(&adhoc)["textures"]["layer0"], "newmod:item/3d/sword_of_insanity");
+        assert_eq!(read(&already_modern)["textures"]["all"], "newmod:block/fine");
+        assert_eq!(read(&already_modern)["textures"]["particle"], "minecraft:block/stone");
+
+        // Files exist where the atlas looks, animation sidecars travel with them,
+        // and the legacy copies stay for code that loads them by direct path.
+        assert!(textures.join("block/acid_lantern.png").is_file());
+        assert!(textures.join("block/acid_lantern.png.mcmeta").is_file());
+        assert!(textures.join("item/abyssal_curse.png").is_file());
+        assert!(textures.join("item/3d/sword_of_insanity.png").is_file());
+        assert!(textures.join("blocks/acid_lantern.png").is_file());
+        assert!(textures.join("entity/deviant/skin.png").is_file());
+
+        // Idempotent: a second pass (the porter runs one after native model generation) is a no-op.
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 0);
+    }
+
+    #[test]
+    fn unprefixed_vanilla_texture_references_resolve_to_minecraft_namespace() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures/blocks");
+        fs::create_dir_all(&textures).unwrap();
+        fs::write(textures.join("own_ore.png"), b"ore").unwrap();
+        let model = resources.join("assets/newmod/models/block/mixed.json");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, serde_json::to_vec(&json!({
+            "parent":"block/cube",
+            "textures":{"down":"blocks/dirt","up":"blocks/own_ore","north":"newmod:blocks/own_ore"}
+        })).unwrap()).unwrap();
+        normalize_model_texture_references(resources, "oldmod", "newmod").unwrap();
+        let rewritten: Value = serde_json::from_slice(&fs::read(model).unwrap()).unwrap();
+        assert_eq!(rewritten["textures"]["down"], "minecraft:block/dirt");
+        assert_eq!(rewritten["textures"]["up"], "newmod:block/own_ore");
+        assert_eq!(rewritten["textures"]["north"], "newmod:block/own_ore");
     }
 
 }

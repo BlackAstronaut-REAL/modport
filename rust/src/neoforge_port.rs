@@ -660,6 +660,14 @@ pub fn port_to_neoforge(
     let generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
     )?;
+    // The first normalization pass only saw copied models. The block and item
+    // models generated above also reference legacy `blocks/` and `items/`
+    // texture folders, so run it again to point them at the atlas folders.
+    if let Err(error) = crate::resource_bridge::normalize_model_texture_references(
+        &resources_root, &source_mod_id, &target_mod_id
+    ) {
+        warnings.push(format!("Could not normalize generated model texture references: {error:#}"));
+    }
 
     let mut items: Vec<NativeItemPlan> = item_records.iter().map(|item| NativeItemPlan {
         registry_name: item.id.clone(),
@@ -4923,6 +4931,16 @@ fn compiled_texture_string_constants(source_path: &str) -> Vec<String> {
     output
 }
 
+/// Texture folders that are loaded by direct path (entity skins, armor layers,
+/// GUIs, particles) rather than as block/item sprites. A block or item icon must
+/// never be linked to one of these just because a name or string literal in its
+/// class collides with the file's name (a spawner block mentioning the mob it
+/// spawns, a gauntlet item named after a boss entity, ...).
+fn is_non_sprite_texture_folder(lower_path: &str) -> bool {
+    let first = lower_path.trim_start_matches('/').split('/').next().unwrap_or("");
+    matches!(first, "entity" | "entities" | "armor" | "models" | "gui" | "particle" | "particles" | "environment")
+}
+
 fn find_texture_reference_from_compiled_literals(
     textures: &TextureIndex,
     mod_id: &str,
@@ -4955,6 +4973,7 @@ fn find_texture_reference_from_compiled_literals(
                 if lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
                     || lower_path.contains("/block/") || lower_path.starts_with("block/") { 120 }
                 else if lower_path.contains("/items/") || lower_path.contains("/item/") { -40 }
+                else if is_non_sprite_texture_folder(&lower_path) { -60 }
                 else { 35 }
             } else if lower_path.contains("/items/") || lower_path.starts_with("items/")
                 || lower_path.contains("/item/") || lower_path.starts_with("item/") {
@@ -5257,7 +5276,10 @@ fn find_texture_reference_indexed(
                         .unwrap_or(""),
                 );
                 let exact_score = if candidate_stem == registry_stem { 1200 } else { 1100 };
-                candidates.push((exact_score, path));
+                // An entity/armor/GUI file that merely shares the name must lose to a
+                // genuine block/item sprite (including face variants like `_front`).
+                let folder_penalty = if is_non_sprite_texture_folder(&path.to_ascii_lowercase()) { 700 } else { 0 };
+                candidates.push((exact_score - folder_penalty, path));
             }
         }
     }
@@ -5283,7 +5305,8 @@ fn find_texture_reference_indexed(
                 || lower_path.contains("/block/") || lower_path.starts_with("block/");
             let item_folder = lower_path.contains("/items/") || lower_path.starts_with("items/")
                 || lower_path.contains("/item/") || lower_path.starts_with("item/");
-            let folder_score = if block_folder { 25 } else if item_folder { -10 } else { 0 };
+            let folder_score = if block_folder { 25 } else if item_folder { -10 }
+                else if is_non_sprite_texture_folder(&lower_path) { -300 } else { 0 };
             let score = 600 - variant_rank as i32 + folder_score + base.len().min(20) as i32;
             candidates.push((score, path));
         }
