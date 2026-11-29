@@ -49,3 +49,4 @@ Please credit the original mod authors and obtain permission before redistributi
 
 the whole thing was ai. i had the idea, i typed it, i sent it. it made it. thank you chatgpt free plan. 
 there is NOTHING special about this repository and I did nothing but type and test. thank you for coming to my ted talk.
+claude also came by to help try making it zoomy quick
