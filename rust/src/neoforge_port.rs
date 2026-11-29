@@ -4654,13 +4654,25 @@ impl TextureIndex {
     }
 }
 
+fn read_compiled_source_bytes(source_path: &str) -> Option<Vec<u8>> {
+    if let Some((archive_path, entry_name)) = source_path.split_once("!/") {
+        let file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut entry = archive.by_name(entry_name).ok()?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).ok()?;
+        return Some(bytes);
+    }
+    fs::read(source_path).ok()
+}
+
 fn source_with_compiled_texture_references(source_path: &str, source_text: &str) -> String {
     let mut enriched = source_text.to_owned();
     if !Path::new(source_path).extension().and_then(|value| value.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
         return enriched;
     }
-    let Ok(bytes) = fs::read(source_path) else { return enriched; };
+    let Some(bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
     let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return enriched; };
     for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
         let Some(value) = class.string_constant(index as u16) else { continue; };
