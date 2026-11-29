@@ -1591,7 +1591,7 @@ fn find_compiled_armor_texture_file(
             .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
             continue;
         }
-        let Ok(bytes) = fs::read(source_path) else { continue; };
+        let Some(bytes) = read_compiled_source_bytes(source_path) else { continue; };
         let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
         for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
             let Some(value) = class.string_constant(index as u16) else { continue; };
