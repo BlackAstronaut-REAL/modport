@@ -2975,7 +2975,8 @@ const DEFINITIONS: &[Definition] = &[
     d!("BiomeDictionary", "getBiomesForType", V_189, "biome_dictionary_biomes_for_type", "Biome tags / biome registry query", "biomes", "automatic_rename_candidate", "Preserve all matching biome registry entries including modded biomes.", "net/minecraftforge/common/BiomeDictionary.html"),
     d!("BiomeDictionary", "isBiomeOfType", V_189, "biome_dictionary_type_predicate", "BiomeDictionary.Type membership", "biomes", "automatic_rename_candidate", "Preserve type membership predicate without inferring from biome names.", "net/minecraftforge/common/BiomeDictionary.html"),
     d!("BiomeDictionary", "getTypes", V_112, "biome_dictionary_types", "BiomeDictionary.Type enum values", "biomes", "automatic_rename_candidate", "Preserve the registered type set and extension behavior.", "net/minecraftforge/common/BiomeDictionary.html"),
-    d!("BiomeDictionary", "getType", V_112, "biome_dictionary_type_lookup", "BiomeDictionary.Type lookup", "biomes", "automatic_rename_candidate", "Preserve exact type key lookup and custom type registration semantics.", "net/minecraftforge/common/BiomeDictionary.html"),
+    d!("BiomeDictionary", "getBiomes", V_112, "biome_dictionary_biomes", "BiomeDictionary biome query by type", "biomes", "automatic_rename_candidate", "Return the full set of biomes carrying the requested type, including registered modded biomes.", "net/minecraftforge/common/BiomeDictionary.html"),
+    d!("BiomeDictionary.Type", "getType", V_112, "biome_dictionary_type_lookup", "BiomeDictionary.Type lookup", "biomes", "automatic_rename_candidate", "Preserve exact type key lookup and custom type registration semantics.", "net/minecraftforge/common/BiomeDictionary.Type.html"),
 
     d!("BiomeManager", "addBiome", V_18, "biome_manager_add_weighted", "BiomeManager.BiomeEntry / biome weighting", "biomes_worldgen", "adapter_required", "Preserve biome type, weight, duplicate handling and insertion order.", "net/minecraftforge/common/BiomeManager.html"),
     d!("BiomeManager", "addSpawnBiome", V_18, "biome_manager_add_spawn_biome", "World spawn biome selection", "biomes_worldgen", "adapter_required", "Preserve spawn-biome weights and ordering.", "net/minecraftforge/common/BiomeManager.html"),
@@ -8494,7 +8495,7 @@ mod tests {
         for method in ["registerBiomeType","getTypesForBiome","getBiomesForType","isBiomeOfType"] {
             assert!(has(&v18,"BiomeDictionary",method), "missing 1.8.9 BiomeDictionary#{method}");
         }
-        for method in ["addTypes","getTypes","getType","hasType","hasAnyType","areSimilar"] {
+        for method in ["addTypes","getTypes","getBiomes","hasType","hasAnyType","areSimilar"] {
             assert!(has(&v112,"BiomeDictionary",method), "missing 1.12.2 BiomeDictionary#{method}");
         }
         for version in [&v18,&v112] {
