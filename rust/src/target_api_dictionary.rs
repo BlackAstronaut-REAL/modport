@@ -1263,6 +1263,33 @@ mod tests {
 
 
     #[test]
+    fn path_cursor_and_length_operations_match_neoforge_1211_contracts() {
+        for (alias, method) in [
+            ("PathEntity#getCurrentPathLength", "getNodeCount"),
+            ("Path#getCurrentPathLength", "getNodeCount"),
+            ("PathEntity#getCurrentPathIndex", "getNextNodeIndex"),
+            ("Path#getCurrentPathIndex", "getNextNodeIndex"),
+            ("PathEntity#setCurrentPathIndex", "setNextNodeIndex"),
+            ("Path#setCurrentPathIndex", "setNextNodeIndex"),
+            ("Path#setCurrentPathLength", "truncateNodes"),
+            ("PathEntity#getFinalPathPoint", "getEndNode"),
+            ("Path#getFinalPathPoint", "getEndNode"),
+            ("PathEntity#getPathPointFromIndex", "getNode"),
+            ("Path#getPathPointFromIndex", "getNode"),
+            ("PathEntity#isFinished", "isDone"),
+            ("Path#isFinished", "isDone"),
+            ("PathEntity#isSamePath", "sameAs"),
+            ("Path#isSamePath", "sameAs"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == "Path" && entry.method == method),
+                "missing NeoForge Path migration contract for {alias} -> Path#{method}"
+            );
+        }
+    }
+
+    #[test]
     fn common_legacy_block_property_aliases_resolve_to_native_properties() {
         for (alias, method) in [
             ("Block#setBlockUnbreakable", "strength"),
