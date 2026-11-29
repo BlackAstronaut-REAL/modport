@@ -390,22 +390,25 @@ pub fn generate_neoforge_armor_model_sources(
         inferred_armor_slot_for_part(model, index, &by_name, &mut BTreeSet::new())
     }).collect();
 
-    if slots.iter().all(Option::is_none) {
-        return Ok(export);
-    }
-
     let mut method = String::from(
-        "\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n\t\tthis.root.getAllParts().forEach(part -> part.visible = false);\n"
+        "\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n"
     );
-    for (index, slot) in slots.iter().enumerate() {
-        if let Some(slot) = slot {
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = equipmentSlot == EquipmentSlot.{};\n",
-                identifiers[index], slot
-            ));
-        } else {
-            // Unknown accessories remain visible with any part of the set.
-            method.push_str(&format!("\t\tthis.{}.visible = true;\n", identifiers[index]));
+    if slots.iter().all(Option::is_none) {
+        // Some custom single-piece models have no recognizable part names.
+        // Keep their geometry visible while preserving the same item adapter API.
+        method.push_str("\t\tthis.root.getAllParts().forEach(part -> part.visible = true);\n");
+    } else {
+        method.push_str("\t\tthis.root.getAllParts().forEach(part -> part.visible = false);\n");
+        for (index, slot) in slots.iter().enumerate() {
+            if let Some(slot) = slot {
+                method.push_str(&format!(
+                    "\t\tthis.{}.visible = equipmentSlot == EquipmentSlot.{};\n",
+                    identifiers[index], slot
+                ));
+            } else {
+                // Unknown accessories remain visible with any part of the set.
+                method.push_str(&format!("\t\tthis.{}.visible = true;\n", identifiers[index]));
+            }
         }
     }
     method.push_str("\t}\n");
