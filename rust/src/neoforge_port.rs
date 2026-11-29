@@ -5209,6 +5209,34 @@ mod tests {
     }
 
     #[test]
+    fn resolves_compiled_armor_texture_paths_and_bare_item_texture_identifiers() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let textures = TextureIndex::build(&fixture.join("assets/lostinfinity/textures"));
+        let class_path = fixture.join("xol/lostinfinity/item/armor/ItemFiltrationMask.class");
+        let resolved = find_texture_reference_for_source_indexed(
+            &textures,
+            "lostinfinity",
+            &class_path.to_string_lossy(),
+            "",
+            false,
+        );
+        assert_eq!(resolved.as_deref(), Some("lostinfinity:armor/filtration_mask"));
+
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("textures/items")).unwrap();
+        fs::write(temp.path().join("textures/items/ruby_icon.png"), b"png").unwrap();
+        let texture_index = TextureIndex::build(&temp.path().join("textures"));
+        let bare_name = find_texture_reference_from_compiled_literals(
+            &texture_index,
+            "converted",
+            &["ruby_icon".to_owned()],
+            false,
+        );
+        assert_eq!(bare_name.as_deref(), Some("converted:items/ruby_icon"));
+    }
+
+    #[test]
     fn resolves_legacy_item_texture_names_to_imported_target_assets() {
         let temp = tempdir().unwrap();
         let textures = temp.path().join("textures");
