@@ -375,7 +375,24 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
     for (class, registries) in class_ids {
         let Some(superclass) = parents.get(&class) else { continue };
         if !is_block_class(superclass, &parents, 0) { continue; }
-        let source_text = class_texts.get(&class).cloned().unwrap_or_default();
+        let mut source_text = class_texts.get(&class).cloned().unwrap_or_default();
+        // Include only this block's source and its custom ancestor chain. This
+        // preserves inherited constructor settings without leaking sibling blocks.
+        let mut parent_name = simple_name(superclass);
+        let mut visited_parents = HashSet::<String>::new();
+        for _ in 0..12 {
+            if parent_name.is_empty() || !visited_parents.insert(parent_name.clone()) {
+                break;
+            }
+            if let Some(parent_source) = class_texts.get(&parent_name)
+                .filter(|text| !text.trim().is_empty())
+            {
+                source_text.push('\n');
+                source_text.push_str(parent_source);
+            }
+            let Some(next) = parents.get(&parent_name) else { break };
+            parent_name = simple_name(next);
+        }
         let Some(source_path) = class_paths.get(&class) else { continue };
         for registry in registries {
             let source = BlockSource {
@@ -1137,7 +1154,10 @@ mod tests{
             class StoneBlock extends Block {
                 StoneBlock() { setHarvestLevel("pickaxe", 1); }
             }
-            class RubyBlock extends Block {
+            class RubyBaseBlock extends Block {
+                RubyBaseBlock() { setHardness(4.0F); }
+            }
+            class RubyBlock extends RubyBaseBlock {
                 RubyBlock() { setHarvestLevel("pickaxe", 2); }
             }
         "#).unwrap();
@@ -1148,8 +1168,11 @@ mod tests{
 
         assert!(!stone.source_text.contains("class RubyBlock"));
         assert!(!ruby.source_text.contains("class StoneBlock"));
-        assert_eq!(source_block_properties(stone)["harvest_level"], 1);
-        assert_eq!(source_block_properties(ruby)["harvest_level"], 2);
+        let stone_properties = source_block_properties(stone);
+        let ruby_properties = source_block_properties(ruby);
+        assert_eq!(stone_properties["harvest_level"], 1);
+        assert_eq!(ruby_properties["harvest_level"], 2);
+        assert_eq!(ruby_properties["hardness"], 4.0);
     }
 
     #[test]
