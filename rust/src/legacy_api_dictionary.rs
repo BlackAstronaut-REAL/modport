@@ -353,7 +353,7 @@ const DEFINITIONS: &[Definition] = &[
 
     // AI goals and navigation.
     d!("EntityAIBase", "shouldExecute", V_ALL, "ai_goal_can_start", "Goal#canUse", "entity_ai", "automatic_rename_candidate", "Preserve random gating, target state and mutex conflict behavior.", "net/minecraft/entity/ai/EntityAIBase.html"),
-    d!("EntityAIBase", "shouldContinueExecuting", V_112, "ai_goal_should_continue", "Goal#canContinueToUse", "entity_ai", "automatic_rename_candidate", "Preserve continuation checks separately from initial eligibility.", "net/minecraft/entity/ai/EntityAIBase.html"),
+    d!("EntityAIBase", "continueExecuting", V_ALL, "ai_goal_should_continue", "Goal#canContinueToUse", "entity_ai", "adapter_required", "Preserve continuation conditions separately from initial eligibility.", "net/minecraft/entity/ai/EntityAIBase.html"),
     d!("EntityAIBase", "startExecuting", V_ALL, "ai_goal_start", "Goal#start", "entity_ai", "automatic_rename_candidate", "Preserve one-time start side effects.", "net/minecraft/entity/ai/EntityAIBase.html"),
     d!("EntityAIBase", "resetTask", V_ALL, "ai_goal_stop", "Goal#stop", "entity_ai", "automatic_rename_candidate", "Preserve cleanup and navigation cancellation.", "net/minecraft/entity/ai/EntityAIBase.html"),
     d!("EntityAIBase", "updateTask", V_ALL, "ai_goal_tick", "Goal#tick", "entity_ai", "automatic_rename_candidate", "Preserve tick cadence and selector ordering.", "net/minecraft/entity/ai/EntityAIBase.html"),
@@ -919,7 +919,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("Enchantment", "isCurse", V_112, "enchantment_curse_flag", "Enchantment#isCurse", "enchantments", "automatic_rename_candidate", "Preserve curse classification, binding/removal restrictions and tooltip presentation.", "net/minecraft/enchantment/Enchantment.html"),
 
     // AI goal lifecycle and movement controllers are common special-ability hosts.
-    d!("EntityAIBase", "continueExecuting", V_17_18, "ai_goal_should_continue", "Goal#canContinueToUse", "ai", "adapter_required", "Preserve continuation conditions separately from initial eligibility.", "net/minecraft/entity/ai/EntityAIBase.html"),
+
 
     // Dimension/world generation, model animation and renderer extension points.
     d!("BiomeGenBase", "getSpawningChance", V_17_18, "biome_spawn_chance", "Biome spawn settings / MobSpawnSettings", "worldgen", "adapter_required", "Preserve biome-specific spawn probability and category rules.", "net/minecraft/world/biome/BiomeGenBase.html"),
@@ -3022,7 +3022,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("EntitySenses", "update", V_17_18, "ai_senses_cache_tick", "Sensing cache update", "entity_ai", "automatic_rename_candidate", "Preserve cache expiry and visibility recomputation timing.", "net/minecraft/entity/ai/EntitySenses.html"),
 
     d!("EntityAITarget", "shouldExecute", V_ALL, "ai_target_should_execute", "TargetGoal#canUse", "entity_ai", "adapter_required", "Preserve target candidate selection, visibility, range and owner/team restrictions.", "net/minecraft/entity/ai/EntityAITarget.html"),
-    d!("EntityAITarget", "continueExecuting", V_17_18, "ai_target_continue", "TargetGoal#canContinueToUse", "entity_ai", "adapter_required", "Preserve target validity, range and line-of-sight checks after acquisition.", "net/minecraft/entity/ai/EntityAITarget.html"),
+    d!("EntityAITarget", "continueExecuting", V_ALL, "ai_target_continue", "TargetGoal#canContinueToUse", "entity_ai", "adapter_required", "Preserve target validity, range and line-of-sight checks after acquisition.", "net/minecraft/entity/ai/EntityAITarget.html"),
     d!("EntityAITarget", "startExecuting", V_ALL, "ai_target_start", "TargetGoal#start", "entity_ai", "automatic_rename_candidate", "Preserve target assignment and aggro side effects.", "net/minecraft/entity/ai/EntityAITarget.html"),
     d!("EntityAITarget", "resetTask", V_ALL, "ai_target_reset", "TargetGoal#stop", "entity_ai", "automatic_rename_candidate", "Preserve target clearing and forget-target behavior.", "net/minecraft/entity/ai/EntityAITarget.html"),
     d!("EntityAITarget", "updateTask", V_ALL, "ai_target_tick", "TargetGoal#tick", "entity_ai", "automatic_rename_candidate", "Preserve target maintenance and look-control updates.", "net/minecraft/entity/ai/EntityAITarget.html"),
@@ -5457,7 +5457,7 @@ const DEFINITIONS: &[Definition] = &[
     d!("FurnaceRecipes", "func_151398_b", V_17, "furnace_smelting_experience_legacy", "FurnaceRecipes#getSmeltingExperience", "recipes", "automatic_rename_candidate", "1.7.10 SRG name for the smelting XP lookup; preserve stack-sensitive XP values.", "net/minecraft/item/crafting/FurnaceRecipes.html"),
     d!("MapGenBase", "func_151539_a", V_17, "mapgen_legacy_generate_srg", "MapGenBase#generate", "world_generation", "signature_adapter_required", "1.7.10 SRG entry point; preserve IChunkProvider, World, chunk coordinates and block array.", "net/minecraft/world/gen/MapGenBase.html"),
     d!("EntityAnimal", "func_146082_f", V_17, "animal_enter_love_state_legacy", "Animal#love state / breeding", "entities_breeding", "signature_adapter_required", "1.7.10 SRG method accepts the player causing breeding; retain that player and love timer semantics.", "net/minecraft/entity/passive/EntityAnimal.html"),
-    d!("EntityAITarget", "shouldContinueExecuting", V_112, "ai_target_should_continue", "TargetGoal#canContinueToUse", "entity_ai", "adapter_required", "Preserve target validity, range and line-of-sight conditions after target acquisition.", "net/minecraft/entity/ai/EntityAITarget.html"),
+
 
 ];
 
@@ -7342,7 +7342,7 @@ mod tests {
         let has = |owner: &str, method: &str| v112.iter().any(|entry|
             entry.source_owner == owner && entry.source_method == method);
         for (owner, method) in [
-            ("EntityAIBase", "shouldExecute"), ("EntityAIBase", "shouldContinueExecuting"),
+            ("EntityAIBase", "shouldExecute"), ("EntityAIBase", "continueExecuting"),
             ("EntityAITasks", "addTask"), ("EntityAITasks", "onUpdateTasks"),
             ("PathNavigate", "getPathToPos"), ("PathNavigate", "setPath"),
             ("PathNavigate", "tryMoveToEntityLiving"), ("EntityLiving", "despawnEntity"),
@@ -8556,14 +8556,12 @@ mod tests {
                 for method in required {assert!(has(version,owner,method),"missing {owner}#{method}");}
             }
         }
-        for version in [&v17,&v18] {
+        for version in [&v17,&v18,&v112] {
             assert!(has(version,"EntityAIBase","continueExecuting"));
             assert!(has(version,"EntityAITarget","continueExecuting"));
+            assert!(!has(version,"EntityAIBase","shouldContinueExecuting"));
+            assert!(!has(version,"EntityAITarget","shouldContinueExecuting"));
         }
-        assert!(has(&v112,"EntityAIBase","shouldContinueExecuting"));
-        assert!(has(&v112,"EntityAITarget","shouldContinueExecuting"));
-        assert!(!has(&v112,"EntityAIBase","continueExecuting"));
-        assert!(!has(&v112,"EntityAITarget","continueExecuting"));
         assert!(has(&v17,"EntityAIBase","setMutexBits"));
         assert!(!has(&v18,"EntityAITasks","disableControlFlag"));
         assert!(has(&v112,"EntityAITasks","disableControlFlag"));
