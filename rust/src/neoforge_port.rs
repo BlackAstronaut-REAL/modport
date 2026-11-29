@@ -3951,7 +3951,7 @@ fn write_native_resources(
         let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
         if !model_path.exists() {
             let texture = find_texture_reference_from_source_indexed(
-                &texture_index, mod_id, &item.source_text, false
+                &texture_index, mod_id, &item.source_path, &item.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             write_json_file(&model_path, &json!({
@@ -3968,7 +3968,7 @@ fn write_native_resources(
         let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
         if !model_path.exists() {
             let texture = find_texture_reference_from_source_indexed(
-                &texture_index, mod_id, &tool.source_text, false
+                &texture_index, mod_id, &tool.source_path, &tool.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             let parent = match tool.kind.as_str() {
@@ -3991,7 +3991,7 @@ fn write_native_resources(
 
         let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
         let texture = find_texture_reference_from_source_indexed(
-            &texture_index, mod_id, &block.source_text, true
+            &texture_index, mod_id, &block.source_path, &block.source_text, true
         ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &block.id, &block.class_name))
             .unwrap_or_else(|| "minecraft:block/stone".to_owned());
         let block_state = namespace_root.join(format!("blockstates/{}.json", block.id));
@@ -4261,7 +4261,7 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     static CALL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let literal_pattern = LITERAL.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)["']((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
+        r#"(?i)["']/?((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?|armor)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
     ).expect("static texture reference regex"));
     for capture in literal_pattern.captures_iter(source_text) {
         if let Some(value) = capture.get(1) {
@@ -4330,6 +4330,43 @@ impl TextureIndex {
         }
         index
     }
+}
+
+fn source_with_compiled_texture_references(source_path: &str, source_text: &str) -> String {
+    let mut enriched = source_text.to_owned();
+    if !Path::new(source_path).extension().and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
+        return enriched;
+    }
+    let Ok(bytes) = fs::read(source_path) else { return enriched; };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return enriched; };
+    for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
+        let Some(value) = class.string_constant(index as u16) else { continue; };
+        let lower = value.to_ascii_lowercase();
+        if lower.contains("textures/")
+            || lower.starts_with("items/")
+            || lower.starts_with("blocks/")
+            || lower.starts_with("item/")
+            || lower.starts_with("block/")
+        {
+            enriched.push('"');
+            enriched.push_str(value);
+            enriched.push('"');
+            enriched.push('\n');
+        }
+    }
+    enriched
+}
+
+fn find_texture_reference_for_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    let enriched = source_with_compiled_texture_references(source_path, source_text);
+    find_texture_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
 }
 
 fn find_texture_reference_from_source(
@@ -4465,6 +4502,15 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
     use std::io::Write;
+
+    #[test]
+    fn finds_legacy_namespaced_armor_texture_paths_with_leading_slash() {
+        let references = texture_references_from_source(
+            r#"return "/lostinfinity:textures/armor/filtration_mask.png";"#,
+            false,
+        );
+        assert!(references.iter().any(|value| value == "lostinfinity:textures/armor/filtration_mask.png"));
+    }
 
     #[test]
     fn entity_registry_uses_mob_category_enum_constants() {
