@@ -4804,6 +4804,88 @@ fn source_with_compiled_texture_references(source_path: &str, source_text: &str)
     enriched
 }
 
+fn compiled_texture_string_constants(source_path: &str) -> Vec<String> {
+    let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return Vec::new(); };
+    let mut visited = BTreeSet::new();
+    let mut output = Vec::new();
+    let mut origin_internal_name = None::<String>;
+    for _ in 0..12 {
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
+        let internal_name = class.this_name().unwrap_or("").to_owned();
+        if internal_name.is_empty() || !visited.insert(internal_name.clone()) { break; }
+        let origin = origin_internal_name.get_or_insert_with(|| internal_name.clone()).clone();
+        for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
+            if let Some(value) = class.string_constant(index as u16) {
+                if !value.trim().is_empty() && !output.contains(&value) {
+                    output.push(value);
+                }
+            }
+        }
+        let Some(parent_internal_name) = class.super_name().map(str::to_owned) else { break; };
+        let Some(parent_bytes) = read_compiled_parent_class_bytes(
+            source_path, &origin, &parent_internal_name
+        ) else { break; };
+        bytes = parent_bytes;
+    }
+    output
+}
+
+fn find_texture_reference_from_compiled_literals(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+) -> Option<String> {
+    if !textures.exists { return None; }
+    let mut matches = Vec::<(i32, String)>::new();
+    for literal in literals {
+        let value = literal.trim().replace('\\', "/");
+        if value.is_empty() || value.len() > 256 || value.chars().any(char::is_whitespace) {
+            continue;
+        }
+        let lower = value.to_ascii_lowercase();
+        // Ignore arbitrary display/localization strings. Texture-like paths,
+        // PNG filenames, and simple identifier-style atlas names are useful.
+        if !(lower.contains('/') || lower.contains(':') || lower.ends_with(".png")
+            || value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')) {
+            continue;
+        }
+        let basename = value.rsplit('/').next().unwrap_or(&value);
+        let basename = basename.rsplit(':').next().unwrap_or(basename);
+        let stem = basename.strip_suffix(".png").or_else(|| basename.strip_suffix(".PNG")).unwrap_or(basename);
+        let key = compact(stem);
+        if key.len() < 3 { continue; }
+        let Some(paths) = textures.by_stem.get(&key) else { continue; };
+        for path in paths {
+            let lower_path = path.to_ascii_lowercase();
+            let folder_score = if is_block {
+                if lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
+                    || lower_path.contains("/block/") || lower_path.starts_with("block/") { 120 }
+                else if lower_path.contains("/items/") || lower_path.contains("/item/") { -40 }
+                else { 35 }
+            } else if lower_path.contains("/items/") || lower_path.starts_with("items/")
+                || lower_path.contains("/item/") || lower_path.starts_with("item/") {
+                120
+            } else if lower_path.contains("/armor/") || lower_path.starts_with("armor/") {
+                if lower.contains("armor") { 90 } else { 5 }
+            } else if lower_path.contains("/entity/") || lower_path.contains("/entities/")
+                || lower_path.contains("/blocks/") || lower_path.contains("/block/") {
+                -60
+            } else {
+                30
+            };
+            let reference_hint = if lower.contains('/') && lower_path.ends_with(
+                &lower.rsplit('/').next().unwrap_or(&lower).replace(".png", ".png")
+            ) { 20 } else { 0 };
+            matches.push((folder_score + reference_hint, path.clone()));
+        }
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase())));
+    let (_, path) = matches.into_iter().find(|(score, _)| *score > 0)?;
+    let relative = Path::new(&path).with_extension("");
+    Some(format!("{mod_id}:{}", relative.to_string_lossy().replace('\\', "/")))
+}
+
 fn find_texture_reference_for_source_indexed(
     textures: &TextureIndex,
     mod_id: &str,
@@ -4813,6 +4895,11 @@ fn find_texture_reference_for_source_indexed(
 ) -> Option<String> {
     let enriched = source_with_compiled_texture_references(source_path, source_text);
     find_texture_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
+        .or_else(|| {
+            find_texture_reference_from_compiled_literals(
+                textures, mod_id, &compiled_texture_string_constants(source_path), is_block
+            )
+        })
 }
 
 fn find_texture_reference_from_source(
