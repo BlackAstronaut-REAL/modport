@@ -4816,6 +4816,7 @@ fn compiled_texture_string_constants(source_path: &str) -> Vec<String> {
         let origin = origin_internal_name.get_or_insert_with(|| internal_name.clone()).clone();
         for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
             if let Some(value) = class.string_constant(index as u16) {
+                let value = value.to_owned();
                 if !value.trim().is_empty() && !output.contains(&value) {
                     output.push(value);
                 }
