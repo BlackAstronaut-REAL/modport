@@ -566,6 +566,27 @@ mod tests {
     }
 
     #[test]
+    fn extracts_real_lost_infinity_formatted_item_lore_from_compiled_bytecode() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let class_path = fixture.join(
+            "xol/lostinfinity/item/weapon/ItemAbyssalCurse.class"
+        );
+        let lore = extract_compiled_legacy_lore(&class_path);
+
+        assert!(lore.iter().any(|line| {
+            line.contains("Deals 100% Max Health Damage") && line.starts_with("§2")
+        }), "the Dark_Green tooltip line should retain its legacy color: {lore:?}");
+        assert!(lore.iter().any(|line| {
+            line.contains("Applies Blood Toxin.") && line.starts_with("§6")
+        }), "the Gold tooltip line should retain its legacy color: {lore:?}");
+        assert!(lore.iter().any(|line| {
+            line.contains("If Blood Toxin is already applied")
+                && line.starts_with("§6")
+        }), "the second Gold tooltip line should be retained: {lore:?}");
+    }
+
+    #[test]
     fn recovers_legacy_language_description_keys_and_java_localization_calls() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("source");
