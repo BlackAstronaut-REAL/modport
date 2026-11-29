@@ -5020,23 +5020,55 @@ fn find_texture_reference_indexed(
         .map(|(_, name)| name)
         .unwrap_or(registry_id);
     let registry_stem = compact(registry_name);
-    let mut candidates: Vec<&String> = wanted
-        .iter()
-        .filter_map(|stem| textures.by_stem.get(stem))
-        .flatten()
-        .collect();
+    let mut candidates = Vec::<(i32, &String)>::new();
 
-    candidates.sort_by_key(|path| {
-        let stem = compact(
-            Path::new(path.as_str())
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .unwrap_or(""),
-        );
-        (stem != registry_stem, path.to_ascii_lowercase())
+    // Exact registry/class matches always beat heuristic variants.
+    for stem in &wanted {
+        if let Some(paths) = textures.by_stem.get(stem) {
+            for path in paths {
+                let candidate_stem = compact(
+                    Path::new(path.as_str())
+                        .file_stem()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or(""),
+                );
+                let exact_score = if candidate_stem == registry_stem { 1200 } else { 1100 };
+                candidates.push((exact_score, path));
+            }
+        }
+    }
+
+    // Legacy block assets often name a single face rather than the registry
+    // itself (for example, <block>_front.png). Recover only recognizable face
+    // and state suffixes to avoid linking unrelated similarly-prefixed files.
+    const TEXTURE_VARIANT_SUFFIXES: &[&str] = &[
+        "front", "back", "side", "top", "bottom", "topbottom",
+        "north", "south", "east", "west", "active", "inactive",
+        "on", "off", "lit", "unlit",
+    ];
+    for (texture_stem, paths) in &textures.by_stem {
+        let Some(base) = wanted.iter().filter(|base| base.len() >= 6)
+            .filter(|base| texture_stem.starts_with(base.as_str()))
+            .max_by_key(|base| base.len()) else { continue; };
+        let suffix = &texture_stem[base.len()..];
+        let Some(variant_rank) = TEXTURE_VARIANT_SUFFIXES.iter()
+            .position(|variant| suffix.starts_with(variant)) else { continue; };
+        for path in paths {
+            let lower_path = path.to_ascii_lowercase();
+            let block_folder = lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
+                || lower_path.contains("/block/") || lower_path.starts_with("block/");
+            let item_folder = lower_path.contains("/items/") || lower_path.starts_with("items/")
+                || lower_path.contains("/item/") || lower_path.starts_with("item/");
+            let folder_score = if block_folder { 25 } else if item_folder { -10 } else { 0 };
+            let score = 600 - variant_rank as i32 + folder_score + base.len().min(20) as i32;
+            candidates.push((score, path));
+        }
+    }
+
+    candidates.sort_by(|(score_a, path_a), (score_b, path_b)| {
+        score_b.cmp(score_a).then_with(|| path_a.to_ascii_lowercase().cmp(&path_b.to_ascii_lowercase()))
     });
-
-    let path = candidates.first()?;
+    let path = candidates.first()?.1;
     let relative = Path::new(path.as_str()).with_extension("");
     Some(format!(
         "{mod_id}:{}",
