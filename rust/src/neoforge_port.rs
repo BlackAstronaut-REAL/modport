@@ -1692,8 +1692,19 @@ fn collect_native_armors(
 
         let asset_base = snake_id(&source.prefix);
         let mut texture_bases = vec![asset_base.clone(), material_id.trim_end_matches("_armor").to_owned()];
-        texture_bases.extend(source.registered_piece_ids.values().map(|value| {
-            let id = normalized_id(value);
+        let mut armor_piece_registry_ids = Vec::new();
+        for class in source.fields.values() {
+            if let Some(value) = source.registered_piece_ids.get(class) {
+                armor_piece_registry_ids.push(value.clone());
+            }
+            for part in source.fields.keys() {
+                if let Some(value) = source.registered_piece_ids.get(&format!("{class}::{part}")) {
+                    armor_piece_registry_ids.push(value.clone());
+                }
+            }
+        }
+        texture_bases.extend(armor_piece_registry_ids.into_iter().map(|value| {
+            let id = normalized_id(&value);
             ["_helmet", "_helm", "_head", "_chestplate", "_chest", "_body", "_leggings", "_boots"]
                 .iter().find_map(|suffix| id.strip_suffix(suffix).map(str::to_owned))
                 .unwrap_or(id)
