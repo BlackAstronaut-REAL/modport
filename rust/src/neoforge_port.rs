@@ -5209,6 +5209,64 @@ mod tests {
     }
 
     #[test]
+    fn writes_item_and_block_models_with_matching_copied_textures() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let resources = tempdir().unwrap();
+        let source_textures = fixture.join("assets/lostinfinity/textures");
+        let target_textures = resources.path().join("assets/lostinfinity/textures");
+        for entry in WalkDir::new(&source_textures).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let relative = entry.path().strip_prefix(&source_textures).unwrap();
+            let destination = target_textures.join(relative);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(entry.path(), destination).unwrap();
+        }
+
+        let items = vec![ItemRecord {
+            id: "abyssal_curse".to_owned(),
+            class_name: "ItemAbyssalCurse".to_owned(),
+            source_path: fixture.join("xol/lostinfinity/item/weapon/ItemAbyssalCurse.class").to_string_lossy().into_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        }];
+        let blocks = vec![BlockRecord {
+            id: "cthulhu_spawner".to_owned(),
+            class_name: "BlockCthulhuSpawner".to_owned(),
+            source_path: fixture.join("xol/lostinfinity/block/misc/BlockCthulhuSpawner.class").to_string_lossy().into_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        }];
+
+        write_native_resources(resources.path(), "lostinfinity", &items, &[], &blocks, &[]).unwrap();
+
+        let item_model: Value = serde_json::from_slice(&fs::read(
+            resources.path().join("assets/lostinfinity/models/item/abyssal_curse.json")
+        ).unwrap()).unwrap();
+        assert_eq!(item_model["textures"]["layer0"], "lostinfinity:items/abyssal_curse");
+
+        let block_model: Value = serde_json::from_slice(&fs::read(
+            resources.path().join("assets/lostinfinity/models/block/cthulhu_spawner.json")
+        ).unwrap()).unwrap();
+        assert!(block_model["textures"]["all"].as_str().is_some_and(|value| {
+            value.starts_with("lostinfinity:blocks/")
+        }), "block texture was not bound: {block_model}");
+    }
+
+    #[test]
     fn resolves_compiled_armor_texture_paths_and_bare_item_texture_identifiers() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2");
