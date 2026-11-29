@@ -533,7 +533,7 @@ mod tests {
                 Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/TextFormatting;".to_owned())),
                 Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
                 Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
-                Some(ConstantPoolEntry::Utf8("§cFiltration active".to_owned())),
+                Some(ConstantPoolEntry::Utf8("Filtration active".to_owned())),
                 Some(ConstantPoolEntry::String { string_index: 13 }),
             ],
             fields: Vec::new(),
@@ -557,7 +557,7 @@ mod tests {
         };
         assert_eq!(
             extract_compiled_legacy_lore_from_class(&class),
-            vec!["§c§cFiltration active"]
+            vec!["§cFiltration active"]
         );
         class.methods.clear();
         assert!(extract_compiled_legacy_lore_from_class(&class).is_empty());
