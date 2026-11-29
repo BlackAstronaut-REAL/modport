@@ -1467,8 +1467,11 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
         let Some(source_path) = class_paths.get(&class) else { continue };
         let mut source_text = class_texts.get(&class).cloned()
             .filter(|text| !text.trim().is_empty())
-            .or_else(|| compiled_texts.get(&class).cloned())
             .unwrap_or_default();
+        if let Some(compiled_source) = compiled_texts.get(&class) {
+            source_text.push_str("\n");
+            source_text.push_str(compiled_source);
+        }
         let Some(superclass) = class_parents.get(&class) else { continue };
 
         // Weapon/item behavior and icon paths are frequently declared once in
@@ -1483,10 +1486,13 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
             }
             if let Some(parent_source) = class_texts.get(&parent_name)
                 .filter(|text| !text.trim().is_empty())
-                .or_else(|| compiled_texts.get(&parent_name))
             {
                 source_text.push_str("\n");
                 source_text.push_str(parent_source);
+            }
+            if let Some(compiled_parent) = compiled_texts.get(&parent_name) {
+                source_text.push_str("\n");
+                source_text.push_str(compiled_parent);
             }
             let Some(next) = class_parents.get(&parent_name) else { break };
             parent_name = simple_java_name(next);
@@ -1572,7 +1578,11 @@ fn texture_stem_from_reference(reference: &str) -> Option<String> {
         value = path.to_owned();
     }
     let value = value.trim_start_matches('/');
-    let value = value.strip_prefix("textures/").unwrap_or(value);
+    let value = if value.get(..9).is_some_and(|prefix| prefix.eq_ignore_ascii_case("textures/")) {
+        &value[9..]
+    } else {
+        value
+    };
     Path::new(value).file_stem().and_then(|stem| stem.to_str()).map(str::to_owned)
 }
 

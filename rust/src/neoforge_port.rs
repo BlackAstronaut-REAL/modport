@@ -1591,21 +1591,33 @@ fn find_compiled_armor_texture_file(
             .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
             continue;
         }
-        let Some(bytes) = read_compiled_source_bytes(source_path) else { continue; };
-        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
-        for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
-            let Some(value) = class.string_constant(index as u16) else { continue; };
+        // Include inherited constants and all common ResourceLocation spellings:
+        // textures/armor/..., textures/models/armor/..., models/armor/...,
+        // and armor/... (some source helper methods omit the textures prefix).
+        for value in compiled_texture_string_constants(source_path) {
             let normalized = value.replace('\\', "/");
             let lower = normalized.to_ascii_lowercase();
-            let Some(marker) = lower.find("textures/armor/") else { continue; };
-            let relative = normalized[marker + "textures/".len()..]
+            let relative_start = if let Some(marker) = lower.find("textures/") {
+                marker + "textures/".len()
+            } else if let Some(marker) = lower.find("models/armor/") {
+                marker
+            } else if let Some(marker) = lower.find("armor/") {
+                marker
+            } else {
+                continue;
+            };
+            let relative = normalized[relative_start..]
                 .trim_start_matches('/')
                 .trim_start_matches(':');
             let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
             let relative = &relative[..end + 4];
+            if !relative.to_ascii_lowercase().contains("armor/") { continue; }
             let relative_path = Path::new(relative);
             if relative_path.components().any(|part| {
-                matches!(part, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+                matches!(part,
+                    std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_))
             }) {
                 continue;
             }
@@ -2409,8 +2421,8 @@ fn collect_native_armor_models(
                     continue;
                 }
             };
-            let generated = match crate::mcreator_model::generate_neoforge_armor_model_sources(
-                &parsed, generated_class, mod_id, package
+            let generated = match crate::mcreator_model::generate_neoforge_armor_model_sources_for_slot(
+                &parsed, generated_class, mod_id, package, Some(piece.part.as_str())
             ) {
                 Ok(generated) => generated,
                 Err(error) => {
@@ -3093,6 +3105,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.Model;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.network.chat.Component;
 {formatting_import}import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -3114,7 +3127,7 @@ public final class {class_name} extends ArmorItem {{
         ));
     }
     source.push_str(&format!(r#"    );
-    
+
     public {class_name}(Holder<ArmorMaterial> material, ArmorItem.Type type, Item.Properties properties) {{
         super(material, type, properties);
     }}
@@ -3122,22 +3135,23 @@ public final class {class_name} extends ArmorItem {{
     @Override
     public void initializeClient(Consumer<IClientItemExtensions> consumer) {{
         consumer.accept(new IClientItemExtensions() {{
-            private {model_class}<LivingEntity> customModel;
+            private {model_class}<LivingEntity> animationModel;
+            private HumanoidModel<LivingEntity> humanoidModel;
 
             @Override
-            public Model getGenericArmorModel(
+            public HumanoidModel<?> getHumanoidArmorModel(
                 LivingEntity livingEntity,
                 ItemStack itemStack,
                 EquipmentSlot equipmentSlot,
                 HumanoidModel<?> original
             ) {{
-                if (this.customModel == null) {{
-                    this.customModel = new {model_class}<>(
-                        Minecraft.getInstance().getEntityModels().bakeLayer({model_class}.LAYER_LOCATION)
-                    );
+                if (this.humanoidModel == null) {{
+                    ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer({model_class}.LAYER_LOCATION);
+                    this.animationModel = new {model_class}<>(root);
+                    this.humanoidModel = new HumanoidModel<>(root);
                 }}
-                this.customModel.setArmorSlot(equipmentSlot);
-                return this.customModel;
+                this.animationModel.setArmorSlot(equipmentSlot);
+                return this.humanoidModel;
             }}
 
             @Override
@@ -3153,11 +3167,9 @@ public final class {class_name} extends ArmorItem {{
                 float netHeadYaw,
                 float headPitch
             ) {{
-                if (model instanceof {model_class}<?> generatedModel) {{
-                    @SuppressWarnings("unchecked")
-                    {model_class}<LivingEntity> typedModel = ({model_class}<LivingEntity>) generatedModel;
-                    typedModel.setArmorSlot(equipmentSlot);
-                    typedModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+                if (this.animationModel != null) {{
+                    this.animationModel.setArmorSlot(equipmentSlot);
+                    this.animationModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
                 }}
             }}
         }});

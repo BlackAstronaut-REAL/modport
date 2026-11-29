@@ -16,9 +16,63 @@ static TOOLTIP_ADD: OnceLock<Regex> = OnceLock::new();
 static FORMATTING: OnceLock<Regex> = OnceLock::new();
 static JAVA_STRING: OnceLock<Regex> = OnceLock::new();
 
+fn extract_component_lore_expression(expression: &str) -> Vec<String> {
+    let Ok(component_call) = crate::regex_cache::cached_regex(
+        r"\b(?:Component|MutableComponent)\s*\.\s*literal\s*\("
+    ) else { return Vec::new(); };
+    let string_pattern = JAVA_STRING.get_or_init(|| {
+        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
+            .expect("static Java string regex")
+    });
+    let formatting_pattern = FORMATTING.get_or_init(|| {
+        crate::regex_cache::cached_regex(
+            r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
+        ).expect("static tooltip formatting regex")
+    });
+
+    let mut result = Vec::new();
+    for call in component_call.find_iter(expression) {
+        let Some(open_rel) = expression[call.start()..call.end()].rfind('(') else { continue; };
+        let open = call.start() + open_rel;
+        let Ok((arguments, end)) = crate::source::java::extract_balanced(expression, open, '(', ')') else {
+            continue;
+        };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(value_expression) = arguments.first() else { continue; };
+        let mut line = String::new();
+        for matched in string_pattern.captures_iter(value_expression) {
+            if let Some(raw) = matched.get(1) {
+                line.push_str(&decode_java_string(raw.as_str()));
+            }
+        }
+        if line.trim().is_empty() { continue; }
+
+        // Formatting may be applied after literal construction:
+        // Component.literal("text").withStyle(ChatFormatting.GOLD)
+        // or through a Style lambda. Preserve every recognized style code.
+        let style_suffix = &expression[end..];
+        let mut style_codes = String::new();
+        for matched in formatting_pattern.captures_iter(style_suffix) {
+            if let Some(name) = matched.get(1).map(|value| value.as_str()) {
+                if let Some(code) = formatting_code(name) {
+                    style_codes.push('§');
+                    style_codes.push(code);
+                }
+            }
+        }
+        if !style_codes.is_empty() && !line.starts_with('§') {
+            line = format!("{style_codes}{line}");
+        }
+        if !result.contains(&line) {
+            result.push(line);
+        }
+    }
+    result
+}
+
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
-        crate::regex_cache::cached_regex(r"(?i)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\(")
+        crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
             .expect("static tooltip add regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
@@ -36,6 +90,17 @@ pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
         let Ok((expression, _)) = crate::source::java::extract_balanced(source_text, open, '(', ')') else {
             continue;
         };
+
+        // Modern NeoForge tooltips build styled Components instead of strings.
+        // Handle their post-literal withStyle calls directly, and do not flatten
+        // those expressions into "text§c" via the legacy string concatenator.
+        let component_lore = extract_component_lore_expression(&expression);
+        if !component_lore.is_empty() {
+            for line in component_lore {
+                if !result.contains(&line) { result.push(line); }
+            }
+            continue;
+        }
 
         let mut rewritten = String::with_capacity(expression.len());
         let mut cursor = 0usize;
@@ -297,7 +362,20 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
                     let receiver = if is_static { LoreValue::Unknown } else { pop_lore_value(&mut stack) };
                     let owner_lower = owner.to_ascii_lowercase();
 
-                    if called == "<init>" && (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer")) {
+                    if called == "literal" && is_static && owner_lower.ends_with("/component") {
+                        // Component.literal(String) is the modern bytecode form
+                        // used by NeoForge items and tooltip helper methods.
+                        let value = arguments.first().map(LoreValue::render).unwrap_or_default();
+                        stack.push(LoreValue::Text(value));
+                    } else if called == "withStyle" {
+                        let mut value = receiver.render();
+                        if let Some(LoreValue::Format(code)) = arguments.first() {
+                            if !value.starts_with(&format!("§{code}")) {
+                                value = format!("§{code}{value}");
+                            }
+                        }
+                        stack.push(LoreValue::Text(value));
+                    } else if called == "<init>" && (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer")) {
                         let initial = arguments.first().map(LoreValue::render).unwrap_or_default();
                         // javac's duplicated reference remains on the stack after initialization.
                         if let Some(LoreValue::Builder(value)) = stack.last_mut() {
@@ -823,6 +901,26 @@ mod tests {
         assert_eq!(ampersand.len(), 2);
         assert!(ampersand[0].contains("ChatFormatting.GOLD"));
         assert!(ampersand[1].contains("withBold(true)"));
+    }
+
+    #[test]
+    fn extracts_modern_component_literal_lore_with_styles_applied_after_the_text() {
+        let source = r#"
+            public void appendHoverText(List<Component> tooltip) {
+                tooltipComponents.add(Component.literal("Legendary sword").withStyle(ChatFormatting.GOLD));
+                tooltipComponents.add(Component.literal("Ancient").withStyle(style ->
+                    style.withColor(ChatFormatting.DARK_PURPLE).withItalic(true)));
+                tooltipComponents.add(Component.literal("Plain component"));
+            }
+        "#;
+        assert_eq!(
+            extract_legacy_lore(source),
+            vec![
+                "§6Legendary sword",
+                "§5Ancient",
+                "Plain component",
+            ]
+        );
     }
 
     #[test]
