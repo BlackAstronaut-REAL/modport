@@ -529,10 +529,10 @@ mod tests {
                 Some(ConstantPoolEntry::Utf8("(Ljava/lang/Object;)Z".to_owned())),
                 Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
                 Some(ConstantPoolEntry::InterfaceMethodref { class_index: 2, name_and_type_index: 5 }),
-                Some(ConstantPoolEntry::Utf8("net/minecraft/util/TextFormatting".to_owned())),
+                Some(ConstantPoolEntry::Utf8("xol/lostinfinity/client/TextFmt".to_owned())),
                 Some(ConstantPoolEntry::Class { name_index: 7 }),
-                Some(ConstantPoolEntry::Utf8("RED".to_owned())),
-                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/TextFormatting;".to_owned())),
+                Some(ConstantPoolEntry::Utf8("Gold".to_owned())),
+                Some(ConstantPoolEntry::Utf8("Ljava/lang/String;".to_owned())),
                 Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
                 Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
                 Some(ConstantPoolEntry::Utf8("Filtration active".to_owned())),
@@ -559,7 +559,7 @@ mod tests {
         };
         assert_eq!(
             extract_compiled_legacy_lore_from_class(&class),
-            vec!["§cFiltration active"]
+            vec!["§6Filtration active"]
         );
         class.methods.clear();
         assert!(extract_compiled_legacy_lore_from_class(&class).is_empty());
