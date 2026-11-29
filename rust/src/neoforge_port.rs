@@ -4701,12 +4701,11 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     }
 
     // Both one- and two-argument ResourceLocation constructors are common in
-    // 1.12.2 Forge. Also accept ModelResourceLocation literals used by client
-    // registration helpers; values without a texture folder are resolved
-    // against the conventional item/block directories below.
+    // 1.12.2 Forge. Do not match ModelResourceLocation: its variant identifies a
+    // baked model (for example "inventory" or blockstate properties), not a texture.
     static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)(?:new\s+)?ResourceLocation\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
+        r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
     ).expect("static ResourceLocation texture regex"));
     for capture in resource_location_pattern.captures_iter(source_text) {
         let first = capture.get(1).map(|value| value.as_str()).unwrap_or("");
@@ -4726,7 +4725,7 @@ fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<Stri
     // new ResourceLocation(MOD_ID, "items/ruby"). Recover the literal path.
     static RESLOC_PATH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::regex_cache::cached_regex(
-        r#"(?i)(?:new\s+)?ResourceLocation\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
+        r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
     ).expect("static ResourceLocation path regex"));
     for capture in resource_location_path_pattern.captures_iter(source_text) {
         if let Some(path) = capture.get(1) {
@@ -5230,6 +5229,22 @@ mod tests {
             false,
         );
         assert!(references.iter().any(|value| value == "lostinfinity:textures/armor/filtration_mask.png"));
+    }
+
+    #[test]
+    fn resource_location_textures_are_linked_but_model_variants_are_not() {
+        let references = texture_references_from_source(
+            r#"
+                new ResourceLocation("targetmod:items/direct_icon");
+                new ResourceLocation(MOD_ID, "items/namespace_constant_icon");
+                new ModelResourceLocation("targetmod:ruby", "inventory");
+            "#,
+            false,
+        );
+        assert!(references.iter().any(|value| value == "targetmod:items/direct_icon"));
+        assert!(references.iter().any(|value| value == "items/namespace_constant_icon"));
+        assert!(!references.iter().any(|value| value == "inventory"));
+        assert!(!references.iter().any(|value| value == "targetmod:ruby"));
     }
 
     #[test]

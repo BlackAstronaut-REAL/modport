@@ -72,7 +72,7 @@ fn extract_component_lore_expression(expression: &str) -> Vec<String> {
 
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
-        crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
+        crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
             .expect("static tooltip add regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
@@ -788,6 +788,23 @@ mod tests {
                 "Plain text",
                 "§eUnique",
             ]
+        );
+    }
+
+    #[test]
+    fn recognizes_standalone_and_prefixed_tooltip_collection_names() {
+        let source = r#"
+            public void addInformation(List<String> tooltip) {
+                tooltip.add("Legacy tooltip");
+            }
+            public void appendHoverText(List<Component> tooltipComponents) {
+                tooltipComponents.add(Component.literal("Modern tooltip")
+                    .withStyle(ChatFormatting.GOLD));
+            }
+        "#;
+        assert_eq!(
+            extract_legacy_lore(source),
+            vec!["Legacy tooltip", "§6Modern tooltip"]
         );
     }
 
