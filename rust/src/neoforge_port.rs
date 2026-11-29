@@ -4839,17 +4839,28 @@ fn find_texture_reference(textures_root: &Path, mod_id: &str, registry_id: &str,
 
 fn texture_lookup_stems(registry_id: &str, class_name: &str) -> BTreeSet<String> {
     let mut wanted = BTreeSet::new();
-    let registry_name = registry_id.split_once(':').map(|(_, name)| name).unwrap_or(registry_id);
+    let registry_name = registry_id
+        .split_once(':')
+        .map(|(_, name)| name)
+        .unwrap_or(registry_id);
     let registry_stem = compact(registry_name);
     if !registry_stem.is_empty() {
         wanted.insert(registry_stem);
     }
 
     let normalized_class = class_name.replace('\\', "/");
-    let without_extension = normalized_class.strip_suffix(".class").unwrap_or(&normalized_class);
-    let path_simple = without_extension.rsplit('/').next().unwrap_or(without_extension);
+    let without_extension = normalized_class
+        .strip_suffix(".class")
+        .unwrap_or(&normalized_class);
+    let path_simple = without_extension
+        .rsplit('/')
+        .next()
+        .unwrap_or(without_extension);
     let class_simple = path_simple.rsplit('.').next().unwrap_or(path_simple);
-    let class_simple = class_simple.rsplit(|ch: char| ch as u32 == 36).next().unwrap_or(class_simple);
+    let class_simple = class_simple
+        .rsplit(|ch: char| ch as u32 == 36)
+        .next()
+        .unwrap_or(class_simple);
     let compact_class = compact(class_simple);
     if !compact_class.is_empty() {
         wanted.insert(compact_class);
@@ -4880,9 +4891,13 @@ fn find_texture_reference_indexed(
     }
 
     let wanted = texture_lookup_stems(registry_id, class_name);
-    let registry_name = registry_id.split_once(':').map(|(_, name)| name).unwrap_or(registry_id);
+    let registry_name = registry_id
+        .split_once(':')
+        .map(|(_, name)| name)
+        .unwrap_or(registry_id);
     let registry_stem = compact(registry_name);
-    let mut candidates: Vec<&String> = wanted.iter()
+    let mut candidates: Vec<&String> = wanted
+        .iter()
         .filter_map(|stem| textures.by_stem.get(stem))
         .flatten()
         .collect();
@@ -4892,14 +4907,17 @@ fn find_texture_reference_indexed(
             Path::new(path.as_str())
                 .file_stem()
                 .and_then(|value| value.to_str())
-                .unwrap_or("")
+                .unwrap_or(""),
         );
         (stem != registry_stem, path.to_ascii_lowercase())
     });
 
     let path = candidates.first()?;
     let relative = Path::new(path.as_str()).with_extension("");
-    Some(format!("{mod_id}:{}", relative.to_string_lossy().replace('\\', "/")))
+    Some(format!(
+        "{mod_id}:{}",
+        relative.to_string_lossy().replace('\\', "/")
+    ))
 }
 
 fn write_json_file(path: &Path, value: &Value) -> Result<()> {
