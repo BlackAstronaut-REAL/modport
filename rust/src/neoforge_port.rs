@@ -5225,6 +5225,43 @@ mod tests {
     }
 
     #[test]
+    fn links_compiled_filtration_mask_texture_and_custom_armor_model() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let armor_sources = crate::mcreator_armor::discover_armor_sources(&[fixture.clone()]).unwrap();
+        let resources = tempdir().unwrap();
+        let source_texture = fixture.join("assets/lostinfinity/textures/armor/filtration_mask.png");
+        let target_texture = resources.path()
+            .join("assets/lostinfinity/textures/armor/filtration_mask.png");
+        fs::create_dir_all(target_texture.parent().unwrap()).unwrap();
+        fs::copy(&source_texture, &target_texture).unwrap();
+
+        let armors = collect_native_armors(
+            &armor_sources,
+            &[],
+            &LegacyLanguageLoreIndex::default(),
+            &BTreeMap::new(),
+            &[],
+            resources.path(),
+            "lostinfinity",
+        ).unwrap();
+        let mask = armors.iter()
+            .find(|armor| armor.source_prefix.eq_ignore_ascii_case("FiltrationMask"))
+            .expect("Filtration Mask should become a native armor set/material");
+        assert_eq!(mask.pieces.len(), 1);
+        let piece = &mask.pieces[0];
+        assert_eq!(piece.part, "helmet");
+        assert_eq!(piece.id, "filtration_mask");
+        assert!(piece.generated_model_class.as_deref().is_some_and(|name| name.contains("ModelArmorFiltrationMask")));
+        assert!(piece.model_source_path.as_deref().is_some_and(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ModelArmorFiltrationMask.class")
+        }));
+        assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_1.png").is_file());
+        assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_2.png").is_file());
+    }
+
+    #[test]
     fn assigns_generated_items_and_block_items_to_recovered_creative_tabs() {
         let temp = tempdir().unwrap();
         fs::write(temp.path().join("BaseBlade.java"), r#"
