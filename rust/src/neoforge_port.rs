@@ -2434,9 +2434,18 @@ fn collect_native_armor_models(
 }
 
 fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSource]) -> String {
+    // Armor model classes live in the sibling client.model package. Import each
+    // generated class explicitly so the registration method can resolve its
+    // layer location and method reference from the client package.
+    let model_imports = models.iter()
+        .map(|model| format!("import {package}.client.model.{};\\n", model.generated_class))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join("");
     let mut body = format!(r#"package {package}.client;
 
-import {package}.NeoForgeMod;
+{model_imports}import {package}.NeoForgeMod;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -3070,6 +3079,11 @@ fn generate_custom_armor_item_java(
     let components: Vec<String> = lore.iter()
         .flat_map(|line| lore_component_expressions(line))
         .collect();
+    let formatting_import = if components.iter().any(|component| component.contains("ChatFormatting.")) {
+        "import net.minecraft.ChatFormatting;\\n"
+    } else {
+        ""
+    };
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
@@ -3079,7 +3093,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.EquipmentSlot;
+{formatting_import}import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
@@ -5388,6 +5402,35 @@ mod tests {
         let models = collect_native_armor_models(&armors, "lostinfinity", "com.example.converted", &mut model_warnings);
         assert_eq!(models.len(), 1, "the compiled armor geometry should be emitted: {model_warnings:?}");
         assert!(models[0].model_java.contains("class ConvertedModelArmorFiltrationMask"));
+    }
+
+    #[test]
+    fn generated_armor_sources_import_their_model_types_and_lore_formatting() {
+        let model = NativeArmorModelSource {
+            source_path: "ModelArmorWing.class".to_owned(),
+            generated_class: "ConvertedModelArmorWing".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let event_java = generate_armor_models_event_java("com.example.converted", &[model]);
+        assert!(event_java.contains(
+            "import com.example.converted.client.model.ConvertedModelArmorWing;"
+        ));
+        assert!(event_java.contains(
+            "event.registerLayerDefinition(ConvertedModelArmorWing.LAYER_LOCATION, ConvertedModelArmorWing::createBodyLayer);"
+        ));
+
+        let item_java = generate_custom_armor_item_java(
+            "com.example.converted",
+            "CustomArmorWing",
+            "ConvertedModelArmorWing",
+            "wing_armor",
+            "helmet",
+            100,
+            &["§6Golden legacy lore".to_owned()],
+        );
+        assert!(item_java.contains("import net.minecraft.ChatFormatting;"));
+        assert!(item_java.contains("ChatFormatting.GOLD"));
     }
 
     #[test]
