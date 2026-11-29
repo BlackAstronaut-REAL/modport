@@ -1,0 +1,127 @@
+name: Apple Silicon build
+
+on:
+  push:
+    branches: [build/apple-silicon]
+    paths:
+      - "rust/**"
+      - ".github/workflows/apple-silicon.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/apple-silicon.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS arm64
+    # macos-15 is a native Apple Silicon (ARM64) GitHub-hosted runner.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      APPLE_TARGET: aarch64-apple-darwin
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Apple Silicon Rust target
+        run: rustup target add "${{ env.APPLE_TARGET }}"
+
+      - name: Verify native runner architecture
+        shell: bash
+        run: |
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "Rust host: $host"
+          if [[ "$host" != "$APPLE_TARGET" ]]; then
+            echo "Expected a native Apple Silicon runner ($APPLE_TARGET)." >&2
+            exit 1
+          fi
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust -> target
+            rust/desktop -> target
+
+      - name: Check formatting
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+          cargo fmt --manifest-path rust/desktop/Cargo.toml --all -- --check
+
+      - name: Test conversion engine
+        run: cargo test --manifest-path rust/Cargo.toml --all-targets --target "${{ env.APPLE_TARGET }}"
+
+      - name: Test desktop application
+        run: cargo test --manifest-path rust/desktop/Cargo.toml --target "${{ env.APPLE_TARGET }}"
+
+      - name: Build CLI for Apple Silicon
+        run: cargo build --release --manifest-path rust/Cargo.toml --target "${{ env.APPLE_TARGET }}"
+
+      - name: Build desktop application for Apple Silicon
+        run: cargo build --release --manifest-path rust/desktop/Cargo.toml --target "${{ env.APPLE_TARGET }}"
+
+      - name: Verify ARM64 Mach-O binaries and create macOS app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="rust/target/$APPLE_TARGET/release/mojmodelbridge"
+          desktop="rust/desktop/target/$APPLE_TARGET/release/mojmodelbridge-desktop"
+
+          test -x "$cli"
+          test -x "$desktop"
+          lipo -archs "$cli" | grep -qw arm64
+          lipo -archs "$desktop" | grep -qw arm64
+
+          mkdir -p dist/MojModelBridge.app/Contents/MacOS
+          cp "$desktop" dist/MojModelBridge.app/Contents/MacOS/MojModelBridge
+          cp "$cli" dist/MojModelBridgeCLI
+
+          cat > dist/MojModelBridge.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleDevelopmentRegion</key>
+              <string>en</string>
+              <key>CFBundleExecutable</key>
+              <string>MojModelBridge</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.blackastronaut.mojmodelbridge</string>
+              <key>CFBundleName</key>
+              <string>MojModelBridge</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>4.0.0</string>
+              <key>CFBundleVersion</key>
+              <string>4.0.0</string>
+              <key>LSMinimumSystemVersion</key>
+              <string>12.0</string>
+              <key>NSHighResolutionCapable</key>
+              <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          plutil -lint dist/MojModelBridge.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/MojModelBridge.app
+          ditto -c -k --sequesterRsrc --keepParent dist/MojModelBridge.app dist/MojModelBridge-Apple-Silicon.app.zip
+
+      - name: Upload Apple Silicon builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: MojModelBridge-macOS-Apple-Silicon-arm64
+          path: |
+            dist/MojModelBridge-Apple-Silicon.app.zip
+            dist/MojModelBridgeCLI
+          if-no-files-found: error
+          retention-days: 30
