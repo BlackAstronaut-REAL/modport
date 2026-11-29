@@ -588,15 +588,15 @@ mod tests {
         let lore = extract_compiled_legacy_lore(&class_path);
 
         assert!(lore.iter().any(|line| {
-            line.contains("Deals 100% Max Health Damage") && line.starts_with("§2")
-        }), "the Dark_Green tooltip line should retain its legacy color: {lore:?}");
+            line.contains("Deals 100% Max Health Damage") && line.starts_with("§c")
+        }), "the Red tooltip line should retain its legacy color: {lore:?}");
         assert!(lore.iter().any(|line| {
-            line.contains("Applies Blood Toxin.") && line.starts_with("§6")
-        }), "the Gold tooltip line should retain its legacy color: {lore:?}");
+            line.contains("Applies Blood Toxin.") && line.starts_with("§2")
+        }), "the Dark_Green tooltip line should retain its legacy color: {lore:?}");
         assert!(lore.iter().any(|line| {
             line.contains("If Blood Toxin is already applied")
                 && line.starts_with("§6")
-        }), "the second Gold tooltip line should be retained: {lore:?}");
+        }), "the Gold tooltip line should be retained: {lore:?}");
     }
 
     #[test]
