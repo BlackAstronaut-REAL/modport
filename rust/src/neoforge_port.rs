@@ -2403,12 +2403,29 @@ fn deduplicate_blocks(blocks: &mut Vec<BlockRecord>, warnings: &mut Vec<String>)
     });
 }
 
+fn armor_model_fallback_piece(slots: &BTreeSet<String>) -> Option<&str> {
+    if slots.len() == 1 {
+        slots.iter().next().map(String::as_str)
+    } else {
+        None
+    }
+}
+
 fn collect_native_armor_models(
     armors: &[ArmorSetRecord],
     mod_id: &str,
     package: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<NativeArmorModelSource> {
+    let mut model_slots = BTreeMap::<String, BTreeSet<String>>::new();
+    for armor in armors {
+        for piece in &armor.pieces {
+            if let Some(source_path) = piece.model_source_path.as_ref() {
+                model_slots.entry(source_path.clone()).or_default().insert(piece.part.clone());
+            }
+        }
+    }
+
     let mut output = Vec::new();
     let mut seen = BTreeSet::new();
     for armor in armors {
@@ -2429,8 +2446,10 @@ fn collect_native_armor_models(
                     continue;
                 }
             };
+            let fallback_piece = model_slots.get(source_path)
+                .and_then(armor_model_fallback_piece);
             let generated = match crate::mcreator_model::generate_neoforge_armor_model_sources_for_slot(
-                &parsed, generated_class, mod_id, package, Some(piece.part.as_str())
+                &parsed, generated_class, mod_id, package, fallback_piece
             ) {
                 Ok(generated) => generated,
                 Err(error) => {
@@ -4979,7 +4998,9 @@ fn find_texture_reference_from_compiled_literals(
                 || lower_path.contains("/item/") || lower_path.starts_with("item/") {
                 120
             } else if lower_path.contains("/armor/") || lower_path.starts_with("armor/") {
-                if lower.contains("armor") { 90 } else { 5 }
+                // getArmorTexture() names the UV-mapped material layer, not
+                // the inventory icon. The ArmorMaterial layer resolver handles it separately.
+                -60
             } else if lower_path.contains("/entity/") || lower_path.contains("/entities/")
                 || lower_path.contains("/blocks/") || lower_path.contains("/block/") {
                 -60
@@ -5191,6 +5212,11 @@ fn find_texture_reference_from_source_indexed(
         }
     }
     for candidate in candidates {
+        // Item/block sprites are stitched from atlas folders. Armor, entity,
+        // GUI and other direct-path textures are not inventory/block sprites.
+        if is_non_sprite_texture_folder(&candidate.to_ascii_lowercase()) {
+            continue;
+        }
         let key = format!("{}.png", candidate.to_ascii_lowercase());
         if let Some(actual) = files.get(&key) {
             let without_extension = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
@@ -6808,5 +6834,57 @@ mod tests {
         assert_eq!(recover_item_properties(&item_source).durability, Some(321));
         assert_eq!(recover_constant_getter(&item_source.source_text, "getItemStackLimit"), Some(16.0));
     }
+
+    #[test]
+    fn shared_armor_geometry_is_not_locked_to_the_first_equipment_slot() {
+        let single_slot = BTreeSet::from(["body".to_owned()]);
+        assert_eq!(armor_model_fallback_piece(&single_slot), Some("body"));
+
+        let shared_slots = BTreeSet::from([
+            "body".to_owned(),
+            "helmet".to_owned(),
+            "leggings".to_owned(),
+            "boots".to_owned(),
+        ]);
+        assert_eq!(
+            armor_model_fallback_piece(&shared_slots),
+            None,
+            "generic bones in a shared four-piece model must not all become chest-only"
+        );
+    }
+
+    #[test]
+    fn armor_item_icon_lookup_never_uses_the_uv_mapped_armor_atlas() {
+        let temp = tempdir().unwrap();
+        let textures_root = temp.path().join("assets/demo/textures");
+        fs::create_dir_all(textures_root.join("items")).unwrap();
+        fs::create_dir_all(textures_root.join("armor")).unwrap();
+        fs::write(textures_root.join("items/filtration_mask.png"), b"inventory-icon").unwrap();
+        fs::write(textures_root.join("armor/filtration_mask.png"), b"uv-atlas").unwrap();
+
+        let index = TextureIndex::build(&textures_root);
+        let compiled_literals = vec![
+            "demo:armor/filtration_mask.png".to_owned(),
+            "demo:items/filtration_mask.png".to_owned(),
+        ];
+        assert_eq!(
+            find_texture_reference_from_compiled_literals(&index, "demo", &compiled_literals, false)
+                .as_deref(),
+            Some("demo:items/filtration_mask"),
+            "the explicit item sprite must outrank the armor UV atlas"
+        );
+
+        let armor_only = r#"
+            class FiltrationMask {
+                ResourceLocation armorLayer = new ResourceLocation("demo:armor/filtration_mask");
+            }
+        "#;
+        assert_eq!(
+            find_texture_reference_from_source_indexed(&index, "demo", armor_only, false),
+            None,
+            "an armor-layer reference alone must not become an item model layer0 sprite"
+        );
+    }
+
 
 }

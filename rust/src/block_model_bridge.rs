@@ -50,25 +50,31 @@ fn asset_namespaces(root: &Path, modid: &str, section: &str) -> Vec<PathBuf> {
 }
 
 fn collect_model_refs(state: &Value) -> Vec<String> {
-    let mut refs = Vec::new();
-    if let Some(variants) = state.get("variants").and_then(Value::as_object) {
-        for variant in variants.values() {
-            if let Some(model) = variant.get("model").and_then(Value::as_str) {
-                refs.push(model.to_owned());
-            } else if let Some(entries) = variant.as_array() {
-                for entry in entries {
-                    if let Some(model) = entry.get("model").and_then(Value::as_str) { refs.push(model.to_owned()); }
+    fn visit(value: &Value, output: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(model) = map.get("model").and_then(Value::as_str) {
+                    if !output.iter().any(|existing| existing == model) {
+                        output.push(model.to_owned());
+                    }
+                }
+                // Multipart apply values may be objects or arrays, and model
+                // references can be nested below variant/condition structures.
+                for child in map.values() {
+                    visit(child, output);
                 }
             }
-        }
-    }
-    if let Some(parts) = state.get("multipart").and_then(Value::as_array) {
-        for part in parts {
-            if let Some(model) = part.get("apply").and_then(|apply| apply.get("model")).and_then(Value::as_str) {
-                refs.push(model.to_owned());
+            Value::Array(values) => {
+                for child in values {
+                    visit(child, output);
+                }
             }
+            _ => {}
         }
     }
+
+    let mut refs = Vec::new();
+    visit(state, &mut refs);
     refs
 }
 
@@ -383,12 +389,11 @@ pub fn copy_source_block_model_resources(
             if !base.is_dir() {
                 continue;
             }
+
             let blockstate = base.join("blockstates").join(format!("{registry}.json"));
-            let mut wanted_models = BTreeSet::new();
+            let mut pending_models = Vec::<String>::new();
             if let Some(payload) = read_json(&blockstate) {
-                for reference in collect_model_refs(&payload) {
-                    wanted_models.insert(reference);
-                }
+                pending_models.extend(collect_model_refs(&payload));
                 let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
                 let destination = output_assets.join("blockstates").join(format!("{registry}.json"));
                 if let Some(parent) = destination.parent() {
@@ -402,9 +407,17 @@ pub fn copy_source_block_model_resources(
                 }
             }
 
-            wanted_models.insert(registry.clone());
+            // A world blockstate may reference a child model whose parent is
+            // another mod-owned model. Copy that parent chain as well: copying
+            // only the direct child leaves placed geometry unbaked even when
+            // its separate dropped-item model still renders.
+            pending_models.push(registry.clone());
+            let mut processed_refs = BTreeSet::<String>::new();
             let models_root = base.join("models/block");
-            for reference in wanted_models {
+            while let Some(reference) = pending_models.pop() {
+                if !processed_refs.insert(reference.to_ascii_lowercase()) {
+                    continue;
+                }
                 let Some(relative) = safe_model_reference(&reference, source_modid) else {
                     continue;
                 };
@@ -415,6 +428,11 @@ pub fn copy_source_block_model_resources(
                 let Some(payload) = read_json(&source) else {
                     continue;
                 };
+
+                if let Some(parent) = payload.get("parent").and_then(Value::as_str) {
+                    pending_models.push(parent.to_owned());
+                }
+
                 let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
                 let destination = output_assets.join("models/block").join(&relative);
                 if let Some(parent) = destination.parent() {
@@ -450,7 +468,13 @@ mod tests {
                 "facing=north": {"model":"demo:block/duct"},
                 "facing=south": [{"model":"demo:block/duct_alt","y":180}]
             },
-            "multipart": [{"apply":{"model":"demo:block/duct_joint"}}]
+            "multipart": [{
+                "when": {"powered": "true"},
+                "apply": [
+                    {"model":"demo:block/duct_joint"},
+                    {"model":"demo:block/duct_overlay"}
+                ]
+            }]
         });
         fs::write(&blockstate, serde_json::to_vec(&blockstate_json).unwrap()).unwrap();
         for name in ["duct", "duct_alt", "duct_joint"] {
@@ -461,12 +485,22 @@ mod tests {
                 "textures":{"all":"demo:block/duct"}
             })).unwrap()).unwrap();
         }
+        let overlay = assets.join("models/block/duct_overlay.json");
+        fs::write(&overlay, serde_json::to_vec(&json!({
+            "parent":"demo:block/duct_parent",
+            "textures":{"all":"demo:block/duct"}
+        })).unwrap()).unwrap();
+        let parent = assets.join("models/block/duct_parent.json");
+        fs::write(&parent, serde_json::to_vec(&json!({
+            "parent":"minecraft:block/cube_all",
+            "textures":{"all":"demo:block/duct"}
+        })).unwrap()).unwrap();
 
         let output = temp.path().join("workspace");
         let copied = copy_source_block_model_resources(
             &[source], "demo", "converted", "duct", &output
         ).unwrap();
-        assert_eq!(copied.len(), 4);
+        assert_eq!(copied.len(), 6, "blockstate, four referenced models, and the custom parent should be copied");
         let target_state = output.join("src/main/resources/assets/converted/blockstates/duct.json");
         let state: Value = serde_json::from_slice(&fs::read(target_state).unwrap()).unwrap();
         assert_eq!(state["variants"]["facing=north"]["model"], "converted:block/duct");
@@ -478,6 +512,11 @@ mod tests {
         assert_eq!(model["textures"]["all"], "converted:block/duct");
         assert!(output.join("src/main/resources/assets/converted/models/block/duct_alt.json").is_file());
         assert!(output.join("src/main/resources/assets/converted/models/block/duct_joint.json").is_file());
+        assert!(output.join("src/main/resources/assets/converted/models/block/duct_overlay.json").is_file());
+        let copied_parent: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/assets/converted/models/block/duct_parent.json")
+        ).unwrap()).unwrap();
+        assert_eq!(copied_parent["parent"], "minecraft:block/cube_all");
     }
 
     #[test]

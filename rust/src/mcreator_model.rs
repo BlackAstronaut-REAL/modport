@@ -343,6 +343,31 @@ pub struct GeneratedAnimationJava {
     pub records: Vec<McreatorAnimationRecord>,
 }
 
+fn armor_name_tokens(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut previous_was_lower_or_digit = false;
+
+    for ch in value.chars() {
+        if !ch.is_ascii_alphanumeric() {
+            if !token.is_empty() {
+                tokens.push(std::mem::take(&mut token));
+            }
+            previous_was_lower_or_digit = false;
+            continue;
+        }
+        if ch.is_ascii_uppercase() && previous_was_lower_or_digit && !token.is_empty() {
+            tokens.push(std::mem::take(&mut token));
+        }
+        token.push(ch.to_ascii_lowercase());
+        previous_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+}
+
 pub fn inferred_armor_slot_for_part(
     model: &ParsedModel,
     index: usize,
@@ -353,15 +378,19 @@ pub fn inferred_armor_slot_for_part(
         return None;
     }
     let part = model.parts.get(index)?;
-    let source = format!("{} {} {}", part.variable, part.name, part.source_name).to_ascii_lowercase();
-    let has = |words: &[&str]| words.iter().any(|word| source.contains(word));
+    let tokens = [
+        armor_name_tokens(&part.variable),
+        armor_name_tokens(&part.name),
+        armor_name_tokens(&part.source_name),
+    ].concat();
+    let has = |words: &[&str]| words.iter().any(|word| tokens.iter().any(|token| token == word));
     if has(&["helmet", "headguard", "head", "helm", "mask", "visor", "goggle", "face", "crown"]) {
         return Some("HEAD");
     }
-    if has(&["boot", "foot", "feet", "shoe", "ankle", "toe"]) {
+    if has(&["boot", "boots", "foot", "feet", "shoe", "shoes", "ankle", "toe"]) {
         return Some("FEET");
     }
-    if has(&["leg", "thigh", "shin", "knee", "pants", "greave"]) {
+    if has(&["leg", "legs", "thigh", "shin", "knee", "pants", "greave"]) {
         return Some("LEGS");
     }
     if has(&["body", "torso", "chest", "breast", "arm", "shoulder", "wing", "back", "spine", "belt"]) {
@@ -1030,6 +1059,42 @@ mod tests {
             ]}}
         })];
         model
+    }
+
+    #[test]
+    fn armor_slot_inference_uses_name_tokens_instead_of_substrings() {
+        let mut parsed = model();
+        parsed.parts[0].name = "charm".into();
+        parsed.parts[0].variable = "charm".into();
+        parsed.parts[0].source_name = "charm".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            None,
+            "an unrelated name containing 'arm' must not become chest armor"
+        );
+
+        parsed.parts[0].name = "leftArm".into();
+        parsed.parts[0].variable = "leftArm".into();
+        parsed.parts[0].source_name = "leftArm".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            Some("CHEST"),
+            "camel-case limb names must still be recognized"
+        );
+
+        parsed.parts[0].name = "filtrationMask".into();
+        parsed.parts[0].variable = "filtrationMask".into();
+        parsed.parts[0].source_name = "filtrationMask".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            Some("HEAD")
+        );
     }
 
     #[test]
