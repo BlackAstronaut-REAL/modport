@@ -843,6 +843,24 @@ mod tests {
     }
 
     #[test]
+    fn reconstructs_and_emits_the_real_lost_infinity_bionic_armor_model() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let model_path = fixture.join(
+            "xol/lostinfinity/item/armor/model/ModelArmorBionicVeggitron.class"
+        );
+        let parsed = parse_model_source_with_args(&model_path, &[])
+            .expect("the compiled Lost Infinity armor model should parse");
+        assert!(!parsed.parts.is_empty(), "the compiled armor model should contain geometry");
+
+        let generated = generate_neoforge_armor_model_sources(
+            &parsed, "ConvertedModelArmorBionicVeggitron", "lostinfinity", "com.example.lostinfinity"
+        ).expect("the compiled Lost Infinity armor model should generate NeoForge Java");
+        assert!(generated.source.contains("public void setArmorSlot(EquipmentSlot equipmentSlot)"));
+        assert!(generated.source.contains("addOrReplaceChild("));
+    }
+
+    #[test]
     fn emits_custom_armor_model_with_equipment_slot_visibility_hook() {
         let generated = generate_neoforge_armor_model_sources(
             &model(), "ConvertedModelArmorWing", "demo_mod", "demo.mod"
