@@ -1168,6 +1168,62 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn recognizes_compiled_armor_equipment_slot_and_custom_model_reference() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, MemberInfo};
+        use crate::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("net/minecraft/inventory/EntityEquipmentSlot".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("HEAD".into())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/inventory/EntityEquipmentSlot;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 2, name_and_type_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask".into())),
+                Some(ConstantPoolEntry::Class { name_index: 7 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0,
+                name: "<init>".into(),
+                descriptor: "(Ljava/lang/String;Lnet/minecraft/inventory/EntityEquipmentSlot;)V".into(),
+                attributes: Vec::new(),
+                code: None,
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let compiled = CompiledRegistryIndex {
+            classes: BTreeMap::from([(
+                "ItemFiltrationMask".into(),
+                CompiledClassInfo {
+                    class_name: "xol/lostinfinity/item/armor/ItemFiltrationMask".into(),
+                    superclass: "net/minecraft/item/ItemArmor".into(),
+                    access_flags: 0x0001,
+                    path: PathBuf::from("ItemFiltrationMask.class"),
+                },
+            )]),
+            ..CompiledRegistryIndex::default()
+        };
+
+        assert_eq!(compiled_armor_slot(&class), Some("helmet"));
+        assert!(compiled_uses_dynamic_armor_slots(&class));
+        assert_eq!(
+            compiled_armor_model_class(&class).as_deref(),
+            Some("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask")
+        );
+        assert!(compiled_is_item_armor("ItemFiltrationMask", &compiled));
+    }
+
+    #[test]
     fn groups_legacy_armor_fields_into_one_set() {
         let source = r#"
             public class ModItems {
