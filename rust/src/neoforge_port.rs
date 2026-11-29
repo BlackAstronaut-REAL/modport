@@ -4982,6 +4982,138 @@ fn find_texture_reference_from_compiled_literals(
     Some(format!("{mod_id}:{}", relative.to_string_lossy().replace('\\', "/")))
 }
 
+fn find_block_texture_from_blockstate(
+    textures: &TextureIndex,
+    mod_id: &str,
+    namespace_root: &Path,
+    block_id: &str,
+) -> Option<String> {
+    if !textures.exists {
+        return None;
+    }
+    let state_path = namespace_root.join("blockstates").join(format!("{block_id}.json"));
+    let state: Value = serde_json::from_slice(&fs::read(&state_path).ok()?).ok()?;
+    let models_root = namespace_root.join("models");
+    let mut model_ids = BTreeSet::new();
+
+    fn collect_models(value: &Value, output: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(model) = map.get("model").and_then(Value::as_str) {
+                    output.insert(model.to_owned());
+                }
+                for child in map.values() {
+                    collect_models(child, output);
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    collect_models(child, output);
+                }
+            }
+            _ => {}
+        }
+    }
+    collect_models(&state, &mut model_ids);
+
+    fn model_candidates(models_root: &Path, model_id: &str) -> Vec<PathBuf> {
+        let model_path = model_id.split_once(':').map(|(_, path)| path).unwrap_or(model_id);
+        let path = Path::new(model_path);
+        let mut candidates = Vec::new();
+        candidates.push(models_root.join(path).with_extension("json"));
+        if path.components().next().and_then(|part| part.as_os_str().to_str()) != Some("block") {
+            candidates.push(models_root.join("block").join(path).with_extension("json"));
+        }
+        candidates.dedup();
+        candidates
+    }
+
+    fn texture_file(textures: &TextureIndex, value: &str, mod_id: &str) -> Option<String> {
+        let (namespace, raw_path) = value.split_once(':').unwrap_or((mod_id, value));
+        if !namespace.eq_ignore_ascii_case(mod_id) {
+            return None;
+        }
+        let mut path = raw_path.trim_start_matches('/').to_owned();
+        if let Some(rest) = path.strip_prefix("textures/") {
+            path = rest.to_owned();
+        }
+        if !path.to_ascii_lowercase().ends_with(".png") {
+            path.push_str(".png");
+        }
+        textures.by_lower.get(&path.to_ascii_lowercase()).cloned()
+    }
+
+    fn resolve_texture_alias<'a>(
+        key: &'a str,
+        map: &'a serde_json::Map<String, Value>,
+        visited: &mut BTreeSet<String>,
+    ) -> Option<&'a str> {
+        if !visited.insert(key.to_owned()) {
+            return None;
+        }
+        let value = map.get(key)?.as_str()?;
+        if let Some(alias) = value.strip_prefix('#') {
+            resolve_texture_alias(alias, map, visited)
+        } else {
+            Some(value)
+        }
+    }
+
+    fn collect_model_textures(
+        textures: &TextureIndex,
+        models_root: &Path,
+        mod_id: &str,
+        model_id: &str,
+        visited_models: &mut BTreeSet<String>,
+        output: &mut Vec<(i32, String)>,
+        depth: usize,
+    ) {
+        if depth > 12 || !visited_models.insert(model_id.to_owned()) {
+            return;
+        }
+        if model_id.split_once(':')
+            .is_some_and(|(namespace, _)| !namespace.eq_ignore_ascii_case(mod_id)) {
+            return;
+        }
+        for model_path in model_candidates(models_root, model_id) {
+            let Ok(bytes) = fs::read(&model_path) else { continue; };
+            let Ok(model) = serde_json::from_slice::<Value>(&bytes) else { continue; };
+            if let Some(texture_map) = model.get("textures").and_then(Value::as_object) {
+                for (name, score) in [
+                    ("all", 120), ("front", 115), ("side", 110), ("texture", 105),
+                    ("top", 100), ("particle", 70), ("bottom", 60),
+                ] {
+                    let Some(value) = resolve_texture_alias(name, texture_map, &mut BTreeSet::new()) else {
+                        continue;
+                    };
+                    if let Some(path) = texture_file(textures, value, mod_id) {
+                        output.push((score, path));
+                    }
+                }
+            }
+            if let Some(parent) = model.get("parent").and_then(Value::as_str) {
+                if !parent.starts_with("block/") {
+                    collect_model_textures(
+                        textures, models_root, mod_id, parent, visited_models, output, depth + 1
+                    );
+                }
+            }
+            return;
+        }
+    }
+
+    let mut matches = Vec::<(i32, String)>::new();
+    for model_id in model_ids {
+        collect_model_textures(
+            textures, &models_root, mod_id, &model_id, &mut BTreeSet::new(), &mut matches, 0
+        );
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let (_, path) = matches.into_iter().next()?;
+    let relative = path.strip_suffix(".png").unwrap_or(&path);
+    Some(format!("{mod_id}:{relative}"))
+}
+
 fn find_texture_reference_for_source_indexed(
     textures: &TextureIndex,
     mod_id: &str,
@@ -5233,20 +5365,41 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn resolves_blockstate_model_textures_before_unrelated_compiled_literals() {
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/lost-infinity-1.12.2");
-        let textures = TextureIndex::build(&fixture.join("assets/lostinfinity/textures"));
-        let state = fixture.join("assets/lostinfinity/blockstates/cthulhu_spawner.json");
+    fn resolves_registered_block_textures_from_generated_resources() {
+        let temp = tempdir().unwrap();
+        let namespace = temp.path().join("assets/examplemod");
+        let textures_root = namespace.join("textures");
+        fs::create_dir_all(namespace.join("blockstates")).unwrap();
+        fs::create_dir_all(namespace.join("models/block")).unwrap();
+        fs::create_dir_all(textures_root.join("blocks")).unwrap();
+        fs::create_dir_all(textures_root.join("entity/cthulhu")).unwrap();
+
+        // Mirror packaged output resources. No repo fixture or installed mod is required.
+        fs::write(
+            namespace.join("blockstates/cthulhu_spawner.json"),
+            r#"{ "variants": { "facing=north": { "model": "examplemod:cthulhu_spawner" } } }"#,
+        ).unwrap();
+        fs::write(
+            namespace.join("models/block/cthulhu_spawner.json"),
+            r#"{ "parent": "block/orientable", "textures": {
+                "top": "examplemod:blocks/cthulhu_spawner_top",
+                "front": "examplemod:blocks/cthulhu_spawner_front",
+                "side": "examplemod:blocks/cthulhu_spawner_side"
+            } }"#,
+        ).unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_front.png"), b"front").unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_side.png"), b"side").unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_top.png"), b"top").unwrap();
+        fs::write(textures_root.join("entity/cthulhu/cthulhu.png"), b"unrelated entity skin").unwrap();
+
+        let textures = TextureIndex::build(&textures_root);
         let resolved = find_block_texture_from_blockstate(
-            &textures,
-            "lostinfinity",
-            &state.to_string_lossy(),
+            &textures, "examplemod", &namespace, "cthulhu_spawner"
         );
         assert_eq!(
             resolved.as_deref(),
-            Some("lostinfinity:blocks/cthulhu_spawner_front"),
-            "the blockstate's referenced model must win over unrelated entity texture literals"
+            Some("examplemod:blocks/cthulhu_spawner_front"),
+            "registered blocks must use the referenced model texture, not an unrelated entity skin"
         );
     }
 
