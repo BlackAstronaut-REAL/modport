@@ -31,6 +31,9 @@ pub struct CompiledRegistryIndex {
     pub registries: BTreeMap<String, BTreeSet<String>>,
     /// JVM owner#field -> concrete class assigned to that static field.
     pub field_classes: BTreeMap<String, String>,
+    /// Registry name -> unlocalized name passed to the builder chain that created it
+    /// (`new Item().setUnlocalizedName("ruby")`); legacy icons derive from this.
+    pub registry_unlocalized: BTreeMap<String, String>,
     /// Decoded class files retained for lambda resolution and downstream exporters.
     pub parsed_classes: HashMap<String, Arc<ClassFile>>,
     /// Original path -> decoded class, matching the winning simple-name class index.
@@ -172,19 +175,46 @@ fn store_reference_local(opcode: u8, operands: &[u8], value: Value, locals: &mut
     true
 }
 
+/// Builder-style setters (`new Item().setUnlocalizedName("x")`) return the receiver;
+/// keep the constructed class so the eventual putstatic/register call sees it.
+fn fluent_result(op: u8, receiver: Value, ret: &crate::bytecode::JvmType) -> Value {
+    if op == 0xb8 || !matches!(ret, crate::bytecode::JvmType::Object(_)) { return Value::Unknown; }
+    match receiver { Value::New(_) | Value::Object(_) => receiver, _ => Value::Unknown }
+}
+
 fn static_field_assignments(
     class: &ClassFile,
     parsed_classes: &HashMap<String, Arc<ClassFile>>,
-) -> BTreeMap<String, String> {
-    let owner = class.this_name().unwrap_or("");
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    // Legacy mods commonly assign content holders in FMLPreInitializationEvent
+    // handlers rather than <clinit>, so every method is interpreted; <clinit>
+    // goes first so it keeps precedence on duplicate keys.
     let mut output = BTreeMap::new();
-    let Some(method) = class.methods.iter().find(|method| method.name == "<clinit>") else {
-        return output;
-    };
-    let Some(code) = method.code.as_ref() else { return output };
-    let Ok(instructions) = decode_instructions(&code.code) else { return output };
+    let mut unloc_out = BTreeMap::new();
+    let mut methods: Vec<_> = class.methods.iter().filter(|m| m.code.is_some()).collect();
+    methods.sort_by_key(|m| m.name != "<clinit>");
+    for method in methods {
+        let mut local = BTreeMap::new();
+        let mut local_unloc = BTreeMap::new();
+        static_field_assignments_in_method(class, method, parsed_classes, &mut local, &mut local_unloc);
+        for (key, value) in local { output.entry(key).or_insert(value); }
+        for (key, value) in local_unloc { unloc_out.entry(key).or_insert(value); }
+    }
+    (output, unloc_out)
+}
+
+fn static_field_assignments_in_method(
+    class: &ClassFile,
+    method: &crate::bytecode::classfile::MemberInfo,
+    parsed_classes: &HashMap<String, Arc<ClassFile>>,
+    output: &mut BTreeMap<String, String>,
+    unloc: &mut BTreeMap<String, String>,
+) {
+    let Some(code) = method.code.as_ref() else { return };
+    let Ok(instructions) = decode_instructions(&code.code) else { return };
     let mut stack = Vec::<Value>::new();
     let mut locals = vec![Value::Unknown; code.max_locals as usize];
+    let mut pending_unloc: Option<String> = None;
 
     for instruction in &instructions {
         let op = instruction.opcode;
@@ -243,6 +273,9 @@ fn static_field_assignments(
                     };
                     if let Some(class_name) = class_name {
                         output.insert(field_key(&field_owner, &name), class_name);
+                        if let Some(text) = pending_unloc.take() {
+                            unloc.insert(field_key(&field_owner, &name), text);
+                        }
                     }
                 }
             }
@@ -253,9 +286,12 @@ fn static_field_assignments(
                 let Some((_, name, descriptor)) = class.member_reference(index) else { continue };
                 let Some(parsed) = parse_method_descriptor(&descriptor).ok() else { continue };
                 let _args = pop_n(&mut stack, parsed.parameters.len());
-                if op != 0xb8 { let _receiver = pop(&mut stack); }
+                if matches!(name.as_str(), "setUnlocalizedName" | "func_77655_b" | "setBlockName" | "func_149663_c") {
+                    if let Some(Value::Text(text)) = _args.first() { pending_unloc = Some(text.clone()); }
+                }
+                let receiver = if op != 0xb8 { pop(&mut stack) } else { Value::Unknown };
                 if name != "<init>" && !matches!(parsed.return_type, crate::bytecode::JvmType::Void) {
-                    stack.push(Value::Unknown);
+                    stack.push(fluent_result(op, receiver, &parsed.return_type));
                 }
             }
             0xba => {
@@ -276,8 +312,6 @@ fn static_field_assignments(
             _ => {}
         }
     }
-    let _ = owner;
-    output
 }
 
 fn record_registration_call(
@@ -287,6 +321,7 @@ fn record_registration_call(
     args: &[Value],
     field_classes: &BTreeMap<String, String>,
     output: &mut BTreeMap<String, BTreeSet<String>>,
+    registry_fields: &mut BTreeMap<String, String>,
 ) {
     if !matches!(method_name, "registerItem" | "registerBlock" | "register" | "registerModEntity" | "registerGlobalEntityID") {
         return;
@@ -295,6 +330,9 @@ fn record_registration_call(
         if let Value::Text(text) = value { normalize_registry(text) } else { None }
     });
     let Some(registry) = registry else { return };
+    if let Some(Value::Field(field)) = args.iter().find(|v| matches!(v, Value::Field(_))) {
+        registry_fields.entry(registry.clone()).or_insert_with(|| field.clone());
+    }
 
     let mut class_name = args.iter().find_map(|value| match value {
         Value::Class(name) | Value::New(name) | Value::Object(name) | Value::Lambda(name) => Some(simple(name)),
@@ -318,6 +356,7 @@ fn scan_registrations(
     field_classes: &BTreeMap<String, String>,
     parsed_classes: &HashMap<String, Arc<ClassFile>>,
     output: &mut BTreeMap<String, BTreeSet<String>>,
+    registry_fields: &mut BTreeMap<String, String>,
 ) {
     for method in &class.methods {
         let Some(code) = method.code.as_ref() else { continue };
@@ -379,14 +418,14 @@ fn scan_registrations(
                     let Some((_, name, descriptor)) = class.member_reference(index) else { continue };
                     let Ok(parsed) = parse_method_descriptor(&descriptor) else { continue };
                     let args = pop_n(&mut stack, parsed.parameters.len());
-                    if name != "<init>" && op != 0xb8 { let _receiver = pop(&mut stack); }
+                    let receiver = if name != "<init>" && op != 0xb8 { pop(&mut stack) } else { Value::Unknown };
                     if name == "<init>" {
                         // Constructor has consumed the uninitialized reference; a
                         // duplicate left beneath it retains the concrete class.
                     } else {
-                        record_registration_call(class, instruction, &name, &args, field_classes, output);
+                        record_registration_call(class, instruction, &name, &args, field_classes, output, registry_fields);
                         if !matches!(parsed.return_type, crate::bytecode::JvmType::Void) {
-                            stack.push(Value::Unknown);
+                            stack.push(fluent_result(op, receiver, &parsed.return_type));
                         }
                     }
                 }
@@ -605,27 +644,35 @@ pub fn scan_compiled_registrations(roots: &[PathBuf]) -> Result<CompiledRegistry
     let mut parsed_entries: Vec<_> = parsed.iter().collect();
     parsed_entries.sort_by(|a, b| a.0.cmp(b.0));
 
-    let field_results: Vec<BTreeMap<String, String>> = parsed_entries.par_iter()
+    let field_results: Vec<(BTreeMap<String, String>, BTreeMap<String, String>)> = parsed_entries.par_iter()
         .map(|(_, class)| {
             let class = class.as_ref();
             static_field_assignments(class, &parsed)
         })
         .collect();
     let mut fields = BTreeMap::<String, String>::new();
-    for assignments in field_results {
+    let mut field_unloc = BTreeMap::<String, String>::new();
+    for (assignments, names) in field_results {
         fields.extend(assignments);
+        field_unloc.extend(names);
     }
     index.field_classes = fields.clone();
 
-    let registration_results: Vec<BTreeMap<String, BTreeSet<String>>> = parsed_entries.par_iter()
+    let registration_results: Vec<(BTreeMap<String, BTreeSet<String>>, BTreeMap<String, String>)> = parsed_entries.par_iter()
         .map(|(_, class)| {
             let class = class.as_ref();
             let mut registrations = BTreeMap::new();
-            scan_registrations(class, &fields, &parsed, &mut registrations);
-            registrations
+            let mut registry_fields = BTreeMap::new();
+            scan_registrations(class, &fields, &parsed, &mut registrations, &mut registry_fields);
+            (registrations, registry_fields)
         })
         .collect();
-    for registrations in registration_results {
+    for (registrations, registry_fields) in registration_results {
+        for (registry, field) in registry_fields {
+            if let Some(text) = field_unloc.get(&field) {
+                index.registry_unlocalized.entry(registry).or_insert_with(|| text.clone());
+            }
+        }
         for (class_name, registry_names) in registrations {
             index.registries.entry(class_name).or_default().extend(registry_names);
         }
@@ -753,7 +800,7 @@ mod tests {
         )]);
         let mut output = BTreeMap::new();
 
-        scan_registrations(&class, &fields, &HashMap::new(), &mut output);
+        scan_registrations(&class, &fields, &HashMap::new(), &mut output, &mut BTreeMap::new());
 
         assert_eq!(
             output.get("RubyBlock").and_then(|ids| ids.iter().next()).map(String::as_str),

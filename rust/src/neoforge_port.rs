@@ -4490,9 +4490,10 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &item.id, &item.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
         if !model_path.exists() {
-            let texture = find_item_sprite_reference_for_source_indexed(
-                &texture_index, mod_id, &item.source_path, &item.source_text, false
-            ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
+            let texture = find_explicit_icon_hint(&texture_index, mod_id, &item.source_text)
+                .or_else(|| find_item_sprite_reference_for_source_indexed(
+                    &texture_index, mod_id, &item.source_path, &item.source_text, false
+                )).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             write_json_file(&model_path, &json!({
                 "parent": "minecraft:item/generated",
@@ -5468,6 +5469,19 @@ fn texture_lookup_stems(registry_id: &str, class_name: &str) -> BTreeSet<String>
         }
     }
     wanted
+}
+
+/// Per-registration icon name captured from `setUnlocalizedName("x")` chains.
+fn find_explicit_icon_hint(textures: &TextureIndex, mod_id: &str, source_text: &str) -> Option<String> {
+    let start = source_text.rfind("// @icon:")? + "// @icon:".len();
+    let name = source_text[start..].lines().next()?.trim();
+    let name = name.strip_prefix("item.").or_else(|| name.strip_prefix("tile.")).unwrap_or(name);
+    if name.is_empty() { return None; }
+    let paths = textures.by_stem.get(&compact(name))?;
+    let path = paths.iter().filter(|p| !is_non_sprite_texture_folder(&p.to_ascii_lowercase()))
+        .min_by_key(|p| (!p.to_ascii_lowercase().starts_with("item/"), p.len()))?;
+    let reference = path.strip_suffix(".png").unwrap_or(path);
+    Some(format!("{mod_id}:{reference}"))
 }
 
 fn find_texture_reference_indexed(

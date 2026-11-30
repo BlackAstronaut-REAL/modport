@@ -1503,6 +1503,12 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
             if !seen.insert((class.clone(), registry.clone())) {
                 continue;
             }
+            let mut source_text = source_text.clone();
+            if let Some(unloc) = compiled.registry_unlocalized.get(&registry) {
+                // Legacy icons are usually built as "<modid>:" + unlocalizedName, so the
+                // per-registration name (not the shared class) identifies the sprite.
+                source_text.push_str(&format!("\n// @icon:{unloc}\n"));
+            }
             output.push(EquipmentSource {
                 class_name: class.clone(),
                 superclass: superclass.clone(),
@@ -1510,7 +1516,7 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
                 element_type: element_type.clone(),
                 tool_type: tool_type.clone(),
                 source_path: source_path.to_string_lossy().replace('\\', "/"),
-                source_text: source_text.clone(),
+                source_text,
             });
         }
     }
