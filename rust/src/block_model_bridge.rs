@@ -352,6 +352,14 @@ fn normalize_legacy_blockstate_model_paths(mut value: Value, source_modid: &str)
     fn visit(value: &mut Value, source_modid: &str) {
         match value {
             Value::Object(map) => {
+                // 1.12 blockstates used the synthetic "normal" variant for
+                // blocks without properties. Modern blockstates represent that
+                // state with the empty key instead.
+                if let Some(Value::Object(variants)) = map.get_mut("variants") {
+                    if let Some(normal) = variants.remove("normal") {
+                        variants.entry(String::new()).or_insert(normal);
+                    }
+                }
                 if let Some(Value::String(reference)) = map.get_mut("model") {
                     let (namespace, path) = reference.split_once(':')
                         .map(|(namespace, path)| (Some(namespace), path.to_owned()))
@@ -519,9 +527,10 @@ mod tests {
             &fs::read(target.join("blockstates/acid_lantern.json")).unwrap()
         ).unwrap();
         assert_eq!(
-            state["variants"]["normal"]["model"],
+            state["variants"][""]["model"],
             "converted:block/acid_lantern"
         );
+        assert!(state["variants"].get("normal").is_none());
         assert!(target.join("models/block/acid_lantern.json").is_file());
         assert!(!target.join("models/acid_lantern.json").exists());
     }
