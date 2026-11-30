@@ -6194,6 +6194,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generated_dimension_toggle_uses_the_player_starting_dimension() {
+        let routes = vec![
+            LegacyTeleportRoute {
+                destination_dimension: "demo:nonexistence".into(),
+                destination_position: Some([776, 41, 348]),
+                condition_dimension: Some("demo:nonexistence".into()),
+                condition_matches_dimension: Some(false),
+            },
+            LegacyTeleportRoute {
+                destination_dimension: "minecraft:overworld".into(),
+                destination_position: None,
+                condition_dimension: Some("demo:nonexistence".into()),
+                condition_matches_dimension: Some(true),
+            },
+        ];
+        let source = generate_legacy_action_item_java(
+            "com.example.demo",
+            "LegacyActionGalaxyBeacon",
+            "Item",
+            "Item.Properties properties",
+            "super(properties);",
+            &[],
+            &routes,
+        );
+
+        assert!(source.contains(
+            "String sourceDimension = serverPlayer.level().dimension().location().toString();"
+        ));
+        assert!(source.contains(
+            "if (sourceDimension.equals(\\"demo:nonexistence\\") == false)"
+        ));
+        assert!(source.contains(
+            "if (sourceDimension.equals(\\"demo:nonexistence\\") == true)"
+        ));
+        assert!(!source.contains(
+            "if (serverPlayer.level().dimension().location().toString().equals("
+        ));
+    }
+
+    #[test]
     fn maps_recovered_legacy_ai_tasks_and_normalizes_sound_ids() {
         let task = |target: bool, priority: i32, class: &str, args: &[&str]| AiTask {
             target, priority, class_name: class.into(), args: args.iter().map(|a| a.to_string()).collect(),
