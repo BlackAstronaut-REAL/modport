@@ -150,6 +150,53 @@ fn area_methods(source: &str) -> BTreeMap<i32, String> {
     BTreeMap::new()
 }
 
+/// Removes only parentheses that wrap the complete Java expression. Using
+/// trim_matches(')') here corrupts ordinary method calls such as randomHall().
+fn strip_outer_parentheses(mut expression: &str) -> &str {
+    expression = expression.trim();
+    loop {
+        if !expression.starts_with('(') || !expression.ends_with(')') {
+            return expression;
+        }
+        let bytes = expression.as_bytes();
+        let mut depth = 0usize;
+        let mut in_string = false;
+        let mut in_char = false;
+        let mut escaped = false;
+        let mut wraps_expression = true;
+        for (index, byte) in bytes.iter().copied().enumerate() {
+            if in_string || in_char {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\\\' {
+                    escaped = true;
+                } else if (in_string && byte == b'"') || (in_char && byte == b'\\'') {
+                    in_string = false;
+                    in_char = false;
+                }
+                continue;
+            }
+            if byte == b'"' {
+                in_string = true;
+            } else if byte == b'\\'' {
+                in_char = true;
+            } else if byte == b'(' {
+                depth += 1;
+            } else if byte == b')' {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && index + 1 < bytes.len() {
+                    wraps_expression = false;
+                    break;
+                }
+            }
+        }
+        if !wraps_expression || depth != 0 {
+            return expression;
+        }
+        expression = expression[1..expression.len() - 1].trim();
+    }
+}
+
 fn direct_random_piece(expression: &str) -> Option<Vec<String>> {
     let call = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
     let capture = call.captures(expression)?;
@@ -161,7 +208,7 @@ fn direct_random_piece(expression: &str) -> Option<Vec<String>> {
 }
 
 fn resolve_templates(source: &str, expression: &str, visited: &mut BTreeSet<String>) -> Vec<String> {
-    let expression = expression.trim().trim_matches('(').trim_matches(')').trim();
+    let expression = strip_outer_parentheses(expression);
     if let Some(values) = direct_random_piece(expression) { return values; }
     if expression.starts_with('"') && expression.ends_with('"') && expression.len() >= 2 {
         return vec![expression[1..expression.len()-1].to_owned()];
@@ -770,10 +817,6 @@ mod tests {
         assert_eq!(plan.column_offset, 12);
         assert_eq!(plan.base_y, 64);
         assert_eq!(plan.chunk_center_offset, 8);
-        eprintln!("DEBUG area methods: {:?}", area_methods(synthetic_generator()));
-        eprintln!("DEBUG room body: {:?}", java_method_body(synthetic_generator(), "roomPieces"));
-        eprintln!("DEBUG room cases: {:?}", java_method_body(synthetic_generator(), "roomPieces").map(switch_cases));
-        eprintln!("DEBUG piece keys: {:?}", plan.pieces.keys().collect::<Vec<_>>());
         assert_eq!(plan.pieces["0entry"].alternatives[0][0].templates, vec!["rooms/entry"]);
         assert_eq!(plan.pieces["0hall"].alternatives[0][0].templates,
             vec!["rooms/hall1", "rooms/hall2", "rooms/hall3"]);
