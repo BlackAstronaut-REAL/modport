@@ -341,15 +341,15 @@ fn compiled_simple_class_name(class_name: &str) -> &str {
     simple.rsplit(char::from(36)).next().unwrap_or(simple)
 }
 
-fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<String> {
+fn compiled_armor_model_classes(class: &crate::bytecode::ClassFile) -> Vec<String> {
     class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
         crate::bytecode::ConstantPoolEntry::Class { name_index } => class.utf8(*name_index),
         _ => None,
-    }).find(|name| {
+    }).filter(|name| {
         let lower = name.to_ascii_lowercase();
         let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
         !lower.starts_with("net/minecraft/") && in_model_package
-    }).map(str::to_owned)
+    }).map(str::to_owned).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn compiled_class_exposes_wearable_armor_api(
@@ -472,7 +472,8 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
         // class. Retain that class file beside its owning armor source so the
         // native exporter can parse and generate it rather than leaving it in
         // the preview-only inventory.
-        if let Some(model_internal) = compiled_armor_model_class(&parsed) {
+        let model_internals = compiled_armor_model_classes(&parsed);
+        for model_internal in model_internals {
             let model_simple = model_internal.rsplit('/').next().unwrap_or(&model_internal);
             if let Some(model_info) = compiled.classes.get(model_simple)
                 .or_else(|| compiled.classes.values().find(|candidate| {
@@ -1267,17 +1268,29 @@ mod tests {
         assert_eq!(compiled_armor_slot(&class), Some("helmet"));
         assert!(!compiled_uses_dynamic_armor_slots(&class), "Filtration Mask has a fixed equipment slot");
         assert_eq!(
-            compiled_armor_model_class(&class).as_deref(),
-            Some("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask")
+            compiled_armor_model_classes(&class),
+            vec!["xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask".to_owned()]
         );
         let mut differently_named_model = class.clone();
         differently_named_model.constant_pool[7] = Some(ConstantPoolEntry::Utf8(
             "example/armor/models/ChestplateGeometry".into()
         ));
         assert_eq!(
-            compiled_armor_model_class(&differently_named_model).as_deref(),
-            Some("example/armor/models/ChestplateGeometry"),
+            compiled_armor_model_classes(&differently_named_model),
+            vec!["example/armor/models/ChestplateGeometry".to_owned()],
             "custom model classes need not use the ModelArmor prefix"
+        );
+        let mut multi_model_class = differently_named_model.clone();
+        multi_model_class.constant_pool.push(Some(ConstantPoolEntry::Utf8(
+            "example/armor/models/HelmetGeometry".into()
+        )));
+        multi_model_class.constant_pool.push(Some(ConstantPoolEntry::Class { name_index: 9 }));
+        assert_eq!(
+            compiled_armor_model_classes(&multi_model_class),
+            vec![
+                "example/armor/models/ChestplateGeometry".to_owned(),
+                "example/armor/models/HelmetGeometry".to_owned(),
+            ]
         );
         assert!(compiled_is_item_armor("ItemFiltrationMask", &compiled));
     }

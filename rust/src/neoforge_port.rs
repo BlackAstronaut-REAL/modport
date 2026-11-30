@@ -1660,28 +1660,88 @@ fn find_compiled_armor_texture_file(
     None
 }
 
-fn linked_compiled_armor_model_path(
+fn linked_compiled_armor_model_paths(
     item_class_path: &str,
     source_paths: &[String],
-) -> Option<String> {
-    let bytes = read_compiled_source_bytes(item_class_path)?;
-    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
-    let model_internal = class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
+) -> Vec<String> {
+    let Some(bytes) = read_compiled_source_bytes(item_class_path) else { return Vec::new(); };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return Vec::new(); };
+    let model_internals: BTreeSet<String> = class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
         crate::bytecode::ConstantPoolEntry::Class { name_index } => class.utf8(*name_index),
         _ => None,
-    }).find(|name| {
+    }).filter(|name| {
         let lower = name.to_ascii_lowercase();
         let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
         !lower.starts_with("net/minecraft/") && in_model_package
-    })?;
-    let model_simple = model_internal.rsplit('/').next().unwrap_or(model_internal);
-    source_paths.iter()
-        .filter(|path| Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("class")))
-        .find(|path| {
-            Path::new(path).file_stem().and_then(|stem| stem.to_str())
-                .is_some_and(|stem| stem.eq_ignore_ascii_case(model_simple))
-        })
-        .cloned()
+    }).map(str::to_owned).collect();
+
+    let mut output = Vec::new();
+    for model_internal in model_internals {
+        let model_simple = model_internal.rsplit('/').next().unwrap_or(&model_internal);
+        if let Some(path) = source_paths.iter()
+            .filter(|path| Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("class")))
+            .find(|path| {
+                Path::new(path).file_stem().and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case(model_simple))
+            }) {
+            if !output.contains(path) { output.push(path.clone()); }
+        }
+    }
+    output.sort();
+    output
+}
+
+fn armor_model_name_slot_score(path: &str, part: &str) -> usize {
+    let stem = Path::new(path).file_stem().and_then(|value| value.to_str()).unwrap_or(path);
+    let normalized = compact(stem);
+    let needles: &[&str] = match part {
+        "helmet" => &["helmet", "head", "helm", "mask", "visor", "goggle", "face"],
+        "body" => &["chestplate", "chest", "torso", "body", "breast", "upperbody"],
+        "leggings" => &["leggings", "leg", "pants", "thigh", "greave"],
+        "boots" => &["boots", "boot", "feet", "foot", "shoe", "ankle"],
+        _ => &[],
+    };
+    needles.iter().filter(|needle| normalized.contains(**needle)).map(|needle| needle.len()).max().unwrap_or(0)
+}
+
+fn armor_model_geometry_slot_score(path: &str, part: &str) -> usize {
+    let desired = match part {
+        "helmet" => "HEAD",
+        "body" => "CHEST",
+        "leggings" => "LEGS",
+        "boots" => "FEET",
+        _ => return 0,
+    };
+    let Ok(model) = crate::mcreator_model::parse_model_source_with_args(Path::new(path), &[]) else {
+        return 0;
+    };
+    let by_name: HashMap<String, usize> = model.parts.iter().enumerate()
+        .map(|(index, model_part)| (model_part.name.clone(), index)).collect();
+    model.parts.iter().enumerate().filter(|(index, _)| {
+        crate::mcreator_model::inferred_armor_slot_for_part(
+            &model, *index, &by_name, &mut BTreeSet::new()
+        ) == Some(desired)
+    }).count()
+}
+
+fn select_armor_model_for_slot(
+    linked_models: &[String],
+    shared_models: &[String],
+    part: &str,
+) -> Option<String> {
+    let candidates = if !linked_models.is_empty() { linked_models } else { shared_models };
+    if candidates.is_empty() { return None; }
+    if candidates.len() == 1 { return Some(candidates[0].clone()); }
+
+    let mut ranked: Vec<(usize, String)> = candidates.iter().map(|path| {
+        let geometry = armor_model_geometry_slot_score(path, part);
+        let name = armor_model_name_slot_score(path, part);
+        (geometry.saturating_mul(100) + name, path.clone())
+    }).collect();
+    ranked.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    let best_score = ranked.first().map(|entry| entry.0).unwrap_or(0);
+    let second_score = ranked.get(1).map(|entry| entry.0).unwrap_or(0);
+    (best_score > 0 && best_score > second_score).then(|| ranked[0].1.clone())
 }
 
 fn collect_native_armors(
@@ -1844,11 +1904,23 @@ fn collect_native_armors(
                         && Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("class"))
                 })
                 .cloned().collect();
-            let model_source_path = linked_compiled_armor_model_path(
+            let linked_models = linked_compiled_armor_model_paths(
                 &matching_class_path, &source.source_paths
-            ).or_else(|| {
-                shared_armor_class_model_fallback(&source.fields, class, &model_candidates)
-            });
+            );
+            let shared_models = if shared_armor_class_model_fallback(&source.fields, class, &model_candidates).is_some() {
+                model_candidates.clone()
+            } else {
+                Vec::new()
+            };
+            let model_source_path = select_armor_model_for_slot(
+                &linked_models, &shared_models, part
+            );
+            if (linked_models.len() > 1 || shared_models.len() > 1) && model_source_path.is_none() {
+                warnings.push(format!(
+                    "Armor item '{}' references multiple custom model classes, but none could be confidently assigned to its {part} slot; no model was guessed.",
+                    class
+                ));
+            }
             let generated_model_class = model_source_path.as_deref().map(|path| {
                 let stem = Path::new(path).file_stem().and_then(|value| value.to_str()).unwrap_or("LegacyArmor");
                 format!("Converted{}", java_type_identifier(stem))
@@ -6140,6 +6212,15 @@ mod tests {
         assert_eq!(normalized_block_id("demo:RubyOre"), "ruby_ore");
         assert_eq!(normalized_block_id("demo:deep/AncientOre"), "deep/ancient_ore");
         assert_eq!(normalized_block_id("demo:ruby_ore"), "ruby_ore");
+    }
+
+    #[test]
+    fn armor_model_slot_names_distinguish_each_piece_without_mod_specific_checks() {
+        assert!(armor_model_name_slot_score("ModelHeadgear.class", "helmet") > 0);
+        assert!(armor_model_name_slot_score("ChestplateGeometry.class", "body") > 0);
+        assert!(armor_model_name_slot_score("LegGeometry.class", "leggings") > 0);
+        assert!(armor_model_name_slot_score("FootwearGeometry.class", "boots") > 0);
+        assert_eq!(armor_model_name_slot_score("ModelHeadgear.class", "body"), 0);
     }
 
     #[test]
