@@ -495,11 +495,11 @@ pub fn port_to_neoforge(
     );
     let mut all_block_sources = block_sources.clone();
     let registered_block_ids: BTreeSet<String> = all_block_sources.iter()
-        .map(|source| normalized_id(&source.registry_name))
+        .map(|source| normalized_block_id(&source.registry_name))
         .collect();
     let resource_fallbacks = discover_blockstate_fallbacks(roots, &source_mod_id, &mut warnings);
     all_block_sources.extend(resource_fallbacks.into_iter().filter(|source| {
-        !registered_block_ids.contains(&normalized_id(&source.registry_name))
+        !registered_block_ids.contains(&normalized_block_id(&source.registry_name))
     }));
     let mut block_records = collect_blocks(
         &all_block_sources,
@@ -516,6 +516,19 @@ pub fn port_to_neoforge(
     }
     deduplicate_items(&mut item_records, &mut warnings);
     deduplicate_blocks(&mut block_records, &mut warnings);
+    // The blockstate selects the model used in-world. Copy each source
+    // blockstate and its model/parent chain into the actual NeoForge output.
+    for block in &block_records {
+        match crate::block_model_bridge::copy_source_block_model_resources(
+            roots, &source_mod_id, &target_mod_id, &block.id, output_root
+        ) {
+            Ok(copied) => resource_files_copied += copied.len(),
+            Err(error) => warnings.push(format!(
+                "Could not import placed-block model resources for '{}': {error:#}",
+                block.id
+            )),
+        }
+    }
     let block_entity_bindings: Vec<(String, String)> = block_records.iter()
         .map(|block| (block.id.clone(), block.class_name.clone())).collect();
     let native_guis = discover_block_guis(roots, &block_entity_bindings)?;
@@ -1089,6 +1102,15 @@ fn normalized_id(value: &str) -> String {
     value.rsplit(':').next().unwrap_or(value).trim_matches('/').replace('-', "_").to_ascii_lowercase()
 }
 
+fn normalized_block_id(value: &str) -> String {
+    let value = value.trim().trim_matches('"').trim_matches('\'');
+    value.rsplit(':').next().unwrap_or(value).trim_matches('/')
+        .split('/')
+        .map(snake_id)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn display_name_from_id(value: &str) -> String {
     value.split(['_', '-', '.', ' ']).filter(|part| !part.is_empty())
         .map(|part| {
@@ -1649,8 +1671,9 @@ fn linked_compiled_armor_model_path(
         _ => None,
     }).find(|name| {
         let lower = name.to_ascii_lowercase();
-        lower.contains("/model/")
-            && lower.rsplit('/').next().is_some_and(|simple| simple.to_ascii_lowercase().starts_with("modelarmor"))
+        let simple = lower.rsplit('/').next().unwrap_or(&lower);
+        let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
+        !lower.starts_with("net/minecraft/") && in_model_package && simple.contains("model")
     })?;
     let model_simple = model_internal.rsplit('/').next().unwrap_or(model_internal);
     source_paths.iter()
@@ -1814,14 +1837,19 @@ fn collect_native_armors(
             // contain several distinct custom models, so choosing the first
             // ModelArmor class in the group can silently paint every slot with
             // the same geometry.
+            let model_candidates: Vec<String> = source.source_paths.iter()
+                .filter(|path| {
+                    let lower = path.replace('\\', "/").to_ascii_lowercase();
+                    let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
+                    let stem = Path::new(path).file_stem().and_then(|value| value.to_str())
+                        .unwrap_or("").to_ascii_lowercase();
+                    in_model_package && stem.contains("model")
+                })
+                .cloned().collect();
             let model_source_path = linked_compiled_armor_model_path(
                 &matching_class_path, &source.source_paths
             ).or_else(|| {
-                let models: Vec<String> = source.source_paths.iter()
-                    .filter(|path| Path::new(path).file_stem().and_then(|stem| stem.to_str())
-                        .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("modelarmor")))
-                    .cloned().collect();
-                (models.len() == 1).then(|| models[0].clone())
+                shared_armor_class_model_fallback(&source.fields, class, &model_candidates)
             });
             let generated_model_class = model_source_path.as_deref().map(|path| {
                 let stem = Path::new(path).file_stem().and_then(|value| value.to_str()).unwrap_or("LegacyArmor");
@@ -2134,7 +2162,7 @@ fn collect_blocks(
         if source.class_name == "ResourceBlockstateFallback" {
             block_warnings.push("Only a source blockstate resource was found; a basic Block and BlockItem were synthesized. Original constructor properties, loot behavior, interactions, and special state logic were unavailable.".to_owned());
         }
-        let id = normalized_id(&source.registry_name);
+        let id = normalized_block_id(&source.registry_name);
         if id.is_empty() {
             warnings.push(format!("Skipped block {} because its registry ID was empty.", source.class_name));
             continue;
@@ -2409,6 +2437,16 @@ fn armor_model_fallback_piece(slots: &BTreeSet<String>) -> Option<&str> {
     } else {
         None
     }
+}
+
+fn shared_armor_class_model_fallback(
+    fields: &BTreeMap<String, String>,
+    piece_class: &str,
+    models: &[String],
+) -> Option<String> {
+    let all_pieces_share_this_class = !fields.is_empty()
+        && fields.values().all(|class| class == piece_class);
+    (all_pieces_share_this_class && models.len() == 1).then(|| models[0].clone())
 }
 
 fn collect_native_armor_models(
@@ -6097,6 +6135,39 @@ mod tests {
         assert!(with_entity.contains(
             "new com.example.machine.blockentity.ConvertedRubyMachineBlockEntity"
         ));
+    }
+
+    #[test]
+    fn normalizes_legacy_block_registry_names_to_resource_paths() {
+        assert_eq!(normalized_block_id("demo:RubyOre"), "ruby_ore");
+        assert_eq!(normalized_block_id("demo:deep/AncientOre"), "deep/ancient_ore");
+        assert_eq!(normalized_block_id("demo:ruby_ore"), "ruby_ore");
+    }
+
+    #[test]
+    fn one_model_fallback_is_not_reused_across_distinct_armor_piece_classes() {
+        let models = vec!["src/ModelArmorChestplate.class".to_owned()];
+        let shared = BTreeMap::from([
+            ("helmet".to_owned(), "ItemRubyArmor".to_owned()),
+            ("body".to_owned(), "ItemRubyArmor".to_owned()),
+            ("leggings".to_owned(), "ItemRubyArmor".to_owned()),
+            ("boots".to_owned(), "ItemRubyArmor".to_owned()),
+        ]);
+        assert_eq!(
+            shared_armor_class_model_fallback(&shared, "ItemRubyArmor", &models).as_deref(),
+            Some("src/ModelArmorChestplate.class")
+        );
+        let separate = BTreeMap::from([
+            ("helmet".to_owned(), "ItemRubyHelmet".to_owned()),
+            ("body".to_owned(), "ItemRubyChestplate".to_owned()),
+            ("leggings".to_owned(), "ItemRubyLeggings".to_owned()),
+            ("boots".to_owned(), "ItemRubyBoots".to_owned()),
+        ]);
+        assert_eq!(
+            shared_armor_class_model_fallback(&separate, "ItemRubyChestplate", &models),
+            None,
+            "a chestplate-only model must not be bound to every distinct armor class"
+        );
     }
 
     #[test]

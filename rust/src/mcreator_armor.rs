@@ -347,7 +347,9 @@ fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<Stri
         _ => None,
     }).find(|name| {
         let lower = name.to_ascii_lowercase();
-        lower.contains("/model/") && lower.rsplit('/').next().is_some_and(|simple| simple.starts_with("modelarmor"))
+        let simple = lower.rsplit('/').next().unwrap_or(&lower);
+        let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
+        !lower.starts_with("net/minecraft/") && in_model_package && simple.contains("model")
     }).map(str::to_owned)
 }
 
@@ -1268,6 +1270,15 @@ mod tests {
         assert_eq!(
             compiled_armor_model_class(&class).as_deref(),
             Some("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask")
+        );
+        let mut differently_named_model = class.clone();
+        differently_named_model.constant_pool[7] = Some(ConstantPoolEntry::Utf8(
+            "example/armor/models/ChestplateGeometry".into()
+        ));
+        assert_eq!(
+            compiled_armor_model_class(&differently_named_model).as_deref(),
+            Some("example/armor/models/ChestplateGeometry"),
+            "custom model classes need not use the ModelArmor prefix"
         );
         assert!(compiled_is_item_armor("ItemFiltrationMask", &compiled));
     }

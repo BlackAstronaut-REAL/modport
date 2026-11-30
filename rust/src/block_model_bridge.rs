@@ -358,7 +358,6 @@ fn safe_model_reference(reference: &str, source_modid: &str) -> Option<PathBuf> 
     }
     path = path.trim_start_matches('/');
     path = path.strip_prefix("models/").unwrap_or(path);
-    path = path.strip_prefix("block/").unwrap_or(path);
     let path = PathBuf::from(path);
     if path.components().any(|part| !matches!(part, Component::Normal(_))) {
         return None;
@@ -411,9 +410,9 @@ pub fn copy_source_block_model_resources(
             // another mod-owned model. Copy that parent chain as well: copying
             // only the direct child leaves placed geometry unbaked even when
             // its separate dropped-item model still renders.
-            pending_models.push(registry.clone());
+            pending_models.push(format!("block/{registry}"));
             let mut processed_refs = BTreeSet::<String>::new();
-            let models_root = base.join("models/block");
+            let models_root = base.join("models");
             while let Some(reference) = pending_models.pop() {
                 if !processed_refs.insert(reference.to_ascii_lowercase()) {
                     continue;
@@ -434,7 +433,7 @@ pub fn copy_source_block_model_resources(
                 }
 
                 let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
-                let destination = output_assets.join("models/block").join(&relative);
+                let destination = output_assets.join("models").join(&relative);
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -455,6 +454,47 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn copies_custom_models_outside_the_block_folder_and_their_parent_chain() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("src");
+        let assets = source.join("assets/demo");
+        let state = assets.join("blockstates/ruby_ore.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::write(&state, serde_json::to_vec(&json!({
+            "variants": {"": {"model":"demo:custom/ruby_ore"}}
+        })).unwrap()).unwrap();
+
+        let custom = assets.join("models/custom/ruby_ore.json");
+        fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        fs::write(&custom, serde_json::to_vec(&json!({
+            "parent":"demo:shared/ore_base",
+            "textures":{"all":"demo:block/ruby_ore"}
+        })).unwrap()).unwrap();
+        let parent = assets.join("models/shared/ore_base.json");
+        fs::create_dir_all(parent.parent().unwrap()).unwrap();
+        fs::write(&parent, serde_json::to_vec(&json!({
+            "parent":"minecraft:block/cube_all",
+            "textures":{"all":"demo:block/ruby_ore"}
+        })).unwrap()).unwrap();
+
+        let output = temp.path().join("workspace");
+        let copied = copy_source_block_model_resources(
+            &[source], "demo", "converted", "ruby_ore", &output
+        ).unwrap();
+        assert_eq!(copied.len(), 3);
+        let root = output.join("src/main/resources/assets/converted");
+        let state: Value = serde_json::from_slice(
+            &fs::read(root.join("blockstates/ruby_ore.json")).unwrap()
+        ).unwrap();
+        assert_eq!(state["variants"][""]["model"], "converted:custom/ruby_ore");
+        let custom: Value = serde_json::from_slice(
+            &fs::read(root.join("models/custom/ruby_ore.json")).unwrap()
+        ).unwrap();
+        assert_eq!(custom["parent"], "converted:shared/ore_base");
+        assert!(root.join("models/shared/ore_base.json").is_file());
+    }
 
     #[test]
     fn copies_blockstate_and_all_variant_multipart_models_with_namespace_remapping() {
