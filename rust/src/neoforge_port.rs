@@ -545,7 +545,12 @@ pub fn port_to_neoforge(
     }
     let block_entity_bindings: Vec<(String, String)> = block_records.iter()
         .map(|block| (block.id.clone(), block.class_name.clone())).collect();
-    let native_guis = discover_block_guis(roots, &block_entity_bindings)?;
+    let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
+    if native_guis.is_empty() {
+        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+            native_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
+        }
+    }
     warnings.extend(native_guis.iter().flat_map(|gui| gui.warnings.iter().cloned()));
     let block_entity_sources = discover_block_entities(roots, &block_entity_bindings)?;
     warnings.extend(block_entity_sources.iter().flat_map(|record| record.warnings.iter().cloned()));
@@ -4443,8 +4448,9 @@ public final class ModScreens {{
         let menu_class = generated_gui_menu_class(gui);
         let screen_class = generated_gui_screen_class(gui);
         let texture = gui.texture_path.as_ref().map(|path| {
+            let (namespace, path) = path.split_once(':').unwrap_or((mod_id, path.as_str()));
             format!("    private static final ResourceLocation TEXTURE_{} = ResourceLocation.fromNamespaceAndPath(\"{}\", \"{}\");\n",
-                java_field_name(&gui.key,"GUI"), mod_id, path)
+                java_field_name(&gui.key,"GUI"), namespace, path)
         }).unwrap_or_default();
         body.push_str(&format!(r#"
     public static final class {screen_class} extends AbstractContainerScreen<ModMenus.{menu_class}> {{

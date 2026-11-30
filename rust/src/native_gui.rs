@@ -314,6 +314,21 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn decodes_lookupswitch_gui_handler_and_open_gui_ids_from_bytecode() {
+        // lookupswitch at offset 0: 2 pairs; keys 0,1 -> offsets 40,65 (relative to the opcode).
+        let mut code = vec![0xab, 0, 0, 0];
+        code.extend(84i32.to_be_bytes());
+        code.extend(2i32.to_be_bytes());
+        for (key, off) in [(0i32, 40i32), (1, 65)] {
+            code.extend(key.to_be_bytes());
+            code.extend(off.to_be_bytes());
+        }
+        code.resize(100, 0);
+        let instructions = vec![Instruction { offset: 0, opcode: 0xab, mnemonic: "lookupswitch", operands: Vec::new() }];
+        assert_eq!(switch_targets(&code, &instructions), vec![(0, 40), (1, 65)]);
+    }
+
+    #[test]
     fn links_gui_handler_screen_and_container_to_the_exact_open_gui_block() {
         let temp = tempdir().unwrap();
         let root = temp.path();
@@ -372,4 +387,220 @@ mod tests {
             NativeGuiSlot { index: 1, x: 116, y: 35 },
         ]);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Compiled (bytecode) GUI chain: block.openGui(id) -> IGuiHandler switch ->
+// Container (slots) / GuiContainer (texture, size).
+// ---------------------------------------------------------------------------
+
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction};
+use crate::compiled_registry::CompiledRegistryIndex;
+
+fn bc_simple(name: &str) -> String { name.rsplit('/').next().unwrap_or(name).to_owned() }
+
+fn bc_int(class: &ClassFile, i: &Instruction) -> Option<i32> {
+    match i.opcode {
+        0x02..=0x08 => Some(i.opcode as i32 - 3),
+        0x10 => i.operands.first().map(|b| *b as i8 as i32),
+        0x11 => Some(i16::from_be_bytes([*i.operands.first()?, *i.operands.get(1)?]) as i32),
+        0x12 | 0x13 => {
+            let index = if i.opcode == 0x12 { *i.operands.first()? as u16 }
+                else { u16::from_be_bytes([*i.operands.first()?, *i.operands.get(1)?]) };
+            match class.constant(index)? { ConstantValue::Integer(v) => Some(v), _ => None }
+        }
+        _ => None,
+    }
+}
+
+fn be_i32(code: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_be_bytes([*code.get(at)?, *code.get(at + 1)?, *code.get(at + 2)?, *code.get(at + 3)?]))
+}
+
+/// (key -> branch target offset) of the first lookupswitch/tableswitch in a method.
+fn switch_targets(code: &[u8], instructions: &[Instruction]) -> Vec<(i32, usize)> {
+    for i in instructions {
+        if i.opcode != 0xab && i.opcode != 0xaa { continue; }
+        let mut at = i.offset + 1;
+        at += (4 - at % 4) % 4;
+        let Some(_default) = be_i32(code, at) else { return Vec::new() };
+        at += 4;
+        let mut out = Vec::new();
+        if i.opcode == 0xab {
+            let Some(pairs) = be_i32(code, at) else { return out };
+            at += 4;
+            for _ in 0..pairs.max(0) {
+                let (Some(key), Some(off)) = (be_i32(code, at), be_i32(code, at + 4)) else { break };
+                out.push((key, (i.offset as i64 + off as i64) as usize));
+                at += 8;
+            }
+        } else {
+            let (Some(low), Some(high)) = (be_i32(code, at), be_i32(code, at + 4)) else { return out };
+            at += 8;
+            for key in low..=high {
+                let Some(off) = be_i32(code, at) else { break };
+                out.push((key, (i.offset as i64 + off as i64) as usize));
+                at += 4;
+            }
+        }
+        return out;
+    }
+    Vec::new()
+}
+
+/// gui id -> class instantiated for that id in `method` of an IGuiHandler.
+fn handler_cases(class: &ClassFile, method_name: &str) -> BTreeMap<i32, String> {
+    let mut out = BTreeMap::new();
+    let Some(method) = class.methods.iter().find(|m| m.name == method_name) else { return out };
+    let Some(code) = method.code.as_ref() else { return out };
+    let Ok(instructions) = decode_instructions(&code.code) else { return out };
+    let mut targets = switch_targets(&code.code, &instructions);
+    targets.sort_by_key(|(_, offset)| *offset);
+    for (n, (key, start)) in targets.iter().enumerate() {
+        let end = targets.get(n + 1).map(|(_, o)| *o).filter(|o| o > start).unwrap_or(usize::MAX);
+        let class_name = instructions.iter()
+            .filter(|i| i.offset >= *start && i.offset < end && i.opcode == 0xbb && i.operands.len() >= 2)
+            .find_map(|i| class.class_name(u16::from_be_bytes([i.operands[0], i.operands[1]])).map(bc_simple));
+        if let Some(name) = class_name { out.insert(*key, name); }
+    }
+    out
+}
+
+fn compiled_open_gui_ids(class: &ClassFile) -> BTreeSet<i32> {
+    let mut ids = BTreeSet::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for (n, i) in instructions.iter().enumerate() {
+            if !matches!(i.opcode, 0xb6 | 0xb9) || i.operands.len() < 2 { continue; }
+            let index = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+            let Some((_, name, _)) = class.member_reference(index) else { continue };
+            if name != "openGui" || n < 5 { continue; }
+            if let Some(id) = bc_int(class, &instructions[n - 5]) { ids.insert(id); }
+        }
+    }
+    ids
+}
+
+fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
+    let mut slots = Vec::new();
+    let Some(method) = class.methods.iter().find(|m| m.name == "<init>") else { return slots };
+    let Some(code) = method.code.as_ref() else { return slots };
+    let Ok(instructions) = decode_instructions(&code.code) else { return slots };
+    for (n, i) in instructions.iter().enumerate() {
+        if i.opcode != 0xb7 || i.operands.len() < 2 || n < 3 { continue; }
+        let index = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+        let Some((owner, name, _)) = class.member_reference(index) else { continue };
+        if name != "<init>" || !bc_simple(&owner).starts_with("Slot") { continue; }
+        // new Slot(inventory, index, x, y): the three trailing int pushes.
+        let (Some(slot), Some(x), Some(y)) = (
+            bc_int(class, &instructions[n - 3]), bc_int(class, &instructions[n - 2]), bc_int(class, &instructions[n - 1]),
+        ) else { continue };
+        if slot >= 0 && !slots.iter().any(|s: &NativeGuiSlot| s.index == slot as usize) {
+            slots.push(NativeGuiSlot { index: slot as usize, x, y });
+        }
+    }
+    slots
+}
+
+fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Option<u32>) {
+    let mut texture = None;
+    let (mut width, mut height) = (None, None);
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let mut last_int = None;
+        for i in &instructions {
+            if let Some(v) = bc_int(class, i) { last_int = Some(v); }
+            if matches!(i.opcode, 0x12 | 0x13) {
+                let idx = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) }
+                    else { i.operands.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]])) };
+                if let Some(ConstantValue::String(text)) = idx.and_then(|idx| class.constant(idx)) {
+                    if texture.is_none() && text.to_ascii_lowercase().contains(".png") {
+                        let path = text.replace('\\', "/");
+                        // A bare ResourceLocation("textures/...") resolves to minecraft:, so it
+                        // must not be rebased onto the mod namespace; "<mod>:x" is the mod's own.
+                        let (own_namespace, rest) = match path.split_once(':') {
+                            Some((_, rest)) => (true, rest.to_owned()),
+                            None => (false, path.clone()),
+                        };
+                        let rest = if rest.contains("textures/") { rest[rest.find("textures/").unwrap_or(0)..].to_owned() }
+                            else { format!("textures/gui/{rest}") };
+                        texture = Some(if own_namespace || !path.starts_with("textures/") { rest } else { format!("minecraft:{rest}") });
+                    }
+                }
+            }
+            if i.opcode == 0xb5 && i.operands.len() >= 2 {
+                let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                if let Some((_, name, _)) = class.member_reference(idx) {
+                    match (name.as_str(), last_int) {
+                        ("field_146999_f" | "xSize", Some(v)) if (16..=1024).contains(&v) => width = Some(v as u32),
+                        ("field_147000_g" | "ySize", Some(v)) if (16..=1024).contains(&v) => height = Some(v as u32),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    (texture, width, height)
+}
+
+/// Bytecode counterpart of `discover_block_guis` for compiled-only mods.
+pub fn discover_compiled_block_guis(
+    index: &CompiledRegistryIndex,
+    block_bindings: &[(String, String)],
+) -> Vec<NativeGuiPlan> {
+    let by_simple = |name: &str| -> Option<&ClassFile> {
+        index.classes.get(name).and_then(|info| index.parsed_class_paths.get(&info.path)).map(|c| c.as_ref())
+    };
+    let mut handlers: BTreeMap<i32, (String, Option<String>, Option<String>)> = BTreeMap::new();
+    for class in index.parsed_classes.values() {
+        if !class.interfaces_contain("IGuiHandler") { continue; }
+        let handler = class.this_name().map(bc_simple).unwrap_or_default();
+        let server = handler_cases(class, "getServerGuiElement");
+        let client = handler_cases(class, "getClientGuiElement");
+        for id in server.keys().chain(client.keys()).copied().collect::<BTreeSet<_>>() {
+            handlers.entry(id).or_insert((handler.clone(), client.get(&id).cloned(), server.get(&id).cloned()));
+        }
+    }
+    let mut output = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (block_id, block_class) in block_bindings {
+        let Some(block) = by_simple(block_class) else { continue };
+        for gui_id in compiled_open_gui_ids(block) {
+            let Some((handler, screen, menu)) = handlers.get(&gui_id) else { continue };
+            let gui_key = gui_id.to_string();
+            let key = linked_block_key(block_id, &gui_key);
+            if !seen.insert(key.clone()) { continue; }
+            let mut warnings = Vec::new();
+            let slots = menu.as_deref().and_then(by_simple).map(compiled_container_slots).unwrap_or_default();
+            if slots.is_empty() && menu.is_some() {
+                warnings.push(format!("No constant Slot positions were recovered from container {}.", menu.clone().unwrap_or_default()));
+            }
+            let (texture, width, height) = screen.as_deref().and_then(by_simple).map(compiled_screen_info)
+                .unwrap_or((None, None, None));
+            if texture.is_none() && screen.is_some() {
+                warnings.push(format!("Could not resolve a static texture for GUI screen {}.", screen.clone().unwrap_or_default()));
+            }
+            warnings.push(
+                "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned()
+            );
+            output.push(NativeGuiPlan {
+                key,
+                source_gui_id: gui_key,
+                source_handler_class: handler.clone(),
+                source_screen_class: screen.clone().unwrap_or_default(),
+                source_menu_class: menu.clone().unwrap_or_default(),
+                source_path: String::new(),
+                texture_path: texture,
+                image_width: width.unwrap_or(176),
+                image_height: height.unwrap_or(166),
+                slots,
+                associated_blocks: vec![block_id.clone()],
+                warnings,
+            });
+        }
+    }
+    output.sort_by(|a, b| a.associated_blocks.cmp(&b.associated_blocks).then(a.source_gui_id.cmp(&b.source_gui_id)));
+    output
 }
