@@ -3346,7 +3346,24 @@ public final class {class_name} extends ArmorItem {{
                     this.humanoidModel = new HumanoidModel<>(root);
                 }}
                 this.animationModel.setArmorSlot(equipmentSlot);
+                this.applySlotVisibility(equipmentSlot);
                 return this.humanoidModel;
+            }}
+
+            // Legacy armor models attach all of a set's geometry to the biped parts and the
+            // 1.7/1.12 item decided per slot which parts to show. NeoForge's pose copy does not
+            // carry visibility over, so every slot would otherwise draw the whole set.
+            private void applySlotVisibility(EquipmentSlot slot) {{
+                if (this.humanoidModel == null) {{
+                    return;
+                }}
+                this.humanoidModel.head.visible = slot == EquipmentSlot.HEAD;
+                this.humanoidModel.hat.visible = slot == EquipmentSlot.HEAD;
+                this.humanoidModel.body.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.rightArm.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.leftArm.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.rightLeg.visible = slot == EquipmentSlot.LEGS || slot == EquipmentSlot.FEET;
+                this.humanoidModel.leftLeg.visible = slot == EquipmentSlot.LEGS || slot == EquipmentSlot.FEET;
             }}
 
             @Override
@@ -3363,6 +3380,7 @@ public final class {class_name} extends ArmorItem {{
                 float headPitch
             ) {{
                 if (this.humanoidModel != null) {{
+                    this.applySlotVisibility(equipmentSlot);
                     this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
                 }}
                 if (this.animationModel != null) {{
@@ -5817,6 +5835,7 @@ mod tests {
         assert!(!source.contains("getGenericArmorModel("));
         assert!(source.contains("this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);"));
         assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
+        assert!(source.contains("this.humanoidModel.body.visible = slot == EquipmentSlot.CHEST;"));
         assert!(source.contains("getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel)"));
         assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo_mod\", \"textures/armor/ruby_armor.png\")"));
     }
@@ -6255,7 +6274,8 @@ mod tests {
             .unwrap_or_else(|| panic!("the Filtration Mask geometry should be emitted: {model_warnings:?}"));
         assert!(mask_model.model_java.contains("class ConvertedModelArmorFiltrationMask"));
         assert!(
-            mask_model.model_java.contains("PartDefinition field_78116_c = bridgeHeadAnchor.addOrReplaceChild"),
+            mask_model.model_java.contains("PartDefinition field_78116_c = bridgeHeadAnchor.addOrReplaceChild")
+                || mask_model.model_java.contains("PartDefinition head = bridgeHeadAnchor.addOrReplaceChild"),
             "the legacy biped head bone must remain nested below the HumanoidModel head anchor"
         );
         assert!(
