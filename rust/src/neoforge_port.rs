@@ -22,7 +22,7 @@ use crate::mcreator_block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
 };
 use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
-use crate::legacy_item_actions::{scan_legacy_item_actions, LegacyItemActionPlan};
+use crate::legacy_item_actions::{scan_legacy_item_actions, LegacyItemActionPlan, LegacyTeleportRoute};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeRecipeReport};
