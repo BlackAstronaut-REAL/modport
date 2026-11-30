@@ -188,8 +188,9 @@ fn run_constructor(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
     supplied_args: &[serde_json::Value],
+    seed: Option<&ConstructorResult>,
 ) -> Result<ConstructorResult> {
-    let code = method.code.as_ref().context("Constructor has no Code attribute")?;
+    let code = method.code.as_ref().context("Model initializer has no Code attribute")?;
     let instructions = decode_instructions(&code.code)?;
     let descriptor = parse_method_descriptor(&method.descriptor)?;
     let mut locals = HashMap::<usize, Value>::new();
@@ -222,14 +223,15 @@ fn run_constructor(
     }
 
     let mut stack = Vec::<Value>::new();
-    let mut parts = Vec::<LegacyPart>::new();
-    let mut field_objects = HashMap::<String, usize>::new();
+    let mut parts = seed.map(|state| state.parts.clone()).unwrap_or_default();
+    let mut field_objects: HashMap<String, usize> = parts.iter().enumerate()
+        .map(|(index, part)| (part.name.clone(), index)).collect();
     let mut cube_objects = Vec::<CubeData>::new();
     let mut texture_offsets = HashMap::<String, (i32, i32)>::new();
-    let mut texture_width = 64u32;
-    let mut texture_height = 32u32;
-    let mut scalar_fields = HashMap::<String, f64>::new();
-    let mut warnings = Vec::<String>::new();
+    let mut texture_width = seed.map(|state| state.texture_width).unwrap_or(64);
+    let mut texture_height = seed.map(|state| state.texture_height).unwrap_or(32);
+    let mut scalar_fields = seed.map(|state| state.scalar_fields.clone()).unwrap_or_default();
+    let mut warnings = seed.map(|state| state.warnings.clone()).unwrap_or_default();
 
     for instruction in &instructions {
         let op = instruction.opcode;
@@ -593,16 +595,69 @@ fn run_constructor(
 
     // Apply CubeList.add(ModelBox) objects after bytecode interpreted their constructors.
     // Any direct list-add above attached them at that exact call position.
-    let mut ordered = parts;
+    let mut ordered = Vec::<LegacyPart>::new();
+    let mut part_indices = HashMap::<String, usize>::new();
+    for mut part in parts {
+        if let Some(index) = part_indices.get(&part.name).copied() {
+            let existing = &mut ordered[index];
+            for cube in part.cubes.drain(..) {
+                let duplicate = existing.cubes.iter().any(|known| {
+                    known.name == cube.name
+                        && known.x == cube.x && known.y == cube.y && known.z == cube.z
+                        && known.dx == cube.dx && known.dy == cube.dy && known.dz == cube.dz
+                        && known.uv_x == cube.uv_x && known.uv_y == cube.uv_y
+                });
+                if !duplicate { existing.cubes.push(cube); }
+            }
+            if existing.parent.is_none() { existing.parent = part.parent; }
+            if existing.offset == [0.0; 3] { existing.offset = part.offset; }
+            if existing.rotation == [0.0; 3] { existing.rotation = part.rotation; }
+            existing.mirror |= part.mirror;
+        } else {
+            let index = ordered.len();
+            part_indices.insert(part.name.clone(), index);
+            ordered.push(part);
+        }
+    }
+    ordered.retain(|part| !part.cubes.is_empty() || part.parent.is_some());
     for (index, part) in ordered.iter_mut().enumerate() { part.source_index=index; }
-    let mut seen = HashSet::new();
-    ordered.retain(|part| {
-        if !seen.insert(part.name.clone()) { return false; }
-        !part.cubes.is_empty() || part.parent.is_some()
-    });
     let cube_count = ordered.iter().map(|part|part.cubes.len()).sum();
     Ok(ConstructorResult {
         parts: ordered, texture_width, texture_height, scalar_fields, warnings, cube_count,
+    })
+}
+
+fn method_initializes_model_geometry(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> bool {
+    if method.name == "<init>" || method.access_flags & 0x0008 != 0 {
+        return false;
+    }
+    let Ok(descriptor) = parse_method_descriptor(&method.descriptor) else { return false; };
+    if !descriptor.parameters.is_empty() || !method.descriptor.ends_with(")V") {
+        return false;
+    }
+    let Some(code) = method.code.as_ref() else { return false; };
+    let Ok(instructions) = decode_instructions(&code.code) else { return false; };
+    instructions.iter().any(|instruction| match instruction.opcode {
+        0xbb => {
+            let index = u16_at(&instruction.operands, 0).unwrap_or(0);
+            constant_class_name(class, index).is_some_and(|name| {
+                name.ends_with("ModelRenderer") || name.ends_with("ModelBox")
+            })
+        }
+        0xb6..=0xb9 => {
+            let index = u16_at(&instruction.operands, 0).unwrap_or(0);
+            class.member_reference(index).is_some_and(|(owner, name, _)| {
+                (owner.ends_with("ModelRenderer") || owner.ends_with("ModelBox"))
+                    && matches!(name.as_str(),
+                        "addBox" | "func_78789_a" | "func_78790_a" | "func_78786_a"
+                        | "addChild" | "func_78792_a" | "setTextureOffset" | "func_78784_a"
+                        | "func_78085_a" | "setRotationPoint" | "func_78793_a")
+            })
+        }
+        _ => false,
     })
 }
 
@@ -623,7 +678,7 @@ pub fn parse_legacy_class_file(path: &Path, constructor_args: &[serde_json::Valu
     if constructors.is_empty() { bail!("No JVM constructor was found in {}.",path.display()); }
     let mut candidates=Vec::new();
     for method in constructors {
-        match run_constructor(&class,method,constructor_args) {
+        match run_constructor(&class,method,constructor_args,None) {
             Ok(result)=>candidates.push((result,method.descriptor.clone())),
             Err(error)=>candidates.push((ConstructorResult {
                 parts:Vec::new(),texture_width:64,texture_height:32,scalar_fields:HashMap::new(),
@@ -634,10 +689,28 @@ pub fn parse_legacy_class_file(path: &Path, constructor_args: &[serde_json::Valu
     candidates.sort_by(|(a,desc_a),(b,desc_b)| b.cube_count.cmp(&a.cube_count)
         .then_with(||b.parts.len().cmp(&a.parts.len()))
         .then_with(||desc_a.len().cmp(&desc_b.len())));
-    let (best,descriptor)=candidates.into_iter().next().unwrap();
+    let (mut best,descriptor)=candidates.into_iter().next().unwrap();
     if best.parts.is_empty() || best.cube_count==0 {
         bail!("No ModelRenderer cubes were recovered from {}. Constructor tested: {descriptor}.",path.display());
     }
+
+    // Legacy armor classes often split mesh construction across no-argument
+    // helpers. Replay those helpers against the constructor's field state so
+    // their additional ModelRenderer boxes are included in the exported mesh.
+    for method in class.methods.iter().filter(|method| method_initializes_model_geometry(&class, method)) {
+        match run_constructor(&class, method, &[], Some(&best)) {
+            Ok(expanded) => {
+                if expanded.cube_count > best.cube_count || expanded.parts.len() > best.parts.len() {
+                    best = expanded;
+                }
+            }
+            Err(error) => best.warnings.push(format!(
+                "Model geometry helper '{}' could not be reconstructed: {error}",
+                method.name
+            )),
+        }
+    }
+
     let mut parts=Vec::<Part>::new();
     let names:HashMap<String,String>=best.parts.iter().map(|p|(p.name.clone(),p.parent.clone().unwrap_or_default())).collect();
     for (index,legacy) in best.parts.iter().enumerate() {

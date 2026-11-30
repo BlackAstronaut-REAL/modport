@@ -347,9 +347,8 @@ fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<Stri
         _ => None,
     }).find(|name| {
         let lower = name.to_ascii_lowercase();
-        let simple = lower.rsplit('/').next().unwrap_or(&lower);
         let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
-        !lower.starts_with("net/minecraft/") && in_model_package && simple.contains("model")
+        !lower.starts_with("net/minecraft/") && in_model_package
     }).map(str::to_owned)
 }
 

@@ -1671,9 +1671,8 @@ fn linked_compiled_armor_model_path(
         _ => None,
     }).find(|name| {
         let lower = name.to_ascii_lowercase();
-        let simple = lower.rsplit('/').next().unwrap_or(&lower);
         let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
-        !lower.starts_with("net/minecraft/") && in_model_package && simple.contains("model")
+        !lower.starts_with("net/minecraft/") && in_model_package
     })?;
     let model_simple = model_internal.rsplit('/').next().unwrap_or(model_internal);
     source_paths.iter()
@@ -1841,9 +1840,8 @@ fn collect_native_armors(
                 .filter(|path| {
                     let lower = path.replace('\\', "/").to_ascii_lowercase();
                     let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
-                    let stem = Path::new(path).file_stem().and_then(|value| value.to_str())
-                        .unwrap_or("").to_ascii_lowercase();
-                    in_model_package && stem.contains("model")
+                    in_model_package
+                        && Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("class"))
                 })
                 .cloned().collect();
             let model_source_path = linked_compiled_armor_model_path(
