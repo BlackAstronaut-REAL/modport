@@ -1,10 +1,10 @@
 //! Legacy (1.7.10 – 1.12.2) dimensions recovered from compiled `WorldProvider`
-//! subclasses, emitted as data-driven 1.21 `dimension` / `dimension_type` JSON.
+//! subclasses and emitted as data-driven 1.21 `dimension` / `dimension_type` JSON.
 //!
-//! Terrain generators (`IChunkProvider` / `IChunkGenerator`) are imperative code
-//! and are not translated; each dimension instead gets the vanilla noise
-//! generator closest to its sky/ceiling flags, and the original generator class
-//! is recorded so the report shows what still needs hand-porting.
+//! Source-backed void/grid generators are translated by `legacy_grid_worldgen`
+//! into a native NeoForge chunk generator. Unknown imperative generators retain
+//! the conservative vanilla fallback and an explicit warning rather than being
+//! silently approximated as an unrelated terrain algorithm.
 
 use anyhow::Result;
 use serde_json::{json, Value};

@@ -100,14 +100,23 @@ fn switch_cases(body: &str) -> Vec<(String, Vec<String>)> {
         Some((whole.start(), whole.end(), key))
     }).collect();
     let mut cases = Vec::new();
+    let mut pending_keys = Vec::new();
     for (index, (_, start_body, key)) in positions.iter().enumerate() {
         let end = positions.get(index + 1).map(|value| value.0)
             .or_else(|| body[*start_body..].find("default:").map(|offset| *start_body + offset))
             .unwrap_or(body.len());
+        pending_keys.push(key.clone());
         let returns = return_re.captures_iter(&body[*start_body..end])
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().trim().to_owned()))
             .collect::<Vec<_>>();
-        if !returns.is_empty() { cases.push((key.clone(), returns)); }
+        // Java permits consecutive case labels to share one body. Preserve
+        // that fall-through mapping rather than dropping all but the final
+        // label (common in decompiled switch statements).
+        if !returns.is_empty() {
+            for pending in pending_keys.drain(..) {
+                cases.push((pending, returns.clone()));
+            }
+        }
     }
     cases
 }
@@ -804,6 +813,30 @@ mod tests {
         assert_eq!(placements[1].templates, vec!["galaxy/upper3"]);
         assert_eq!(placements[1].y_offset, 19);
         assert_eq!(placements[1].rotation, 0);
+    }
+
+    #[test]
+    fn preserves_fallthrough_switch_labels() {
+        let source = r#"
+        class Example {
+            private String rooms(String pieceType) {
+                switch (pieceType) {
+                    case "hall_a":
+                    case "hall_b":
+                        return "rooms/hall";
+                    default:
+                        return "";
+                }
+            }
+        }
+        "#;
+        let body = java_method_body(source, "rooms").unwrap();
+        let cases = switch_cases(body);
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[0].0, "hall_a");
+        assert_eq!(cases[1].0, "hall_b");
+        assert_eq!(cases[0].1, vec!["\"rooms/hall\""]);
+        assert_eq!(cases[1].1, vec!["\"rooms/hall\""]);
     }
 
     #[test]
