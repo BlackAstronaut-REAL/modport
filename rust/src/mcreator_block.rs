@@ -919,6 +919,17 @@ pub fn build_block_element(
             definition.insert(key.to_owned(),value.clone());
         }
     }
+    // Cross/crop geometry is a pair of alpha-cutout planes, not an opaque
+    // cube. Without these fields MCreator renders the texture background and
+    // marks the block as an occluding full cube, hiding the block below it.
+    let is_cross_model = model_info.get("renderType").and_then(Value::as_i64) == Some(12)
+        || model_info.get("customModelName").and_then(Value::as_str) == Some("Cross model");
+    if is_cross_model {
+        definition.insert("hasTransparency".to_owned(), json!(true));
+        definition.insert("transparencyType".to_owned(), json!("CUTOUT"));
+        definition.insert("hasCustomOpacity".to_owned(), json!(true));
+        definition.insert("lightOpacity".to_owned(), json!(0));
+    }
     for (key,value) in texture_fields {
         definition.insert(key.clone(),json!(value));
     }
@@ -1404,6 +1415,31 @@ mod tests{
         assert_eq!(element["definition"]["renderType"],11);
         assert_eq!(element["definition"]["texture"],"demo_block");
         assert_eq!(element["definition"]["requiresCorrectTool"],true);
+
+        let cross_info=json!({
+            "renderType":12,
+            "customModelName":"Cross model",
+            "texture":"demo_cross_plant"
+        });
+        let (cross_element,cross_warnings)=build_block_element(
+            &template,&source,&cross_info,&textures,89,&BTreeMap::new()
+        );
+        assert!(cross_warnings.is_empty());
+        assert_eq!(cross_element["definition"]["hasTransparency"],true);
+        assert_eq!(cross_element["definition"]["transparencyType"],"CUTOUT");
+        assert_eq!(cross_element["definition"]["hasCustomOpacity"],true);
+        assert_eq!(cross_element["definition"]["lightOpacity"],0);
+
+        let normal_info=json!({
+            "renderType":11,
+            "customModelName":"Single texture",
+            "texture":"demo_block"
+        });
+        let (normal_element,_) = build_block_element(
+            &template,&source,&normal_info,&textures,89,&BTreeMap::new()
+        );
+        assert_eq!(normal_element["definition"]["hasTransparency"],false);
+        assert_eq!(normal_element["definition"]["transparencyType"],"SOLID");
     }
 
     #[test]

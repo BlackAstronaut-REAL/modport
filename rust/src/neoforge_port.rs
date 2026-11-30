@@ -1616,45 +1616,49 @@ fn find_compiled_armor_texture_file(
     source: &ArmorSetSource,
 ) -> Option<PathBuf> {
     let textures_root = resources_root.join("assets").join(mod_id).join("textures");
+    let expression = Regex::new(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
+    let mut values: Vec<String> = expression.captures_iter(&source.source_text)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .collect();
     for source_path in &source.source_paths {
-        if !Path::new(source_path).extension()
+        if Path::new(source_path).extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
+            values.extend(compiled_texture_string_constants(source_path));
+        }
+    }
+    values.sort();
+    values.dedup();
+
+    for value in values {
+        let normalized = value.replace('\\', "/");
+        let lower = normalized.to_ascii_lowercase();
+        let relative_start = if let Some(marker) = lower.find("textures/") {
+            marker + "textures/".len()
+        } else if let Some(marker) = lower.find("models/armor/") {
+            marker
+        } else if let Some(marker) = lower.find("armor/") {
+            marker
+        } else {
+            continue;
+        };
+        let relative = normalized[relative_start..]
+            .trim_start_matches('/')
+            .trim_start_matches(':');
+        let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
+        let relative = &relative[..end + 4];
+        if !relative.to_ascii_lowercase().contains("armor/") { continue; }
+        let relative_path = Path::new(relative);
+        if relative_path.components().any(|part| {
+            matches!(part,
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_))
+        }) {
             continue;
         }
-        // Include inherited constants and all common ResourceLocation spellings:
-        // textures/armor/..., textures/models/armor/..., models/armor/...,
-        // and armor/... (some source helper methods omit the textures prefix).
-        for value in compiled_texture_string_constants(source_path) {
-            let normalized = value.replace('\\', "/");
-            let lower = normalized.to_ascii_lowercase();
-            let relative_start = if let Some(marker) = lower.find("textures/") {
-                marker + "textures/".len()
-            } else if let Some(marker) = lower.find("models/armor/") {
-                marker
-            } else if let Some(marker) = lower.find("armor/") {
-                marker
-            } else {
-                continue;
-            };
-            let relative = normalized[relative_start..]
-                .trim_start_matches('/')
-                .trim_start_matches(':');
-            let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
-            let relative = &relative[..end + 4];
-            if !relative.to_ascii_lowercase().contains("armor/") { continue; }
-            let relative_path = Path::new(relative);
-            if relative_path.components().any(|part| {
-                matches!(part,
-                    std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_))
-            }) {
-                continue;
-            }
-            let candidate = textures_root.join(relative_path);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+        let candidate = textures_root.join(relative_path);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
     None
@@ -5610,6 +5614,33 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
     use std::io::Write;
+
+    #[test]
+    fn custom_armor_adapter_copies_the_wearers_humanoid_pose() {
+        let source = generate_custom_armor_item_java(
+            "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165, &[]
+        );
+        assert!(source.contains("wearerModel.copyPropertiesTo(this.humanoidModel);"));
+        assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
+    }
+
+    #[test]
+    fn resolves_direct_get_armor_texture_paths_from_java_source_literals() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let texture = resources.join("assets/lostinfinity/textures/armor/vampyreon_armor.png");
+        fs::create_dir_all(texture.parent().unwrap()).unwrap();
+        fs::write(&texture, b"armor texture").unwrap();
+        let source = ArmorSetSource {
+            prefix: "vampyreon".into(),
+            registry_name: "vampyreon_armor".into(),
+            fields: BTreeMap::new(),
+            registered_piece_ids: BTreeMap::new(),
+            source_paths: Vec::new(),
+            source_text: r#"return "lostinfinity:textures/armor/vampyreon_armor.png";"#.into(),
+        };
+        assert_eq!(find_compiled_armor_texture_file(&resources, "lostinfinity", &source), Some(texture));
+    }
 
     #[test]
     fn resolves_registered_block_textures_from_generated_resources() {

@@ -369,6 +369,7 @@ fn normalize_legacy_blockstate_model_paths(mut value: Value, source_modid: &str)
                     if belongs_to_source
                         && !path.starts_with("block/")
                         && !path.starts_with("item/")
+                        && !path.contains('/')
                     {
                         *reference = match namespace {
                             Some(namespace) => format!("{namespace}:block/{path}"),

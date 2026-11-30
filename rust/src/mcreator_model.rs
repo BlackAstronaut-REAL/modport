@@ -401,6 +401,17 @@ pub fn inferred_armor_slot_for_part(
         .and_then(|parent| inferred_armor_slot_for_part(model, *parent, by_name, visited))
 }
 
+/// Vanilla 1.21.x HumanoidModel anchor pivots in model-part coordinates.
+fn humanoid_anchor_rest_offset(anchor: &str) -> [f64; 3] {
+    match anchor {
+        "right_arm" => [-5.0, 2.0, 0.0],
+        "left_arm" => [5.0, 2.0, 0.0],
+        "right_leg" => [-1.9, 12.0, 0.0],
+        "left_leg" => [1.9, 12.0, 0.0],
+        _ => [0.0, 0.0, 0.0],
+    }
+}
+
 /// Emit the legacy armor model with per-equipment-slot visibility groups. Model
 /// classes such as Lost Infinity's reusable four-piece ArmorSet contain all
 /// four slots in one geometry class; the generated item extension selects the
@@ -425,7 +436,6 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
     package: &str,
     fallback_piece: Option<&str>,
 ) -> Result<NeoForgeEntityModelExport> {
-    let mut export = generate_neoforge_entity_model_sources(model, class_name, modid, package)?;
     let by_name: HashMap<String, usize> = model.parts.iter().enumerate()
         .map(|(index, part)| (part.name.clone(), index)).collect();
     let identifiers = part_identifiers(&model.parts);
@@ -477,6 +487,23 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
             _ => None,
         }
     };
+
+    // The legacy ModelBiped renderer parts already include vanilla pivots
+    // (for example rightArm=[-5,2,0]). Once they are parented under matching
+    // HumanoidModel anchors those pivots would be applied twice. Convert only
+    // those reparented roots into anchor-local coordinates, preserving any
+    // custom offset authored by the source model.
+    let mut export_model = model.clone();
+    for index in 0..model.parts.len() {
+        if let Some(anchor) = anchor_name(index) {
+            let rest = humanoid_anchor_rest_offset(anchor);
+            for axis in 0..3 {
+                export_model.parts[index].offset[axis] -= rest[axis];
+            }
+        }
+    }
+    let mut export = generate_neoforge_entity_model_sources(&export_model, class_name, modid, package)?;
+
     let anchor_variables = [
         ("head", "bridgeHeadAnchor"),
         ("hat", "bridgeHatAnchor"),
@@ -1140,6 +1167,31 @@ mod tests {
         assert!(generated.source.contains("bridgeHeadAnchor"));
         assert!(generated.source.contains("PartDefinition bridgeBodyAnchor"));
         assert!(generated.source.contains("this.body.skipDraw = equipmentSlot != EquipmentSlot.CHEST;"));
+    }
+
+    #[test]
+    fn normalizes_inherited_biped_arm_pivots_when_attaching_to_humanoid_anchors() {
+        let mut parsed = model();
+        let mut arm = parsed.parts[0].clone();
+        arm.name = "right_arm".into();
+        arm.variable = "rightArm".into();
+        arm.parent_variable = "root".into();
+        arm.parent = None;
+        arm.children.clear();
+        arm.offset = [-5.0, 3.0, 0.0];
+        arm.source_name = "right_arm".into();
+        arm.source_index = parsed.parts.len();
+        parsed.parts.push(arm);
+
+        let generated = generate_neoforge_armor_model_sources(
+            &parsed, "ConvertedArmorWithInheritedArm", "demo_mod", "demo.mod"
+        ).unwrap();
+        assert!(generated.source.contains(
+            "PartDefinition rightArm = bridgeRightArmAnchor.addOrReplaceChild(\"right_arm\""
+        ));
+        assert!(generated.source.contains(
+            "PartPose.offset(0.0F, 1.0F, 0.0F)"
+        ), "the custom +1 Y adjustment must remain after subtracting the vanilla arm pivot");
     }
 
     #[test]

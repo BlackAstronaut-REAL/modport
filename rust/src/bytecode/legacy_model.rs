@@ -159,28 +159,34 @@ fn legacy_model_hierarchy_has_biped_base(
 }
 
 fn vanilla_biped_constructor_seed() -> ConstructorResult {
-    // These are the stable 1.7.10–1.12.2 SRG fields inherited from ModelBiped.
-    // They are intentionally empty: concrete armor constructors add their own
-    // ModelBox geometry to these renderer instances.
-    let fields = [
-        "field_78116_c", // head
-        "field_178720_f", // hat
-        "field_78115_e", // body
-        "field_178724_i", // right arm
-        "field_178723_h", // left arm
-        "field_178722_k", // right leg
-        "field_178721_j", // left leg
-    ];
-    let parts = fields.iter().enumerate().map(|(index, field)| {
-        LegacyPart::new((*field).to_owned(), index)
-    }).collect();
+    // ModelBiped's superclass constructor creates these renderer parts and their
+    // default cubes before a custom armor constructor adds its own geometry.
+    // Reuse the source parser's canonical definitions to avoid drifting pivots,
+    // UVs, mirroring, or inflation between source and compiled-class parsing.
+    let parts: Vec<LegacyPart> = crate::source::legacy_model::vanilla_biped_base_parts_for_bytecode()
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| LegacyPart {
+            name: part.variable,
+            texture_u: part.cubes.first().map(|cube| cube.uv_x).unwrap_or(0),
+            texture_v: part.cubes.first().map(|cube| cube.uv_y).unwrap_or(0),
+            offset: part.offset,
+            rotation: part.rotation,
+            mirror: part.cubes.iter().any(|cube| cube.mirror),
+            texture_prefix: String::new(),
+            cubes: part.cubes,
+            parent: part.parent,
+            source_index: index,
+        })
+        .collect();
+    let cube_count = parts.iter().map(|part| part.cubes.len()).sum();
     ConstructorResult {
         parts,
         texture_width: 64,
         texture_height: 32,
         scalar_fields: HashMap::new(),
         warnings: Vec::new(),
-        cube_count: 0,
+        cube_count,
     }
 }
 

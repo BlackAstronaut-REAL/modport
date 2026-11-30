@@ -114,6 +114,25 @@ impl ModelBuilder {
     }
 }
 
+/// Canonical inherited ModelBiped geometry shared with the compiled-class parser.
+/// Keep this in one place so source and bytecode models use identical pivots, UVs,
+/// mirroring, inflation, and base cubes for the 1.7.10–1.12.2 humanoid renderer.
+pub(crate) fn vanilla_biped_base_parts_for_bytecode() -> Vec<Part> {
+    let mut builder = ModelBuilder::new(0.0);
+    for field in [
+        "field_78116_c", // head
+        "field_178720_f", // hat
+        "field_78115_e", // body
+        "field_178724_i", // right arm
+        "field_178723_h", // left arm
+        "field_178722_k", // right leg
+        "field_178721_j", // left leg
+    ] {
+        builder.ensure_part(field);
+    }
+    builder.parts
+}
+
 #[derive(Debug)]
 struct Event {
     position: usize,
