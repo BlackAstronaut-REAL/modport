@@ -491,7 +491,8 @@ fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
         if i.opcode != 0xb7 || i.operands.len() < 2 || n < 3 { continue; }
         let index = u16::from_be_bytes([i.operands[0], i.operands[1]]);
         let Some((owner, name, _)) = class.member_reference(index) else { continue };
-        if name != "<init>" || !bc_simple(&owner).starts_with("Slot") { continue; }
+        let owner_simple = bc_simple(&owner);
+        if name != "<init>" || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot") || owner_simple.contains('$')) { continue; }
         // new Slot(inventory, index, x, y): the three trailing int pushes.
         let (Some(slot), Some(x), Some(y)) = (
             bc_int(class, &instructions[n - 3]), bc_int(class, &instructions[n - 2]), bc_int(class, &instructions[n - 1]),
@@ -601,6 +602,73 @@ pub fn discover_compiled_block_guis(
             });
         }
     }
+    output.extend(discover_enum_registered_guis(index, block_bindings, &seen));
     output.sort_by(|a, b| a.associated_blocks.cmp(&b.associated_blocks).then(a.source_gui_id.cmp(&b.source_gui_id)));
+    output
+}
+
+fn pascal_case(constant: &str) -> String {
+    constant.split('_').filter(|p| !p.is_empty()).map(|part| {
+        let lower = part.to_ascii_lowercase();
+        let mut chars = lower.chars();
+        chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+    }).collect()
+}
+
+/// Handlers that dispatch through an inner enum of GUIs (`RegisteredGuis.MODULATOR`)
+/// instead of a plain int switch. Containers/screens are paired by name
+/// (`MODULATOR` -> `ContainerModulator` / `GuiModulator`) and blocks by registry name.
+fn discover_enum_registered_guis(
+    index: &CompiledRegistryIndex,
+    block_bindings: &[(String, String)],
+    seen: &BTreeSet<String>,
+) -> Vec<NativeGuiPlan> {
+    let by_simple = |name: &str| -> Option<&ClassFile> {
+        index.classes.get(name).and_then(|info| index.parsed_class_paths.get(&info.path)).map(|c| c.as_ref())
+    };
+    let mut output = Vec::new();
+    let mut emitted = BTreeSet::new();
+    for handler in index.parsed_classes.values().filter(|c| c.interfaces_contain("IGuiHandler")) {
+        let Some(handler_name) = handler.this_name() else { continue };
+        let handler_simple = bc_simple(handler_name);
+        for enum_class in index.parsed_classes.values() {
+            let Some(enum_name) = enum_class.this_name() else { continue };
+            if !enum_name.starts_with(&format!("{handler_name}$")) || enum_class.super_name() != Some("java/lang/Enum") { continue; }
+            let own_descriptor = format!("L{enum_name};");
+            for field in enum_class.fields.iter().filter(|f| f.descriptor == own_descriptor && f.access_flags & 0x4000 != 0) {
+                let pascal = pascal_case(&field.name);
+                let menu = format!("Container{pascal}");
+                let screen = format!("Gui{pascal}");
+                let Some(menu_class) = by_simple(&menu) else { continue };
+                let linked: Vec<String> = block_bindings.iter()
+                    .filter(|(block_id, _)| block_id.replace('/', "_").eq_ignore_ascii_case(&field.name))
+                    .map(|(block_id, _)| block_id.clone()).collect();
+                let key = linked_block_key(linked.first().map(String::as_str).unwrap_or(&field.name.to_ascii_lowercase()), &field.name.to_ascii_lowercase());
+                if seen.contains(&key) || !emitted.insert(key.clone()) { continue; }
+                let slots = compiled_container_slots(menu_class);
+                let (texture, width, height) = by_simple(&screen).map(compiled_screen_info).unwrap_or((None, None, None));
+                let mut warnings = vec![
+                    "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned(),
+                ];
+                if linked.is_empty() {
+                    warnings.push(format!("No registered block matched GUI {}; it has a menu and screen but nothing opens it yet.", field.name));
+                }
+                output.push(NativeGuiPlan {
+                    key,
+                    source_gui_id: field.name.clone(),
+                    source_handler_class: handler_simple.clone(),
+                    source_screen_class: if by_simple(&screen).is_some() { screen } else { String::new() },
+                    source_menu_class: menu,
+                    source_path: String::new(),
+                    texture_path: texture,
+                    image_width: width.unwrap_or(176),
+                    image_height: height.unwrap_or(166),
+                    slots,
+                    associated_blocks: linked,
+                    warnings,
+                });
+            }
+        }
+    }
     output
 }
