@@ -139,6 +139,64 @@ fn legacy_model_hierarchy_supported(
     legacy_model_hierarchy_supported(&parent_path, &parent_class, visited, depth + 1)
 }
 
+fn legacy_model_hierarchy_has_biped_base(
+    path: &Path,
+    class: &ClassFile,
+    visited: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> bool {
+    if depth > 16 { return false; }
+    let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(identity) { return false; }
+    let parent = class.super_name().unwrap_or_default();
+    if parent.ends_with("ModelBiped") || parent.ends_with("ModelPlayer") {
+        return true;
+    }
+    let Some(parent_path) = legacy_model_parent_class_path(path, parent) else { return false; };
+    let Ok(bytes) = fs::read(&parent_path) else { return false; };
+    let Ok(parent_class) = ClassFile::parse(&bytes) else { return false; };
+    legacy_model_hierarchy_has_biped_base(&parent_path, &parent_class, visited, depth + 1)
+}
+
+fn vanilla_biped_constructor_seed() -> ConstructorResult {
+    // These are the stable 1.7.10–1.12.2 SRG fields inherited from ModelBiped.
+    // They are intentionally empty: concrete armor constructors add their own
+    // ModelBox geometry to these renderer instances.
+    let fields = [
+        "field_78116_c", // head
+        "field_178720_f", // hat
+        "field_78115_e", // body
+        "field_178724_i", // right arm
+        "field_178723_h", // left arm
+        "field_178722_k", // right leg
+        "field_178721_j", // left leg
+    ];
+    let parts = fields.iter().enumerate().map(|(index, field)| {
+        LegacyPart::new((*field).to_owned(), index)
+    }).collect();
+    ConstructorResult {
+        parts,
+        texture_width: 64,
+        texture_height: 32,
+        scalar_fields: HashMap::new(),
+        warnings: Vec::new(),
+        cube_count: 0,
+    }
+}
+
+fn canonical_biped_part_name(field: &str) -> &str {
+    match field {
+        "field_78116_c" | "bipedHead" => "head",
+        "field_178720_f" | "bipedHeadwear" => "hat",
+        "field_78115_e" | "bipedBody" => "body",
+        "field_178724_i" | "bipedRightArm" => "right_arm",
+        "field_178723_h" | "bipedLeftArm" => "left_arm",
+        "field_178722_k" | "bipedRightLeg" => "right_leg",
+        "field_178721_j" | "bipedLeftLeg" => "left_leg",
+        _ => field,
+    }
+}
+
 fn inherited_constructor_seed(model: &ParsedModel) -> ConstructorResult {
     let parts: Vec<LegacyPart> = model.parts.iter().enumerate().map(|(index, part)| {
         LegacyPart {
@@ -778,7 +836,13 @@ fn parse_legacy_class_file_inner(
     // geometry so inherited fields and their attachments remain resolvable.
     let inherited_model = legacy_model_parent_class_path(path, super_name)
         .and_then(|parent_path| parse_legacy_class_file_inner(&parent_path, &[], visited).ok());
-    let inherited_seed = inherited_model.as_ref().map(inherited_constructor_seed);
+    let mut inherited_seed = inherited_model.as_ref().map(inherited_constructor_seed);
+    if inherited_seed.is_none() {
+        let mut biped_visited = BTreeSet::new();
+        if legacy_model_hierarchy_has_biped_base(path, &class, &mut biped_visited, 0) {
+            inherited_seed = Some(vanilla_biped_constructor_seed());
+        }
+    }
 
     let constructors:Vec<_>=class.methods.iter().filter(|method|method.name=="<init>").collect();
     if constructors.is_empty() { bail!("No JVM constructor was found in {}.",path.display()); }
@@ -823,17 +887,30 @@ fn parse_legacy_class_file_inner(
     }
 
     let mut parts=Vec::<Part>::new();
-    let names:HashMap<String,String>=best.parts.iter().map(|p|(p.name.clone(),p.parent.clone().unwrap_or_default())).collect();
+    let canonical_names: HashMap<String, String> = best.parts.iter()
+        .map(|part| (part.name.clone(), canonical_biped_part_name(&part.name).to_owned()))
+        .collect();
+    let names:HashMap<String,String>=best.parts.iter().map(|part| {
+        let name = canonical_names.get(&part.name).cloned().unwrap_or_else(|| part.name.clone());
+        let parent = part.parent.as_ref().map(|parent| {
+            canonical_names.get(parent).cloned().unwrap_or_else(|| parent.clone())
+        }).unwrap_or_default();
+        (name, parent)
+    }).collect();
     for (index,legacy) in best.parts.iter().enumerate() {
+        let name = canonical_names.get(&legacy.name).cloned().unwrap_or_else(|| legacy.name.clone());
+        let parent = legacy.parent.as_ref().map(|parent| {
+            canonical_names.get(parent).cloned().unwrap_or_else(|| parent.clone())
+        });
         let mut part=Part {
-            name:legacy.name.clone(),variable:legacy.name.clone(),
-            parent_variable:legacy.parent.clone().unwrap_or_else(||"root".into()),
+            name:name.clone(),variable:legacy.name.clone(),
+            parent_variable:parent.clone().unwrap_or_else(||"root".into()),
             offset:legacy.offset,rotation:legacy.rotation,cubes:legacy.cubes.clone(),
-            parent:legacy.parent.clone(),children:Vec::new(),source_index:index,source_name:legacy.name.clone(),
+            parent:parent.clone(),children:Vec::new(),source_index:index,source_name:legacy.name.clone(),
             render_instance_index:0,render_instance_spec:serde_json::Value::Null,
             origin:[0.0,24.0,0.0],group_uuid:String::new(),
         };
-        part.children=names.iter().filter(|(_,parent)|*parent==&legacy.name).map(|(name,_)|name.clone()).collect();
+        part.children=names.iter().filter(|(_,parent)|*parent==&name).map(|(name,_)|name.clone()).collect();
         parts.push(part);
     }
 
@@ -883,6 +960,25 @@ mod position_field_tests {
         assert_eq!(model_renderer_position_axis("rotationPointY"), Some(1));
         assert_eq!(model_renderer_position_axis("rotationPointZ"), Some(2));
     }
+    #[test]
+    fn recovers_inherited_modelbiped_renderer_geometry_for_lost_infinity_armor() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let path = fixture.join(
+            "xol/lostinfinity/item/armor/model/ModelArmorBionicVeggitron.class"
+        );
+        let model = parse_legacy_class_file(&path, &[])
+            .expect("Bionic Veggitron must resolve its inherited ModelBiped renderer fields");
+        let cubes_for = |name: &str| model.parts.iter()
+            .find(|part| part.name == name)
+            .map(|part| part.cubes.len())
+            .unwrap_or(0);
+        for part in ["head", "body", "right_arm", "left_arm", "right_leg", "left_leg"] {
+            assert!(cubes_for(part) > 0, "expected inherited {part} geometry; parts: {:?}",
+                model.parts.iter().map(|part| (&part.name, part.cubes.len())).collect::<Vec<_>>());
+        }
+    }
+
     #[test]
     fn recovers_animation_from_legacy_modelbase_class_fixture() {
         let temp = tempfile::tempdir().unwrap();

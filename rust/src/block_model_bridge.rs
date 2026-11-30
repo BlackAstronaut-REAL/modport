@@ -348,6 +348,42 @@ fn rewrite_model_namespace(value: Value, source_modid: &str, target_modid: &str)
     }
 }
 
+fn normalize_legacy_blockstate_model_paths(mut value: Value, source_modid: &str) -> Value {
+    fn visit(value: &mut Value, source_modid: &str) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(reference)) = map.get_mut("model") {
+                    let (namespace, path) = reference.split_once(':')
+                        .map(|(namespace, path)| (Some(namespace), path.to_owned()))
+                        .unwrap_or((None, reference.clone()));
+                    let belongs_to_source = namespace.is_none()
+                        || namespace.is_some_and(|value| value.eq_ignore_ascii_case(source_modid));
+                    if belongs_to_source
+                        && !path.starts_with("block/")
+                        && !path.starts_with("item/")
+                    {
+                        *reference = match namespace {
+                            Some(namespace) => format!("{namespace}:block/{path}"),
+                            None => format!("block/{path}"),
+                        };
+                    }
+                }
+                for child in map.values_mut() {
+                    visit(child, source_modid);
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    visit(child, source_modid);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(&mut value, source_modid);
+    value
+}
+
 fn safe_model_reference(reference: &str, source_modid: &str) -> Option<PathBuf> {
     let reference = reference.trim().replace('\\', "/");
     let (namespace, mut path) = reference.split_once(':')
@@ -392,6 +428,11 @@ pub fn copy_source_block_model_resources(
             let blockstate = base.join("blockstates").join(format!("{registry}.json"));
             let mut pending_models = Vec::<String>::new();
             if let Some(payload) = read_json(&blockstate) {
+                // Legacy 1.12 blockstates commonly name models as
+                // "modid:block_name", which resolved under models/block/.
+                // Modern resource locations require the explicit "block/"
+                // segment, so canonicalize before copying and namespace rewrite.
+                let payload = normalize_legacy_blockstate_model_paths(payload, source_modid);
                 pending_models.extend(collect_model_refs(&payload));
                 let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
                 let destination = output_assets.join("blockstates").join(format!("{registry}.json"));
@@ -454,6 +495,36 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn upgrades_legacy_112_blockstate_model_ids_to_modern_block_paths() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let assets = source.join("assets/lostinfinity");
+        let state = assets.join("blockstates/acid_lantern.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::write(&state, br#"{ "variants": { "normal": { "model": "lostinfinity:acid_lantern" } } }"#).unwrap();
+
+        let model = assets.join("models/block/acid_lantern.json");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, br#"{ "parent": "block/cube_all", "textures": { "all": "lostinfinity:blocks/acid_lantern" } }"#).unwrap();
+
+        let output = temp.path().join("workspace");
+        copy_source_block_model_resources(
+            &[source], "lostinfinity", "converted", "acid_lantern", &output
+        ).unwrap();
+
+        let target = output.join("src/main/resources/assets/converted");
+        let state: Value = serde_json::from_slice(
+            &fs::read(target.join("blockstates/acid_lantern.json")).unwrap()
+        ).unwrap();
+        assert_eq!(
+            state["variants"]["normal"]["model"],
+            "converted:block/acid_lantern"
+        );
+        assert!(target.join("models/block/acid_lantern.json").is_file());
+        assert!(!target.join("models/acid_lantern.json").exists());
+    }
 
     #[test]
     fn copies_custom_models_outside_the_block_folder_and_their_parent_chain() {
