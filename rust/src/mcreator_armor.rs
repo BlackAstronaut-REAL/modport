@@ -649,6 +649,14 @@ fn find_declared_armor_texture_file(
 }
 
 fn armor_layer_stems(prefix: &str, layer: usize) -> Vec<String> {
+    let base = snake(prefix);
+    vec![
+        format!("{base}_layer_{layer}"),
+        format!("{base}__layer_{layer}"),
+        format!("{base}_{layer}"),
+        format!("{base}layer{layer}"),
+    ]
+}
 
 fn armor_layer_candidates(source_roots: &[PathBuf], stems: &[String]) -> Vec<PathBuf> {
     let exact_stems: BTreeSet<String> = stems.iter().map(|value| value.to_ascii_lowercase()).collect();
