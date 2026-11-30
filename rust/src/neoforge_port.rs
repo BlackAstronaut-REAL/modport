@@ -6303,7 +6303,7 @@ mod tests {
             Some("textures/armor/wing_armor.png"),
             &["§6Golden legacy lore".to_owned()],
         );
-        assert!(item_java.contains("ResourceLocation.fromNamespaceAndPath(\"com.example.converted\", \"textures/armor/filtration_mask.png\")"));
+        assert!(item_java.contains("ResourceLocation.fromNamespaceAndPath(\"com.example.converted\", \"textures/armor/wing_armor.png\")"));
         assert!(item_java.contains("import net.minecraft.ChatFormatting;"));
         assert!(item_java.contains("ChatFormatting.GOLD"));
     }
