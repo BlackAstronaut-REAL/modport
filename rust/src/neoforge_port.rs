@@ -3288,7 +3288,7 @@ fn generate_custom_armor_item_java(
     };
     let armor_texture_method = armor_texture_path.map(|path| format!(
         "\n    @Override\n    public ResourceLocation getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel) {{\n        return ResourceLocation.fromNamespaceAndPath({}, {});\n    }}\n",
-        java_string(mod_id), java_string(path)
+        serde_json::to_string(mod_id).unwrap_or_else(|_| "\"\"".to_owned()), serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_owned())
     )).unwrap_or_default();
     let mut source = format!(r#"package {package}.item;
 
@@ -6282,6 +6282,8 @@ mod tests {
             "wing_armor",
             "helmet",
             100,
+            "com.example.converted",
+            Some("textures/armor/wing_armor.png"),
             &["§6Golden legacy lore".to_owned()],
         );
         assert!(item_java.contains("import net.minecraft.ChatFormatting;"));
