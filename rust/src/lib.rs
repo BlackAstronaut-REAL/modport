@@ -12,6 +12,7 @@ pub mod block_model_bridge;
 pub mod bytecode;
 pub mod compiled_registry;
 pub mod legacy_dimension;
+pub mod legacy_item_actions;
 pub mod legacy_grid_worldgen;
 pub mod legacy_spawn;
 pub mod discovery;

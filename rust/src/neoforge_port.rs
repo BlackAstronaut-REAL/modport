@@ -22,6 +22,7 @@ use crate::mcreator_block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
 };
 use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
+use crate::legacy_item_actions::{scan_legacy_item_actions, LegacyItemActionPlan};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeRecipeReport};
@@ -200,6 +201,7 @@ pub struct NeoForgePortReport {
     pub creative_tabs: BTreeMap<String, Vec<String>>,
     pub projectiles: Vec<String>,
     pub native_projectiles: Vec<NativeProjectilePlan>,
+    pub legacy_item_actions: Vec<LegacyItemActionPlan>,
     pub resource_files_copied: usize,
     pub native_recipes: NativeRecipeReport,
     pub generated_java_files: Vec<String>,
@@ -657,6 +659,17 @@ pub fn port_to_neoforge(
             creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
         ));
     }
+    let legacy_item_actions = scan_legacy_item_actions(
+        roots, &equipment, &source_mod_id, &target_mod_id
+    );
+    if !legacy_item_actions.is_empty() {
+        warnings.push(format!(
+            "Recovered {} registered item teleport behavior(s): {} item-use route(s), {} block-break trigger(s).",
+            legacy_item_actions.len(),
+            legacy_item_actions.iter().map(|action| action.use_routes.len()).sum::<usize>(),
+            legacy_item_actions.iter().filter(|action| action.block_break.is_some()).count()
+        ));
+    }
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
         let mut warnings = vec![
             "The source projectile is emitted as a generic ThrowableItemProjectile. Original impact effects, damage, explosions, pickup rules, custom gravity, and specialized physics are not ported.".to_owned()
@@ -688,6 +701,7 @@ pub fn port_to_neoforge(
         &native_guis,
         &native_entity_model_sources,
         &native_armor_models,
+        &legacy_item_actions,
     )?;
     let generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
@@ -1008,6 +1022,7 @@ pub fn port_to_neoforge(
             .collect(),
         projectiles,
         native_projectiles,
+        legacy_item_actions,
         resource_files_copied,
         native_recipes: native_recipes.clone(),
         generated_java_files,
@@ -2762,6 +2777,7 @@ fn write_native_registries(
     guis: &[NativeGuiPlan],
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
+    item_actions: &[LegacyItemActionPlan],
 ) -> Result<Vec<String>> {
     let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
     let registry_root = java_base.join("registry");
@@ -2769,7 +2785,7 @@ fn write_native_registries(
 
     fs::write(registry_root.join("ModBlocks.java"), generate_blocks_java(package, mod_id, blocks, block_entities))?;
     fs::write(registry_root.join("ModItems.java"), generate_items_java(
-        package, mod_id, items, tools, blocks, armors, projectiles
+        package, mod_id, items, tools, blocks, armors, projectiles, item_actions
     ))?;
 
     let mut generated = vec![
@@ -2931,14 +2947,30 @@ fn write_native_registries(
 
     let has_generated_item_classes = items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
         || tools.iter().any(|tool| !tool.lore.is_empty())
+        || item_actions.iter().any(|action| !action.use_routes.is_empty())
         || armors.iter().flat_map(|armor| &armor.pieces).any(|piece| !piece.lore.is_empty());
     if has_generated_item_classes {
         let item_root = java_base.join("item");
         fs::create_dir_all(&item_root)?;
 
-        for item in items.iter().filter(|item| !item.lore.is_empty() || item.projectile_entity.is_some()) {
+        for item in items.iter().filter(|item| {
+            !item.lore.is_empty() || item.projectile_entity.is_some()
+                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
+        }) {
             let source;
             let class_name;
+            if let Some(action) = item_actions.iter().find(|action| {
+                action.registry_name == item.id && !action.use_routes.is_empty()
+            }) {
+                class_name = legacy_action_item_class_name(&item.id);
+                source = generate_legacy_action_item_java(
+                    package, &class_name, "Item", "Item.Properties properties", "super(properties);",
+                    &item.lore, &action.use_routes
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+                continue;
+            }
             if let Some(projectile_id) = item.projectile_entity.as_deref() {
                 if let Some(projectile) = projectiles.iter().find(|projectile| projectile.id == projectile_id) {
                     class_name = projectile_launcher_class(&item.id);
@@ -2971,21 +3003,37 @@ fn write_native_registries(
             generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
         }
 
-        for tool in tools.iter().filter(|tool| !tool.lore.is_empty()) {
+        for tool in tools.iter().filter(|tool| {
+            !tool.lore.is_empty()
+                || item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty())
+        }) {
             let parent = generated_tool_item_type(tool);
-            let mut imports = vec![format!("net.minecraft.world.item.{parent}")];
             let (parameters, super_call) = if matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe") {
-                imports.push("net.minecraft.world.item.Tier".to_owned());
                 ("Tier tier, Item.Properties properties", "super(tier, properties);")
             } else {
                 ("Item.Properties properties", "super(properties);")
             };
-            imports.push("net.minecraft.world.item.Item".to_owned());
-            let class_name = lore_class_name(&tool.id);
-            let import_refs: Vec<&str> = imports.iter().map(String::as_str).collect();
-            let source = generate_lore_item_java(
-                package, &class_name, parent, &import_refs, parameters, super_call, &tool.lore
-            );
+            let class_name;
+            let source;
+            if let Some(action) = item_actions.iter().find(|action| {
+                action.registry_name == tool.id && !action.use_routes.is_empty()
+            }) {
+                class_name = legacy_action_item_class_name(&tool.id);
+                source = generate_legacy_action_item_java(
+                    package, &class_name, parent, parameters, super_call, &tool.lore, &action.use_routes
+                );
+            } else {
+                let mut imports = vec![format!("net.minecraft.world.item.{parent}")];
+                if parameters.contains("Tier") {
+                    imports.push("net.minecraft.world.item.Tier".to_owned());
+                }
+                imports.push("net.minecraft.world.item.Item".to_owned());
+                class_name = lore_class_name(&tool.id);
+                let import_refs: Vec<&str> = imports.iter().map(String::as_str).collect();
+                source = generate_lore_item_java(
+                    package, &class_name, parent, &import_refs, parameters, super_call, &tool.lore
+                );
+            }
             fs::write(item_root.join(format!("{class_name}.java")), source)?;
             generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
         }
@@ -3013,10 +3061,261 @@ fn write_native_registries(
         }
     }
 
+    if item_actions.iter().any(|action| action.block_break.is_some()) {
+        let event_root = java_base.join("event");
+        fs::create_dir_all(&event_root)?;
+        fs::write(
+            event_root.join("LegacyItemEvents.java"),
+            generate_legacy_item_events_java(package, item_actions)
+        )?;
+        generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
+
+        let entrypoint = java_base.join("NeoForgeMod.java");
+        if entrypoint.is_file() {
+            let mut entry_source = fs::read_to_string(&entrypoint)?;
+            let import = format!("import {package}.event.LegacyItemEvents;\n");
+            if !entry_source.contains(&import) {
+                let marker = format!("package {package};\n");
+                entry_source = entry_source.replacen(&marker, &format!("{marker}\n{import}"), 1);
+            }
+            if !entry_source.contains("LegacyItemEvents.register();") {
+                let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
+                if let Some(position) = entry_source.find(constructor) {
+                    let insert_at = position + constructor.len();
+                    entry_source.insert_str(insert_at, "\n        LegacyItemEvents.register();");
+                } else {
+                    anyhow::bail!("Could not locate NeoForgeMod constructor to register recovered legacy item events");
+                }
+            }
+            fs::write(&entrypoint, entry_source)?;
+            generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
+        } else {
+            anyhow::bail!("NeoForgeMod.java is missing; cannot register recovered legacy item events");
+        }
+    }
+
     generated.sort();
     generated.dedup();
     Ok(generated)
 }
+
+fn legacy_action_item_class_name(registry_id: &str) -> String {
+    format!("LegacyAction{}", java_type_identifier(registry_id))
+}
+
+fn java_string_literal(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+fn dimension_key_expression(dimension: &str) -> String {
+    match dimension {
+        "minecraft:overworld" => "Level.OVERWORLD".to_owned(),
+        "minecraft:the_nether" => "Level.NETHER".to_owned(),
+        "minecraft:the_end" => "Level.END".to_owned(),
+        _ => {
+            let (namespace, path) = dimension.split_once(':').unwrap_or(("minecraft", dimension));
+            format!(
+                "ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath({}, {}))",
+                java_string_literal(namespace),
+                java_string_literal(path)
+            )
+        }
+    }
+}
+
+fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
+    let mut body = String::new();
+    if let (Some(dimension), Some(matches)) = (
+        route.condition_dimension.as_deref(),
+        route.condition_matches_dimension,
+    ) {
+        body.push_str(&format!(
+            "            if (serverPlayer.level().dimension().location().toString().equals({}) == {}) {{\n",
+            java_string_literal(dimension),
+            matches
+        ));
+    }
+    let indent = if route.condition_dimension.is_some() { "                " } else { "            " };
+    let key = dimension_key_expression(&route.destination_dimension);
+    body.push_str(&format!(
+        "{indent}ServerLevel destination = serverPlayer.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
+    ));
+    let inner = format!("{indent}    ");
+    let (x, y, z) = if let Some([x, y, z]) = route.destination_position {
+        (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
+    } else if route.destination_dimension == "minecraft:overworld" {
+        ("serverPlayer.getX()".to_owned(), "serverPlayer.getY()".to_owned(), "serverPlayer.getZ()".to_owned())
+    } else {
+        body.push_str(&format!(
+            "{inner}BlockPos spawn = destination.getSharedSpawnPos();\n"
+        ));
+        ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
+    };
+    body.push_str(&format!(
+        "{inner}serverPlayer.teleportTo(destination, {x}, {y}, {z}, Set.of(), serverPlayer.getYRot(), serverPlayer.getXRot());\n"
+    ));
+    body.push_str(&format!("{indent}}}\n"));
+    if route.condition_dimension.is_some() {
+        body.push_str("            }\n");
+    }
+    body
+}
+
+fn generate_legacy_action_item_java(
+    package: &str,
+    class_name: &str,
+    parent_class: &str,
+    constructor_parameters: &str,
+    super_call: &str,
+    lore: &[String],
+    routes: &[LegacyTeleportRoute],
+) -> String {
+    let components: Vec<String> = lore.iter()
+        .flat_map(|line| lore_component_expressions(line))
+        .collect();
+    let mut source = format!(r#"package {package}.item;
+
+import java.util.List;
+import java.util.Set;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
+"#);
+    if constructor_parameters.contains("Tier") {
+        source.push_str("import net.minecraft.world.item.Tier;\n");
+    }
+    source.push_str(&format!(r#"
+public final class {class_name} extends {parent_class} {{
+    private static final List<Component> LEGACY_LORE = List.of(
+"#));
+    for (index, component) in components.iter().enumerate() {
+        source.push_str(&format!(
+            "        {component}{}\n",
+            if index + 1 == components.len() { "" } else { "," }
+        ));
+    }
+    source.push_str(&format!(r#"    );
+
+    public {class_name}({constructor_parameters}) {{
+        {super_call}
+    }}
+
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
+        ItemStack stack = player.getItemInHand(hand);
+        if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{
+"#));
+    for route in routes {
+        source.push_str(&legacy_route_body(route));
+    }
+    source.push_str(r#"        }
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+    }
+
+    @Override
+    public void appendHoverText(
+        ItemStack stack,
+        Item.TooltipContext context,
+        List<Component> tooltipComponents,
+        TooltipFlag tooltipFlag
+    ) {
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(LEGACY_LORE);
+    }
+}
+"#);
+    source
+}
+
+fn generate_legacy_item_events_java(
+    package: &str,
+    actions: &[LegacyItemActionPlan],
+) -> String {
+    let mut body = format!(r#"package {package}.event;
+
+import java.util.Set;
+import {package}.registry.ModItems;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
+
+public final class LegacyItemEvents {{
+    private LegacyItemEvents() {{}}
+
+    public static void register() {{
+"#);
+    let break_actions = actions.iter().filter_map(|action| action.block_break.as_ref().map(|rule| (action, rule))).collect::<Vec<_>>();
+    for index in 0..break_actions.len() {
+        body.push_str(&format!(
+            "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onBlockBreak{index});\n"
+        ));
+    }
+    body.push_str("    }\n\n");
+    for (index, (action, rule)) in break_actions.iter().enumerate() {
+        body.push_str(&format!(
+            "    private static void onBlockBreak{index}(BlockEvent.BreakEvent event) {{\n        if (!(event.getPlayer() instanceof ServerPlayer player)) return;\n"
+        ));
+        if let Some(dimension) = rule.source_dimension.as_deref() {
+            body.push_str(&format!(
+                "        if (!player.level().dimension().location().toString().equals({})) return;\n",
+                java_string_literal(dimension)
+            ));
+        }
+        if let Some(block) = rule.required_block.as_deref() {
+            let constant = block.rsplit(':').next().unwrap_or(block).to_ascii_uppercase();
+            body.push_str(&format!(
+                "        if (!event.getState().is(Blocks.{constant})) return;\n"
+            ));
+        }
+        let item_field = java_field_name(&action.registry_name, "ITEM");
+        body.push_str(&format!(
+            "        if (!player.getMainHandItem().is(ModItems.{item_field}.get())) return;\n"
+        ));
+        let key = dimension_key_expression(&rule.destination_dimension);
+        body.push_str(&format!(
+            "        ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n        if (destination == null) return;\n"
+        ));
+        if let Some([x, y, z]) = rule.destination_position {
+            body.push_str(&format!(
+                "        player.teleportTo(destination, {x}.0D, {y}.0D, {z}.0D, Set.of(), player.getYRot(), player.getXRot());\n"
+            ));
+        } else if rule.destination_dimension == "minecraft:overworld" {
+            body.push_str(
+                "        player.teleportTo(destination, player.getX(), player.getY(), player.getZ(), Set.of(), player.getYRot(), player.getXRot());\n"
+            );
+        } else {
+            body.push_str(
+                "        BlockPos spawn = destination.getSharedSpawnPos();\n        player.teleportTo(destination, spawn.getX() + 0.5D, spawn.getY(), spawn.getZ() + 0.5D, Set.of(), player.getYRot(), player.getXRot());\n"
+            );
+        }
+        if rule.cancel_event {
+            body.push_str("        event.setCanceled(true);\n");
+        }
+        body.push_str("    }\n\n");
+    }
+    body.push_str("}\n");
+    body
+}
+
 fn lore_class_name(registry_id: &str) -> String {
     format!("Lore{}", java_type_identifier(registry_id))
 }
@@ -3126,7 +3425,7 @@ public final class {class_name} extends Item {{
             level.addFreshEntity(projectile);
             player.getCooldowns().addCooldown(this, 10);
         }}
-        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#));
     if !components.is_empty() {
@@ -3204,9 +3503,11 @@ fn generated_tool_item_type(tool: &ToolRecord) -> &'static str {
     }
 }
 
-fn generate_tool_registration(tool: &ToolRecord, package: &str) -> String {
+fn generate_tool_registration(tool: &ToolRecord, package: &str, item_actions: &[LegacyItemActionPlan]) -> String {
     let field = java_field_name(&tool.id, "ITEM");
-    let item_type = if tool.lore.is_empty() {
+    let item_type = if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
+        format!("{package}.item.{}", legacy_action_item_class_name(&tool.id))
+    } else if tool.lore.is_empty() {
         generated_tool_item_type(tool).to_owned()
     } else {
         format!("{package}.item.{}", lore_class_name(&tool.id))
@@ -4324,7 +4625,7 @@ public final class ModBlocks {{
                 body.push_str(r#"
         @Override
         public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-            if (!level.isClientSide && player instanceof ServerPlayer serverPlayer
+            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer
                     && level.getBlockEntity(pos) instanceof MenuProvider provider) {
                 serverPlayer.openMenu(provider);
             }
@@ -4586,6 +4887,7 @@ fn generate_items_java(
     blocks: &[BlockRecord],
     armors: &[ArmorSetRecord],
     projectiles: &[ProjectileRecord],
+    item_actions: &[LegacyItemActionPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -4643,6 +4945,14 @@ public final class ModItems {
     for item in items {
         let field = java_field_name(&item.id, "ITEM");
         let properties = item_properties_java(item);
+        if item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
+            let class_name = legacy_action_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id
+            ));
+            continue;
+        }
         if let Some(projectile_id) = item.projectile_entity.as_deref() {
             if projectiles.iter().any(|projectile| projectile.id == projectile_id) {
                 let class_name = projectile_launcher_class(&item.id);
@@ -4670,7 +4980,7 @@ public final class ModItems {
         }
     }
     for tool in tools {
-        body.push_str(&generate_tool_registration(tool, package));
+        body.push_str(&generate_tool_registration(tool, package, item_actions));
     }
     for block in blocks {
         let field = java_field_name(&block.id, "BLOCK_ITEM");

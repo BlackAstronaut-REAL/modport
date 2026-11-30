@@ -1,0 +1,596 @@
+//! Source-driven recovery of legacy item actions that transfer players between
+//! registered dimensions. The scanner follows the item's use method, resolves
+//! dimension registrations and static BlockPos helpers, and links block-break
+//! event handlers back to the registered item field. It intentionally emits
+//! only behavior whose trigger and destination can be identified.
+
+use regex::Regex;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+use crate::mcreator_equipment::EquipmentSource;
+use crate::source::java::{extract_balanced, split_top_level};
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyTeleportRoute {
+    pub destination_dimension: String,
+    pub destination_position: Option<[i32; 3]>,
+    pub condition_dimension: Option<String>,
+    pub condition_matches_dimension: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyBlockBreakTeleport {
+    pub source_dimension: Option<String>,
+    pub required_block: Option<String>,
+    pub destination_dimension: String,
+    pub destination_position: Option<[i32; 3]>,
+    pub cancel_event: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyItemActionPlan {
+    pub registry_name: String,
+    pub item_class: String,
+    pub source_path: String,
+    pub use_routes: Vec<LegacyTeleportRoute>,
+    pub block_break: Option<LegacyBlockBreakTeleport>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct JavaSource {
+    path: PathBuf,
+    text: String,
+}
+
+fn normalized(value: &str) -> String {
+    value.chars().filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase).collect()
+}
+
+fn java_sources(roots: &[PathBuf]) -> Vec<JavaSource> {
+    let mut paths = Vec::new();
+    for root in roots {
+        if !root.is_dir() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("java")) {
+                paths.push(entry.into_path());
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths.into_iter().filter_map(|path| {
+        fs::read_to_string(&path).ok().map(|text| JavaSource { path, text })
+    }).collect()
+}
+
+fn all_method_bodies(source: &str) -> Vec<String> {
+    let Ok(signature) = Regex::new(
+        r"\b(?:public|private|protected)\s+(?:(?:static|final|synchronized|abstract)\s+)*[\w.$<>\[\],?]+\s+[\w$]+\s*\([^)]*\)\s*\{"
+    ) else { return Vec::new() };
+    signature.find_iter(source).filter_map(|matched| {
+        let open = matched.end().checked_sub(1)?;
+        extract_balanced(source, open, '{', '}').ok().map(|(body, _)| body)
+    }).collect()
+}
+
+fn named_method_bodies(source: &str, names: &[&str]) -> Vec<String> {
+    let mut output = Vec::new();
+    for name in names {
+        let Ok(signature) = Regex::new(&format!(r"\b{}\s*\([^)]*\)\s*\{{", regex::escape(name))) else { continue };
+        for matched in signature.find_iter(source) {
+            let open = matched.end().saturating_sub(1);
+            if let Ok((body, _)) = extract_balanced(source, open, '{', '}') {
+                output.push(body);
+            }
+        }
+    }
+    output
+}
+
+fn calls_named(source: &str, names: &[&str]) -> Vec<(String, Vec<String>)> {
+    let mut output = Vec::new();
+    for name in names {
+        let Ok(call) = Regex::new(&format!(r"\b{}\s*\(", regex::escape(name))) else { continue };
+        for matched in call.find_iter(source) {
+            let open = matched.end().saturating_sub(1);
+            let Ok((arguments, _)) = extract_balanced(source, open, '(', ')') else { continue };
+            output.push(((*name).to_owned(), split_top_level(&arguments, ',')
+                .into_iter().map(|argument| argument.trim().to_owned())
+                .collect()));
+        }
+    }
+    output
+}
+
+fn if_else_bodies(source: &str) -> Vec<(String, String, Option<String>)> {
+    let Ok(if_regex) = Regex::new(r"\bif\s*\(") else { return Vec::new() };
+    let mut output = Vec::new();
+    for matched in if_regex.find_iter(source) {
+        let open = matched.end().saturating_sub(1);
+        let Ok((condition, after_condition)) = extract_balanced(source, open, '(', ')') else { continue };
+        let mut cursor = after_condition;
+        let bytes = source.as_bytes();
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        if bytes.get(cursor) != Some(&b'{') { continue; }
+        let Ok((if_body, after_if)) = extract_balanced(source, cursor, '{', '}') else { continue };
+        cursor = after_if;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        let else_body = if source.get(cursor..).is_some_and(|tail| tail.starts_with("else")) {
+            cursor += 4;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+            if bytes.get(cursor) == Some(&b'{') {
+                extract_balanced(source, cursor, '{', '}').ok().map(|(body, _)| body)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        output.push((condition, if_body, else_body));
+    }
+    output
+}
+
+fn remap_dimension(value: &str, source_mod_id: &str, target_mod_id: &str) -> String {
+    let Some((namespace, path)) = value.split_once(':') else { return value.to_owned() };
+    if namespace.eq_ignore_ascii_case(source_mod_id) {
+        format!("{target_mod_id}:{path}")
+    } else {
+        value.to_owned()
+    }
+}
+
+fn dimension_registrations(sources: &[JavaSource], source_mod_id: &str, target_mod_id: &str) -> BTreeMap<String, String> {
+    let mut dimensions = BTreeMap::new();
+    let Ok(registration) = Regex::new(
+        r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*DimensionType\s*\.\s*register\s*\(\s*"([^"]+)""#
+    ) else { return dimensions };
+    for source in sources {
+        for capture in registration.captures_iter(&source.text) {
+            let (Some(field), Some(id)) = (capture.get(1), capture.get(2)) else { continue };
+            dimensions.insert(normalized(field.as_str()), remap_dimension(id.as_str(), source_mod_id, target_mod_id));
+        }
+    }
+    dimensions
+}
+
+fn dimension_from_expression(
+    expression: &str,
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<String> {
+    let text = expression.trim();
+    let upper = text.to_ascii_uppercase();
+    if upper.contains("DIMENSIONTYPE.OVERWORLD") || upper == "OVERWORLD" {
+        return Some("minecraft:overworld".to_owned());
+    }
+    if upper.contains("DIMENSIONTYPE.NETHER") {
+        return Some("minecraft:the_nether".to_owned());
+    }
+    if upper.contains("DIMENSIONTYPE.THE_END") || upper.contains("DIMENSIONTYPE.END") {
+        return Some("minecraft:the_end".to_owned());
+    }
+    let quoted = Regex::new(r#"["']([a-z0-9_.-]+:[a-z0-9_./-]+)["']"#).ok()?;
+    if let Some(value) = quoted.captures(text).and_then(|capture| capture.get(1)) {
+        return Some(remap_dimension(value.as_str(), source_mod_id, target_mod_id));
+    }
+    let tail = text.rsplit('.').next().unwrap_or(text).trim();
+    let field = tail.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '$');
+    if field.is_empty() { return None; }
+    let field_key = normalized(field);
+    if let Some(value) = dimensions.get(&field_key) {
+        return Some(value.clone());
+    }
+    if let Some(biome_field) = field_key.strip_prefix("biome") {
+        if let Some(value) = dimensions.get(biome_field) {
+            return Some(value.clone());
+        }
+    }
+    if text.contains(':') {
+        let value = text.trim_matches(|ch| ch == '"' || ch == '\'');
+        if value.contains(':') {
+            return Some(remap_dimension(value, source_mod_id, target_mod_id));
+        }
+    }
+    // Keep a source-namespaced field reference when the DimensionType field is
+    // not assigned in an available source file. The generated dimension JSON
+    // will only exist if the dimension scanner independently recovered it.
+    Some(format!("{source_mod_id}:{}", field.trim_start_matches("dimension_").to_ascii_lowercase()))
+}
+
+fn dimension_condition(
+    condition: &str,
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<(String, bool)> {
+    if !(condition.contains("func_186058_p")
+        || condition.contains("getDimensionType")
+        || condition.contains(".dimension()")
+        || condition.contains("dimensionType")) {
+        return None;
+    }
+    let reference = Regex::new(r"\b(?:DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let capture = reference.captures(condition)?;
+    let matched = capture.get(0)?;
+    let field = capture.get(1)?.as_str();
+    let before = condition.get(..matched.start())?.trim_end();
+    let equals = !before.ends_with("!=");
+    let expression = format!("DimensionInit.{field}");
+    dimension_from_expression(&expression, dimensions, source_mod_id, target_mod_id)
+        .map(|dimension| (dimension, equals))
+}
+
+fn resolve_block_position(
+    method_body: &str,
+    arguments: &[String],
+    sources: &[JavaSource],
+) -> Option<[i32; 3]> {
+    let variable = Regex::new(r"\bBlockPos\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").ok()?;
+    let direct = Regex::new(r"(?s)new\s+BlockPos\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok();
+    for capture in variable.captures_iter(method_body) {
+        let local_name = capture.get(1)?.as_str();
+        if !arguments.iter().any(|argument| argument.contains(&format!("{local_name}.")) || argument.trim() == local_name) {
+            continue;
+        }
+        let owner = capture.get(2)?.as_str().rsplit('.').next().unwrap_or("");
+        let method = capture.get(3)?.as_str();
+        for helper in sources.iter().filter(|source| {
+            source.path.file_stem().and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(owner))
+        }) {
+            for body in named_method_bodies(&helper.text, &[method]) {
+                if let Some(coords) = direct.as_ref().and_then(|regex| regex.captures(&body)) {
+                    let x = coords.get(1)?.as_str().parse().ok()?;
+                    let y = coords.get(2)?.as_str().parse().ok()?;
+                    let z = coords.get(3)?.as_str().parse().ok()?;
+                    return Some([x, y, z]);
+                }
+            }
+        }
+    }
+    if arguments.len() >= 5 {
+        let mut coords = [0i32; 3];
+        for (index, argument) in arguments[2..5].iter().enumerate() {
+            let number = Regex::new(r"^\s*\(?\s*(?:double|float|int)\s*\)?\s*(-?\d+)(?:\.0+)?[dDfF]?\s*$").ok()?;
+            coords[index] = number.captures(argument)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse().ok())?;
+        }
+        return Some(coords);
+    }
+    None
+}
+
+fn parse_transfer_routes(
+    body: &str,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+    condition: Option<(String, bool)>,
+) -> Vec<LegacyTeleportRoute> {
+    let mut routes = Vec::new();
+    for (name, arguments) in calls_named(body, &["transferEntityWithCoords", "transferEntity"]) {
+        if arguments.len() < 2 { continue; }
+        let Some(destination) = dimension_from_expression(
+            &arguments[1], dimensions, source_mod_id, target_mod_id
+        ) else { continue };
+        let position = if name == "transferEntityWithCoords" {
+            resolve_block_position(body, &arguments, sources)
+        } else {
+            None
+        };
+        routes.push(LegacyTeleportRoute {
+            destination_dimension: destination,
+            destination_position: position,
+            condition_dimension: condition.as_ref().map(|value| value.0.clone()),
+            condition_matches_dimension: condition.as_ref().map(|value| value.1),
+        });
+    }
+    routes
+}
+
+fn parse_item_use_routes(
+    item: &EquipmentSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Vec<LegacyTeleportRoute> {
+    let mut routes = Vec::new();
+    let bodies = named_method_bodies(
+        &item.source_text,
+        &["onItemRightClick", "func_77659_a", "use", "onItemUse"],
+    );
+    for body in bodies {
+        let branches = if_else_bodies(&body);
+        let mut branch_routes_found = false;
+        for (condition, if_body, else_body) in branches {
+            let Some(dimension_test) = dimension_condition(
+                &condition, dimensions, source_mod_id, target_mod_id
+            ) else { continue };
+            let if_routes = parse_transfer_routes(
+                &if_body, sources, dimensions, source_mod_id, target_mod_id,
+                Some(dimension_test.clone())
+            );
+            let else_routes = else_body.map(|else_body| {
+                parse_transfer_routes(
+                    &else_body, sources, dimensions, source_mod_id, target_mod_id,
+                    Some((dimension_test.0.clone(), !dimension_test.1))
+                )
+            }).unwrap_or_default();
+            if !if_routes.is_empty() || !else_routes.is_empty() {
+                branch_routes_found = true;
+                routes.extend(if_routes);
+                routes.extend(else_routes);
+            }
+        }
+        if !branch_routes_found {
+            routes.extend(parse_transfer_routes(
+                &body, sources, dimensions, source_mod_id, target_mod_id, None
+            ));
+        }
+    }
+    routes
+}
+
+fn source_item_for_field<'a>(
+    field: &str,
+    equipment: &'a [EquipmentSource],
+) -> Option<&'a EquipmentSource> {
+    let wanted = normalized(field);
+    equipment.iter().find(|item| {
+        normalized(&item.registry_name) == wanted
+            || normalized(&item.class_name) == wanted
+    })
+}
+
+fn block_registry_id(field: &str) -> Option<String> {
+    let upper = field.to_ascii_uppercase();
+    let resolved = match upper.as_str() {
+        "FIELD_189877_DF" => "BEDROCK",
+        "FIELD_150350_A" => "AIR",
+        "FIELD_150348_B" => "STONE",
+        _ if !upper.starts_with("FIELD_") => upper.as_str(),
+        _ => return None,
+    };
+    Some(format!("minecraft:{}", resolved.to_ascii_lowercase()))
+}
+
+fn parse_break_action(
+    body: &str,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<LegacyBlockBreakTeleport> {
+    if !body.contains("setCanceled(true)") && !body.contains("setCanceled (true)") {
+        return None;
+    }
+    let calls = calls_named(body, &["transferEntity", "transferEntityWithCoords"]);
+    let (_, arguments) = calls.first()?;
+    if arguments.len() < 2 { return None; }
+    let destination_dimension = dimension_from_expression(
+        &arguments[1], dimensions, source_mod_id, target_mod_id
+    )?;
+    let source_dimension = dimension_condition(
+        body, dimensions, source_mod_id, target_mod_id
+    ).map(|value| value.0).or_else(|| {
+        let biome = Regex::new(r"\b(?:DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init)\s*\.\s*(biome[A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+        let field = biome.captures(body)?.get(1)?.as_str();
+        dimension_from_expression(
+            &format!("DimensionInit.{field}"), dimensions, source_mod_id, target_mod_id
+        )
+    });
+    let block = Regex::new(r"\bBlocks\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?
+        .captures(body).and_then(|capture| capture.get(1))
+        .and_then(|field| block_registry_id(field.as_str()));
+    let destination_position = if calls.first().is_some_and(|(name, _)| name == "transferEntityWithCoords") {
+        resolve_block_position(body, arguments, sources)
+    } else {
+        None
+    };
+    Some(LegacyBlockBreakTeleport {
+        source_dimension,
+        required_block: block,
+        destination_dimension,
+        destination_position,
+        cancel_event: true,
+    })
+}
+
+fn add_or_merge_action(
+    actions: &mut BTreeMap<String, LegacyItemActionPlan>,
+    item: &EquipmentSource,
+    mut use_routes: Vec<LegacyTeleportRoute>,
+    block_break: Option<LegacyBlockBreakTeleport>,
+) {
+    use_routes.sort_by(|a, b| {
+        a.condition_dimension.cmp(&b.condition_dimension)
+            .then(a.condition_matches_dimension.cmp(&b.condition_matches_dimension))
+            .then(a.destination_dimension.cmp(&b.destination_dimension))
+    });
+    use_routes.dedup();
+    let action = actions.entry(item.registry_name.clone()).or_insert_with(|| LegacyItemActionPlan {
+        registry_name: item.registry_name.clone(),
+        item_class: item.class_name.clone(),
+        source_path: item.source_path.clone(),
+        use_routes: Vec::new(),
+        block_break: None,
+        warnings: Vec::new(),
+    });
+    action.use_routes.extend(use_routes);
+    action.use_routes.sort_by(|a, b| {
+        a.condition_dimension.cmp(&b.condition_dimension)
+            .then(a.condition_matches_dimension.cmp(&b.condition_matches_dimension))
+            .then(a.destination_dimension.cmp(&b.destination_dimension))
+    });
+    action.use_routes.dedup();
+    if block_break.is_some() { action.block_break = block_break; }
+}
+
+pub fn scan_legacy_item_actions(
+    roots: &[PathBuf],
+    equipment: &[EquipmentSource],
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Vec<LegacyItemActionPlan> {
+    if equipment.is_empty() { return Vec::new(); }
+    let sources = java_sources(roots);
+    let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
+    let mut actions = BTreeMap::<String, LegacyItemActionPlan>::new();
+
+    for item in equipment {
+        let use_routes = parse_item_use_routes(
+            item, &sources, &dimensions, source_mod_id, target_mod_id
+        );
+        if !use_routes.is_empty() {
+            add_or_merge_action(&mut actions, item, use_routes, None);
+        }
+    }
+
+    for source in &sources {
+        let looks_like_break_handler = source.text.contains("BlockEvent.BreakEvent")
+            || source.text.contains("BlockEvent$BreakEvent");
+        if !looks_like_break_handler { continue; }
+        for body in all_method_bodies(&source.text) {
+            if !body.contains("transferEntity") || !body.contains("setCanceled") { continue; }
+            let Some(block_break) = parse_break_action(
+                &body, &sources, &dimensions, source_mod_id, target_mod_id
+            ) else { continue };
+            let field_re = Regex::new(r"\b[A-Za-z_$][A-Za-z0-9_$]*Init\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
+            let mut matched = Vec::new();
+            for capture in field_re.captures_iter(&body) {
+                let Some(field) = capture.get(1) else { continue };
+                if let Some(item) = source_item_for_field(field.as_str(), equipment) {
+                    matched.push(item);
+                }
+            }
+            matched.sort_by(|a, b| a.registry_name.cmp(&b.registry_name));
+            matched.dedup_by(|a, b| a.registry_name == b.registry_name);
+            for item in matched {
+                add_or_merge_action(
+                    &mut actions, item, Vec::new(), Some(block_break.clone())
+                );
+            }
+        }
+    }
+
+    actions.into_values().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn equipment(class_name: &str, id: &str, source: &str) -> EquipmentSource {
+        EquipmentSource {
+            class_name: class_name.to_owned(),
+            superclass: "Item".to_owned(),
+            registry_name: id.to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: format!("{class_name}.java"),
+            source_text: source.to_owned(),
+        }
+    }
+
+    #[test]
+    fn recovers_dimension_toggle_and_static_entry_coordinates_from_item_use() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("DimensionInit.java"), r#"
+            class DimensionInit {
+                static DimensionType nonexistence;
+                static void register() {
+                    nonexistence = DimensionType.register("lostinfinity:nonexistence", "_nonexistence", 7, WorldProviderNonexistence.class, false);
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("GalaxyCoordinates.java"), r#"
+            class GalaxyCoordinates {
+                static BlockPos galaxyDungeonEntry() { return new BlockPos(776, 41, 348); }
+            }
+        "#).unwrap();
+        let item = equipment("ItemGalaxyBeacon", "galaxybeacon", r#"
+            class ItemGalaxyBeacon extends Item {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    if (!worldIn.provider.getDimensionType().equals(DimensionInit.nonexistence)) {
+                        BlockPos teleport = GalaxyCoordinates.galaxyDungeonEntry();
+                        DimensionActivator.transferEntityWithCoords(playerIn, DimensionInit.nonexistence,
+                            (double)teleport.getX(), (double)teleport.getY(), (double)teleport.getZ());
+                    } else {
+                        DimensionActivator.transferEntity(playerIn, DimensionType.OVERWORLD);
+                    }
+                    return null;
+                }
+            }
+        "#);
+        let actions = scan_legacy_item_actions(
+            &[temp.path().to_path_buf()], &[item], "lostinfinity", "lostinfinity"
+        );
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].use_routes.len(), 2);
+        assert!(actions[0].use_routes.iter().any(|route| {
+            route.destination_dimension == "lostinfinity:nonexistence"
+                && route.destination_position == Some([776, 41, 348])
+                && route.condition_matches_dimension == Some(false)
+        }));
+        assert!(actions[0].use_routes.iter().any(|route| {
+            route.destination_dimension == "minecraft:overworld"
+                && route.destination_position.is_none()
+                && route.condition_matches_dimension == Some(true)
+        }));
+    }
+
+    #[test]
+    fn links_break_event_to_registered_tool_and_recovers_block_dimension() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("DimensionInit.java"), r#"
+            class DimensionInit {
+                static DimensionType nonexistence;
+                static Biome biomeNonexistence;
+                static void register() {
+                    nonexistence = DimensionType.register("lostinfinity:nonexistence", "_nonexistence", 7, WorldProviderNonexistence.class, false);
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("EventsDimensional.java"), r#"
+            class EventsDimensional {
+                @SubscribeEvent
+                public void celestialArenaProt(BlockEvent.BreakEvent event) {
+                    if (event.getWorld().getBiome(event.getPos()).equals(DimensionInit.biomeNonexistence)
+                        && event.getState().getBlock().equals(Blocks.field_189877_df)) {
+                        ItemStack held = event.getPlayer().getHeldItemMainhand();
+                        if (!held.isEmpty() && held.getItem().equals(ItemInit.forgeFirePickaxe)) {
+                            DimensionActivator.transferEntity(event.getPlayer(), DimensionType.OVERWORLD);
+                            event.setCanceled(true);
+                        }
+                    }
+                }
+            }
+        "#).unwrap();
+        let item = equipment("ItemForgefirePickaxe", "forgefirepickaxe", "class ItemForgefirePickaxe extends ItemPickaxe {}");
+        let actions = scan_legacy_item_actions(
+            &[temp.path().to_path_buf()], &[item], "lostinfinity", "lostinfinity"
+        );
+        assert_eq!(actions.len(), 1);
+        let action = actions[0].block_break.as_ref().unwrap();
+        assert_eq!(action.source_dimension.as_deref(), Some("lostinfinity:nonexistence"));
+        assert_eq!(action.required_block.as_deref(), Some("minecraft:bedrock"));
+        assert_eq!(action.destination_dimension, "minecraft:overworld");
+        assert!(action.cancel_event);
+    }
+}
