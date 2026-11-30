@@ -6223,10 +6223,10 @@ mod tests {
             "String sourceDimension = serverPlayer.level().dimension().location().toString();"
         ));
         assert!(source.contains(
-            "if (sourceDimension.equals(\\"demo:nonexistence\\") == false)"
+            "if (sourceDimension.equals(\"demo:nonexistence\") == false)"
         ));
         assert!(source.contains(
-            "if (sourceDimension.equals(\\"demo:nonexistence\\") == true)"
+            "if (sourceDimension.equals(\"demo:nonexistence\") == true)"
         ));
         assert!(!source.contains(
             "if (serverPlayer.level().dimension().location().toString().equals("
