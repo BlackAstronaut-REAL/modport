@@ -695,6 +695,23 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = generated_resource_files;
     match crate::compiled_registry::scan_compiled_registrations(input_roots) {
         Ok(index) => {
+            let spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
+            if !spawn_rules.is_empty() {
+                let registry_by_class: BTreeMap<String, String> = native_entities.iter()
+                    .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
+                match crate::legacy_spawn::write_spawn_rules(&resources_root, &target_mod_id, &spawn_rules, &registry_by_class) {
+                    Ok(files) => {
+                        if !files.is_empty() {
+                            warnings.push(format!(
+                                "{} natural spawn rule(s) were emitted as biome modifiers targeting the overworld tag; legacy per-biome lists were not resolved.",
+                                files.len()
+                            ));
+                        }
+                        generated_resource_files.extend(files);
+                    }
+                    Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
+                }
+            }
             let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
             if !dimensions.is_empty() {
                 match crate::legacy_dimension::write_legacy_dimensions(&resources_root, &target_mod_id, &dimensions) {
@@ -1139,7 +1156,11 @@ fn normalize_mod_id(value: &str) -> String {
 
 fn normalized_id(value: &str) -> String {
     let value = value.trim().trim_matches('"').trim_matches('\'');
-    value.rsplit(':').next().unwrap_or(value).trim_matches('/').replace('-', "_").to_ascii_lowercase()
+    // 1.13+ resource paths only allow [a-z0-9/._-]; legacy names such as "apple cow" are
+    // valid in 1.7.10 but make ResourceLocation throw on 1.21.
+    value.rsplit(':').next().unwrap_or(value).trim_matches('/').to_ascii_lowercase().chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/') { c } else { '_' })
+        .collect()
 }
 
 fn normalized_block_id(value: &str) -> String {
