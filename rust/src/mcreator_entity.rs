@@ -259,7 +259,7 @@ mod tests {
             water_mob:false,flying_mob:true,
             ai_classes:vec!["EntityAIMoveTowardsTarget".into(),"EntityAIWander".into(),
                 "EntityAILookIdle".into(),"EntityAIAttackMelee".into()],
-            warnings:Vec::new()
+            warnings:Vec::new(),behavior:Default::default()
         }
     }
 

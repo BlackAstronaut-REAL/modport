@@ -16,7 +16,7 @@ use walkdir::WalkDir;
 
 use crate::archive::extract_archive;
 use crate::metadata::{infer_mod_metadata, ModMetadata};
-use crate::mod_graph::{scan_mod_graph, EntityMetadata};
+use crate::mod_graph::{scan_mod_graph, AiTask, EntityMetadata};
 use crate::mcreator_armor::{compiled_armor_stats, discover_armor_sources, source_armor_stats, ArmorSetSource};
 use crate::mcreator_block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
@@ -3538,6 +3538,8 @@ fn generate_entities_java(
 import {package}.NeoForgeMod;
 import {package}.entity.*;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.neoforged.bus.api.IEventBus;
@@ -3546,7 +3548,14 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 
 public final class ModEntities {{
     public static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(Registries.ENTITY_TYPE, NeoForgeMod.MOD_ID);
+    public static final DeferredRegister<SoundEvent> SOUND_EVENTS = DeferredRegister.create(Registries.SOUND_EVENT, NeoForgeMod.MOD_ID);
 "#);
+    for sound in entity_sound_ids(entities) {
+        body.push_str(&format!(
+            "    public static final DeferredHolder<SoundEvent, SoundEvent> {} = SOUND_EVENTS.register(\"{sound}\", () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, \"{sound}\")));\n",
+            entity_sound_field(&sound)
+        ));
+    }
     for entity in entities {
         let field = java_field_name(&entity.registry_name, "ENTITY");
         let class_name = generated_entity_class(entity);
@@ -3573,6 +3582,7 @@ public final class ModEntities {{
 
     public static void register(IEventBus modEventBus) {
         ENTITY_TYPES.register(modEventBus);
+        SOUND_EVENTS.register(modEventBus);
     }
 }
 "#);
@@ -3616,33 +3626,131 @@ public final class {class_name} extends ThrowableItemProjectile {{
 }
 
 
+/// Normalize a legacy sound string ("orespawn:alo_hurt", "mob.cow.say") into a
+/// lowercase 1.21 resource path. Vanilla `mob.*` names are not mod sounds.
+fn entity_sound_id(raw: &str) -> Option<String> {
+    let name = raw.rsplit_once(':').map(|(_, n)| n).unwrap_or(raw).trim();
+    if name.is_empty() || name.starts_with("mob.") || name.starts_with("random.") || name.starts_with("step.") {
+        return None;
+    }
+    let cleaned: String = name.to_ascii_lowercase().chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/') { c } else { '_' })
+        .collect();
+    Some(cleaned)
+}
+
+fn entity_sound_field(sound: &str) -> String {
+    java_field_name(&sound.replace(['.', '/', '-'], "_"), "SND")
+}
+
+fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for e in entities {
+        for s in [&e.behavior.living_sound, &e.behavior.hurt_sound, &e.behavior.death_sound, &e.behavior.step_sound].into_iter().flatten() {
+            if let Some(id) = entity_sound_id(s) { out.insert(id); }
+        }
+    }
+    out
+}
+
+/// Map a recovered 1.7.10 `EntityAI*` task onto a 1.21 goal expression.
+/// Returns (java expression, comment) — unmapped tasks yield only a comment.
+fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
+    let numbers: Vec<f64> = task.args.iter().filter_map(|a| a.parse::<f64>().ok()).collect();
+    let class_arg = task.args.iter().find(|a| a.starts_with("Entity") || a.ends_with("Player"));
+    let is_player = class_arg.map(|c| c.contains("Player")).unwrap_or(true);
+    let target_class = if is_player { "net.minecraft.world.entity.player.Player.class" } else { "net.minecraft.world.entity.LivingEntity.class" };
+    let g = "net.minecraft.world.entity.ai.goal";
+    let name = task.class_name.as_str();
+    let lower = name.to_ascii_lowercase();
+    let speed = |i: usize, d: f64| numbers.get(i).copied().unwrap_or(d);
+    let expr = if task.target {
+        match name {
+            "EntityAIHurtByTarget" => Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" =>
+                Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
+            _ if lower.contains("hurtby") => Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            _ if lower.contains("target") => Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)")),
+            _ => None,
+        }
+    } else {
+        match name {
+            "EntityAISwimming" => Some(format!("new {g}.FloatGoal(this)")),
+            "EntityAIWander" => Some(format!("new {g}.RandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIWatchClosest" | "EntityAIWatchClosest2" =>
+                Some(format!("new {g}.LookAtPlayerGoal(this, {target_class}, {:?}F)", speed(0, 8.0))),
+            "EntityAILookIdle" => Some(format!("new {g}.RandomLookAroundGoal(this)")),
+            "EntityAIPanic" => Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
+            "EntityAIAttackOnCollide" | "EntityAIAttackMelee" => {
+                let s = numbers.iter().rev().nth(0).copied();
+                let _ = s;
+                Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", numbers.first().copied().unwrap_or(1.0)))
+            }
+            "EntityAIOpenDoor" => Some(format!("new {g}.OpenDoorGoal(this, true)")),
+            "EntityAIMoveTowardsRestriction" => Some(format!("new {g}.MoveTowardsRestrictionGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIAvoidEntity" if is_player && numbers.len() >= 3 =>
+                Some(format!("new {g}.AvoidEntityGoal<>(this, net.minecraft.world.entity.player.Player.class, {:?}F, {:?}D, {:?}D)", numbers[0], numbers[1], numbers[2])),
+            _ if lower.contains("wander") || lower.contains("stroll") => Some(format!("new {g}.RandomStrollGoal(this, 1.0D)")),
+            _ if lower.contains("attack") || lower.contains("melee") => Some(format!("new {g}.MeleeAttackGoal(this, 1.0D, true)")),
+            _ if lower.contains("swim") => Some(format!("new {g}.FloatGoal(this)")),
+            _ => None,
+        }
+    };
+    let note = match &expr {
+        Some(_) if name.starts_with("EntityAI") => String::new(),
+        Some(_) => format!(" // approximates custom AI {name}"),
+        None => format!(" // TODO: no 1.21 equivalent mapped for {name}"),
+    };
+    (expr, note)
+}
+
 fn generate_entity_java(package: &str, entity: &EntityMetadata) -> String {
     let class_name = generated_entity_class(entity);
-    let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
-    let has_melee = ["melee", "attackoncollide", "attackmelee"]
-        .iter().any(|token| ai.contains(token));
-    let has_target = ["nearestattackabletarget", "hurtbytarget"]
-        .iter().any(|token| ai.contains(token)) || has_melee;
-
-    let mut body = format!(r#"package {package}.entity;
+    let behavior = &entity.behavior;
+    let mut goals = String::new();
+    if behavior.tasks.is_empty() {
+        let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
+        let has_melee = ["melee", "attackoncollide", "attackmelee"].iter().any(|t| ai.contains(t));
+        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee;
+        let g = "net.minecraft.world.entity.ai.goal";
+        goals.push_str(&format!("        this.goalSelector.addGoal(0, new {g}.FloatGoal(this));\n"));
+        if has_melee { goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n")); }
+        goals.push_str(&format!("        this.goalSelector.addGoal(5, new {g}.RandomStrollGoal(this, 1.0D));\n"));
+        goals.push_str(&format!("        this.goalSelector.addGoal(6, new {g}.LookAtPlayerGoal(this, net.minecraft.world.entity.player.Player.class, 8.0F));\n"));
+        goals.push_str(&format!("        this.goalSelector.addGoal(7, new {g}.RandomLookAroundGoal(this));\n"));
+        if has_target {
+            goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
+            goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
+        }
+    } else {
+        for task in &behavior.tasks {
+            let (expr, note) = map_ai_task(task);
+            let selector = if task.target { "targetSelector" } else { "goalSelector" };
+            match expr {
+                Some(expr) => goals.push_str(&format!("        this.{selector}.addGoal({}, {expr});{note}\n", task.priority)),
+                None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
+            }
+        }
+    }
+    let mut sounds = String::new();
+    let sound_method = |value: &Option<String>, signature: &str| -> String {
+        match value.as_deref().and_then(entity_sound_id) {
+            Some(id) => format!(
+                "\n    @Override\n    {signature} {{\n        return {package}.registry.ModEntities.{}.get();\n    }}\n",
+                entity_sound_field(&id)
+            ),
+            None => String::new(),
+        }
+    };
+    sounds.push_str(&sound_method(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()"));
+    sounds.push_str(&sound_method(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)"));
+    sounds.push_str(&sound_method(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()"));
+    format!(r#"package {package}.entity;
 
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
-import net.minecraft.world.entity.ai.goal.FloatGoal;
-import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
-import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
-import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-"#);
-    if has_melee {
-        body.push_str("import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;\n");
-    }
-    if has_target {
-        body.push_str("import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;\n");
-        body.push_str("import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;\n");
-    }
-    body.push_str(&format!(r#"
+
 public final class {class_name} extends PathfinderMob {{
     public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
         super(entityType, level);
@@ -3651,21 +3759,9 @@ public final class {class_name} extends PathfinderMob {{
     @Override
     protected void registerGoals() {{
         super.registerGoals();
-        this.goalSelector.addGoal(0, new FloatGoal(this));
-"#));
-    if has_melee {
-        body.push_str("        this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.0D, true));\n");
-    }
-    body.push_str(r#"        this.goalSelector.addGoal(5, new RandomStrollGoal(this, 1.0D));
-        this.goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 8.0F));
-        this.goalSelector.addGoal(7, new RandomLookAroundGoal(this));
-"#);
-    if has_target {
-        body.push_str("        this.targetSelector.addGoal(1, new HurtByTargetGoal(this));\n");
-        body.push_str("        this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, true));\n");
-    }
-    body.push_str("    }\n}\n");
-    body
+{goals}    }}
+{sounds}}}
+"#)
 }
 
 fn generate_entity_attributes_java(package: &str, entities: &[EntityMetadata]) -> String {
@@ -5626,6 +5722,23 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_recovered_legacy_ai_tasks_and_normalizes_sound_ids() {
+        let task = |target: bool, priority: i32, class: &str, args: &[&str]| AiTask {
+            target, priority, class_name: class.into(), args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        let (expr, _) = map_ai_task(&task(false, 1, "EntityAIWander", &["?", "1.5"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.5D)");
+        let (expr, note) = map_ai_task(&task(false, 2, "MyEntityAIWanderALot", &["?", "16"]));
+        assert!(expr.is_some() && note.contains("approximates"));
+        let (expr, _) = map_ai_task(&task(true, 1, "EntityAIHurtByTarget", &["?", "1"]));
+        assert!(expr.unwrap().contains("HurtByTargetGoal"));
+        let (expr, note) = map_ai_task(&task(false, 3, "WeirdThing", &[]));
+        assert!(expr.is_none() && note.contains("TODO"));
+        assert_eq!(entity_sound_id("orespawn:Alo_Hurt").as_deref(), Some("alo_hurt"));
+        assert_eq!(entity_sound_id("mob.cow.say"), None);
+    }
     use tempfile::tempdir;
     use std::io::Write;
 
@@ -5758,7 +5871,7 @@ mod tests {
             flying_mob: false,
             ai_classes: Vec::new(),
             warnings: Vec::new(),
-        };
+         behavior: Default::default(), };
         let generated = generate_entities_java(
             "com.example.converted", "converted", &[entity], &[]
         );
@@ -5787,7 +5900,7 @@ mod tests {
             flying_mob: false,
             ai_classes: Vec::new(),
             warnings: Vec::new(),
-        }];
+         behavior: Default::default(), }];
 
         let generated = generate_entity_renderers_java(
             "com.example.converted", "converted", temp.path(), &entities, &[], &[]

@@ -433,10 +433,12 @@ fn rewrite_sound_json(value: Value, source_modid: &str, target_modid: &str) -> V
                     output = format!("{namespace}:sounds/{}", &path[7..].to_lowercase());
                 }
             }
+            // 1.13+ resource locations are lowercase-only; sound names are ids, not prose.
+            if !output.chars().any(char::is_whitespace) { output = output.to_lowercase(); }
             Value::String(output)
         }
         Value::Array(values) => Value::Array(values.into_iter().map(|v| rewrite_sound_json(v, source_modid, target_modid)).collect()),
-        Value::Object(values) => Value::Object(values.into_iter().map(|(k, v)| (k, rewrite_sound_json(v, source_modid, target_modid))).collect()),
+        Value::Object(values) => Value::Object(values.into_iter().map(|(k, v)| (k.to_lowercase(), rewrite_sound_json(v, source_modid, target_modid))).collect()),
         other => other,
     }
 }

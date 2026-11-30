@@ -72,6 +72,29 @@ pub struct EntityMetadata {
     pub ai_classes: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Recovered AI task registrations and sound getters.
+    #[serde(default)]
+    pub behavior: EntityBehavior,
+}
+
+/// One `tasks.addTask(priority, new EntityAIX(...))` / `targetTasks.addTask(...)` call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AiTask {
+    pub target: bool,
+    pub priority: i32,
+    pub class_name: String,
+    /// Constructor arguments that were compile-time constants, as Java-ish tokens
+    /// (numbers as written, classes as simple names, `this`/unknown as `?`).
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct EntityBehavior {
+    pub tasks: Vec<AiTask>,
+    pub living_sound: Option<String>,
+    pub hurt_sound: Option<String>,
+    pub death_sound: Option<String>,
+    pub step_sound: Option<String>,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -552,7 +575,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         flying_mob: ["Flying","Ambient","Bat"].iter().any(|v| superclass.contains(v)),
         ai_classes: Vec::new(),
         warnings: Vec::new(),
-    };
+     behavior: Default::default(), };
 
     let numbers = [
         (r"\b(?:setSize|func_70105_a)\s*\(\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*,\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*\)", 0usize),
@@ -1046,6 +1069,7 @@ fn default_entity_metadata(class_name: &str, registry: Option<&str>) -> EntityMe
         flying_mob: false,
         ai_classes: Vec::new(),
         warnings: Vec::new(),
+        behavior: Default::default(),
     }
 }
 
@@ -1071,6 +1095,29 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
         _ => None,
     }).any(|value| value.contains("fireImmune") || value.contains("field_70178_ae"));
+
+    for method in &class.methods {
+        let slot = match method.name.as_str() {
+            "func_70639_aQ" | "getLivingSound" => 0,
+            "func_70621_aR" | "getHurtSound" => 1,
+            "func_70673_aS" | "getDeathSound" => 2,
+            _ => continue,
+        };
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let text = instructions.iter().filter(|i| matches!(i.opcode, 0x12..=0x14))
+            .find_map(|i| match compiled_constant(class, i) {
+                Some(CompiledValue::Text(t)) if !t.trim().is_empty() => Some(t),
+                _ => None,
+            });
+        if let Some(text) = text {
+            match slot {
+                0 => metadata.behavior.living_sound = Some(text),
+                1 => metadata.behavior.hurt_sound = Some(text),
+                _ => metadata.behavior.death_sound = Some(text),
+            }
+        }
+    }
 
     let mut found_attributes = HashSet::<&'static str>::new();
     let mut size_values = Vec::<(f64, f64)>::new();
@@ -1166,7 +1213,11 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                 }
                 0xb4 => {
                     let _ = compiled_pop(&mut stack);
-                    stack.push(CompiledValue::Null);
+                    let field = compiled_u16(&instruction.operands, 0)
+                        .and_then(|index| class.member_reference(index))
+                        .map(|(_, name, _)| name)
+                        .filter(|name| matches!(name.as_str(), "field_70714_bg" | "field_70715_bh" | "tasks" | "targetTasks"));
+                    stack.push(field.map(CompiledValue::Field).unwrap_or(CompiledValue::Null));
                 }
                 0xb3 => { let _ = compiled_pop(&mut stack); }
                 0xb5 => {
@@ -1195,6 +1246,23 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                             if let Some(object) = objects.get_mut(object_index) {
                                 object.class_name = owner;
                                 object.arguments = arguments;
+                            }
+                        }
+                    } else if matches!(name.as_str(), "addTask" | "func_75776_a") && arguments.len() == 2 {
+                        if let (CompiledValue::Number(priority), CompiledValue::Object(object_index)) = (&arguments[0], &arguments[1]) {
+                            let target = matches!(&receiver, CompiledValue::Field(f) if f == "field_70715_bh" || f == "targetTasks");
+                            if let Some(object) = objects.get(*object_index) {
+                                metadata.behavior.tasks.push(AiTask {
+                                    target,
+                                    priority: *priority as i32,
+                                    class_name: simple_name(&object.class_name).to_owned(),
+                                    args: object.arguments.iter().map(|argument| match argument {
+                                        CompiledValue::Number(n) => format!("{n}"),
+                                        CompiledValue::Class(c) | CompiledValue::Field(c) => simple_name(c).to_owned(),
+                                        CompiledValue::Text(t) => format!("{t:?}"),
+                                        _ => "?".to_owned(),
+                                    }).collect(),
+                                });
                             }
                         }
                     } else if matches!(name.as_str(), "setSize" | "func_70105_a") && arguments.len() >= 2 {
