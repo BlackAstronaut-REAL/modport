@@ -4378,7 +4378,7 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &item.id, &item.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_for_source_indexed(
+            let texture = find_item_sprite_reference_for_source_indexed(
                 &texture_index, mod_id, &item.source_path, &item.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
@@ -4395,7 +4395,7 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &tool.id, &tool.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
         if !model_path.exists() {
-            let texture = find_texture_reference_for_source_indexed(
+            let texture = find_item_sprite_reference_for_source_indexed(
                 &texture_index, mod_id, &tool.source_path, &tool.source_text, false
             ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
@@ -4427,7 +4427,7 @@ fn write_native_resources(
             find_block_texture_from_blockstate(&texture_index, mod_id, &namespace_root, &block.id)
                 .unwrap_or_else(|| "minecraft:missingno".to_owned())
         } else {
-            find_texture_reference_for_source_indexed(
+            find_item_sprite_reference_for_source_indexed(
                 &texture_index, mod_id, &block.source_path, &block.source_text, true
             ).or_else(|| find_texture_reference_indexed(
                 &texture_index, mod_id, &block.id, &block.class_name
@@ -4525,7 +4525,7 @@ fn write_native_resources(
             localize_generated_entry(&mut localization, key, mod_id, "item", &piece.id, source_text);
             let model_path = namespace_root.join(format!("models/item/{}.json", piece.id));
             if !model_path.exists() {
-                let texture = find_texture_reference_for_source_indexed(
+                let texture = find_item_sprite_reference_for_source_indexed(
                     &texture_index, mod_id, &piece.source_path, "", false
                 ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name))
                     .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
@@ -4966,6 +4966,29 @@ fn find_texture_reference_from_compiled_literals(
     literals: &[String],
     is_block: bool,
 ) -> Option<String> {
+    find_texture_reference_from_compiled_literals_with_policy(
+        textures, mod_id, literals, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_from_compiled_literals(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_compiled_literals_with_policy(
+        textures, mod_id, literals, is_block, true
+    )
+}
+
+fn find_texture_reference_from_compiled_literals_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
     if !textures.exists { return None; }
     let mut matches = Vec::<(i32, String)>::new();
     for literal in literals {
@@ -4974,8 +4997,6 @@ fn find_texture_reference_from_compiled_literals(
             continue;
         }
         let lower = value.to_ascii_lowercase();
-        // Ignore arbitrary display/localization strings. Texture-like paths,
-        // PNG filenames, and simple identifier-style atlas names are useful.
         if !(lower.contains('/') || lower.contains(':') || lower.ends_with(".png")
             || value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')) {
             continue;
@@ -4988,19 +5009,23 @@ fn find_texture_reference_from_compiled_literals(
         let Some(paths) = textures.by_stem.get(&key) else { continue; };
         for path in paths {
             let lower_path = path.to_ascii_lowercase();
+            if sprite_only && is_non_sprite_texture_folder(&lower_path) {
+                continue;
+            }
             let folder_score = if is_block {
                 if lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
                     || lower_path.contains("/block/") || lower_path.starts_with("block/") { 120 }
-                else if lower_path.contains("/items/") || lower_path.contains("/item/") { -40 }
+                else if lower_path.contains("/items/") || lower_path.starts_with("items/")
+                    || lower_path.contains("/item/") || lower_path.starts_with("item/") { -40 }
                 else if is_non_sprite_texture_folder(&lower_path) { -60 }
                 else { 35 }
             } else if lower_path.contains("/items/") || lower_path.starts_with("items/")
                 || lower_path.contains("/item/") || lower_path.starts_with("item/") {
                 120
             } else if lower_path.contains("/armor/") || lower_path.starts_with("armor/") {
-                // getArmorTexture() names the UV-mapped material layer, not
-                // the inventory icon. The ArmorMaterial layer resolver handles it separately.
-                -60
+                // General resource resolution must retain the UV-mapped armor
+                // material path. Item model generation uses the sprite-only path.
+                90
             } else if lower_path.contains("/entity/") || lower_path.contains("/entities/")
                 || lower_path.contains("/blocks/") || lower_path.contains("/block/") {
                 -60
@@ -5008,11 +5033,7 @@ fn find_texture_reference_from_compiled_literals(
                 30
             };
             let reference_filename = basename.to_ascii_lowercase();
-            let reference_hint = if lower.contains('/') && lower_path.ends_with(reference_filename.as_str()) {
-                20
-            } else {
-                0
-            };
+            let reference_hint = if lower.contains('/') && lower_path.ends_with(reference_filename.as_str()) { 20 } else { 0 };
             matches.push((folder_score + reference_hint, path.clone()));
         }
     }
@@ -5161,13 +5182,43 @@ fn find_texture_reference_for_source_indexed(
     source_text: &str,
     is_block: bool,
 ) -> Option<String> {
+    find_texture_reference_for_source_indexed_with_policy(
+        textures, mod_id, source_path, source_text, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_for_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_for_source_indexed_with_policy(
+        textures, mod_id, source_path, source_text, is_block, true
+    )
+}
+
+fn find_texture_reference_for_source_indexed_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
     let enriched = source_with_compiled_texture_references(source_path, source_text);
-    find_texture_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
-        .or_else(|| {
-            find_texture_reference_from_compiled_literals(
+    if sprite_only {
+        find_item_sprite_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
+            .or_else(|| find_item_sprite_reference_from_compiled_literals(
                 textures, mod_id, &compiled_texture_string_constants(source_path), is_block
-            )
-        })
+            ))
+    } else {
+        find_texture_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
+            .or_else(|| find_texture_reference_from_compiled_literals(
+                textures, mod_id, &compiled_texture_string_constants(source_path), is_block
+            ))
+    }
 }
 
 fn find_texture_reference_from_source(
@@ -5185,6 +5236,29 @@ fn find_texture_reference_from_source_indexed(
     source_text: &str,
     is_block: bool,
 ) -> Option<String> {
+    find_texture_reference_from_source_indexed_with_policy(
+        textures, mod_id, source_text, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_from_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_source_indexed_with_policy(
+        textures, mod_id, source_text, is_block, true
+    )
+}
+
+fn find_texture_reference_from_source_indexed_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
     if !textures.exists { return None; }
     let files = &textures.by_lower;
 
@@ -5201,7 +5275,20 @@ fn find_texture_reference_from_source_indexed(
         }
         if path.ends_with(".png") { path.truncate(path.len() - 4); }
         if candidates.iter().any(|candidate| candidate == &path) { continue; }
-        candidates.push(path.clone());
+        if sprite_only && is_non_sprite_texture_folder(&path) {
+            let basename = Path::new(&path).file_name().and_then(|value| value.to_str()).unwrap_or("");
+            if !basename.is_empty() {
+                if is_block {
+                    candidates.push(format!("blocks/{basename}"));
+                    candidates.push(format!("block/{basename}"));
+                } else {
+                    candidates.push(format!("items/{basename}"));
+                    candidates.push(format!("item/{basename}"));
+                }
+            }
+        } else {
+            candidates.push(path.clone());
+        }
         if let Some(rest) = path.strip_prefix("items/") { candidates.push(format!("item/{rest}")); }
         if let Some(rest) = path.strip_prefix("item/") { candidates.push(format!("items/{rest}")); }
         if let Some(rest) = path.strip_prefix("blocks/") { candidates.push(format!("block/{rest}")); }
@@ -5212,9 +5299,7 @@ fn find_texture_reference_from_source_indexed(
         }
     }
     for candidate in candidates {
-        // Item/block sprites are stitched from atlas folders. Armor, entity,
-        // GUI and other direct-path textures are not inventory/block sprites.
-        if is_non_sprite_texture_folder(&candidate.to_ascii_lowercase()) {
+        if sprite_only && is_non_sprite_texture_folder(&candidate.to_ascii_lowercase()) {
             continue;
         }
         let key = format!("{}.png", candidate.to_ascii_lowercase());
@@ -6885,9 +6970,16 @@ mod tests {
             }
         "#;
         assert_eq!(
-            find_texture_reference_from_source_indexed(&index, "demo", armor_only, false),
-            None,
-            "an armor-layer reference alone must not become an item model layer0 sprite"
+            find_texture_reference_from_source_indexed(&index, "demo", armor_only, false)
+                .as_deref(),
+            Some("demo:armor/filtration_mask"),
+            "the general resource resolver must retain the armor material UV atlas"
+        );
+        assert_eq!(
+            find_item_sprite_reference_from_source_indexed(&index, "demo", armor_only, false)
+                .as_deref(),
+            Some("demo:items/filtration_mask"),
+            "item model generation must resolve the separate inventory sprite by basename"
         );
 
         let armor_only_root = temp.path().join("armor-only/textures");
