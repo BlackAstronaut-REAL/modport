@@ -1001,13 +1001,14 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
 
 fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistryIndex) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
-    let markers = ["registerModEntity", "registerGlobalEntityID"];
+    let markers = ["registerModEntity", "registerGlobalEntityID", "EntityEntryBuilder"];
     for info in compiled.classes.values() {
         let Some(class) = compiled.parsed_class_paths.get(&info.path) else { continue };
         let class = class.as_ref();
         let has_marker = class.constant_pool.iter().flatten().any(|entry| {
             matches!(entry, crate::bytecode::ConstantPoolEntry::Utf8(value)
-                if markers.iter().any(|marker| value.as_str() == *marker))
+                if markers.iter().any(|marker| value.as_str() == *marker)
+                    || value.ends_with("/EntityEntryBuilder"))
         });
         if !has_marker { continue; }
         for method in &class.methods {
@@ -1025,8 +1026,12 @@ fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistry
                 }
                 if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
                 let Some(index) = compiled_u16(&instruction.operands, 0) else { continue; };
-                let Some((_, name, _)) = class.member_reference(index) else { continue; };
-                if matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID")
+                let Some((_, name, descriptor)) = class.member_reference(index) else { continue; };
+                // 1.12 mods usually wrap EntityEntryBuilder in a helper such as
+                // customEntityEntry(Class, String, int, int): any call shaped
+                // (Class, String, ...) next to the builder registers a mob.
+                let helper_shape = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;");
+                if (matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID") || helper_shape)
                     && !recent_class.is_empty()
                     && !recent_string.is_empty()
                 {
