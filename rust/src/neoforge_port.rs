@@ -5295,6 +5295,11 @@ fn find_texture_reference_indexed(
     for stem in &wanted {
         if let Some(paths) = textures.by_stem.get(stem) {
             for path in paths {
+                let lower_path = path.to_ascii_lowercase();
+                // Do not fall back to direct-path resources when generating atlas sprites.
+                if is_non_sprite_texture_folder(&lower_path) {
+                    continue;
+                }
                 let candidate_stem = compact(
                     Path::new(path.as_str())
                         .file_stem()
@@ -5302,10 +5307,7 @@ fn find_texture_reference_indexed(
                         .unwrap_or(""),
                 );
                 let exact_score = if candidate_stem == registry_stem { 1200 } else { 1100 };
-                // An entity/armor/GUI file that merely shares the name must lose to a
-                // genuine block/item sprite (including face variants like `_front`).
-                let folder_penalty = if is_non_sprite_texture_folder(&path.to_ascii_lowercase()) { 700 } else { 0 };
-                candidates.push((exact_score - folder_penalty, path));
+                candidates.push((exact_score, path));
             }
         }
     }
@@ -5327,6 +5329,9 @@ fn find_texture_reference_indexed(
             .position(|variant| suffix.starts_with(variant)) else { continue; };
         for path in paths {
             let lower_path = path.to_ascii_lowercase();
+            if is_non_sprite_texture_folder(&lower_path) {
+                continue;
+            }
             let block_folder = lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
                 || lower_path.contains("/block/") || lower_path.starts_with("block/");
             let item_folder = lower_path.contains("/items/") || lower_path.starts_with("items/")
@@ -6883,6 +6888,16 @@ mod tests {
             find_texture_reference_from_source_indexed(&index, "demo", armor_only, false),
             None,
             "an armor-layer reference alone must not become an item model layer0 sprite"
+        );
+
+        let armor_only_root = temp.path().join("armor-only/textures");
+        fs::create_dir_all(armor_only_root.join("armor")).unwrap();
+        fs::write(armor_only_root.join("armor/filtration_mask.png"), b"uv-atlas").unwrap();
+        let armor_only_index = TextureIndex::build(&armor_only_root);
+        assert_eq!(
+            find_texture_reference_indexed(&armor_only_index, "demo", "filtration_mask", "ItemFiltrationMask"),
+            None,
+            "registry-name fallback must not select a UV atlas when the inventory sprite is absent"
         );
     }
 
