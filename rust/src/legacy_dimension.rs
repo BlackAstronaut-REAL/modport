@@ -215,17 +215,80 @@ pub fn dimension_type_json(dim: &LegacyDimension) -> Value {
 }
 
 pub fn dimension_json(dim: &LegacyDimension, mod_id: &str) -> Value {
-    let (generator, _) = generator_for(dim);
-    json!({ "type": format!("{mod_id}:{}", dim.slug), "generator": generator })
+    dimension_json_with_grid_plan(dim, mod_id, None)
 }
 
-/// Writes `data/<mod>/dimension{,_type}/<slug>.json`; returns resource-relative paths.
-pub fn write_legacy_dimensions(resources_root: &Path, mod_id: &str, dims: &[LegacyDimension]) -> Result<Vec<String>> {
+/// Emits the source-derived empty/grid generator when the recovered chunk
+/// generator matches this dimension. Unrecognized generators retain the
+/// conservative legacy fallback and warning.
+pub fn dimension_json_with_grid_plan(
+    dim: &LegacyDimension,
+    mod_id: &str,
+    plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
+) -> Value {
+    let generator = if let Some(plan) = plan {
+        let mut pieces = serde_json::Map::new();
+        for (piece_id, cell) in &plan.pieces {
+            let alternatives = cell.alternatives.iter().map(|placements| {
+                Value::Array(placements.iter().map(|placement| {
+                    let templates = placement.templates.iter().map(|template| {
+                        if template.contains(':') {
+                            template.clone()
+                        } else {
+                            format!("{mod_id}:{template}")
+                        }
+                    }).collect::<Vec<_>>();
+                    json!({
+                        "templates": templates,
+                        "y_offset": placement.y_offset,
+                        "x_offset_max": placement.x_offset_max,
+                        "z_offset_max": placement.z_offset_max,
+                        "rotation": placement.rotation
+                    })
+                }).collect())
+            }).collect::<Vec<_>>();
+            pieces.insert(piece_id.clone(), json!({ "alternatives": alternatives }));
+        }
+        json!({
+            "type": format!("{mod_id}:legacy_grid"),
+            "biome_source": {
+                "type": "minecraft:fixed",
+                "biome": "minecraft:the_void"
+            },
+            "grid": plan.grid_resource,
+            "row_offset": plan.row_offset,
+            "column_offset": plan.column_offset,
+            "base_y": plan.base_y,
+            "chunk_center_offset": plan.chunk_center_offset,
+            "pieces": pieces
+        })
+    } else {
+        generator_for(dim).0
+    };
+    json!({
+        "type": format!("{mod_id}:{}", dim.slug),
+        "generator": generator
+    })
+}
+
+/// Writes native dimensions, selecting a recovered custom grid codec for a
+/// dimension only when its original generator class was positively identified.
+pub fn write_legacy_dimensions_with_grid_plans(
+    resources_root: &Path,
+    mod_id: &str,
+    dims: &[LegacyDimension],
+    plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
+) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for dim in dims {
+        let plan = plans.iter().find(|plan| {
+            dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                class_name.eq_ignore_ascii_case(&plan.generator_class)
+            })
+        });
         for (folder, value) in [
             ("dimension_type", dimension_type_json(dim)),
-            ("dimension", dimension_json(dim, mod_id)),
+            ("dimension", dimension_json_with_grid_plan(dim, mod_id, plan)),
         ] {
             let relative = format!("data/{mod_id}/{folder}/{}.json", dim.slug);
             let path = resources_root.join(&relative);
@@ -238,6 +301,12 @@ pub fn write_legacy_dimensions(resources_root: &Path, mod_id: &str, dims: &[Lega
     Ok(written)
 }
 
+/// Backward-compatible entry point for dimensions without custom generator
+/// translation.
+pub fn write_legacy_dimensions(resources_root: &Path, mod_id: &str, dims: &[LegacyDimension]) -> Result<Vec<String>> {
+    write_legacy_dimensions_with_grid_plans(resources_root, mod_id, dims, &[])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +315,37 @@ mod tests {
     fn slugifies_legacy_dimension_names() {
         assert_eq!(slugify("Dimension-VillageMania"), "dimension_village_mania");
         assert_eq!(slugify("CelestialVoid"), "celestial_void");
+    }
+
+    #[test]
+    fn emits_source_derived_void_grid_codec_and_namespaced_templates() {
+        use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
+        let dim = LegacyDimension {
+            slug: "custom_void".into(), provider_class: "WorldProviderCustom".into(),
+            display_name: "Custom Void".into(), has_skylight: false, has_ceiling: false,
+            natural: false, fixed_time: None,
+            chunk_generator: Some("GridChunkGenerator".into()), biome_provider: None,
+        };
+        let mut pieces = std::collections::BTreeMap::new();
+        pieces.insert("0entry".to_owned(), LegacyGridCell {
+            alternatives: vec![vec![LegacyGridPlacement {
+                templates: vec!["rooms/entry".to_owned()], y_offset: 0,
+                x_offset_max: 0, z_offset_max: 0, rotation: -99,
+            }]],
+        });
+        let plan = LegacyGridPlan {
+            generator_class: "GridChunkGenerator".into(),
+            grid_resource: "data/ported/legacy_grid/predefined/layout.csv".into(),
+            row_offset: -3, column_offset: 12, base_y: 64,
+            chunk_center_offset: 8, pieces,
+        };
+        let value = dimension_json_with_grid_plan(&dim, "ported", Some(&plan));
+        assert_eq!(value["generator"]["type"], "ported:legacy_grid");
+        assert_eq!(value["generator"]["biome_source"]["biome"], "minecraft:the_void");
+        assert_eq!(value["generator"]["grid"], "data/ported/legacy_grid/predefined/layout.csv");
+        assert_eq!(value["generator"]["pieces"]["0entry"]["alternatives"][0][0]["templates"][0],
+            "ported:rooms/entry");
+        assert_eq!(value["generator"]["pieces"]["0entry"]["alternatives"][0][0]["rotation"], -99);
     }
 
     #[test]

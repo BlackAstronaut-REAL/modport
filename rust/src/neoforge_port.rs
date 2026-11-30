@@ -672,7 +672,7 @@ pub fn port_to_neoforge(
             warnings,
         }
     }).collect();
-    let generated_java_files = write_native_registries(
+    let mut generated_java_files = write_native_registries(
         output_root,
         &resources_root,
         &target_package,
@@ -714,17 +714,49 @@ pub fn port_to_neoforge(
             }
             let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
             if !dimensions.is_empty() {
-                match crate::legacy_dimension::write_legacy_dimensions(&resources_root, &target_mod_id, &dimensions) {
+                let detected_grid_plans = crate::legacy_grid_worldgen::scan_legacy_grid_generators(
+                    roots, &index, &dimensions, &source_mod_id, &target_mod_id
+                );
+                let mut active_grid_plans = Vec::new();
+                if !detected_grid_plans.is_empty() {
+                    match crate::legacy_grid_worldgen::write_legacy_grid_generator_java(
+                        output_root, &target_package, &target_mod_id
+                    ) {
+                        Ok(files) => {
+                            generated_java_files.extend(files);
+                            active_grid_plans = detected_grid_plans.clone();
+                        }
+                        Err(error) => warnings.push(format!(
+                            "Could not emit native legacy grid chunk generator; affected dimensions retain the conservative fallback: {error:#}"
+                        )),
+                    }
+                }
+                match crate::legacy_dimension::write_legacy_dimensions_with_grid_plans(
+                    &resources_root, &target_mod_id, &dimensions, &active_grid_plans
+                ) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
                 }
                 for dim in &dimensions {
-                    warnings.push(format!(
-                        "Dimension '{}' (from {}) was emitted as data-driven JSON using a vanilla noise generator; its {} terrain generator and {} biome provider were not translated.",
-                        dim.slug, dim.provider_class,
-                        dim.chunk_generator.as_deref().unwrap_or("custom"),
-                        dim.biome_provider.as_deref().unwrap_or("custom"),
-                    ));
+                    if let Some(plan) = active_grid_plans.iter().find(|plan| {
+                        dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                            class_name.eq_ignore_ascii_case(&plan.generator_class)
+                        })
+                    }) {
+                        warnings.push(format!(
+                            "Dimension '{}' recovered a void grid generator from {}: {} piece-code mappings, CSV '{}', {} paired/random placement alternatives. Native template placement and empty terrain were generated.",
+                            dim.slug, plan.generator_class, plan.pieces.len(),
+                            plan.grid_resource,
+                            plan.pieces.values().map(|piece| piece.alternatives.len()).sum::<usize>(),
+                        ));
+                    } else {
+                        warnings.push(format!(
+                            "Dimension '{}' (from {}) was emitted as data-driven JSON using a vanilla noise generator; its {} terrain generator and {} biome provider were not translated. A custom grid generator requires recoverable decompiled/source method bodies.",
+                            dim.slug, dim.provider_class,
+                            dim.chunk_generator.as_deref().unwrap_or("custom"),
+                            dim.biome_provider.as_deref().unwrap_or("custom"),
+                        ));
+                    }
                 }
             }
         }

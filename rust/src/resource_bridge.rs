@@ -575,6 +575,51 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
     }
 }
 
+/// Moves legacy structure template data into the modern datapack locations
+/// without removing the original asset copies. StructureTemplateManager in
+/// current Minecraft resolves NBT templates from data/<namespace>/structures;
+/// the CSV layout is kept separately as a classpath-readable data resource.
+fn migrate_legacy_structure_resources(
+    source_root: &Path,
+    output_resources: &Path,
+    source_modid: &str,
+    target_modid: &str,
+) -> Result<usize> {
+    if source_modid.trim().is_empty() || target_modid.trim().is_empty() {
+        return Ok(0);
+    }
+    let mut copied = 0usize;
+    for entry in WalkDir::new(source_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !entry.file_type().is_file() { continue; }
+        let source = entry.path();
+        let parts = relative_components(source);
+        let Some(assets_index) = parts.iter().position(|part| part.eq_ignore_ascii_case("assets")) else {
+            continue;
+        };
+        if assets_index + 2 >= parts.len()
+            || !parts[assets_index + 1].eq_ignore_ascii_case(source_modid)
+            || !parts[assets_index + 2].eq_ignore_ascii_case("structures")
+            || assets_index + 3 >= parts.len() {
+            continue;
+        }
+        let suffix = &parts[assets_index + 3..];
+        let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("");
+        let destination_relative = if extension.eq_ignore_ascii_case("nbt") {
+            let mut relative = PathBuf::from("data").join(target_modid).join("structure");
+            for part in suffix { relative.push(part); }
+            relative
+        } else if extension.eq_ignore_ascii_case("csv") {
+            let mut relative = PathBuf::from("data").join(target_modid).join("legacy_grid");
+            for part in suffix { relative.push(part); }
+            relative
+        } else {
+            continue;
+        };
+        copied += copy_if_missing(source, &output_resources.join(destination_relative))? as usize;
+    }
+    Ok(copied)
+}
+
 pub fn copy_source_resources(
     source_root: &Path,
     output_resources: &Path,
@@ -680,6 +725,9 @@ pub fn copy_source_resources(
     let mut copied = 0usize;
     for (_, outcome) in outcomes {
         copied += outcome?;
+    }
+    for source_root in [source_root] {
+        copied += migrate_legacy_structure_resources(source_root, output_resources, source_modid, target_modid)?;
     }
     Ok(copied)
 }
@@ -927,6 +975,27 @@ mod tests {
         assert_eq!(rewritten["textures"]["down"], "minecraft:block/dirt");
         assert_eq!(rewritten["textures"]["up"], "newmod:block/own_ore");
         assert_eq!(rewritten["textures"]["north"], "newmod:block/own_ore");
+    }
+
+
+    #[test]
+    fn migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("out");
+        let structures = source.join("src/main/resources/assets/oldmod/structures");
+        fs::create_dir_all(structures.join("rooms")).unwrap();
+        fs::create_dir_all(structures.join("predefined")).unwrap();
+        fs::write(structures.join("rooms/entry.nbt"), b"nbt-template").unwrap();
+        fs::write(structures.join("predefined/layout.csv"), "0entry:0:0\n").unwrap();
+
+        let copied = copy_source_resources(&source, &output, Some("oldmod"), Some("ported")).unwrap();
+        assert_eq!(copied, 4);
+        assert_eq!(fs::read(output.join("data/ported/structure/rooms/entry.nbt")).unwrap(), b"nbt-template");
+        assert_eq!(fs::read_to_string(output.join("data/ported/legacy_grid/predefined/layout.csv")).unwrap(),
+            "0entry:0:0\n");
+        // Original assets are still preserved for any code that expects them.
+        assert!(output.join("assets/ported/structures/rooms/entry.nbt").is_file());
     }
 
 }
