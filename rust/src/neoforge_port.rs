@@ -687,6 +687,27 @@ pub fn port_to_neoforge(
     let generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
     )?;
+    let mut generated_resource_files = generated_resource_files;
+    match crate::compiled_registry::scan_compiled_registrations(input_roots) {
+        Ok(index) => {
+            let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+            if !dimensions.is_empty() {
+                match crate::legacy_dimension::write_legacy_dimensions(&resources_root, &target_mod_id, &dimensions) {
+                    Ok(files) => generated_resource_files.extend(files),
+                    Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
+                }
+                for dim in &dimensions {
+                    warnings.push(format!(
+                        "Dimension '{}' (from {}) was emitted as data-driven JSON using a vanilla noise generator; its {} terrain generator and {} biome provider were not translated.",
+                        dim.slug, dim.provider_class,
+                        dim.chunk_generator.as_deref().unwrap_or("custom"),
+                        dim.biome_provider.as_deref().unwrap_or("custom"),
+                    ));
+                }
+            }
+        }
+        Err(error) => warnings.push(format!("Could not scan compiled dimensions: {error:#}")),
+    }
     // The first normalization pass only saw copied models. The block and item
     // models generated above also reference legacy `blocks/` and `items/`
     // texture folders, so run it again to point them at the atlas folders.
