@@ -1,0 +1,46 @@
+name: Claude diagnostics
+on:
+  push:
+    branches: [claude/diag]
+permissions:
+  contents: write
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.DIAG_REF || 'main' }}
+          path: modport
+      - uses: actions/checkout@v4
+        with:
+          path: diagsrc
+      - uses: actions/checkout@v4
+        with:
+          repository: BlackAstronaut-REAL/modport-examples
+          path: ex
+          sparse-checkout: |
+            1.12.2/Lost Infinity
+            1.7.10/OreSpawn
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: modport/rust -> target
+      - name: Build CLI
+        run: cargo build --release --manifest-path modport/rust/Cargo.toml 2>&1 | tail -80 | tee build.log
+      - name: Port and build
+        continue-on-error: true
+        run: bash diagsrc/diag/run.sh
+      - name: Publish results
+        if: always()
+        run: |
+          cd results
+          git init -q -b claude/diag-output
+          git config user.name ci; git config user.email ci@example.com
+          git add -A; git commit -qm "diag output ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" claude/diag-output
