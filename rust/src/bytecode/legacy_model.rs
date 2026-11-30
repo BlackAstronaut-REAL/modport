@@ -705,14 +705,22 @@ fn run_constructor(
                 }
 
                 if name == "add" && (owner_name.contains("List") || owner_name.contains("Collection")) {
-                    if let (Some(Value::CubeList(owner)),Some(Value::Cube(cube)))=(Some(receiver),args.first()) {
+                    let mut added = false;
+                    if let (Value::CubeList(owner),Some(Value::Cube(cube)))=(receiver,args.first()) {
                         if let (Some(part),Some(cube))=(parts.get_mut(owner),cube_objects.get(*cube)) {
                             let name=format!("{}_cube_{}",part.name,part.cubes.len()+1);
                             part.cubes.push(Cube {
                                 x:cube.x,y:cube.y,z:cube.z,dx:cube.dx,dy:cube.dy,dz:cube.dz,
                                 uv_x:cube.texture_u,uv_y:cube.texture_v,mirror:cube.mirror,inflate:cube.inflate,name,
                             });
+                            added = true;
                         }
+                    }
+                    // List.add / Collection.add return boolean. Preserve that
+                    // JVM stack value so a following POP cannot consume an
+                    // unrelated renderer/constructor reference.
+                    if desc.ends_with(")Z") {
+                        stack.push(Value::Boolean(added));
                     }
                     continue;
                 }
