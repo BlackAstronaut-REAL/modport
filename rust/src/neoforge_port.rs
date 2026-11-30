@@ -5743,11 +5743,16 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn custom_armor_adapter_copies_the_wearers_humanoid_pose() {
+    fn custom_armor_adapter_uses_the_neo_forge_humanoid_pose_copy_contract() {
         let source = generate_custom_armor_item_java(
             "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165, &[]
         );
-        assert!(source.contains("wearerModel.copyPropertiesTo(this.humanoidModel);"));
+        assert!(source.contains("public HumanoidModel<?> getHumanoidArmorModel("));
+        assert!(source.contains("HumanoidModel<?> original"));
+        assert!(source.contains("return this.humanoidModel;"));
+        // Keep NeoForge's default getGenericArmorModel implementation: it copies the
+        // original humanoid pose into the replacement returned by getHumanoidArmorModel.
+        assert!(!source.contains("getGenericArmorModel("));
         assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
     }
 

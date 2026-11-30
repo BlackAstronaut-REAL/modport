@@ -2604,6 +2604,7 @@ mod tests {
             flying_mob: true,
             ai_classes: vec!["EntityAIAttackMelee".to_owned()],
             warnings: Vec::new(),
+            behavior: Default::default(),
         };
         let (lore, components) = mob_component_metadata(&entity, Some(&source));
         assert!(lore.is_empty(), "mob stats must never be exposed as item lore");
