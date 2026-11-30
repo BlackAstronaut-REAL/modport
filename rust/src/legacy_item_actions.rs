@@ -224,7 +224,12 @@ fn dimension_condition(
     let matched = capture.get(0)?;
     let field = capture.get(1)?.as_str();
     let before = condition.get(..matched.start())?.trim_end();
-    let equals = !before.ends_with("!=");
+    let mut branch_expression = before.rsplit(|character| character == '&' || character == '|')
+        .next().unwrap_or(before).trim_start();
+    while let Some(rest) = branch_expression.strip_prefix('(') {
+        branch_expression = rest.trim_start();
+    }
+    let equals = !branch_expression.ends_with("!=") && !branch_expression.starts_with('!');
     let expression = format!("DimensionInit.{field}");
     dimension_from_expression(&expression, dimensions, source_mod_id, target_mod_id)
         .map(|dimension| (dimension, equals))
