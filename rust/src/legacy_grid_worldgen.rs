@@ -770,6 +770,10 @@ mod tests {
         assert_eq!(plan.column_offset, 12);
         assert_eq!(plan.base_y, 64);
         assert_eq!(plan.chunk_center_offset, 8);
+        eprintln!("DEBUG area methods: {:?}", area_methods(synthetic_generator()));
+        eprintln!("DEBUG room body: {:?}", java_method_body(synthetic_generator(), "roomPieces"));
+        eprintln!("DEBUG room cases: {:?}", java_method_body(synthetic_generator(), "roomPieces").map(switch_cases));
+        eprintln!("DEBUG piece keys: {:?}", plan.pieces.keys().collect::<Vec<_>>());
         assert_eq!(plan.pieces["0entry"].alternatives[0][0].templates, vec!["rooms/entry"]);
         assert_eq!(plan.pieces["0hall"].alternatives[0][0].templates,
             vec!["rooms/hall1", "rooms/hall2", "rooms/hall3"]);
