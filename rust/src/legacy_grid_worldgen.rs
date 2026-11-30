@@ -168,9 +168,9 @@ fn strip_outer_parentheses(mut expression: &str) -> &str {
             if in_string || in_char {
                 if escaped {
                     escaped = false;
-                } else if byte == b'\\\\' {
+                } else if byte == b'\\' {
                     escaped = true;
-                } else if (in_string && byte == b'"') || (in_char && byte == b'\\'') {
+                } else if (in_string && byte == b'"') || (in_char && byte == b'\'') {
                     in_string = false;
                     in_char = false;
                 }
@@ -178,7 +178,7 @@ fn strip_outer_parentheses(mut expression: &str) -> &str {
             }
             if byte == b'"' {
                 in_string = true;
-            } else if byte == b'\\'' {
+            } else if byte == b'\'' {
                 in_char = true;
             } else if byte == b'(' {
                 depth += 1;
