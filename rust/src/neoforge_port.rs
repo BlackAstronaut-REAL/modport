@@ -3130,7 +3130,7 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
         route.condition_matches_dimension,
     ) {
         body.push_str(&format!(
-            "            if (serverPlayer.level().dimension().location().toString().equals({}) == {}) {{\n",
+            "            if (sourceDimension.equals({}) == {}) {{\n",
             java_string_literal(dimension),
             matches
         ));
@@ -3216,6 +3216,7 @@ public final class {class_name} extends {parent_class} {{
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
         if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{
+            String sourceDimension = serverPlayer.level().dimension().location().toString();
 "#));
     for route in routes {
         source.push_str(&legacy_route_body(route));
