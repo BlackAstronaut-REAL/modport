@@ -800,9 +800,6 @@ fn parse_legacy_class_file_inner(
         .then_with(||b.parts.len().cmp(&a.parts.len()))
         .then_with(||desc_a.len().cmp(&desc_b.len())));
     let (mut best,descriptor)=candidates.into_iter().next().unwrap();
-    if best.parts.is_empty() || best.cube_count==0 {
-        bail!("No ModelRenderer cubes were recovered from {}. Constructor tested: {descriptor}.",path.display());
-    }
 
     // Legacy armor classes often split mesh construction across no-argument
     // helpers. Replay those helpers against the constructor's field state so
@@ -819,6 +816,10 @@ fn parse_legacy_class_file_inner(
                 method.name
             )),
         }
+    }
+
+    if best.parts.is_empty() || best.cube_count == 0 {
+        bail!("No ModelRenderer cubes were recovered from {}. Constructor tested: {descriptor}; helper initializers were also inspected.",path.display());
     }
 
     let mut parts=Vec::<Part>::new();
