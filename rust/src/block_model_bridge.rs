@@ -410,6 +410,107 @@ fn safe_model_reference(reference: &str, source_modid: &str) -> Option<PathBuf> 
     Some(path.with_extension("json"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockModelRenderInfo {
+    pub render_type: String,
+    pub no_occlusion: bool,
+    pub no_collision: bool,
+}
+
+fn render_info_for_type(value: &str) -> Option<BlockModelRenderInfo> {
+    let value = value.trim().to_ascii_lowercase();
+    if value.is_empty() { return None; }
+    let transparent = value != "minecraft:solid" && value != "solid";
+    Some(BlockModelRenderInfo {
+        render_type: if value.contains(':') { value } else { format!("minecraft:{value}") },
+        no_occlusion: transparent,
+        no_collision: false,
+    })
+}
+
+fn render_info_for_parent(parent: &str) -> Option<BlockModelRenderInfo> {
+    let lower = parent.trim().to_ascii_lowercase();
+    let leaf = lower.rsplit('/').next().unwrap_or(&lower);
+    let render_type = match leaf {
+        "cross" | "crop" | "flower_pot_cross" | "torch" | "soul_torch" | "redstone_torch"
+        | "fire_floor0" | "fire_floor1" | "fire_side0" | "fire_side1" => "minecraft:cutout",
+        "leaves" => "minecraft:cutout_mipped",
+        "glass" | "glass_pane" | "tinted_glass" => "minecraft:translucent",
+        "tripwire" => "minecraft:tripwire",
+        _ => return None,
+    };
+    let mut info = render_info_for_type(render_type)?;
+    if matches!(leaf, "cross" | "crop" | "flower_pot_cross") {
+        info.no_collision = true;
+    }
+    Some(info)
+}
+
+fn resolve_source_model_render_info(
+    models_root: &Path,
+    reference: &str,
+    source_modid: &str,
+    visited: &mut BTreeSet<String>,
+) -> Option<BlockModelRenderInfo> {
+    if !visited.insert(reference.to_ascii_lowercase()) { return None; }
+    let relative = safe_model_reference(reference, source_modid)?;
+    let payload = read_json(&models_root.join(relative))?;
+    if let Some(render_type) = payload.get("render_type").and_then(Value::as_str) {
+        return render_info_for_type(render_type);
+    }
+    let parent = payload.get("parent").and_then(Value::as_str)?;
+    if let Some(info) = render_info_for_parent(parent) {
+        return Some(info);
+    }
+    resolve_source_model_render_info(models_root, parent, source_modid, visited)
+}
+
+pub fn source_block_model_render_info(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    registry: &str,
+) -> Option<BlockModelRenderInfo> {
+    let registry = snake_case(registry);
+    let mut combined: Option<BlockModelRenderInfo> = None;
+    for root in source_roots {
+        let bases = [
+            root.join("src/main/resources/assets").join(source_modid),
+            root.join("assets").join(source_modid),
+        ];
+        for base in bases {
+            if !base.is_dir() { continue; }
+            let models_root = base.join("models");
+            let mut references = Vec::new();
+            let blockstate = base.join("blockstates").join(format!("{registry}.json"));
+            if let Some(state) = read_json(&blockstate) {
+                references.extend(collect_model_refs(&state));
+            }
+            references.push(format!("block/{registry}"));
+            references.sort();
+            references.dedup();
+            for reference in references {
+                if let Some(info) = resolve_source_model_render_info(
+                    &models_root, &reference, source_modid, &mut BTreeSet::new()
+                ) {
+                    match &mut combined {
+                        Some(existing) => {
+                            existing.no_occlusion |= info.no_occlusion;
+                            existing.no_collision |= info.no_collision;
+                            if info.render_type == "minecraft:translucent"
+                                || (info.render_type == "minecraft:cutout_mipped" && existing.render_type == "minecraft:cutout")
+                            {
+                                existing.render_type = info.render_type;
+                            }
+                        }
+                        None => combined = Some(info),
+                    }
+                }
+            }
+        }
+    }
+    combined
+}
+
 /// Copy exact source blockstate and referenced block-model JSON into the target
 /// workspace resource tree while remapping only the imported mod namespace.
 pub fn copy_source_block_model_resources(
@@ -474,12 +575,19 @@ pub fn copy_source_block_model_resources(
                 if !source.is_file() {
                     continue;
                 }
-                let Some(payload) = read_json(&source) else {
+                let Some(mut payload) = read_json(&source) else {
                     continue;
                 };
 
                 if let Some(parent) = payload.get("parent").and_then(Value::as_str) {
                     pending_models.push(parent.to_owned());
+                }
+                if payload.get("render_type").is_none() {
+                    if let Some(info) = resolve_source_model_render_info(
+                        &models_root, &reference, source_modid, &mut BTreeSet::new()
+                    ) {
+                        payload["render_type"] = json!(info.render_type);
+                    }
                 }
 
                 let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
@@ -638,6 +746,45 @@ mod tests {
             output.join("src/main/resources/assets/converted/models/block/duct_parent.json")
         ).unwrap()).unwrap();
         assert_eq!(copied_parent["parent"], "minecraft:block/cube_all");
+    }
+
+    #[test]
+    fn cross_models_receive_cutout_render_type_and_non_occluding_block_properties() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("src");
+        let assets = source.join("assets/demo");
+        let state = assets.join("blockstates/flower.json");
+        let model = assets.join("models/block/flower.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&state, br#"{"variants":{"":{"model":"demo:block/flower"}}}"#).unwrap();
+        fs::write(&model, br#"{"parent":"minecraft:block/cross","textures":{"cross":"demo:block/flower"}}"#).unwrap();
+
+        let info = source_block_model_render_info(&[source.clone()], "demo", "flower").unwrap();
+        assert_eq!(info.render_type, "minecraft:cutout");
+        assert!(info.no_occlusion);
+        assert!(info.no_collision);
+
+        let output = temp.path().join("workspace");
+        copy_source_block_model_resources(&[source], "demo", "converted", "flower", &output).unwrap();
+        let copied: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/assets/converted/models/block/flower.json")
+        ).unwrap()).unwrap();
+        assert_eq!(copied["render_type"], "minecraft:cutout");
+    }
+
+    #[test]
+    fn explicit_translucent_model_type_disables_occlusion_without_removing_collision() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("src");
+        let model = source.join("assets/demo/models/block/stained_glass.json");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, br#"{"parent":"minecraft:block/cube_all","render_type":"minecraft:translucent","textures":{"all":"demo:block/stained_glass"}}"#).unwrap();
+
+        let info = source_block_model_render_info(&[source], "demo", "stained_glass").unwrap();
+        assert_eq!(info.render_type, "minecraft:translucent");
+        assert!(info.no_occlusion);
+        assert!(!info.no_collision);
     }
 
     #[test]

@@ -344,6 +344,7 @@ struct ArmorSetRecord {
     source_prefix: String,
     material_id: String,
     texture_asset: String,
+    armor_texture_path: Option<String>,
     durability_multiplier: u32,
     enchantability: u32,
     defense: BTreeMap<String, u32>,
@@ -516,6 +517,19 @@ pub fn port_to_neoforge(
     }
     deduplicate_items(&mut item_records, &mut warnings);
     deduplicate_blocks(&mut block_records, &mut warnings);
+    for block in &mut block_records {
+        if let Some(render_info) = crate::block_model_bridge::source_block_model_render_info(
+            roots, &source_mod_id, &block.id
+        ) {
+            block.properties.insert("model_render_type".to_owned(), json!(render_info.render_type));
+            if render_info.no_occlusion {
+                block.properties.insert("no_occlusion".to_owned(), json!(true));
+            }
+            if render_info.no_collision {
+                block.properties.insert("no_collision".to_owned(), json!(true));
+            }
+        }
+    }
     // The blockstate selects the model used in-world. Copy each source
     // blockstate and its model/parent chain into the actual NeoForge output.
     for block in &block_records {
@@ -1644,9 +1658,12 @@ fn find_compiled_armor_texture_file(
         let relative = normalized[relative_start..]
             .trim_start_matches('/')
             .trim_start_matches(':');
-        let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
-        let relative = &relative[..end + 4];
         if !relative.to_ascii_lowercase().contains("armor/") { continue; }
+        let png_end = relative.to_ascii_lowercase().find(".png");
+        let (relative, is_prefix) = match png_end {
+            Some(end) => (&relative[..end + 4], false),
+            None => (relative, true),
+        };
         let relative_path = Path::new(relative);
         if relative_path.components().any(|part| {
             matches!(part,
@@ -1656,9 +1673,35 @@ fn find_compiled_armor_texture_file(
         }) {
             continue;
         }
-        let candidate = textures_root.join(relative_path);
-        if candidate.is_file() {
-            return Some(candidate);
+
+        // Some legacy armor models animate their texture by concatenating a
+        // numeric frame onto a constant prefix (e.g. "..._armor_" + frame).
+        // Preserve a usable atlas even when the bytecode has no complete .png
+        // string constant; the source-selected first frame is a safe fallback.
+        if !is_prefix {
+            let candidate = textures_root.join(relative_path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        } else if relative_path.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with('_')) {
+            let Some(parent) = relative_path.parent() else { continue; };
+            let Some(prefix) = relative_path.file_name().and_then(|name| name.to_str()) else { continue; };
+            let directory = textures_root.join(parent);
+            let mut matches = fs::read_dir(&directory).ok().into_iter().flatten()
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.is_file()
+                        && path.extension().and_then(|extension| extension.to_str())
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+                        && path.file_name().and_then(|name| name.to_str())
+                            .is_some_and(|name| name.starts_with(prefix))
+                })
+                .collect::<Vec<_>>();
+            matches.sort();
+            if let Some(candidate) = matches.into_iter().next() {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -1847,9 +1890,12 @@ fn collect_native_armors(
         let mut layer_two = find_armor_layer(&texture_root, &texture_bases, 2);
         // Many 1.12 mods use getArmorTexture() to point directly at one
         // custom atlas under textures/armor instead of supplying vanilla
-        // *_layer_1/2 files. Recover that path from the compiled item class
-        // and use it as the material layer fallback.
-        if let Some(custom_texture) = find_compiled_armor_texture_file(resources_root, mod_id, source) {
+        // *_layer_1/2 files. Recover that path from the compiled item class.
+        let custom_texture = find_compiled_armor_texture_file(resources_root, mod_id, source);
+        let armor_texture_path = custom_texture.as_ref()
+            .and_then(|path| path.strip_prefix(&texture_root).ok())
+            .map(|path| format!("textures/{}", path.to_string_lossy().replace('\\', "/")));
+        if let Some(custom_texture) = custom_texture {
             if layer_one.is_none() { layer_one = Some(custom_texture.clone()); }
             if layer_two.is_none() { layer_two = Some(custom_texture); }
         }
@@ -1963,6 +2009,7 @@ fn collect_native_armors(
             source_prefix: source.prefix.clone(),
             material_id,
             texture_asset,
+            armor_texture_path,
             durability_multiplier,
             enchantability,
             defense,
@@ -2708,7 +2755,8 @@ fn write_native_registries(
                 let path = item_root.join(format!("{class_name}.java"));
                 fs::write(&path, generate_custom_armor_item_java(
                     package, &class_name, model_class, &armor.material_id,
-                    &piece.part, piece.durability, &piece.lore
+                    &piece.part, piece.durability, mod_id,
+                    armor.armor_texture_path.as_deref(), &piece.lore
                 ))?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
             }
@@ -3226,6 +3274,8 @@ fn generate_custom_armor_item_java(
     _material_id: &str,
     _part: &str,
     _durability: u32,
+    mod_id: &str,
+    armor_texture_path: Option<&str>,
     lore: &[String],
 ) -> String {
     let components: Vec<String> = lore.iter()
@@ -3236,6 +3286,10 @@ fn generate_custom_armor_item_java(
     } else {
         ""
     };
+    let armor_texture_method = armor_texture_path.map(|path| format!(
+        "\n    @Override\n    public ResourceLocation getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel) {{\n        return ResourceLocation.fromNamespaceAndPath({}, {});\n    }}\n",
+        java_string(mod_id), java_string(path)
+    )).unwrap_or_default();
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
@@ -3246,7 +3300,9 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.network.chat.Component;
-{formatting_import}import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.resources.ResourceLocation;
+{formatting_import}import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
@@ -3319,6 +3375,8 @@ public final class {class_name} extends ArmorItem {{
         super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
         tooltipComponents.addAll(LEGACY_LORE);
     }}
+
+    {armor_texture_method}
 }}
 "#));
     source
@@ -4104,16 +4162,16 @@ public final class ModBlocks {{
             .map(java_block_sound_type).unwrap_or("STONE");
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
+        let no_collision = block.properties.get("no_collision").and_then(Value::as_bool).unwrap_or(block.plant_like);
+        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool).unwrap_or(block.plant_like)
+            || light_opacity < 15;
         let mut properties = format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)");
         if let Some(friction) = friction { properties.push_str(&format!(".friction({friction}F)")); }
         if light > 0 { properties.push_str(&format!(".lightLevel(state -> {light})")); }
         if requires_tool { properties.push_str(".requiresCorrectToolForDrops()"); }
         if random_ticks { properties.push_str(".randomTicks()"); }
-        if block.plant_like {
-            properties.push_str(".noCollission().noOcclusion()");
-        } else if light_opacity < 15 {
-            properties.push_str(".noOcclusion()");
-        }
+        if no_collision { properties.push_str(".noCollission()"); }
+        if no_occlusion { properties.push_str(".noOcclusion()"); }
         properties.push_str(&format!(".sound(SoundType.{sound})"));
 
         let entity = block_entities.iter()
@@ -5745,7 +5803,8 @@ mod tests {
     #[test]
     fn custom_armor_adapter_uses_the_neo_forge_humanoid_pose_copy_contract() {
         let source = generate_custom_armor_item_java(
-            "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165, &[]
+            "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165,
+            "demo_mod", Some("textures/armor/ruby_armor.png"), &[]
         );
         assert!(source.contains("public HumanoidModel<?> getHumanoidArmorModel("));
         assert!(source.contains("HumanoidModel<?> original"));
@@ -5754,6 +5813,8 @@ mod tests {
         // original humanoid pose into the replacement returned by getHumanoidArmorModel.
         assert!(!source.contains("getGenericArmorModel("));
         assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
+        assert!(source.contains("getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel)"));
+        assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo_mod\", \"textures/armor/ruby_armor.png\")"));
     }
 
     #[test]

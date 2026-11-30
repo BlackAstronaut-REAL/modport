@@ -632,45 +632,9 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
         );
     }
 
-    let mut method = String::from("\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n");
-    for index in 0..model.parts.len() {
-        let own_slot = slots[index];
-        let mut descendant_slots = BTreeSet::<&'static str>::new();
-        for candidate in 0..model.parts.len() {
-            let mut parent = effective_parents[candidate];
-            while let Some(parent_index) = parent {
-                if parent_index == index {
-                    if let Some(slot) = slots[candidate] { descendant_slots.insert(slot); }
-                    break;
-                }
-                parent = effective_parents[parent_index];
-            }
-        }
-        if let Some(own_slot) = own_slot {
-            descendant_slots.insert(own_slot);
-            let expression = descendant_slots.iter()
-                .map(|slot| format!("equipmentSlot == EquipmentSlot.{slot}"))
-                .collect::<Vec<_>>().join(" || ");
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = {};\n\t\tthis.{}.skipDraw = equipmentSlot != EquipmentSlot.{};\n",
-                identifiers[index], expression, identifiers[index], own_slot
-            ));
-        } else if !descendant_slots.is_empty() {
-            let expression = descendant_slots.iter()
-                .map(|slot| format!("equipmentSlot == EquipmentSlot.{slot}"))
-                .collect::<Vec<_>>().join(" || ");
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = {};\n\t\tthis.{}.skipDraw = false;\n",
-                identifiers[index], expression, identifiers[index]
-            ));
-        } else {
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = true;\n\t\tthis.{}.skipDraw = false;\n",
-                identifiers[index], identifiers[index]
-            ));
-        }
-    }
-    method.push_str("\t}\n");
+    let method = String::from(
+        "\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n         \t\t// HumanoidArmorLayer controls visibility on the seven vanilla anchor parts.\n         \t\t// Keep nested custom geometry visible; filtering it again here hides shared-set helmets.\n         \t}\n"
+    );
     export.source = export.source.replacen(
         "import net.minecraft.world.entity.Entity;\n",
         "import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EquipmentSlot;\n",
@@ -1162,11 +1126,12 @@ mod tests {
         ).unwrap();
         assert!(generated.source.contains("import net.minecraft.world.entity.EquipmentSlot;"));
         assert!(generated.source.contains("public void setArmorSlot(EquipmentSlot equipmentSlot)"));
-        assert!(generated.source.contains("this.body.visible = equipmentSlot == EquipmentSlot.CHEST;"));
-        assert!(generated.source.contains("this.wing.visible = equipmentSlot == EquipmentSlot.CHEST;"));
+        assert!(generated.source.contains("HumanoidArmorLayer controls visibility on the seven vanilla anchor parts."));
+        assert!(generated.source.contains("Keep nested custom geometry visible; filtering it again here hides shared-set helmets."));
         assert!(generated.source.contains("bridgeHeadAnchor"));
         assert!(generated.source.contains("PartDefinition bridgeBodyAnchor"));
-        assert!(generated.source.contains("this.body.skipDraw = equipmentSlot != EquipmentSlot.CHEST;"));
+        assert!(!generated.source.contains("this.body.visible = equipmentSlot"));
+        assert!(!generated.source.contains("this.body.skipDraw = equipmentSlot"));
     }
 
     #[test]
@@ -1215,8 +1180,9 @@ mod tests {
 
         assert!(generated.source.contains("PartDefinition filtrationMask = bridgeHeadAnchor.addOrReplaceChild"));
         assert!(generated.source.contains("this.filtrationMask = root.getChild(\"head\").getChild(\"filtration_mask\")"));
-        assert!(generated.source.contains("this.body.visible = equipmentSlot == EquipmentSlot.CHEST;"));
-        assert!(generated.source.contains("this.filtrationMask.visible = equipmentSlot == EquipmentSlot.HEAD;"));
+        assert!(generated.source.contains("HumanoidArmorLayer controls visibility on the seven vanilla anchor parts."));
+        assert!(!generated.source.contains("this.body.visible = equipmentSlot"));
+        assert!(!generated.source.contains("this.filtrationMask.visible = equipmentSlot"));
         assert!(generated.source.contains("this.filtrationMask.resetPose();"));
         assert!(generated.source.contains("this.body.resetPose();"));
         assert!(generated.source.contains("extends HierarchicalModel<T>"));
