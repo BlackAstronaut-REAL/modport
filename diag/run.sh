@@ -5,9 +5,9 @@ mkdir -p results
 cp build.log results/ 2>/dev/null
 git -C modport log --oneline -1 > results/modport-head.txt
 port() {
-  name=$1; src=$2
+  name=$1; shift
   out=$PWD/out/$name
-  ( time timeout 1500 "$BIN" port-neoforge "$out" "$src" ) > results/$name-port.log 2>&1
+  ( time timeout 1500 "$BIN" port-neoforge "$out" "$@" ) > results/$name-port.log 2>&1
   echo "exit $?" >> results/$name-port.log
   if [ -d "$out" ]; then
     ( cd "$out" && chmod +x gradlew && timeout 2400 ./gradlew build --no-daemon -q ) > results/$name-gradle.log 2>&1
@@ -20,3 +20,4 @@ port() {
 port li-compiled "ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4"
 port li-decompiled "ex/1.12.2/Lost Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com"
 port orespawn-compiled "ex/1.7.10/OreSpawn/Compiled/orespawn-1.7.10-20.3"
+port li-both "ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4" "ex/1.12.2/Lost Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com"

@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ vars.DIAG_REF || 'main' }}
+          ref: claude/wip
           path: modport
       - uses: actions/checkout@v4
         with:
@@ -33,6 +33,11 @@ jobs:
           workspaces: modport/rust -> target
       - name: Build CLI
         run: cargo build --release --manifest-path modport/rust/Cargo.toml 2>&1 | tail -80 | tee build.log
+      - name: Unit tests
+        continue-on-error: true
+        run: |
+          mkdir -p results
+          cargo test --manifest-path modport/rust/Cargo.toml --all-targets > results/cargo-test.log 2>&1; echo "exit $?" >> results/cargo-test.log
       - name: Port and build
         continue-on-error: true
         run: bash diagsrc/diag/run.sh
