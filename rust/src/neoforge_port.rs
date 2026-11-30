@@ -1893,7 +1893,7 @@ fn collect_native_armors(
         // *_layer_1/2 files. Recover that path from the compiled item class.
         let custom_texture = find_compiled_armor_texture_file(resources_root, mod_id, source);
         let armor_texture_path = custom_texture.as_ref()
-            .and_then(|path| path.strip_prefix(&texture_root).ok())
+            .and_then(|path| path.strip_prefix(texture_root.join("textures")).ok())
             .map(|path| format!("textures/{}", path.to_string_lossy().replace('\\', "/")));
         if let Some(custom_texture) = custom_texture {
             if layer_one.is_none() { layer_one = Some(custom_texture.clone()); }
@@ -3362,6 +3362,9 @@ public final class {class_name} extends ArmorItem {{
                 float netHeadYaw,
                 float headPitch
             ) {{
+                if (this.humanoidModel != null) {{
+                    this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+                }}
                 if (this.animationModel != null) {{
                     this.animationModel.setArmorSlot(equipmentSlot);
                     this.animationModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
@@ -5812,6 +5815,7 @@ mod tests {
         // Keep NeoForge's default getGenericArmorModel implementation: it copies the
         // original humanoid pose into the replacement returned by getHumanoidArmorModel.
         assert!(!source.contains("getGenericArmorModel("));
+        assert!(source.contains("this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);"));
         assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
         assert!(source.contains("getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel)"));
         assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo_mod\", \"textures/armor/ruby_armor.png\")"));
@@ -6221,6 +6225,11 @@ mod tests {
         let piece = &mask.pieces[0];
         assert_eq!(piece.part, "helmet");
         assert_eq!(piece.id, "filtration_mask");
+        assert_eq!(
+            mask.armor_texture_path.as_deref(),
+            Some("textures/armor/filtration_mask.png"),
+            "NeoForge's item texture override must resolve to the copied legacy texture path without a duplicated textures/ segment"
+        );
         assert!(piece.generated_model_class.as_deref().is_some_and(|name| name.contains("ModelArmorFiltrationMask")));
         assert!(piece.model_source_path.as_deref().is_some_and(|path| {
             Path::new(path).file_name().and_then(|name| name.to_str())
@@ -6245,6 +6254,14 @@ mod tests {
             .find(|model| model.generated_class == "ConvertedModelArmorFiltrationMask")
             .unwrap_or_else(|| panic!("the Filtration Mask geometry should be emitted: {model_warnings:?}"));
         assert!(mask_model.model_java.contains("class ConvertedModelArmorFiltrationMask"));
+        assert!(
+            mask_model.model_java.contains("PartDefinition head = bridgeHeadAnchor.addOrReplaceChild"),
+            "the legacy biped head bone must remain nested below the HumanoidModel head anchor"
+        );
+        assert!(
+            mask_model.model_java.contains("root.getChild(\"head\").getChild(\"head\")"),
+            "the animated legacy head node must be a child of the rendered head anchor"
+        );
     }
 
     #[test]
@@ -6286,6 +6303,7 @@ mod tests {
             Some("textures/armor/wing_armor.png"),
             &["§6Golden legacy lore".to_owned()],
         );
+        assert!(item_java.contains("ResourceLocation.fromNamespaceAndPath(\"com.example.converted\", \"textures/armor/filtration_mask.png\")"));
         assert!(item_java.contains("import net.minecraft.ChatFormatting;"));
         assert!(item_java.contains("ChatFormatting.GOLD"));
     }
