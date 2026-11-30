@@ -6255,7 +6255,7 @@ mod tests {
             .unwrap_or_else(|| panic!("the Filtration Mask geometry should be emitted: {model_warnings:?}"));
         assert!(mask_model.model_java.contains("class ConvertedModelArmorFiltrationMask"));
         assert!(
-            mask_model.model_java.contains("PartDefinition head = bridgeHeadAnchor.addOrReplaceChild"),
+            mask_model.model_java.contains("PartDefinition field_78116_c = bridgeHeadAnchor.addOrReplaceChild"),
             "the legacy biped head bone must remain nested below the HumanoidModel head anchor"
         );
         assert!(
