@@ -15,21 +15,31 @@ struct BipedPart {
     cube: [f64; 10], // x,y,z,dx,dy,dz,u,v,inflate,mirror-as-number
 }
 
+// ModelBiped (1.7.10–1.12.2) default renderers. SRG names: 1.12 right arm is
+// field_178723_h and right leg field_178721_j (left: _i / _k); 1.7.10 used
+// field_78112_f/field_78113_g/field_78123_h/field_78124_i and headwear field_78114_d.
+// ModelBiped's left limbs reuse the right-limb UVs mirrored ((40,16) and (0,16));
+// the (32,48)/(16,48) layout belongs to the 64x64 ModelPlayer skin only.
 const BIPED_PARTS: &[BipedPart] = &[
     BipedPart { variable:"field_78116_c", name:"head", offset:[0.0,0.0,0.0], cube:[-4.0,-8.0,-4.0,8.0,8.0,8.0,0.0,0.0,0.0,0.0] },
     BipedPart { variable:"bipedHead", name:"head", offset:[0.0,0.0,0.0], cube:[-4.0,-8.0,-4.0,8.0,8.0,8.0,0.0,0.0,0.0,0.0] },
     BipedPart { variable:"field_178720_f", name:"hat", offset:[0.0,0.0,0.0], cube:[-4.0,-8.0,-4.0,8.0,8.0,8.0,32.0,0.0,0.5,0.0] },
+    BipedPart { variable:"field_78114_d", name:"hat", offset:[0.0,0.0,0.0], cube:[-4.0,-8.0,-4.0,8.0,8.0,8.0,32.0,0.0,0.5,0.0] },
     BipedPart { variable:"bipedHeadwear", name:"hat", offset:[0.0,0.0,0.0], cube:[-4.0,-8.0,-4.0,8.0,8.0,8.0,32.0,0.0,0.5,0.0] },
     BipedPart { variable:"field_78115_e", name:"body", offset:[0.0,0.0,0.0], cube:[-4.0,0.0,-2.0,8.0,12.0,4.0,16.0,16.0,0.0,0.0] },
     BipedPart { variable:"bipedBody", name:"body", offset:[0.0,0.0,0.0], cube:[-4.0,0.0,-2.0,8.0,12.0,4.0,16.0,16.0,0.0,0.0] },
-    BipedPart { variable:"field_178724_i", name:"right_arm", offset:[-5.0,2.0,0.0], cube:[-3.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,0.0] },
+    BipedPart { variable:"field_178723_h", name:"right_arm", offset:[-5.0,2.0,0.0], cube:[-3.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,0.0] },
+    BipedPart { variable:"field_78112_f", name:"right_arm", offset:[-5.0,2.0,0.0], cube:[-3.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,0.0] },
     BipedPart { variable:"bipedRightArm", name:"right_arm", offset:[-5.0,2.0,0.0], cube:[-3.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,0.0] },
-    BipedPart { variable:"field_178723_h", name:"left_arm", offset:[5.0,2.0,0.0], cube:[-1.0,-2.0,-2.0,4.0,12.0,4.0,32.0,48.0,0.0,1.0] },
-    BipedPart { variable:"bipedLeftArm", name:"left_arm", offset:[5.0,2.0,0.0], cube:[-1.0,-2.0,-2.0,4.0,12.0,4.0,32.0,48.0,0.0,1.0] },
-    BipedPart { variable:"field_178722_k", name:"right_leg", offset:[-1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,0.0] },
+    BipedPart { variable:"field_178724_i", name:"left_arm", offset:[5.0,2.0,0.0], cube:[-1.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,1.0] },
+    BipedPart { variable:"field_78113_g", name:"left_arm", offset:[5.0,2.0,0.0], cube:[-1.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,1.0] },
+    BipedPart { variable:"bipedLeftArm", name:"left_arm", offset:[5.0,2.0,0.0], cube:[-1.0,-2.0,-2.0,4.0,12.0,4.0,40.0,16.0,0.0,1.0] },
+    BipedPart { variable:"field_178721_j", name:"right_leg", offset:[-1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,0.0] },
+    BipedPart { variable:"field_78123_h", name:"right_leg", offset:[-1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,0.0] },
     BipedPart { variable:"bipedRightLeg", name:"right_leg", offset:[-1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,0.0] },
-    BipedPart { variable:"field_178721_j", name:"left_leg", offset:[1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,16.0,48.0,0.0,1.0] },
-    BipedPart { variable:"bipedLeftLeg", name:"left_leg", offset:[1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,16.0,48.0,0.0,1.0] },
+    BipedPart { variable:"field_178722_k", name:"left_leg", offset:[1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,1.0] },
+    BipedPart { variable:"field_78124_i", name:"left_leg", offset:[1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,1.0] },
+    BipedPart { variable:"bipedLeftLeg", name:"left_leg", offset:[1.9,12.0,0.0], cube:[-2.0,0.0,-2.0,4.0,12.0,4.0,0.0,16.0,0.0,1.0] },
 ];
 
 struct ModelBuilder {
@@ -123,10 +133,10 @@ pub(crate) fn vanilla_biped_base_parts_for_bytecode() -> Vec<Part> {
         "field_78116_c", // head
         "field_178720_f", // hat
         "field_78115_e", // body
-        "field_178724_i", // right arm
-        "field_178723_h", // left arm
-        "field_178722_k", // right leg
-        "field_178721_j", // left leg
+        "field_178723_h", // right arm
+        "field_178724_i", // left arm
+        "field_178721_j", // right leg
+        "field_178722_k", // left leg
     ] {
         builder.ensure_part(field);
     }

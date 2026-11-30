@@ -190,23 +190,49 @@ fn vanilla_biped_constructor_seed() -> ConstructorResult {
     }
 }
 
+/// ModelBiped renderer fields by canonical part name: MCP name, 1.8.9–1.12.2 SRG
+/// name, and 1.7.10 SRG name. (`field_178723_h` is bipedRightArm and
+/// `field_178721_j` bipedRightLeg; the left-hand fields are `_i` / `_k`.)
+const BIPED_FIELD_ALIASES: &[(&str, &[&str])] = &[
+    ("head", &["bipedHead", "field_78116_c"]),
+    ("hat", &["bipedHeadwear", "field_178720_f", "field_78114_d"]),
+    ("body", &["bipedBody", "field_78115_e"]),
+    ("right_arm", &["bipedRightArm", "field_178723_h", "field_78112_f"]),
+    ("left_arm", &["bipedLeftArm", "field_178724_i", "field_78113_g"]),
+    ("right_leg", &["bipedRightLeg", "field_178721_j", "field_78123_h"]),
+    ("left_leg", &["bipedLeftLeg", "field_178722_k", "field_78124_i"]),
+];
+
 fn canonical_biped_part_name(field: &str) -> &str {
-    match field {
-        "field_78116_c" | "bipedHead" => "head",
-        "field_178720_f" | "bipedHeadwear" => "hat",
-        "field_78115_e" | "bipedBody" => "body",
-        "field_178724_i" | "bipedRightArm" => "right_arm",
-        "field_178723_h" | "bipedLeftArm" => "left_arm",
-        "field_178722_k" | "bipedRightLeg" => "right_leg",
-        "field_178721_j" | "bipedLeftLeg" => "left_leg",
-        _ => field,
-    }
+    BIPED_FIELD_ALIASES.iter()
+        .find(|(canonical, fields)| *canonical == field || fields.contains(&field))
+        .map(|(canonical, _)| *canonical)
+        .unwrap_or(field)
+}
+
+/// Resolve a `this.<field>` renderer reference. Inherited biped parts may be
+/// stored under a different alias than the subclass bytecode uses (a parent
+/// parsed as `head` while the armor class reads `field_78116_c`).
+fn lookup_field_object(field_objects: &HashMap<String, usize>, name: &str) -> Option<usize> {
+    if let Some(index) = field_objects.get(name) { return Some(*index); }
+    let canonical = canonical_biped_part_name(name);
+    let (_, fields) = BIPED_FIELD_ALIASES.iter().find(|(c, _)| *c == canonical)?;
+    std::iter::once(canonical).chain(fields.iter().copied())
+        .find_map(|alias| field_objects.get(alias).copied())
 }
 
 fn inherited_constructor_seed(model: &ParsedModel) -> ConstructorResult {
+    // Seed with the parent's original JVM field names (`Part::variable`), not the
+    // canonical display names, so the subclass's getfield/putfield references and
+    // `cubeList.add(new ModelBox(...))` calls resolve to the inherited renderers.
+    let legacy_name = |part: &Part| -> String {
+        if part.variable.is_empty() { part.name.clone() } else { part.variable.clone() }
+    };
+    let by_display: HashMap<&str, String> = model.parts.iter()
+        .map(|part| (part.name.as_str(), legacy_name(part))).collect();
     let parts: Vec<LegacyPart> = model.parts.iter().enumerate().map(|(index, part)| {
         LegacyPart {
-            name: part.name.clone(),
+            name: legacy_name(part),
             texture_u: part.cubes.first().map(|cube| cube.uv_x).unwrap_or(0),
             texture_v: part.cubes.first().map(|cube| cube.uv_y).unwrap_or(0),
             offset: part.offset,
@@ -214,7 +240,9 @@ fn inherited_constructor_seed(model: &ParsedModel) -> ConstructorResult {
             mirror: part.cubes.iter().any(|cube| cube.mirror),
             texture_prefix: String::new(),
             cubes: part.cubes.clone(),
-            parent: part.parent.clone(),
+            parent: part.parent.as_ref().map(|parent| {
+                by_display.get(parent.as_str()).cloned().unwrap_or_else(|| parent.clone())
+            }),
             source_index: index,
         }
     }).collect();
@@ -488,8 +516,8 @@ fn run_constructor(
                                     stack.push(Value::Opaque(name));
                                 }
                             }
-                            Value::This if field_objects.contains_key(&name) => {
-                                if let Some(index) = field_objects.get(&name).copied() {
+                            Value::This if lookup_field_object(&field_objects, &name).is_some() => {
+                                if let Some(index) = lookup_field_object(&field_objects, &name) {
                                     stack.push(Value::Object(index));
                                 } else {
                                     stack.push(Value::Opaque(name));
@@ -991,6 +1019,18 @@ mod position_field_tests {
             assert!(cubes_for(part) > 0, "expected inherited {part} geometry; parts: {:?}",
                 model.parts.iter().map(|part| (&part.name, part.cubes.len())).collect::<Vec<_>>());
         }
+        // The armor class appends ModelBoxes straight onto the inherited renderers
+        // (`this.field_78116_c.cubeList.add(new ModelBox(...))`): 16 on the head,
+        // 8 on bipedRightArm (field_178723_h), 4 on each other limb. They must land
+        // on those parts in addition to ModelBiped's default box.
+        let summary = model.parts.iter().map(|part| (&part.name, part.cubes.len())).collect::<Vec<_>>();
+        assert!(cubes_for("head") >= 17, "head ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("right_arm") >= 9, "right arm ModelBoxes were dropped or mirrored: {summary:?}");
+        assert!(cubes_for("left_arm") >= 5, "left arm ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("right_leg") >= 5, "right leg ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("left_leg") >= 5, "left leg ModelBoxes were dropped: {summary:?}");
+        let right_arm = model.parts.iter().find(|part| part.name == "right_arm").unwrap();
+        assert!(right_arm.offset[0] < 0.0, "bipedRightArm must keep the right-hand pivot: {:?}", right_arm.offset);
     }
 
     #[test]

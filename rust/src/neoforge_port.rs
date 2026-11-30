@@ -3188,7 +3188,7 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
         ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
     };
     body.push_str(&format!(
-        "{inner}serverPlayer.teleportTo(destination, {x}, {y}, {z}, Set.of(), serverPlayer.getYRot(), serverPlayer.getXRot());\n"
+        "{inner}serverPlayer.teleportTo(destination, {x}, {y}, {z}, Set.of(), serverPlayer.getYRot(), serverPlayer.getXRot());\n{inner}return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n"
     ));
     body.push_str(&format!("{indent}}}\n"));
     body.push_str("            }\n");
@@ -3773,7 +3773,9 @@ public final class {class_name} extends ArmorItem {{
                     return;
                 }}
                 this.humanoidModel.head.visible = slot == EquipmentSlot.HEAD;
-                this.humanoidModel.hat.visible = slot == EquipmentSlot.HEAD;
+                // Legacy custom armor models hid bipedHeadwear (its default box samples
+                // an unrelated region of the custom texture), so keep the hat off.
+                this.humanoidModel.hat.visible = false;
                 this.humanoidModel.body.visible = slot == EquipmentSlot.CHEST;
                 this.humanoidModel.rightArm.visible = slot == EquipmentSlot.CHEST;
                 this.humanoidModel.leftArm.visible = slot == EquipmentSlot.CHEST;
@@ -4057,7 +4059,7 @@ public final class ModEntities {{
         let width = entity.width.clamp(0.1, 16.0);
         let height = entity.height.clamp(0.1, 32.0);
         body.push_str(&format!(
-            r#"    public static final DeferredHolder<EntityType<?>, EntityType<{class_name}>> {field} = ENTITY_TYPES.register("{id}", () -> EntityType.Builder.of({class_name}::new, MobCategory.{category}).sized({width}F, {height}F).build("{id}"));
+            r#"    public static final DeferredHolder<EntityType<?>, EntityType<{class_name}>> {field} = ENTITY_TYPES.register("{id}", () -> EntityType.Builder.<{class_name}>of({class_name}::new, MobCategory.{category}).sized({width}F, {height}F).build("{id}"));
 "#,
             id = entity.registry_name
         ));
@@ -4066,7 +4068,7 @@ public final class ModEntities {{
         let field = projectile_entity_field(projectile);
         let class_name = generated_projectile_class(projectile);
         body.push_str(&format!(
-            r#"    public static final DeferredHolder<EntityType<?>, EntityType<{class_name}>> {field} = ENTITY_TYPES.register("{id}", () -> EntityType.Builder.of({class_name}::new, MobCategory.MISC).sized(0.25F, 0.25F).clientTrackingRange(4).updateInterval(10).build("{id}"));
+            r#"    public static final DeferredHolder<EntityType<?>, EntityType<{class_name}>> {field} = ENTITY_TYPES.register("{id}", () -> EntityType.Builder.<{class_name}>of({class_name}::new, MobCategory.MISC).sized(0.25F, 0.25F).clientTrackingRange(4).updateInterval(10).build("{id}"));
 "#,
             id = projectile.id
         ));
@@ -7800,7 +7802,7 @@ mod tests {
         assert!(entity.contains("MeleeAttackGoal"));
         let registry = fs::read_to_string(java.join("registry/ModEntities.java")).unwrap();
         assert!(registry.contains("ENTITY_RUBY_BEAST"));
-        assert!(registry.contains("EntityType.Builder.of(ConvertedEntityRubyBeast::new"));
+        assert!(registry.contains("EntityType.Builder.<ConvertedEntityRubyBeast>of(ConvertedEntityRubyBeast::new"));
         let attributes = fs::read_to_string(java.join("entity/ModEntityAttributes.java")).unwrap();
         assert!(attributes.contains("Attributes.MAX_HEALTH, 42D"));
         let renderers = fs::read_to_string(java.join("client/ModEntityRenderers.java")).unwrap();

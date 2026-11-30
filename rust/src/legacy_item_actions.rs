@@ -219,10 +219,11 @@ fn dimension_condition(
         || condition.contains("dimensionType")) {
         return None;
     }
-    let reference = Regex::new(r"\b(?:DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let reference = Regex::new(r"\b(DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init|DimensionType)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
     let capture = reference.captures(condition)?;
     let matched = capture.get(0)?;
-    let field = capture.get(1)?.as_str();
+    let owner = capture.get(1)?.as_str();
+    let field = capture.get(2)?.as_str();
     let before = condition.get(..matched.start())?.trim_end();
     let mut branch_expression = before.rsplit(|character| character == '&' || character == '|')
         .next().unwrap_or(before).trim_start();
@@ -230,7 +231,11 @@ fn dimension_condition(
         branch_expression = rest.trim_start();
     }
     let equals = !branch_expression.ends_with("!=") && !branch_expression.starts_with('!');
-    let expression = format!("DimensionInit.{field}");
+    let expression = if owner == "DimensionType" {
+        format!("DimensionType.{field}")
+    } else {
+        format!("DimensionInit.{field}")
+    };
     dimension_from_expression(&expression, dimensions, source_mod_id, target_mod_id)
         .map(|dimension| (dimension, equals))
 }
@@ -276,6 +281,24 @@ fn resolve_block_position(
     None
 }
 
+/// A transfer call often passes a local (`DimensionType goTo = DimensionInit.top;`).
+/// Resolve a bare identifier to its declared initializer so the destination is the
+/// dimension the source names by default, not a dimension named after the variable.
+fn resolve_local_initializer(body: &str, expression: &str) -> String {
+    let name = expression.trim();
+    let is_identifier = !name.is_empty()
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+        && !name.chars().next().is_some_and(|ch| ch.is_ascii_digit());
+    if !is_identifier { return name.to_owned(); }
+    let Ok(declaration) = Regex::new(&format!(
+        r"\b[A-Za-z_$][A-Za-z0-9_$.<>]*\s+{}\s*=\s*([^;]+);", regex::escape(name)
+    )) else { return name.to_owned() };
+    declaration.captures(body)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().trim().to_owned())
+        .unwrap_or_else(|| name.to_owned())
+}
+
 fn parse_transfer_routes(
     body: &str,
     sources: &[JavaSource],
@@ -287,8 +310,9 @@ fn parse_transfer_routes(
     let mut routes = Vec::new();
     for (name, arguments) in calls_named(body, &["transferEntityWithCoords", "transferEntity"]) {
         if arguments.len() < 2 { continue; }
+        let argument = resolve_local_initializer(body, &arguments[1]);
         let Some(destination) = dimension_from_expression(
-            &arguments[1], dimensions, source_mod_id, target_mod_id
+            &argument, dimensions, source_mod_id, target_mod_id
         ) else { continue };
         let position = if name == "transferEntityWithCoords" {
             resolve_block_position(body, &arguments, sources)
