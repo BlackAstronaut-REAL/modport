@@ -3167,8 +3167,11 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
             java_string_literal(dimension),
             matches
         ));
+    } else {
+        // Own scope so several unconditional routes can each declare `destination`.
+        body.push_str("            {\n");
     }
-    let indent = if route.condition_dimension.is_some() { "                " } else { "            " };
+    let indent = "                ";
     let key = dimension_key_expression(&route.destination_dimension);
     body.push_str(&format!(
         "{indent}ServerLevel destination = serverPlayer.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
@@ -3188,9 +3191,7 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
         "{inner}serverPlayer.teleportTo(destination, {x}, {y}, {z}, Set.of(), serverPlayer.getYRot(), serverPlayer.getXRot());\n"
     ));
     body.push_str(&format!("{indent}}}\n"));
-    if route.condition_dimension.is_some() {
-        body.push_str("            }\n");
-    }
+    body.push_str("            }\n");
     body
 }
 
