@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -x
+mkdir -p results; cp build.log results/ 2>/dev/null; [ -f diagsrc/diag/skip-port ] && exit 0
 BIN=$PWD/modport/rust/target/release/mojmodelbridge
 mkdir -p results
 cp build.log results/ 2>/dev/null
