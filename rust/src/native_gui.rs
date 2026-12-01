@@ -511,18 +511,29 @@ fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Opti
         let Some(code) = method.code.as_ref() else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
         let mut last_int = None;
+        // `new ResourceLocation("modid", "textures/gui/x.png")` pushes the namespace
+        // as the string constant right before the path.
+        let mut previous_string: Option<String> = None;
         for i in &instructions {
             if let Some(v) = bc_int(class, i) { last_int = Some(v); }
+            let preceding_namespace = previous_string.take();
             if matches!(i.opcode, 0x12 | 0x13) {
                 let idx = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) }
                     else { i.operands.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]])) };
                 if let Some(ConstantValue::String(text)) = idx.and_then(|idx| class.constant(idx)) {
+                    previous_string = Some(text.clone());
                     if texture.is_none() && text.to_ascii_lowercase().contains(".png") {
-                        let path = text.replace('\\', "/");
+                        let explicit_namespace = preceding_namespace.as_deref().filter(|ns| {
+                            !ns.is_empty() && !ns.contains(['/', '.', ':', ' '])
+                        });
+                        let path = match explicit_namespace {
+                            Some(ns) => format!("{ns}:{}", text.replace('\\', "/")),
+                            None => text.replace('\\', "/"),
+                        };
                         // A bare ResourceLocation("textures/...") resolves to minecraft:, so it
                         // must not be rebased onto the mod namespace; "<mod>:x" is the mod's own.
                         let (own_namespace, rest) = match path.split_once(':') {
-                            Some((_, rest)) => (true, rest.to_owned()),
+                            Some((ns, rest)) => (!ns.eq_ignore_ascii_case("minecraft"), rest.to_owned()),
                             None => (false, path.clone()),
                         };
                         let rest = if rest.contains("textures/") { rest[rest.find("textures/").unwrap_or(0)..].to_owned() }
