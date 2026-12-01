@@ -11,6 +11,7 @@ pub mod blockbench;
 pub mod block_model_bridge;
 pub mod bytecode;
 pub mod compiled_registry;
+pub mod compiled_block_properties;
 pub mod legacy_biome;
 pub mod legacy_dimension;
 pub mod legacy_item_actions;
