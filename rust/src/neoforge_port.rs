@@ -4715,11 +4715,14 @@ public final class ModBlocks {{
             .map(java_block_sound_type).unwrap_or("STONE");
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
-        let no_collision = block.properties.get("no_collision").and_then(Value::as_bool).unwrap_or(block.plant_like);
-        // Light opacity and face occlusion are separate properties. Legacy
-        // setLightOpacity is emitted through getLightBlock below instead of
-        // incorrectly forcing noOcclusion on every partially transparent block.
-        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool).unwrap_or(block.plant_like);
+        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop");
+        let no_collision = block.properties.get("no_collision").and_then(Value::as_bool)
+            .unwrap_or(block.plant_like || non_solid_model);
+        // Cross/crop models are alpha-cutout planes: they must not be treated
+        // as an occluding full cube, even when the class name is generic.
+        // Light opacity remains independent and is emitted by getLightBlock.
+        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
+            .unwrap_or(block.plant_like || non_solid_model);
         let light_opacity_override = light_opacity.map(|value| format!(
             r#" {{
         @Override
@@ -7263,6 +7266,24 @@ mod tests {
         assert!(generated.contains("context.getHorizontalDirection().getOpposite()"));
         assert!(generated.contains("context.getClickedFace()"));
         assert!(generated.contains("FacingBlockSpawner::new"));
+    }
+
+    #[test]
+    fn cross_and_crop_model_families_default_to_non_solid_non_occluding() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: "GenericBlock".to_owned(),
+            source_path: "GenericBlock.class".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![make_block("field_grass", "cross"), make_block("field_crop", "crop")];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        assert_eq!(generated.matches(".noCollission()").count(), 2);
+        assert_eq!(generated.matches(".noOcclusion()").count(), 2);
     }
 
     #[test]
