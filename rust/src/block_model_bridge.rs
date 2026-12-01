@@ -846,6 +846,207 @@ pub fn source_block_model_render_info(
     combined
 }
 
+
+fn collect_state_property_values(value: &Value, output: &mut BTreeMap<String, BTreeSet<String>>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key == "OR" || key == "AND" {
+                    collect_state_property_values(child, output);
+                    continue;
+                }
+                let values = output.entry(key.clone()).or_default();
+                match child {
+                    Value::String(raw) => values.extend(raw.split('|').map(str::to_owned)),
+                    Value::Array(items) => {
+                        for item in items {
+                            if let Some(raw) = item.as_str() {
+                                values.extend(raw.split('|').map(str::to_owned));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                collect_state_property_values(child, output);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_state_property_values(item, output);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_variant_property_values(
+    state: &Value,
+    output: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    if let Some(variants) = state.get("variants").and_then(Value::as_object) {
+        for key in variants.keys() {
+            if key == "normal" || key.is_empty() { continue; }
+            for pair in key.split(',') {
+                if let Some((property, raw_value)) = pair.split_once('=') {
+                    output.entry(property.trim().to_owned())
+                        .or_default()
+                        .extend(raw_value.split('|').map(|value| value.trim().to_owned()));
+                }
+            }
+        }
+    }
+    if let Some(parts) = state.get("multipart").and_then(Value::as_array) {
+        for part in parts {
+            if let Some(when) = part.get("when") {
+                collect_state_property_values(when, output);
+            }
+        }
+    }
+}
+
+fn model_parent_shape(parent: &str) -> Option<&'static str> {
+    let path = parent.split_once(':').map(|(_, path)| path).unwrap_or(parent);
+    let leaf = path.trim_end_matches(".json").rsplit('/').next()?.to_ascii_lowercase();
+    match leaf.as_str() {
+        "slab" | "slab_top" => Some("slab"),
+        "stairs" | "inner_stairs" | "outer_stairs" => Some("stairs"),
+        "cube_column" | "cube_column_horizontal" => Some("pillar"),
+        "fence_post" | "fence_side" | "fence_inventory" => Some("fence"),
+        "wall_post" | "wall_side" | "wall_inventory" |
+        "template_wall_post" | "template_wall_side" => Some("wall"),
+        "cross" | "tinted_cross" => Some("cross"),
+        "crop" => Some("crop"),
+        _ => None,
+    }
+}
+
+fn model_reference_shape(
+    models_root: &Path,
+    reference: &str,
+    source_modid: &str,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'static str> {
+    let normalized = reference.trim().replace('\\', "/");
+    if !visited.insert(normalized.to_ascii_lowercase()) || visited.len() > 64 {
+        return None;
+    }
+    let relative = safe_model_reference(&normalized, source_modid)?;
+    let model = read_json(&models_root.join(relative))?;
+    let parent = model.get("parent").and_then(Value::as_str)?;
+    if let Some(shape) = model_parent_shape(parent) {
+        return Some(shape);
+    }
+    let relative_parent = safe_model_reference(parent, source_modid)?;
+    if models_root.join(&relative_parent).is_file() {
+        return model_reference_shape(models_root, parent, source_modid, visited);
+    }
+    None
+}
+
+/// Recover the native state family required by the copied source blockstate/model.
+/// Minecraft's model variants are only bakeable when the registered Block exposes
+/// the same state properties (axis, age, wall/fence connections, etc.).
+pub fn source_blockstate_native_shape(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    registry: &str,
+) -> Option<&'static str> {
+    let registry = snake_case(registry);
+    let mut selected = None;
+    for root in source_roots {
+        let bases = [
+            root.join("src/main/resources/assets").join(source_modid),
+            root.join("assets").join(source_modid),
+        ];
+        for base in bases {
+            let state_path = base.join("blockstates").join(format!("{registry}.json"));
+            let Some(state) = read_json(&state_path) else { continue };
+            let mut properties = BTreeMap::<String, BTreeSet<String>>::new();
+            collect_variant_property_values(&state, &mut properties);
+
+            let keys: BTreeSet<&str> = properties.keys().map(String::as_str).collect();
+            let has_cardinal = ["north", "south", "east", "west"]
+                .iter().all(|key| keys.contains(key));
+            let values_for = |key: &str| properties.get(key);
+            let has_wall_values = ["north", "south", "east", "west"].iter().any(|key| {
+                values_for(key).is_some_and(|values|
+                    values.iter().any(|value| matches!(value.as_str(), "low" | "tall" | "none"))
+                )
+            });
+
+            let state_shape = if keys.contains("axis") {
+                Some("pillar")
+            } else if keys.contains("facing") && keys.contains("half") && keys.contains("shape") {
+                Some("stairs")
+            } else if keys.contains("age") {
+                Some("crop")
+            } else if keys.contains("type") && values_for("type").is_some_and(|values|
+                values.iter().any(|value| matches!(value.as_str(), "bottom" | "top" | "double"))
+            ) {
+                Some("slab")
+            } else if has_cardinal && (keys.contains("up") || has_wall_values) {
+                Some("wall")
+            } else {
+                None
+            };
+
+            if let Some(shape) = state_shape {
+                selected = Some(shape);
+                continue;
+            }
+
+            let models_root = base.join("models");
+            let mut model_shape = None;
+            for reference in collect_model_refs(&state) {
+                let path = reference.trim().replace('\\', "/");
+                let (namespace, mut model_path) = path.split_once(':')
+                    .map(|(namespace, path)| (Some(namespace), path.to_owned()))
+                    .unwrap_or((None, path.clone()));
+                if namespace.is_some_and(|namespace| !namespace.eq_ignore_ascii_case(source_modid)) {
+                    continue;
+                }
+                if !model_path.contains('/') {
+                    model_path = format!("block/{model_path}");
+                }
+                if let Some(shape) = model_reference_shape(
+                    &models_root,
+                    &model_path,
+                    source_modid,
+                    &mut BTreeSet::new(),
+                ) {
+                    if shape == "wall" || shape == "fence" {
+                        model_shape = Some(shape);
+                        break;
+                    }
+                    if model_shape.is_none() {
+                        model_shape = Some(shape);
+                    }
+                }
+            }
+
+            if model_shape.is_none() {
+                let has_fence_connections = has_cardinal && keys.contains("waterlogged")
+                    && !keys.contains("up");
+                if has_fence_connections {
+                    model_shape = Some("fence");
+                } else if keys.contains("facing") {
+                    let directions = values_for("facing").cloned().unwrap_or_default();
+                    model_shape = Some(if directions.iter().any(|value| matches!(value.as_str(), "up" | "down")) {
+                        "directional"
+                    } else {
+                        "horizontal_directional"
+                    });
+                }
+            }
+
+            if let Some(shape) = model_shape {
+                selected = Some(shape);
+            }
+        }
+    }
+    selected
+}
+
 /// Copy exact source blockstate and referenced block-model JSON into the target
 /// workspace resource tree while remapping only the imported mod namespace.
 pub fn copy_source_block_model_resources(
@@ -1041,6 +1242,96 @@ mod tests {
             copied_model["textures"]["top"],
             "converted:blocks/stone_top_override"
         );
+    }
+
+    #[test]
+    fn infers_native_block_state_families_from_variants_and_model_parents() {
+        let temp = tempdir().unwrap();
+        let assets = temp.path().join("assets/demo");
+        let states = assets.join("blockstates");
+        let models = assets.join("models/block");
+        fs::create_dir_all(&states).unwrap();
+        fs::create_dir_all(&models).unwrap();
+
+        fs::write(
+            states.join("log.json"),
+            br#"{ "variants": { "axis=x": { "model": "demo:log" }, "axis=y": { "model": "demo:log" } } }"#,
+        ).unwrap();
+        fs::write(
+            models.join("log.json"),
+            br#"{ "parent": "minecraft:block/cube_column", "textures": { "side": "demo:blocks/log" } }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("stairs.json"),
+            br#"{ "variants": { "facing=north,half=bottom,shape=straight": { "model": "demo:stairs" } } }"#,
+        ).unwrap();
+        fs::write(
+            models.join("stairs.json"),
+            br#"{ "parent": "minecraft:block/stairs" }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("slab.json"),
+            br#"{ "variants": { "type=bottom": { "model": "demo:slab" }, "type=top": { "model": "demo:slab_top" } } }"#,
+        ).unwrap();
+        fs::write(
+            models.join("slab.json"),
+            br#"{ "parent": "minecraft:block/slab" }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("fence.json"),
+            br#"{ "multipart": [{ "when": { "north": "true" }, "apply": { "model": "demo:fence_side" } }, { "apply": { "model": "demo:fence_post" } }] }"#,
+        ).unwrap();
+        fs::write(
+            models.join("fence_side.json"),
+            br#"{ "parent": "minecraft:block/fence_side" }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("wall.json"),
+            br#"{ "multipart": [{ "when": { "north": "low|tall" }, "apply": { "model": "demo:wall_side" } }, { "apply": { "model": "demo:wall_post" } }] }"#,
+        ).unwrap();
+        fs::write(
+            models.join("wall_side.json"),
+            br#"{ "parent": "minecraft:block/template_wall_side" }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("crop.json"),
+            br#"{ "variants": { "age=0": { "model": "demo:crop" }, "age=7": { "model": "demo:crop" } } }"#,
+        ).unwrap();
+        fs::write(
+            models.join("crop.json"),
+            br#"{ "parent": "minecraft:block/crop" }"#,
+        ).unwrap();
+
+        fs::write(
+            states.join("cross.json"),
+            br#"{ "variants": { "normal": { "model": "demo:cross" } } }"#,
+        ).unwrap();
+        fs::write(
+            models.join("cross.json"),
+            br#"{ "parent": "minecraft:block/cross" }"#,
+        ).unwrap();
+
+        let roots = [temp.path().to_path_buf()];
+        for (registry, expected) in [
+            ("log", "pillar"),
+            ("stairs", "stairs"),
+            ("slab", "slab"),
+            ("fence", "fence"),
+            ("wall", "wall"),
+            ("crop", "crop"),
+            ("cross", "cross"),
+        ] {
+            assert_eq!(
+                source_blockstate_native_shape(&roots, "demo", registry),
+                Some(expected),
+                "{registry} state did not resolve to {expected}"
+            );
+        }
     }
 
     #[test]
