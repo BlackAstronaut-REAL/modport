@@ -871,7 +871,10 @@ fn resolve_sound_event_fields(
         for (slot, inherit) in slots.into_iter().zip(inherited) {
             if slot.is_none() { *slot = inherit.map(|r| format!("@{r}")); }
             if let Some(reference) = slot.as_deref().and_then(|v| v.strip_prefix('@')) {
-                *slot = names.get(reference).cloned();
+                *slot = names.get(reference).cloned().or_else(|| {
+                    crate::legacy_sounds::vanilla_sound_constant(&format!("@{reference}"))
+                        .map(|constant| format!("vanilla:{constant}"))
+                });
             }
         }
     }

@@ -2927,6 +2927,8 @@ fn write_native_registries(
             registry_root.join("ModEntities.java"),
             generate_entities_java(package, mod_id, entities, projectiles)
         )?;
+        fs::write(registry_root.join("LegacySounds.java"), crate::legacy_sounds::legacy_sounds_java(package))?;
+        generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
             generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models)
@@ -4126,6 +4128,7 @@ public final class {class_name} extends ThrowableItemProjectile {{
 /// Normalize a legacy sound string ("orespawn:alo_hurt", "mob.cow.say") into a
 /// lowercase 1.21 resource path. Vanilla `mob.*` names are not mod sounds.
 fn entity_sound_id(raw: &str) -> Option<String> {
+    if crate::legacy_sounds::vanilla_sound_constant(raw).is_some() { return None; }
     let name = raw.rsplit_once(':').map(|(_, n)| n).unwrap_or(raw).trim();
     if name.is_empty() || name.starts_with("mob.") || name.starts_with("random.") || name.starts_with("step.") {
         return None;
@@ -4231,6 +4234,11 @@ fn generate_entity_java(package: &str, entity: &EntityMetadata) -> String {
     }
     let mut sounds = String::new();
     let sound_method = |value: &Option<String>, signature: &str| -> String {
+        if let Some(constant) = value.as_deref().and_then(crate::legacy_sounds::vanilla_sound_constant) {
+            return format!(
+                "\n    @Override\n    {signature} {{\n        return {package}.registry.LegacySounds.vanilla(\"{constant}\");\n    }}\n"
+            );
+        }
         match value.as_deref().and_then(entity_sound_id) {
             Some(id) => format!(
                 "\n    @Override\n    {signature} {{\n        return {package}.registry.ModEntities.{}.get();\n    }}\n",
@@ -4448,7 +4456,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 public final class ModEntityRenderers {
     private ModEntityRenderers() {}
 
-    // Legacy ModelBiped textures are 64x32; ModelLayers.PLAYER expects a 64x64 skin
+    // Legacy ModelBiped textures are 64x32; the vanilla player layer expects a 64x64 skin
     // and would sample empty space for the left limbs. Fallback humanoids bake one
     // of these layers, picked from the texture's real height.
     public static final ModelLayerLocation LEGACY_BIPED_64X32 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x32"), "main");
