@@ -461,6 +461,36 @@ fn number_after(source: &str, patterns: &[&str]) -> Option<f64> {
     None
 }
 
+
+fn builder_method_present(source: &str, method: &str) -> bool {
+    let pattern = format!(r"(?i)\.\s*{}\s*\(\s*\)", regex::escape(method));
+    crate::regex_cache::cached_regex(&pattern)
+        .is_ok_and(|expression| expression.is_match(source))
+}
+
+fn builder_enum_value(source: &str, method: &str) -> Option<String> {
+    let pattern = format!(
+        r"(?i)\.\s*{}\s*\(\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)\s*\)",
+        regex::escape(method),
+    );
+    crate::regex_cache::cached_regex(&pattern).ok()?
+        .captures(source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_uppercase())
+}
+
+fn builder_boolean_predicate(source: &str, method: &str) -> Option<bool> {
+    let pattern = format!(
+        r"(?is)\.\s*{}\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*->\s*(true|false)",
+        regex::escape(method),
+    );
+    let raw = crate::regex_cache::cached_regex(&pattern).ok()?
+        .captures(source)?
+        .get(1)?
+        .as_str();
+    Some(raw.eq_ignore_ascii_case("true"))
+}
+
 fn block_sound_type(source_text: &str) -> Option<&'static str> {
     if source_text.contains("woodSoundType") {
         return Some("WOOD");
@@ -735,8 +765,9 @@ pub fn source_block_properties_with_registry_map(
     let mut properties = Map::new();
 
     let source_hardness = number_after(text, &[
-        r"\.strength\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\.hardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.strength\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.destroyTime\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.hardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
         r"\bsetHardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
     ]);
     let unbreakable = crate::regex_cache::cached_regex(r"(?i)\bsetBlockUnbreakable\s*\(\s*\)")
@@ -749,8 +780,9 @@ pub fn source_block_properties_with_registry_map(
         source_hardness.unwrap_or(1.0).max(0.0)
     };
     let modern_resistance = number_after(text, &[
-        r"\.strength\s*\(\s*-?\d+(?:\.\d+)?[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\.resistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.strength\s*\(\s*-?\d+(?:\.\d+)?[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.explosionResistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.resistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
     ]);
     let legacy_resistance = number_after(text, &[
         r"\bsetResistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
@@ -761,11 +793,22 @@ pub fn source_block_properties_with_registry_map(
         .unwrap_or(1.0)
         .max(0.0);
     let friction = number_after(text, &[
+        r"(?i)\.friction\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.slipperiness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
         r"(?i)\b(?:this\s*\.\s*)?slipperiness\s*=\s*(-?\d+(?:\.\d+)?)[fFdD]?",
         r"(?s)\bgetSlipperiness\s*\([^)]*\)\s*\{[^{}]*\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;",
     ]).map(|value| value.clamp(0.0, 1.0));
+    let speed_factor = number_after(text, &[
+        r"(?i)\.speedFactor\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.velocityMultiplier\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+    ]).map(|value| value.clamp(0.0, 100.0));
+    let jump_factor = number_after(text, &[
+        r"(?i)\.jumpFactor\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+        r"(?i)\.jumpVelocityMultiplier\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
+    ]).map(|value| value.clamp(0.0, 100.0));
     let modern_light = number_after(text, &[
-        r"\.lightLevel\s*\(\s*\(\s*\)\s*->\s*(?:\(\s*)?(-?\d+)",
+        r"(?i)\.lightLevel\s*\(\s*\(\s*\)\s*->\s*(?:\(\s*)?(-?\d+)",
+        r"(?i)\.lightLevel\s*\(\s*(?:\(\s*[A-Za-z_$][\w$]*\s*\)|[A-Za-z_$][\w$]*)\s*->\s*(?:\(\s*)?(-?\d+)",
     ]);
     let legacy_light = number_after(text, &[
         r"\bsetLightLevel\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
@@ -782,7 +825,51 @@ pub fn source_block_properties_with_registry_map(
     if let Some(friction) = friction {
         properties.insert("friction".to_owned(), json!(friction));
     }
+    if let Some(speed_factor) = speed_factor {
+        properties.insert("speed_factor".to_owned(), json!(speed_factor));
+    }
+    if let Some(jump_factor) = jump_factor {
+        properties.insert("jump_factor".to_owned(), json!(jump_factor));
+    }
     properties.insert("light_level".to_owned(), json!(light));
+
+    for (property, methods) in [
+        ("no_collision", &["noCollission", "noCollision"][..]),
+        ("no_occlusion", &["noOcclusion"][..]),
+        ("ignited_by_lava", &["ignitedByLava"][..]),
+        ("is_air", &["air"][..]),
+        ("replaceable", &["replaceable"][..]),
+        ("force_solid_on", &["forceSolidOn"][..]),
+        ("force_solid_off", &["forceSolidOff"][..]),
+        ("no_terrain_particles", &["noTerrainParticles"][..]),
+    ] {
+        if methods.iter().any(|method| builder_method_present(text, method)) {
+            properties.insert(property.to_owned(), json!(true));
+        }
+    }
+
+    for (property, method) in [
+        ("emissive_rendering", "emissiveRendering"),
+        ("is_suffocating", "isSuffocating"),
+        ("is_view_blocking", "isViewBlocking"),
+        ("is_redstone_conductor", "isRedstoneConductor"),
+        ("has_post_process", "hasPostProcess"),
+    ] {
+        if let Some(value) = builder_boolean_predicate(text, method) {
+            properties.insert(property.to_owned(), json!(value));
+        }
+    }
+
+    for (property, method) in [
+        ("map_color", "mapColor"),
+        ("push_reaction", "pushReaction"),
+        ("instrument", "instrument"),
+        ("offset_type", "offsetType"),
+    ] {
+        if let Some(value) = builder_enum_value(text, method) {
+            properties.insert(property.to_owned(), json!(value));
+        }
+    }
     let harvest_level = number_after(text, &[
         r#"(?i)\bsetHarvestLevel\s*\(\s*["'][^"']+["']\s*,\s*(\d+)"#,
         r#"(?i)\bharvestLevel\s*\(\s*(\d+)"#,
@@ -821,10 +908,12 @@ pub fn source_block_properties_with_registry_map(
         legacy_random_tick_call || text.contains("randomTicks") || text.contains("tickRandomly")
     });
     properties.insert("random_ticks".to_owned(), json!(random_ticks));
-    properties.insert(
-        "replaceable".to_owned(),
-        json!(text.contains("replaceable") || text.contains("REPLACEABLE")),
-    );
+    if !properties.contains_key("replaceable") {
+        properties.insert(
+            "replaceable".to_owned(),
+            json!(text.contains("replaceable") || text.contains("REPLACEABLE")),
+        );
+    }
     if let Some(value) = number_after(text, &[r"\bsetLightOpacity\s*\(\s*(\d+)\s*\)"]) {
         properties.insert("light_opacity".to_owned(), json!(value as i64));
     }
@@ -893,23 +982,13 @@ pub fn build_block_element(
 
     definition.insert("name".to_owned(),json!(block_display(registry)));
     definition.insert("creativeTabs".to_owned(),json!(["BUILDING_BLOCKS"]));
-    definition.insert("hardness".to_owned(),json!(number_after(&source.source_text,&[
-        r"\.strength\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\.hardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\bsetHardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?"
-    ]).unwrap_or(1.0).max(0.0)));
-    definition.insert("resistance".to_owned(),json!(number_after(&source.source_text,&[
-        r"\.strength\s*\(\s*-?\d+(?:\.\d+)?[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\.resistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
-        r"\bsetResistance\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?"
-    ]).unwrap_or(1.0).max(0.0)));
-    let light=number_after(&source.source_text,&[
-        r"\.lightLevel\s*\(\s*\(\s*\)\s*->\s*(?:\(\s*)?(-?\d+)",
-        r"\bsetLightLevel\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?"
-    ]).unwrap_or(0.0);
-    definition.insert("luminance".to_owned(),json!({"fixedValue":light.max(0.0)}));
-    definition.insert("hasGravity".to_owned(),json!(source.source_text.contains("SandBlock") || source.source_text.contains("FallingBlock")));
-    definition.insert("isWaterloggable".to_owned(),json!(source.source_text.contains("waterlogged") || source.source_text.contains("WATERLOGGED")));
+    let recovered = source_block_properties_with_registry_map(source, field_registry_map);
+    definition.insert("hardness".to_owned(), recovered.get("hardness").cloned().unwrap_or(json!(1.0)));
+    definition.insert("resistance".to_owned(), recovered.get("resistance").cloned().unwrap_or(json!(1.0)));
+    let light = recovered.get("light_level").and_then(Value::as_f64).unwrap_or(0.0);
+    definition.insert("luminance".to_owned(),json!({"fixedValue":light}));
+    definition.insert("hasGravity".to_owned(),recovered.get("has_gravity").cloned().unwrap_or(json!(false)));
+    definition.insert("isWaterloggable".to_owned(),recovered.get("waterloggable").cloned().unwrap_or(json!(false)));
     definition.insert("hasBlockItem".to_owned(),json!(true));
     definition.insert("maxStackSize".to_owned(),json!(64));
     definition.insert("rarity".to_owned(),json!("COMMON"));
@@ -938,13 +1017,20 @@ pub fn build_block_element(
         definition.insert("particleTexture".to_owned(),json!(texture));
     }
 
-    if source.source_text.contains("setLightOpacity") {
-        if let Some(value)=number_after(&source.source_text,&[r"\bsetLightOpacity\s*\(\s*(\d+)\s*\)"]) {
-            definition.insert("lightOpacity".to_owned(),json!(value as i64));
-        }
+    if let Some(value) = recovered.get("light_opacity") {
+        definition.insert("lightOpacity".to_owned(), value.clone());
     }
-    if source.source_text.contains("setHarvestLevel") || source.source_text.contains("requiresCorrectToolForDrops") {
+    if recovered.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false) {
         definition.insert("requiresCorrectTool".to_owned(),json!(true));
+    }
+    if let Some(value) = recovered.get("destroy_tool") {
+        definition.insert("destroyTool".to_owned(), value.clone());
+    }
+    if recovered.get("random_ticks").and_then(Value::as_bool).unwrap_or(false) {
+        definition.insert("tickRandomly".to_owned(), json!(true));
+    }
+    if recovered.get("replaceable").and_then(Value::as_bool).unwrap_or(false) {
+        definition.insert("isReplaceable".to_owned(), json!(true));
     }
     if source.source_text.contains("BlockTags.MINEABLE_WITH_PICKAXE") || source.source_text.contains("pickaxe") {
         definition.insert("destroyTool".to_owned(),json!("Pickaxe"));
@@ -1276,6 +1362,62 @@ mod tests{
         assert_eq!(properties["destroy_tool"], "Pickaxe");
     }
 
+
+    #[test]
+    fn recovers_extended_neoforge_block_behaviour_properties() {
+        let source = BlockSource {
+            class_name: "SpecialBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "special_block".to_owned(),
+            source_path: "SpecialBlock.java".to_owned(),
+            source_text: r#"
+                BlockBehaviour.Properties.of()
+                    .destroyTime(4.0F)
+                    .explosionResistance(18.0F)
+                    .friction(0.91F)
+                    .speedFactor(0.7F)
+                    .jumpFactor(1.2F)
+                    .lightLevel(state -> 13)
+                    .noCollission()
+                    .noOcclusion()
+                    .ignitedByLava()
+                    .replaceable()
+                    .forceSolidOff()
+                    .noTerrainParticles()
+                    .mapColor(MapColor.COLOR_ORANGE)
+                    .pushReaction(PushReaction.DESTROY)
+                    .instrument(NoteBlockInstrument.BELL)
+                    .offsetType(BlockBehaviour.OffsetType.XYZ)
+                    .emissiveRendering((state, level, pos) -> true)
+                    .isSuffocating((state, level, pos) -> false)
+                    .isViewBlocking((state, level, pos) -> false)
+                    .isRedstoneConductor((state, level, pos) -> true)
+                    .hasPostProcess((state, level, pos) -> true);
+            "#.to_owned(),
+        };
+        let properties = source_block_properties(&source);
+        assert_eq!(properties["hardness"], 4.0);
+        assert_eq!(properties["resistance"], 18.0);
+        assert_eq!(properties["friction"], 0.91);
+        assert_eq!(properties["speed_factor"], 0.7);
+        assert_eq!(properties["jump_factor"], 1.2);
+        assert_eq!(properties["light_level"], 13.0);
+        assert_eq!(properties["no_collision"], true);
+        assert_eq!(properties["no_occlusion"], true);
+        assert_eq!(properties["ignited_by_lava"], true);
+        assert_eq!(properties["replaceable"], true);
+        assert_eq!(properties["force_solid_off"], true);
+        assert_eq!(properties["no_terrain_particles"], true);
+        assert_eq!(properties["map_color"], "COLOR_ORANGE");
+        assert_eq!(properties["push_reaction"], "DESTROY");
+        assert_eq!(properties["instrument"], "BELL");
+        assert_eq!(properties["offset_type"], "XYZ");
+        assert_eq!(properties["emissive_rendering"], true);
+        assert_eq!(properties["is_suffocating"], false);
+        assert_eq!(properties["is_view_blocking"], false);
+        assert_eq!(properties["is_redstone_conductor"], true);
+        assert_eq!(properties["has_post_process"], true);
+    }
 
     #[test]
     fn converts_common_legacy_block_constructor_properties() {
