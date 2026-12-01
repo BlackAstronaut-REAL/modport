@@ -4820,10 +4820,20 @@ public final class ModBlocks {{
         } else {
             generated_facing_block_class(&block.id)
         };
+        let block_class = if let Some(entity) = entity {
+            generated_entity_block_class(&block.id)
+        } else {
+            facing_class.clone()
+        };
         let facing_members = if is_facing_block {
-            facing_block_members(&block.shape).replace("__FACING_CLASS__", &facing_class)
+            facing_block_members(&block.shape)
         } else {
             String::new()
+        };
+        let block_constructor = if is_facing_block {
+            facing_block_constructor(&block_class, &block.shape)
+        } else {
+            format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
         };
         let block_parent = if has_gravity {
             "ColoredFallingBlock"
@@ -4868,7 +4878,7 @@ public final class ModBlocks {{
             ));
             body.push_str(&format!(
                 r#"    public static final class {block_class} extends {block_parent} implements EntityBlock {{
-        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}
+{block_constructor}
 {facing_members}
 {light_opacity_override}
 
@@ -4878,6 +4888,7 @@ public final class ModBlocks {{
         }}
 "#,
                 entity_class = format!("{package}.blockentity.{}", entity.generated_class),
+                block_constructor = block_constructor,
                 facing_members = facing_members,
                 light_opacity_override = light_opacity_override
             ));
@@ -4902,11 +4913,13 @@ public final class ModBlocks {{
             ));
             body.push_str(&format!(
                 r#"    public static final class {class_name} extends Block {{
+{block_constructor}
 {facing_members}
 {light_opacity_override}
     }}
 "#,
                 class_name = facing_class,
+                block_constructor = block_constructor,
                 facing_members = facing_members,
                 light_opacity_override = light_opacity_override
             ));
@@ -5182,7 +5195,6 @@ fn facing_block_members(shape: &str) -> String {
     } else {
         "BlockStateProperties.HORIZONTAL_FACING"
     };
-    let default_direction = if shape == "directional" { "Direction.UP" } else { "Direction.NORTH" };
     let placement = if shape == "directional" {
         "context.getClickedFace()"
     } else {
@@ -5190,11 +5202,6 @@ fn facing_block_members(shape: &str) -> String {
     };
     format!(r#"
         private static final DirectionProperty FACING = {property};
-
-        public {class_name}(BlockBehaviour.Properties properties) {{
-            super(properties);
-            this.registerDefaultState(this.stateDefinition.any().setValue(FACING, {default_direction}));
-        }}
 
         @Override
         protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {{
@@ -5205,7 +5212,15 @@ fn facing_block_members(shape: &str) -> String {
         public BlockState getStateForPlacement(BlockPlaceContext context) {{
             return this.defaultBlockState().setValue(FACING, {placement});
         }}
-"#, class_name = "__FACING_CLASS__")
+"#)
+}
+
+fn facing_block_constructor(class_name: &str, shape: &str) -> String {
+    let default_direction = if shape == "directional" { "Direction.UP" } else { "Direction.NORTH" };
+    format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue(FACING, {default_direction}));
+        }}"#)
 }
 
 fn java_block_sound_type(value: &str) -> &'static str {
