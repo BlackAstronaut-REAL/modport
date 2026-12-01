@@ -385,10 +385,11 @@ pub fn source_fragment(index: &CompiledRegistryIndex, class_name: &str) -> Strin
         (None, Some(resistance)) => output.push_str(&format!(".explosionResistance({resistance}F);\n")),
         _ => {}
     }
-    for (key, method) in [("light_level", "lightLevel"), ("friction", "friction")] {
-        if let Some(value) = properties.get(key).and_then(number_text) {
-            output.push_str(&format!(".{method}(() -> {value});\n"));
-        }
+    if let Some(value) = properties.get("light_level").and_then(number_text) {
+        output.push_str(&format!(".lightLevel(() -> {value});\n"));
+    }
+    if let Some(value) = properties.get("friction").and_then(number_text) {
+        output.push_str(&format!(".friction({value}F);\n"));
     }
     if let Some(value) = properties.get("light_opacity").and_then(Value::as_i64) {
         output.push_str(&format!("setLightOpacity({value});\n"));
