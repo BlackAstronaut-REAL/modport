@@ -1,0 +1,502 @@
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use crate::bytecode::{
+    decode_instructions, parse_method_descriptor, ClassFile, ConstantValue, Instruction, JvmType,
+    MemberInfo,
+};
+use crate::compiled_registry::CompiledRegistryIndex;
+
+#[derive(Debug, Clone, PartialEq)]
+enum ValueOnStack {
+    Number(f64),
+    Text(String),
+    Enum(String),
+    This,
+    Unknown,
+}
+
+fn literal(class: &ClassFile, instruction: &Instruction) -> Option<ValueOnStack> {
+    let op = instruction.opcode;
+    let number = match op {
+        0x02..=0x08 => Some((op as i32 - 0x03) as f64),
+        0x0b..=0x0d => Some((op as i32 - 0x0b) as f64),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as f64),
+        0x11 => instruction.operands.get(..2)
+            .map(|bytes| i16::from_be_bytes([bytes[0], bytes[1]]) as f64),
+        _ => None,
+    };
+    if let Some(number) = number {
+        return Some(ValueOnStack::Number(number));
+    }
+    if !matches!(op, 0x12 | 0x13 | 0x14) {
+        return None;
+    }
+    let index = if op == 0x12 {
+        *instruction.operands.first()? as u16
+    } else {
+        u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+    };
+    match class.constant(index)? {
+        ConstantValue::Integer(value) => Some(ValueOnStack::Number(value as f64)),
+        ConstantValue::Float(value) => Some(ValueOnStack::Number(value as f64)),
+        ConstantValue::Long(value) => Some(ValueOnStack::Number(value as f64)),
+        ConstantValue::Double(value) => Some(ValueOnStack::Number(value)),
+        ConstantValue::String(value) => Some(ValueOnStack::Text(value)),
+        ConstantValue::Class(value) => Some(ValueOnStack::Enum(value)),
+    }
+}
+
+fn load_local(instruction: &Instruction) -> Option<usize> {
+    let op = instruction.opcode;
+    if (0x15..=0x19).contains(&op) {
+        return instruction.operands.first().map(|value| *value as usize);
+    }
+    match op {
+        0x1a..=0x1d => Some((op - 0x1a) as usize),
+        0x1e..=0x21 => Some((op - 0x1e) as usize),
+        0x22..=0x25 => Some((op - 0x22) as usize),
+        0x26..=0x29 => Some((op - 0x26) as usize),
+        0x2a..=0x2d => Some((op - 0x2a) as usize),
+        _ => None,
+    }
+}
+
+fn store_local(instruction: &Instruction) -> Option<usize> {
+    let op = instruction.opcode;
+    if (0x36..=0x3a).contains(&op) {
+        return instruction.operands.first().map(|value| *value as usize);
+    }
+    match op {
+        0x3b..=0x3e => Some((op - 0x3b) as usize),
+        0x3f..=0x42 => Some((op - 0x3f) as usize),
+        0x43..=0x46 => Some((op - 0x43) as usize),
+        0x47..=0x4a => Some((op - 0x47) as usize),
+        0x4b..=0x4e => Some((op - 0x4b) as usize),
+        _ => None,
+    }
+}
+
+fn pop(stack: &mut Vec<ValueOnStack>) -> ValueOnStack {
+    stack.pop().unwrap_or(ValueOnStack::Unknown)
+}
+
+fn pop_arguments(stack: &mut Vec<ValueOnStack>, count: usize) -> Vec<ValueOnStack> {
+    let split = stack.len().saturating_sub(count);
+    let mut result = stack.split_off(split);
+    if result.len() < count {
+        let mut missing = vec![ValueOnStack::Unknown; count - result.len()];
+        missing.append(&mut result);
+        result = missing;
+    }
+    result
+}
+
+fn as_number(value: Option<&ValueOnStack>) -> Option<f64> {
+    match value? {
+        ValueOnStack::Number(number) if number.is_finite() => Some(*number),
+        _ => None,
+    }
+}
+
+fn as_bool(value: Option<&ValueOnStack>) -> Option<bool> {
+    match value? {
+        ValueOnStack::Number(number) if *number == 0.0 => Some(false),
+        ValueOnStack::Number(number) if *number == 1.0 => Some(true),
+        _ => None,
+    }
+}
+
+fn as_text(value: Option<&ValueOnStack>) -> Option<String> {
+    match value? {
+        ValueOnStack::Text(text) | ValueOnStack::Enum(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn class_for_name<'a>(index: &'a CompiledRegistryIndex, internal_name: &str) -> Option<&'a ClassFile> {
+    let simple = internal_name.rsplit('/').next().unwrap_or(internal_name);
+    if let Some(info) = index.classes.get(simple) {
+        if let Some(class) = index.parsed_class_paths.get(&info.path) {
+            return Some(class.as_ref());
+        }
+    }
+    index.parsed_classes.values()
+        .find(|class| class.this_name() == Some(internal_name)
+            || class.this_name().and_then(|name| name.rsplit('/').next()) == Some(simple))
+        .map(AsRef::as_ref)
+}
+
+fn sound_type(value: &str) -> Option<&'static str> {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("wood") { Some("WOOD") }
+    else if lower.contains("gravel") { Some("GRAVEL") }
+    else if lower.contains("metal") { Some("METAL") }
+    else if lower.contains("glass") { Some("GLASS") }
+    else if lower.contains("grass") { Some("GRASS") }
+    else if lower.contains("sand") { Some("SAND") }
+    else if lower.contains("snow") { Some("SNOW") }
+    else if lower.contains("cloth") || lower.contains("wool") { Some("WOOL") }
+    else if lower.contains("stone") { Some("STONE") }
+    else if lower.contains("slime") { Some("SLIME") }
+    else { None }
+}
+
+fn record_call(
+    name: &str,
+    args: &[ValueOnStack],
+    properties: &mut Map<String, Value>,
+) {
+    let first = args.first();
+    match name {
+        "setBlockUnbreakable" | "func_149722_s" => {
+            properties.insert("hardness".into(), json!(-1.0));
+            properties.insert("unbreakable".into(), json!(true));
+        }
+        "setHardness" | "func_149711_c" => {
+            if let Some(value) = as_number(first) {
+                properties.insert("hardness".into(), json!(value));
+            }
+        }
+        "setResistance" | "func_149752_b" | "func_149712_f" => {
+            if let Some(value) = as_number(first) {
+                // Legacy Forge setResistance scales its input by three internally.
+                properties.insert("resistance".into(), json!(value.max(0.0) * 3.0));
+            }
+        }
+        "setLightLevel" | "func_149715_a" => {
+            if let Some(value) = as_number(first) {
+                properties.insert("light_level".into(), json!((value.clamp(0.0, 1.0) * 15.0).floor()));
+            }
+        }
+        "setLightOpacity" | "func_149717_k" => {
+            if let Some(value) = as_number(first) {
+                properties.insert("light_opacity".into(), json!(value.round() as i64));
+            }
+        }
+        "setHarvestLevel" | "func_149713_g" => {
+            if let Some(value) = as_number(args.get(1)) {
+                properties.insert("harvest_level".into(), json!(value.round() as u32));
+            }
+            if let Some(tool) = as_text(first) {
+                let lower = tool.to_ascii_lowercase();
+                let mapped = if lower.contains("pickaxe") { Some("Pickaxe") }
+                    else if lower.contains("axe") { Some("Axe") }
+                    else if lower.contains("shovel") { Some("Shovel") }
+                    else { None };
+                if let Some(mapped) = mapped {
+                    properties.insert("destroy_tool".into(), json!(mapped));
+                }
+            }
+            properties.insert("requires_correct_tool".into(), json!(true));
+        }
+        "setTickRandomly" | "func_149663_c" => {
+            if let Some(value) = as_bool(first) {
+                properties.insert("random_ticks".into(), json!(value));
+            }
+        }
+        "setStepSound" | "setSoundType" | "func_149672_a" => {
+            if let Some(value) = as_text(first).and_then(|value| sound_type(&value)) {
+                properties.insert("step_sound".into(), json!(value));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn execute_constructor(
+    index: &CompiledRegistryIndex,
+    class: &ClassFile,
+    method: &MemberInfo,
+    arguments: &[ValueOnStack],
+    properties: &mut Map<String, Value>,
+    active: &mut BTreeSet<(String, String)>,
+    depth: usize,
+) {
+    if depth > 12 { return; }
+    let Some(internal_name) = class.this_name().map(str::to_owned) else { return };
+    let key = (internal_name.clone(), method.descriptor.clone());
+    if !active.insert(key.clone()) { return; }
+    let Some(code) = method.code.as_ref() else {
+        active.remove(&key);
+        return;
+    };
+    let Ok(instructions) = decode_instructions(&code.code) else {
+        active.remove(&key);
+        return;
+    };
+
+    let parsed_descriptor = parse_method_descriptor(&method.descriptor).ok();
+    let mut locals = vec![ValueOnStack::Unknown; code.max_locals as usize];
+    if let Some(local) = locals.first_mut() { *local = ValueOnStack::This; }
+    if let Some(descriptor) = parsed_descriptor {
+        let mut slot = 1usize;
+        for (parameter, value) in descriptor.parameters.iter().zip(arguments.iter()) {
+            if let Some(local) = locals.get_mut(slot) { *local = value.clone(); }
+            slot += parameter.slots();
+        }
+    }
+    let mut stack = Vec::new();
+
+    for instruction in &instructions {
+        if let Some(value) = literal(class, instruction) {
+            stack.push(value);
+            continue;
+        }
+        if let Some(local) = load_local(instruction) {
+            stack.push(locals.get(local).cloned().unwrap_or(ValueOnStack::Unknown));
+            continue;
+        }
+        if let Some(local) = store_local(instruction) {
+            let value = pop(&mut stack);
+            if let Some(target) = locals.get_mut(local) { *target = value; }
+            continue;
+        }
+
+        match instruction.opcode {
+            0x00 | 0x84 | 0xc0 | 0xc1 | 0xc2 | 0xc3 => {}
+            0x01 => stack.push(ValueOnStack::Unknown),
+            0x57 => { let _ = pop(&mut stack); }
+            0x58 => { let _ = pop(&mut stack); let _ = pop(&mut stack); }
+            0x59 => {
+                let value = stack.last().cloned().unwrap_or(ValueOnStack::Unknown);
+                stack.push(value);
+            }
+            0xb2 => {
+                let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((owner, field, _)) = class.member_reference(cp) {
+                    let owner = owner.rsplit('/').next().unwrap_or(&owner);
+                    stack.push(ValueOnStack::Enum(format!("{owner}.{field}")));
+                } else {
+                    stack.push(ValueOnStack::Unknown);
+                }
+            }
+            0xb3 => { let _ = pop(&mut stack); }
+            0xb4 => { let _ = pop(&mut stack); stack.push(ValueOnStack::Unknown); }
+            0xb5 => { let _ = pop(&mut stack); let _ = pop(&mut stack); }
+            0xb6..=0xb9 => {
+                let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let Some((owner, name, descriptor)) = class.member_reference(cp) else { continue };
+                let Some(parsed) = parse_method_descriptor(&descriptor).ok() else { continue };
+                let args = pop_arguments(&mut stack, parsed.argument_value_count());
+                let receiver = if instruction.opcode == 0xb8 { ValueOnStack::Unknown } else { pop(&mut stack) };
+
+                if name == "<init>" {
+                    if let Some(parent) = class_for_name(index, &owner) {
+                        if parent.this_name() != Some(internal_name.as_str()) {
+                            if let Some(parent_constructor) = parent.methods.iter()
+                                .find(|candidate| candidate.name == "<init>" && candidate.descriptor == descriptor)
+                            {
+                                execute_constructor(index, parent, parent_constructor, &args, properties, active, depth + 1);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                record_call(&name, &args, properties);
+                if !matches!(parsed.return_type, JvmType::Void) {
+                    if parsed.return_type.is_reference() && matches!(receiver, ValueOnStack::This) {
+                        stack.push(ValueOnStack::This);
+                    } else {
+                        stack.push(ValueOnStack::Unknown);
+                    }
+                }
+            }
+            0xbb => stack.push(ValueOnStack::Unknown),
+            0xba => stack.push(ValueOnStack::Unknown),
+            0xac..=0xb1 | 0xbf => break,
+            _ => {}
+        }
+    }
+    active.remove(&key);
+}
+
+fn getter_constant(class: &ClassFile, method: &MemberInfo) -> Option<f64> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let mut last = None;
+    let mut returned = Vec::new();
+    for instruction in &instructions {
+        if let Some(value) = literal(class, instruction) {
+            if let ValueOnStack::Number(number) = value { last = Some(number); }
+        } else if matches!(instruction.opcode, 0xac..=0xb0) {
+            if let Some(value) = last.take() { returned.push(value); }
+        }
+    }
+    let first = *returned.first()?;
+    returned.iter().all(|value| (*value - first).abs() < f64::EPSILON).then_some(first)
+}
+
+pub fn extract_block_properties(index: &CompiledRegistryIndex, class_name: &str) -> Map<String, Value> {
+    let mut properties = Map::new();
+    let mut active = BTreeSet::new();
+    let Some(class) = class_for_name(index, class_name) else { return properties };
+    let mut constructors: Vec<_> = class.methods.iter()
+        .filter(|method| method.name == "<init>")
+        .collect();
+    constructors.sort_by_key(|method| !method.descriptor.starts_with("()"));
+    for constructor in constructors {
+        execute_constructor(index, class, constructor, &[], &mut properties, &mut active, 0);
+    }
+    for method in class.methods.iter().filter(|method| {
+        method.name == "getSlipperiness" || method.name == "func_149712_f"
+    }) {
+        if let Some(value) = getter_constant(class, method) {
+            properties.insert("friction".into(), json!(value.clamp(0.0, 1.0)));
+        }
+    }
+    properties
+}
+
+fn number_text(value: &Value) -> Option<String> {
+    let number = value.as_f64()?;
+    if !number.is_finite() { return None; }
+    if number.fract().abs() < f64::EPSILON { Some(format!("{number:.0}")) }
+    else { Some(number.to_string()) }
+}
+
+pub fn source_fragment(index: &CompiledRegistryIndex, class_name: &str) -> String {
+    let properties = extract_block_properties(index, class_name);
+    if properties.is_empty() { return String::new(); }
+    let mut output = String::from("\n/* Recovered from compiled block constructor bytecode. */\n");
+    let hardness = properties.get("hardness").and_then(number_text);
+    let resistance = properties.get("resistance").and_then(number_text);
+    match (hardness, resistance) {
+        (Some(hardness), Some(resistance)) => output.push_str(&format!(".strength({hardness}F, {resistance}F);\n")),
+        (Some(hardness), None) => output.push_str(&format!(".destroyTime({hardness}F);\n")),
+        (None, Some(resistance)) => output.push_str(&format!(".explosionResistance({resistance}F);\n")),
+        _ => {}
+    }
+    for (key, method) in [("light_level", "lightLevel"), ("friction", "friction")] {
+        if let Some(value) = properties.get(key).and_then(number_text) {
+            output.push_str(&format!(".{method}(() -> {value});\n"));
+        }
+    }
+    if let Some(value) = properties.get("light_opacity").and_then(Value::as_i64) {
+        output.push_str(&format!("setLightOpacity({value});\n"));
+    }
+    if let Some(value) = properties.get("harvest_level").and_then(Value::as_i64) {
+        output.push_str(&format!(".harvestLevel({value});\n"));
+    }
+    if properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false) {
+        output.push_str(".requiresCorrectToolForDrops();\n");
+    }
+    if properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false) {
+        output.push_str(".randomTicks();\n");
+    }
+    if let Some(value) = properties.get("destroy_tool").and_then(Value::as_str) {
+        output.push_str(&format!("/* {value} */\n"));
+    }
+    if let Some(value) = properties.get("step_sound").and_then(Value::as_str) {
+        output.push_str(&format!(".sound(SoundType.{value});\n"));
+    }
+    if properties.get("unbreakable").and_then(Value::as_bool).unwrap_or(false) {
+        output.push_str("setBlockUnbreakable();\n");
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytecode::classfile::{AttributeInfo, CodeAttribute};
+    use crate::bytecode::ConstantPoolEntry;
+
+    #[test]
+    fn extracts_legacy_setters_from_compiled_block_constructor() {
+        let mut cp = vec![None; 36];
+        cp[1] = Some(ConstantPoolEntry::Utf8("demo/GlowBlock".into()));
+        cp[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        cp[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/block/Block".into()));
+        cp[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        cp[5] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        cp[6] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        cp[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        cp[8] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 7 });
+        cp[9] = Some(ConstantPoolEntry::Utf8("setHardness".into()));
+        cp[10] = Some(ConstantPoolEntry::Utf8("(F)Lnet/minecraft/block/Block;".into()));
+        cp[11] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 });
+        cp[12] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 11 });
+        cp[13] = Some(ConstantPoolEntry::Utf8("setResistance".into()));
+        cp[14] = Some(ConstantPoolEntry::Utf8("(F)Lnet/minecraft/block/Block;".into()));
+        cp[15] = Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 14 });
+        cp[16] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 15 });
+        cp[17] = Some(ConstantPoolEntry::Utf8("setLightLevel".into()));
+        cp[18] = Some(ConstantPoolEntry::Utf8("(F)Lnet/minecraft/block/Block;".into()));
+        cp[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        cp[20] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 19 });
+        cp[21] = Some(ConstantPoolEntry::Utf8("setLightOpacity".into()));
+        cp[22] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        cp[23] = Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 22 });
+        cp[24] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 23 });
+        cp[25] = Some(ConstantPoolEntry::Utf8("setTickRandomly".into()));
+        cp[26] = Some(ConstantPoolEntry::Utf8("(Z)V".into()));
+        cp[27] = Some(ConstantPoolEntry::NameAndType { name_index: 25, descriptor_index: 26 });
+        cp[28] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 27 });
+        cp[29] = Some(ConstantPoolEntry::Utf8("setHarvestLevel".into()));
+        cp[30] = Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;I)V".into()));
+        cp[31] = Some(ConstantPoolEntry::NameAndType { name_index: 29, descriptor_index: 30 });
+        cp[32] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 31 });
+        cp[33] = Some(ConstantPoolEntry::Utf8("pickaxe".into()));
+        cp[34] = Some(ConstantPoolEntry::String { string_index: 33 });
+        cp[35] = Some(ConstantPoolEntry::Float(0.8));
+
+        let code = vec![
+            0x2a, 0xb7, 0x00, 0x08,
+            0x2a, 0x0d, 0xb6, 0x00, 0x0c, 0x57,
+            0x2a, 0x0d, 0xb6, 0x00, 0x10, 0x57,
+            0x2a, 0x12, 0x23, 0xb6, 0x00, 0x14, 0x57,
+            0x2a, 0x10, 0x04, 0xb6, 0x00, 0x18,
+            0x2a, 0x04, 0xb6, 0x00, 0x1c,
+            0x2a, 0x12, 0x22, 0x05, 0xb6, 0x00, 0x20,
+            0xb1,
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0x0021,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: cp,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "<init>".into(),
+                descriptor: "()V".into(),
+                attributes: vec![AttributeInfo { name: "Code".into(), info: Vec::new() }],
+                code: Some(CodeAttribute {
+                    max_stack: 3,
+                    max_locals: 1,
+                    code,
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        let class = std::sync::Arc::new(class);
+        let path = PathBuf::from("GlowBlock.class");
+        index.classes.insert("GlowBlock".into(), crate::compiled_registry::CompiledClassInfo {
+            class_name: "GlowBlock".into(),
+            superclass: "Block".into(),
+            access_flags: 0x0021,
+            path: path.clone(),
+        });
+        index.parsed_class_paths.insert(path, class);
+        let found = extract_block_properties(&index, "GlowBlock");
+        assert_eq!(found["hardness"], 2.0);
+        assert_eq!(found["resistance"], 6.0);
+        assert_eq!(found["light_level"], 12.0);
+        assert_eq!(found["light_opacity"], 4);
+        assert_eq!(found["random_ticks"], true);
+        assert_eq!(found["harvest_level"], 2);
+        assert_eq!(found["destroy_tool"], "Pickaxe");
+        assert!(source_fragment(&index, "GlowBlock").contains(".lightLevel(() -> 12)"));
+    }
+}
