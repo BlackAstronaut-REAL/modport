@@ -4714,10 +4714,22 @@ public final class ModBlocks {{
         if let Some(value) = block.properties.get("is_valid_spawn").and_then(Value::as_bool) {
             properties.push_str(&format!(".isValidSpawn((state, level, pos, entityType) -> {value})"));
         }
-        if let Some(value) = block.properties.get("map_color").and_then(Value::as_str)
-            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
-        {
-            properties.push_str(&format!(".mapColor(net.minecraft.world.level.material.MapColor.{value})"));
+        if let Some(value) = block.properties.get("map_color").and_then(Value::as_str) {
+            let value = value.trim();
+            let enum_type = value.split('.').rev().nth(1);
+            let enum_value = value.rsplit('.').next().unwrap_or(value);
+            if !enum_value.is_empty()
+                && enum_value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_')
+            {
+                let target_type = match enum_type {
+                    Some("DyeColor") => Some("net.minecraft.world.item.DyeColor"),
+                    Some("MapColor") | None => Some("net.minecraft.world.level.material.MapColor"),
+                    _ => None,
+                };
+                if let Some(target_type) = target_type {
+                    properties.push_str(&format!(".mapColor({target_type}.{enum_value})"));
+                }
+            }
         }
         if let Some(value) = block.properties.get("push_reaction").and_then(Value::as_str)
             .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
@@ -7097,7 +7109,7 @@ mod tests {
                 "liquid": true,
                 "no_loot_table": true,
                 "is_valid_spawn": false,
-                "map_color": "COLOR_ORANGE",
+                "map_color": "DyeColor.ORANGE",
                 "push_reaction": "DESTROY",
                 "instrument": "BELL",
                 "offset_type": "XYZ",
@@ -7128,7 +7140,7 @@ mod tests {
             ".liquid()",
             ".noLootTable()",
             ".isValidSpawn((state, level, pos, entityType) -> false)",
-            ".mapColor(net.minecraft.world.level.material.MapColor.COLOR_ORANGE)",
+            ".mapColor(net.minecraft.world.item.DyeColor.ORANGE)",
             ".pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)",
             ".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.BELL)",
             ".offsetType(BlockBehaviour.OffsetType.XYZ)",
