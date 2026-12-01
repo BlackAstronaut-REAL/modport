@@ -980,9 +980,11 @@ pub fn source_blockstate_native_shape(
                 Some("stairs")
             } else if keys.contains("age") {
                 Some("crop")
-            } else if keys.contains("type") && values_for("type").is_some_and(|values|
-                values.iter().any(|value| matches!(value.as_str(), "bottom" | "top" | "double"))
-            ) {
+            } else if ["type", "half"].iter().any(|property| {
+                values_for(property).is_some_and(|values|
+                    values.iter().any(|value| matches!(value.as_str(), "bottom" | "top" | "double"))
+                )
+            }) {
                 Some("slab")
             } else if has_cardinal && (keys.contains("up") || has_wall_values) {
                 Some("wall")
@@ -1502,7 +1504,7 @@ mod tests {
 
         fs::write(
             states.join("slab.json"),
-            br#"{ "variants": { "type=bottom": { "model": "demo:slab" }, "type=top": { "model": "demo:slab_top" } } }"#,
+            br#"{ "variants": { "half=bottom": { "model": "demo:slab" }, "half=top": { "model": "demo:slab_top" } } }"#,
         ).unwrap();
         fs::write(
             models.join("slab.json"),
