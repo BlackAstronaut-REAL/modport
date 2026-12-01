@@ -468,6 +468,17 @@ fn builder_method_present(source: &str, method: &str) -> bool {
         .is_ok_and(|expression| expression.is_match(source))
 }
 
+fn builder_enum_argument(source: &str, method: &str) -> Option<String> {
+    let pattern = format!(
+        r"(?i)\.\s*{}\s*\(\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)\s*\)",
+        regex::escape(method),
+    );
+    crate::regex_cache::cached_regex(&pattern).ok()?
+        .captures(source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().split_whitespace().collect::<String>())
+}
+
 fn builder_enum_value(source: &str, method: &str) -> Option<String> {
     let pattern = format!(
         r"(?i)\.\s*{}\s*\(\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)\s*\)",
@@ -864,8 +875,10 @@ pub fn source_block_properties_with_registry_map(
         }
     }
 
+    if let Some(value) = builder_enum_argument(text, "mapColor") {
+        properties.insert("map_color".to_owned(), json!(value));
+    }
     for (property, method) in [
-        ("map_color", "mapColor"),
         ("push_reaction", "pushReaction"),
         ("instrument", "instrument"),
         ("offset_type", "offsetType"),
@@ -1413,7 +1426,7 @@ mod tests{
                     .replaceable()
                     .forceSolidOff()
                     .noTerrainParticles()
-                    .mapColor(MapColor.COLOR_ORANGE)
+                    .mapColor(DyeColor.ORANGE)
                     .pushReaction(PushReaction.DESTROY)
                     .instrument(NoteBlockInstrument.BELL)
                     .offsetType(BlockBehaviour.OffsetType.XYZ)
@@ -1437,7 +1450,7 @@ mod tests{
         assert_eq!(properties["replaceable"], true);
         assert_eq!(properties["force_solid_off"], true);
         assert_eq!(properties["no_terrain_particles"], true);
-        assert_eq!(properties["map_color"], "COLOR_ORANGE");
+        assert_eq!(properties["map_color"], "DyeColor.ORANGE");
         assert_eq!(properties["push_reaction"], "DESTROY");
         assert_eq!(properties["instrument"], "BELL");
         assert_eq!(properties["offset_type"], "XYZ");
