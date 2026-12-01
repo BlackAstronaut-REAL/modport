@@ -771,6 +771,133 @@ pub struct NeoForgeEntityModelExport {
 /// Produce a self-contained native 1.21.1 HierarchicalModel and its optional
 /// AnimationDefinition companion. This is separate from the MCreator source
 /// bridge because the NeoForge porter registers model layers and renderers itself.
+/// Split a legacy renderer name into lowercase tokens: `LLegFront2` ->
+/// `["l", "leg", "front", "2"]`, `wing_right` -> `["wing", "right"]`.
+fn motion_tokens(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for (index, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+            continue;
+        }
+        let previous = index.checked_sub(1).map(|i| chars[i]);
+        let next = chars.get(index + 1).copied();
+        let boundary = match previous {
+            Some(prev) if prev.is_ascii_alphanumeric() => {
+                (ch.is_ascii_uppercase() && prev.is_ascii_lowercase())
+                    || (ch.is_ascii_uppercase() && prev.is_ascii_uppercase() && next.is_some_and(|n| n.is_ascii_lowercase()))
+                    || (ch.is_ascii_digit() != prev.is_ascii_digit())
+            }
+            _ => false,
+        };
+        if boundary && !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() { tokens.push(current); }
+    tokens
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MotionRole { Head, Leg, Arm, Wing, Tail }
+
+fn motion_role(tokens: &[String]) -> Option<MotionRole> {
+    let has = |words: &[&str]| tokens.iter().any(|token| {
+        words.iter().any(|word| token == word || (token.len() > word.len() + 1 && token.starts_with(word) && token[word.len()..].chars().all(|c| c == 's')))
+    });
+    if has(&["wing"]) { Some(MotionRole::Wing) }
+    else if has(&["tail"]) { Some(MotionRole::Tail) }
+    else if has(&["leg", "thigh", "foot", "feet"]) { Some(MotionRole::Leg) }
+    else if has(&["arm", "hand"]) { Some(MotionRole::Arm) }
+    else if has(&["head", "skull"]) { Some(MotionRole::Head) }
+    else { None }
+}
+
+/// -1 for right, +1 for left, 0 when the name does not say.
+fn motion_side(tokens: &[String]) -> i32 {
+    if tokens.iter().any(|t| t == "right" || t == "r") { -1 }
+    else if tokens.iter().any(|t| t == "left" || t == "l") { 1 }
+    else { 0 }
+}
+
+/// Generic 1.7.10/1.12-style motion for models whose renderer formulas were not
+/// recovered as clips: head look, alternating limb swing (ModelBiped/ModelQuadruped
+/// cadence), wing flaps and tail sway. Only the outermost part of each role is
+/// driven so nested segments are not rotated twice; tail segments chain a small
+/// lagging sway. Applied on top of resetPose, so bind poses are preserved.
+fn procedural_motion_java(model: &ParsedModel, walk: bool, idle: bool) -> String {
+    let by_name: HashMap<&str, &Part> = model.parts.iter().map(|part| (part.name.as_str(), part)).collect();
+    let role_of = |part: &Part| motion_role(&motion_tokens(&part.name));
+    let ancestor_has_role = |part: &Part, role: MotionRole| -> bool {
+        let mut parent = part.parent.as_deref();
+        let mut guard = 0;
+        while let Some(name) = parent {
+            guard += 1;
+            if guard > 64 { break; }
+            let Some(ancestor) = by_name.get(name) else { break };
+            if role_of(ancestor) == Some(role) { return true; }
+            parent = ancestor.parent.as_deref();
+        }
+        false
+    };
+    let mut lines = Vec::new();
+    let mut head_done = false;
+    let mut leg_index = 0usize;
+    let mut arm_index = 0usize;
+    let mut tail_depth = 0usize;
+    for part in &model.parts {
+        let tokens = motion_tokens(&part.name);
+        let Some(role) = motion_role(&tokens) else { continue };
+        let side = motion_side(&tokens);
+        let target = format!("this.getAnyDescendantWithName({}).ifPresent(part -> ", java_string(&part.name));
+        match role {
+            MotionRole::Head => {
+                if head_done || ancestor_has_role(part, MotionRole::Head) { continue; }
+                head_done = true;
+                lines.push(format!("{target}{{ part.yRot += netHeadYaw * ((float) Math.PI / 180.0F); part.xRot += headPitch * ((float) Math.PI / 180.0F); }});"));
+            }
+            MotionRole::Leg | MotionRole::Arm if walk => {
+                if ancestor_has_role(part, MotionRole::Leg) || ancestor_has_role(part, MotionRole::Arm) { continue; }
+                let index = if role == MotionRole::Leg { leg_index += 1; leg_index } else { arm_index += 1; arm_index };
+                // Named sides alternate left/right; unnamed (leg1..leg4) use a
+                // diagonal trot: 1 & 4 in phase, 2 & 3 opposite.
+                let mut phase_flip = match side {
+                    1 => true,
+                    -1 => false,
+                    _ => matches!(index % 4, 2 | 3),
+                };
+                if tokens.iter().any(|t| matches!(t.as_str(), "back" | "hind" | "rear" | "b")) && side != 0 { phase_flip = !phase_flip; }
+                if role == MotionRole::Arm { phase_flip = !phase_flip; }
+                let phase = if phase_flip { " + (float) Math.PI" } else { "" };
+                let amplitude = if role == MotionRole::Leg { "1.4F" } else { "1.0F" };
+                lines.push(format!("{target}part.xRot += Mth.cos(limbSwing * 0.6662F{phase}) * {amplitude} * limbSwingAmount);"));
+            }
+            MotionRole::Wing if idle => {
+                if ancestor_has_role(part, MotionRole::Wing) { continue; }
+                let sign = if side < 0 { "-" } else { "" };
+                lines.push(format!("{target}part.zRot += {sign}Mth.sin(ageInTicks * 0.3F) * 0.35F);"));
+            }
+            MotionRole::Tail => {
+                let depth = tail_depth;
+                tail_depth += 1;
+                let lag = format!("{}.0F", depth);
+                let mut motion = String::new();
+                if idle { motion.push_str(&format!("part.yRot += Mth.sin(ageInTicks * 0.1F - {lag} * 0.5F) * 0.12F; ")); }
+                if walk && !ancestor_has_role(part, MotionRole::Tail) {
+                    motion.push_str("part.yRot += Mth.cos(limbSwing * 0.6662F) * 0.4F * limbSwingAmount; ");
+                }
+                if !motion.is_empty() { lines.push(format!("{target}{{ {motion}}});")); }
+            }
+            _ => {}
+        }
+    }
+    if lines.is_empty() { return String::new(); }
+    let mut out = String::from("\t\t// Generic legacy motion (no renderer clip recovered for these parts).\n");
+    for line in lines { out.push_str("\t\t"); out.push_str(&line); out.push('\n'); }
+    out
+}
+
 pub fn generate_neoforge_entity_model_sources(
     model: &ParsedModel,
     class_name: &str,
@@ -844,6 +971,15 @@ pub fn generate_neoforge_entity_model_sources(
             // auto-played continuously. They need an entity-state trigger.
         }
     }
+    let has_walk_clip = generated_animation.as_ref()
+        .is_some_and(|animation| animation.records.iter().any(|record| record.walking));
+    let has_idle_clip = generated_animation.as_ref().is_some_and(|animation| {
+        animation.records.iter().any(|record| {
+            let lower = record.source_name.to_ascii_lowercase();
+            ["idle", "stand", "rest", "hover", "fly", "swim", "flap"].iter().any(|marker| lower.contains(marker))
+        })
+    });
+    animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
     let old_setup = format!(
         "\tpublic void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {{\n\t\tthis.bridgeAgeInTicks = ageInTicks;\n\t\t// AnimationDefinition clips are linked by the generated MCreator living-entity element.\n\t}}"
     );
@@ -871,6 +1007,7 @@ import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import org.joml.Vector3f;
 
@@ -1288,5 +1425,41 @@ mod tests {
         assert!(result.model_path.is_file());
         assert_eq!(result.part_count, 1);
         assert_eq!(result.cube_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod procedural_motion_tests {
+    use super::*;
+
+    fn part(name: &str, parent: Option<&str>) -> Part {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "variable": name, "parent_variable": "", "parent": parent,
+        })).unwrap()
+    }
+
+    #[test]
+    fn tokens_and_roles_follow_legacy_naming() {
+        assert_eq!(motion_tokens("LLegFront2"), vec!["l", "leg", "front", "2"]);
+        assert_eq!(motion_role(&motion_tokens("RightWing")), Some(MotionRole::Wing));
+        assert_eq!(motion_role(&motion_tokens("armorPlate")), None);
+        assert_eq!(motion_side(&motion_tokens("RLeg")), -1);
+    }
+
+    #[test]
+    fn bind_pose_models_get_generic_motion() {
+        let parts = vec![part("Head", None), part("Jaw", Some("Head")), part("HeadTop", Some("Head")),
+            part("LeftLeg", None), part("RightLeg", None), part("LeftLegLower", Some("LeftLeg")),
+            part("Tail1", None), part("Tail2", Some("Tail1")), part("LeftWing", None)];
+        let model: ParsedModel = serde_json::from_value(serde_json::json!({
+            "class_name": "ModelTest", "texture_width": 64, "texture_height": 32, "parts": parts,
+        })).unwrap();
+        let java = procedural_motion_java(&model, true, true);
+        assert_eq!(java.matches("netHeadYaw").count(), 1, "{java}");
+        assert_eq!(java.matches("limbSwing * 0.6662F").count(), 3, "two legs + root tail: {java}");
+        assert!(java.contains("\"LeftLeg\").ifPresent(part -> part.xRot += Mth.cos(limbSwing * 0.6662F + (float) Math.PI)"));
+        assert!(!java.contains("LeftLegLower"));
+        assert!(java.contains("\"Tail2\"") && java.contains("\"LeftWing\""));
+        assert!(procedural_motion_java(&model, false, false).matches("ifPresent").count() == 1, "only head look when clips cover motion");
     }
 }
