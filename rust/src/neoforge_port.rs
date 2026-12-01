@@ -4665,7 +4665,9 @@ fn generate_blocks_java(
 
 import {package}.NeoForgeMod;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -4686,6 +4688,9 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -4809,6 +4814,13 @@ public final class ModBlocks {{
 
         let entity = block_entities.iter()
             .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
+        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional");
+        let facing_class = generated_facing_block_class(&block.id);
+        let facing_members = if is_facing_block {
+            facing_block_members(&block.shape).replace("__FACING_CLASS__", &facing_class)
+        } else {
+            String::new()
+        };
         let block_parent = if has_gravity {
             "ColoredFallingBlock"
         } else {
@@ -4853,6 +4865,7 @@ public final class ModBlocks {{
             body.push_str(&format!(
                 r#"    public static final class {block_class} extends {block_parent} implements EntityBlock {{
         public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}
+{facing_members}
 {light_opacity_override}
 
         @Override
@@ -4861,6 +4874,7 @@ public final class ModBlocks {{
         }}
 "#,
                 entity_class = format!("{package}.blockentity.{}", entity.generated_class),
+                facing_members = facing_members,
                 light_opacity_override = light_opacity_override
             ));
             if entity.gui.is_some() {
@@ -4876,6 +4890,22 @@ public final class ModBlocks {{
 "#);
             }
             body.push_str("    }\n");
+        } else if is_facing_block {
+            body.push_str(&format!(
+                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", {facing_class}::new);\n",
+                id = block.id,
+                facing_class = facing_class
+            ));
+            body.push_str(&format!(
+                r#"    public static final class {class_name} extends Block {{
+{facing_members}
+{light_opacity_override}
+    }}
+"#,
+                class_name = facing_class,
+                facing_members = facing_members,
+                light_opacity_override = light_opacity_override
+            ));
         } else {
             body.push_str(&format!(
                 "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> {block_factory});\n",
@@ -5136,6 +5166,42 @@ fn generated_block_entity_class(source_class: &str) -> String {
 
 fn generated_entity_block_class(block_id: &str) -> String {
     format!("EntityBlock{}", java_type_identifier(block_id))
+}
+
+fn generated_facing_block_class(block_id: &str) -> String {
+    format!("FacingBlock{}", java_type_identifier(block_id))
+}
+
+fn facing_block_members(shape: &str) -> String {
+    let property = if shape == "directional" {
+        "BlockStateProperties.FACING"
+    } else {
+        "BlockStateProperties.HORIZONTAL_FACING"
+    };
+    let default_direction = if shape == "directional" { "Direction.UP" } else { "Direction.NORTH" };
+    let placement = if shape == "directional" {
+        "context.getClickedFace()"
+    } else {
+        "context.getHorizontalDirection().getOpposite()"
+    };
+    format!(r#"
+        private static final DirectionProperty FACING = {property};
+
+        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue(FACING, {default_direction}));
+        }}
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {{
+            builder.add(FACING);
+        }}
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext context) {{
+            return this.defaultBlockState().setValue(FACING, {placement});
+        }}
+"#, class_name = "__FACING_CLASS__")
 }
 
 fn java_block_sound_type(value: &str) -> &'static str {
@@ -7153,6 +7219,31 @@ mod tests {
         assert_eq!(java_field_name("ruby_beast", "ENTITY"), "ENTITY_RUBY_BEAST");
         assert_eq!(java_field_name("iron-ore", "BLOCK"), "BLOCK_IRON_ORE");
         assert_eq!(java_field_name("1st_item", "ITEM"), "ITEM_N_1ST_ITEM");
+    }
+
+    #[test]
+    fn generated_facing_blocks_register_the_facing_property_used_by_blockstates() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like: false,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("spawner", "horizontal_directional"),
+            make_block("six_way_rod", "directional"),
+        ];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        assert!(generated.contains("BlockStateProperties.HORIZONTAL_FACING"));
+        assert!(generated.contains("BlockStateProperties.FACING"));
+        assert!(generated.contains("createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder)"));
+        assert!(generated.contains("context.getHorizontalDirection().getOpposite()"));
+        assert!(generated.contains("context.getClickedFace()"));
+        assert!(generated.contains("new FacingBlockSpawner(properties)"));
     }
 
     #[test]
