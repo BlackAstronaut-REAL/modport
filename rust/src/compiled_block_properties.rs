@@ -290,13 +290,17 @@ fn execute_constructor(
                 let receiver = if instruction.opcode == 0xb8 { ValueOnStack::Unknown } else { pop(&mut stack) };
 
                 if name == "<init>" {
-                    if let Some(parent) = class_for_name(index, &owner) {
-                        if parent.this_name() != Some(internal_name.as_str()) {
-                            if let Some(parent_constructor) = parent.methods.iter()
-                                .find(|candidate| candidate.name == "<init>" && candidate.descriptor == descriptor)
-                            {
-                                execute_constructor(index, parent, parent_constructor, &args, properties, active, depth + 1);
-                            }
+                    if let Some(constructor_owner) = class_for_name(index, &owner) {
+                        if let Some(target_constructor) = constructor_owner.methods.iter()
+                            .find(|candidate| candidate.name == "<init>" && candidate.descriptor == descriptor)
+                        {
+                            // Follow both super(...) and this(...) delegation. This
+                            // carries literal constructor arguments through custom
+                            // BlockBase classes instead of losing them at the boundary.
+                            execute_constructor(
+                                index, constructor_owner, target_constructor, &args,
+                                properties, active, depth + 1
+                            );
                         }
                     }
                     continue;
@@ -340,12 +344,17 @@ pub fn extract_block_properties(index: &CompiledRegistryIndex, class_name: &str)
     let mut properties = Map::new();
     let mut active = BTreeSet::new();
     let Some(class) = class_for_name(index, class_name) else { return properties };
-    let mut constructors: Vec<_> = class.methods.iter()
+    let constructors: Vec<_> = class.methods.iter()
         .filter(|method| method.name == "<init>")
         .collect();
-    constructors.sort_by_key(|method| !method.descriptor.starts_with("()"));
-    for constructor in constructors {
-        execute_constructor(index, class, constructor, &[], &mut properties, &mut active, 0);
+    if let Some(default_constructor) = constructors.iter()
+        .find(|method| method.descriptor == "()V")
+    {
+        execute_constructor(index, class, default_constructor, &[], &mut properties, &mut active, 0);
+    } else {
+        for constructor in constructors {
+            execute_constructor(index, class, constructor, &[], &mut properties, &mut active, 0);
+        }
     }
     for method in class.methods.iter().filter(|method| {
         method.name == "getSlipperiness" || method.name == "func_149712_f"
