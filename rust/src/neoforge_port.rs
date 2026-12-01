@@ -4622,6 +4622,7 @@ fn generate_blocks_java(
 
 import {package}.NeoForgeMod;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -4656,14 +4657,25 @@ public final class ModBlocks {{
         let light = block.properties.get("light_level").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 15.0) as u32;
         let requires_tool = block.properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false);
         let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false);
-        let light_opacity = block.properties.get("light_opacity").and_then(Value::as_u64).unwrap_or(15);
+        let light_opacity = block.properties.get("light_opacity").and_then(Value::as_i64)
+            .map(|value| value.clamp(0, 15));
         let sound = block.properties.get("step_sound").and_then(Value::as_str)
             .map(java_block_sound_type).unwrap_or("STONE");
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
         let no_collision = block.properties.get("no_collision").and_then(Value::as_bool).unwrap_or(block.plant_like);
-        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
-            .unwrap_or(block.plant_like || light_opacity < 15);
+        // Light opacity and face occlusion are separate properties. Legacy
+        // setLightOpacity is emitted through getLightBlock below instead of
+        // incorrectly forcing noOcclusion on every partially transparent block.
+        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool).unwrap_or(block.plant_like);
+        let light_opacity_override = light_opacity.map(|value| format!(
+            r#" {{
+        @Override
+        protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos) {{
+            return {value};
+        }}
+    }}"#
+        )).unwrap_or_default();
         let mut properties = format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)");
         if let Some(friction) = friction { properties.push_str(&format!(".friction({friction}F)")); }
         if let Some(speed_factor) = speed_factor { properties.push_str(&format!(".speedFactor({speed_factor}F)")); }
@@ -4768,12 +4780,12 @@ public final class ModBlocks {{
             }
         };
         let block_factory = if has_gravity {
-            format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties})")
+            format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties}){light_opacity_override}")
         } else {
             match block.shape.as_str() {
-                "slab" => format!("new SlabBlock({properties})"),
-                "stairs" => format!("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(), {properties})"),
-                _ => format!("new Block({properties})"),
+                "slab" => format!("new SlabBlock({properties}){light_opacity_override}"),
+                "stairs" => format!("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(), {properties}){light_opacity_override}"),
+                _ => format!("new Block({properties}){light_opacity_override}"),
             }
         };
         if let Some(entity) = entity {
@@ -4786,13 +4798,15 @@ public final class ModBlocks {{
             body.push_str(&format!(
                 r#"    public static final class {block_class} extends {block_parent} implements EntityBlock {{
         public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}
+{light_opacity_override}
 
         @Override
         public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {{
             return new {entity_class}(ModBlockEntities.{be_field}.get(), pos, state);
         }}
 "#,
-                entity_class = format!("{package}.blockentity.{}", entity.generated_class)
+                entity_class = format!("{package}.blockentity.{}", entity.generated_class),
+                light_opacity_override = light_opacity_override
             ));
             if entity.gui.is_some() {
                 body.push_str(r#"
@@ -7084,6 +7098,30 @@ mod tests {
         assert_eq!(java_field_name("ruby_beast", "ENTITY"), "ENTITY_RUBY_BEAST");
         assert_eq!(java_field_name("iron-ore", "BLOCK"), "BLOCK_IRON_ORE");
         assert_eq!(java_field_name("1st_item", "ITEM"), "ITEM_N_1ST_ITEM");
+    }
+
+    #[test]
+    fn generated_blocks_apply_legacy_light_opacity_without_disabling_face_occlusion() {
+        let block = BlockRecord {
+            id: "filtered_glass".to_owned(),
+            class_name: "FilteredGlass".to_owned(),
+            source_path: "FilteredGlass.class".to_owned(),
+            properties: serde_json::from_value(json!({
+                "hardness": 0.3,
+                "resistance": 1.5,
+                "light_opacity": 4,
+                "light_level": 7
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        assert!(generated.contains("protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos)"));
+        assert!(generated.contains("return 4;"));
+        assert!(generated.contains(".lightLevel(state -> 7)"));
+        assert!(!generated.contains(".noOcclusion()"));
     }
 
     #[test]
