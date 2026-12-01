@@ -777,10 +777,11 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             StructurePlaceSettings settings = new StructurePlaceSettings()
                 .setRotation(rotation)
                 .setRotationPivot(position);
+            RandomSource placementRandom = RandomSource.create(random.nextLong());
             BoundingBox templateBounds = template.getBoundingBox(settings, position);
             if (!templateBounds.intersects(chunkBounds)) continue;
             settings.setBoundingBox(chunkBounds);
-            template.placeInWorld(level, position, position, settings, random, 2);
+            template.placeInWorld(level, position, position, settings, placementRandom, 2);
         }}
     }}
 
@@ -1064,6 +1065,8 @@ mod tests {
         assert!(source.contains("template.getBoundingBox(settings, position)"));
         assert!(source.contains("templateBounds.intersects(chunkBounds)"));
         assert!(source.contains("settings.setBoundingBox(chunkBounds)"));
+        assert!(source.contains("RandomSource placementRandom = RandomSource.create(random.nextLong())"));
+        assert!(source.contains("settings, placementRandom, 2"));
     }
 
     #[test]
