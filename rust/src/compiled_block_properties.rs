@@ -1,5 +1,6 @@
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::path::PathBuf;
 
 use crate::bytecode::{
@@ -125,7 +126,7 @@ fn class_for_name<'a>(index: &'a CompiledRegistryIndex, internal_name: &str) -> 
     index.parsed_classes.values()
         .find(|class| class.this_name() == Some(internal_name)
             || class.this_name().and_then(|name| name.rsplit('/').next()) == Some(simple))
-        .map(AsRef::as_ref)
+        .map(|class| class.as_ref())
 }
 
 fn sound_type(value: &str) -> Option<&'static str> {
@@ -140,6 +141,12 @@ fn sound_type(value: &str) -> Option<&'static str> {
     else if lower.contains("cloth") || lower.contains("wool") { Some("WOOL") }
     else if lower.contains("stone") { Some("STONE") }
     else if lower.contains("slime") { Some("SLIME") }
+    else if lower.contains("piston") { Some("PISTON") }
+    else if lower.contains("ladder") { Some("LADDER") }
+    else if lower.contains("anvil") { Some("ANVIL") }
+    else if lower.contains("netherrack") { Some("NETHERRACK") }
+    else if lower.contains("netherbrick") { Some("NETHER_BRICKS") }
+    else if lower.contains("honey") { Some("HONEY") }
     else { None }
 }
 
