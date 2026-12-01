@@ -421,7 +421,7 @@ fn grid_header(class: &ClassFile) -> Option<GridHeader> {
 }
 
 /// An "empty" generator fills no terrain: its chunk primer is returned untouched.
-fn generates_no_terrain(class: &ClassFile) -> bool {
+pub(crate) fn generates_no_terrain(class: &ClassFile) -> bool {
     let Some(method) = class.methods.iter().find(|m| m.name == "func_185932_a" || m.name == "generateChunk") else { return true };
     let Some(code) = method.code.as_ref() else { return true };
     let Ok(instructions) = decode_instructions(&code.code) else { return false };

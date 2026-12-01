@@ -28,6 +28,8 @@ pub struct LegacyDimension {
     pub biome_provider: Option<String>,
     /// Recovered biome (slug) the provider builds, so the dimension can use it.
     pub biome_slug: Option<String>,
+    /// The provider's own chunk generator never writes blocks (void world; structures are placed later).
+    pub void_terrain: bool,
 }
 
 fn simple(name: &str) -> &str {
@@ -171,10 +173,31 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
             chunk_generator: first_new(class, &["func_186060_c", "func_76555_c", "createChunkGenerator", "createChunkGenerator"]),
             biome_provider: first_new(class, &["func_76572_b", "registerWorldChunkManager"]),
             biome_slug: None,
+            void_terrain: false,
+        });
+    }
+    for dim in &mut dims {
+        dim.void_terrain = dim.chunk_generator.as_deref().is_some_and(|name| {
+            index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| simple(n) == name))
+                .is_some_and(|class| {
+                    class.methods.iter().any(|m| m.name == "func_185932_a" || m.name == "generateChunk")
+                        && !class_places_blocks(class)
+                })
         });
     }
     dims.sort_by(|a, b| a.slug.cmp(&b.slug));
     dims
+}
+
+/// True when any method of a generator class writes blocks directly (chunk primer or world).
+fn class_places_blocks(class: &ClassFile) -> bool {
+    class.methods.iter().filter_map(|m| m.code.as_ref()).any(|code| {
+        decode_instructions(&code.code).map(|instructions| instructions.iter().any(|i| {
+            (0xb6..=0xb9).contains(&i.opcode) && i.operands.len() >= 2 && class
+                .member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]]))
+                .is_some_and(|(_, name, _)| matches!(name.as_str(), "setBlockState" | "func_177855_a" | "func_180501_a" | "func_175656_a"))
+        })).unwrap_or(true)
+    })
 }
 
 fn generator_for(dim: &LegacyDimension) -> (Value, &'static str) {
@@ -186,6 +209,13 @@ fn generator_for_mod(dim: &LegacyDimension, mod_id: Option<&str>) -> (Value, &'s
         (Some(slug), Some(mod_id)) => Some(format!("{mod_id}:{slug}")),
         _ => None,
     };
+    if dim.void_terrain {
+        let biome = custom_biome.unwrap_or_else(|| "minecraft:the_void".to_owned());
+        let effects = if dim.has_ceiling { "minecraft:the_nether" } else if !dim.has_skylight && !dim.natural { "minecraft:the_end" } else { "minecraft:overworld" };
+        return (json!({"type": "minecraft:flat", "settings": {
+            "biome": biome, "lakes": false, "features": false, "layers": [], "structure_overrides": []
+        }}), effects);
+    }
     let (mut generator, effects) = generator_base(dim);
     if let Some(biome) = custom_biome {
         generator["biome_source"]["biome"] = json!(biome);
@@ -340,6 +370,7 @@ mod tests {
     fn emits_source_derived_void_grid_codec_and_namespaced_templates() {
         use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
         let dim = LegacyDimension {
+            void_terrain: false,
             slug: "custom_void".into(), provider_class: "WorldProviderCustom".into(),
             display_name: "Custom Void".into(), has_skylight: false, has_ceiling: false,
             natural: false, fixed_time: None,
@@ -373,7 +404,7 @@ mod tests {
         let dim = LegacyDimension {
             slug: "void".into(), provider_class: "WorldProviderVoid".into(), display_name: "Void".into(),
             has_skylight: false, has_ceiling: false, natural: false, fixed_time: Some(18000),
-            chunk_generator: None, biome_provider: None, biome_slug: None,
+            chunk_generator: None, biome_provider: None, biome_slug: None, void_terrain: false,
         };
         let ty = dimension_type_json(&dim);
         assert_eq!(ty["effects"], "minecraft:the_end");
