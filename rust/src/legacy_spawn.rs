@@ -6,7 +6,7 @@
 //! lookups, per-biome arrays) are not resolved; spawns target the overworld biome tag.
 
 use anyhow::Result;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -24,6 +24,8 @@ pub struct SpawnRule {
     pub creature_type: String,
     /// `BiomeDictionary.Type` constant names used to build the biome array (empty = unrestricted).
     pub biome_types: Vec<String>,
+    /// Static biome holders named directly (`DimensionInit.biomeShadowSea`), `"Owner.field"`.
+    pub biome_fields: Vec<String>,
 }
 
 fn simple(name: &str) -> String { name.rsplit('/').next().unwrap_or(name).to_owned() }
@@ -56,6 +58,7 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
             let mut creature: Option<String> = None;
             let mut spawn_ints: Vec<i32> = Vec::new();
             let mut types: Vec<String> = Vec::new();
+            let mut fields: Vec<String> = Vec::new();
             for i in &instructions {
                 if matches!(i.opcode, 0x12 | 0x13 | 0x14) {
                     let idx = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) }
@@ -65,6 +68,7 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                         ints.clear();
                         creature = None;
                         types.clear();
+                        fields.clear();
                         continue;
                     }
                 }
@@ -80,15 +84,22 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                                 creature = Some(name);
                                 spawn_ints = ints.clone();
                                 types.clear();
+                                fields.clear();
                             } else if owner.ends_with("BiomeDictionary$Type") && creature.is_some() {
                                 types.push(name);
+                            } else if creature.is_some() && class.member_reference(idx)
+                                .is_some_and(|(_, _, descriptor)| descriptor.ends_with("/Biome;") || descriptor.ends_with("/BiomeGenBase;"))
+                            {
+                                fields.push(format!("{}.{name}", simple(&owner)));
                             }
                         }
                     }
                     0xb7 | 0xb8 if i.operands.len() >= 2 => {
                         let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
                         let Some((_, _, descriptor)) = class.member_reference(idx) else { continue };
-                        if !descriptor.starts_with("(Ljava/lang/Class;III") || !descriptor.contains("EnumCreatureType;") {
+                        if !descriptor.starts_with("(Ljava/lang/Class;III")
+                            || !(descriptor.contains("EnumCreatureType;") || descriptor.contains("EntityClassification;"))
+                        {
                             continue;
                         }
                         if let (Some(entity), Some(kind)) = (entity.clone(), creature.clone()) {
@@ -97,10 +108,12 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                                 let rule = SpawnRule {
                                     entity_class: entity, weight: spawn_ints[n - 3], min_count: spawn_ints[n - 2],
                                     max_count: spawn_ints[n - 1], creature_type: kind, biome_types: types.clone(),
+                                    biome_fields: fields.clone(),
                                 };
                                 if seen.insert(rule.entity_class.clone()) { rules.push(rule); }
                                 else if let Some(r) = rules.iter_mut().find(|r| r.entity_class == rule.entity_class) {
                                     for t in rule.biome_types { if !r.biome_types.contains(&t) { r.biome_types.push(t); } }
+                                    for f in rule.biome_fields { if !r.biome_fields.contains(&f) { r.biome_fields.push(f); } }
                                 }
                             }
                         }
@@ -108,6 +121,7 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                         ints.clear();
                         creature = None;
                         types.clear();
+                        fields.clear();
                     }
                     _ => {}
                 }
@@ -154,22 +168,33 @@ pub fn write_spawn_rules(
     mod_id: &str,
     rules: &[SpawnRule],
     registry_by_class: &BTreeMap<String, String>,
+    biome_by_field: &BTreeMap<String, String>,
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for rule in rules {
         let Some(registry) = registry_by_class.get(&rule.entity_class) else { continue };
         let min = rule.min_count.max(1);
         let max = rule.max_count.max(min);
+        let mut targets: Vec<Value> = Vec::new();
+        // Mod-owned biomes named directly (custom-dimension mobs) go in one
+        // explicit biome list so they never leak into overworld biomes.
+        let mut own: Vec<String> = rule.biome_fields.iter()
+            .filter_map(|field| biome_by_field.get(field))
+            .map(|slug| format!("{mod_id}:{slug}")).collect();
+        own.sort();
+        own.dedup();
+        if !own.is_empty() { targets.push(json!(own)); }
         let mut tags: Vec<&'static str> = rule.biome_types.iter().filter_map(|t| biome_tag(t)).collect();
         tags.sort_unstable();
         tags.dedup();
-        if tags.is_empty() {
-            tags.push(match category(&rule.creature_type) {
+        targets.extend(tags.into_iter().map(|tag| json!(tag)));
+        if targets.is_empty() {
+            targets.push(json!(match category(&rule.creature_type) {
                 "water_creature" => "#minecraft:is_ocean",
                 _ => "#minecraft:is_overworld",
-            });
+            }));
         }
-        for (n, biomes) in tags.iter().enumerate() {
+        for (n, biomes) in targets.iter().enumerate() {
             let suffix = if n == 0 { String::new() } else { format!("_{n}") };
             let relative = format!("data/{mod_id}/neoforge/biome_modifier/spawn_{registry}{suffix}.json");
             let path = resources_root.join(&relative);
@@ -199,13 +224,22 @@ mod tests {
     fn writes_add_spawns_biome_modifiers_for_known_entities_only() {
         let dir = tempfile::tempdir().unwrap();
         let rules = vec![
-            SpawnRule { entity_class: "EntityBear".into(), weight: 10, min_count: 0, max_count: 3, creature_type: "creature".into(), biome_types: vec![] },
-            SpawnRule { entity_class: "Unknown".into(), weight: 5, min_count: 1, max_count: 1, creature_type: "monster".into(), biome_types: vec![] },
+            SpawnRule { entity_class: "EntityBear".into(), weight: 10, min_count: 0, max_count: 3, creature_type: "creature".into(), biome_types: vec![], biome_fields: vec![] },
+            SpawnRule { entity_class: "Unknown".into(), weight: 5, min_count: 1, max_count: 1, creature_type: "monster".into(), biome_types: vec![], biome_fields: vec![] },
+            SpawnRule { entity_class: "EntityEel".into(), weight: 15, min_count: 1, max_count: 1, creature_type: "monster".into(), biome_types: vec![], biome_fields: vec!["DimensionInit.biomeShadowSea".into()] },
         ];
         let mut map = BTreeMap::new();
         map.insert("EntityBear".to_owned(), "bear".to_owned());
-        let files = write_spawn_rules(dir.path(), "demo", &rules, &map).unwrap();
-        assert_eq!(files, vec!["data/demo/neoforge/biome_modifier/spawn_bear.json".to_owned()]);
+        map.insert("EntityEel".to_owned(), "eel".to_owned());
+        let mut biomes = BTreeMap::new();
+        biomes.insert("DimensionInit.biomeShadowSea".to_owned(), "shadow_sea".to_owned());
+        let files = write_spawn_rules(dir.path(), "demo", &rules, &map, &biomes).unwrap();
+        assert_eq!(files, vec![
+            "data/demo/neoforge/biome_modifier/spawn_bear.json".to_owned(),
+            "data/demo/neoforge/biome_modifier/spawn_eel.json".to_owned(),
+        ]);
+        let eel = fs::read_to_string(dir.path().join(&files[1])).unwrap();
+        assert!(eel.contains("demo:shadow_sea") && !eel.contains("is_overworld"), "{eel}");
         let text = fs::read_to_string(dir.path().join(&files[0])).unwrap();
         assert!(text.contains("neoforge:add_spawns") && text.contains("demo:bear") && text.contains("\"minCount\": 1"));
     }

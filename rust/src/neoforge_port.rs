@@ -720,23 +720,6 @@ pub fn port_to_neoforge(
     }
     match crate::compiled_registry::scan_compiled_registrations(input_roots) {
         Ok(index) => {
-            let spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
-            if !spawn_rules.is_empty() {
-                let registry_by_class: BTreeMap<String, String> = native_entities.iter()
-                    .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
-                match crate::legacy_spawn::write_spawn_rules(&resources_root, &target_mod_id, &spawn_rules, &registry_by_class) {
-                    Ok(files) => {
-                        if !files.is_empty() {
-                            warnings.push(format!(
-                                "{} natural spawn rule(s) were emitted as biome modifiers targeting the overworld tag; legacy per-biome lists were not resolved.",
-                                files.len()
-                            ));
-                        }
-                        generated_resource_files.extend(files);
-                    }
-                    Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
-                }
-            }
             let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
             if !biomes.is_empty() {
                 match crate::legacy_biome::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
@@ -748,6 +731,24 @@ pub fn port_to_neoforge(
                         generated_resource_files.extend(files);
                     }
                     Err(error) => warnings.push(format!("Could not write legacy biomes: {error:#}")),
+                }
+            }
+            let biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
+            let spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
+            if !spawn_rules.is_empty() {
+                let registry_by_class: BTreeMap<String, String> = native_entities.iter()
+                    .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
+                match crate::legacy_spawn::write_spawn_rules(&resources_root, &target_mod_id, &spawn_rules, &registry_by_class, &biome_fields) {
+                    Ok(files) => {
+                        if !files.is_empty() {
+                            warnings.push(format!(
+                                "{} natural spawn biome modifier(s) were emitted; mod biomes named in the spawn call are targeted directly, BiomeDictionary types map to tags, and unrestricted rules fall back to the overworld tag.",
+                                files.len()
+                            ));
+                        }
+                        generated_resource_files.extend(files);
+                    }
+                    Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
                 }
             }
             let mut dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);

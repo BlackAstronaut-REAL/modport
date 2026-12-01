@@ -160,8 +160,37 @@ pub fn write_legacy_biomes(resources_root: &Path, mod_id: &str, biomes: &[Legacy
     Ok(written)
 }
 
-/// Biome slug a `BiomeProvider` constructs (`new BiomeX(...)`), by class name.
+/// Static biome holders (`DimensionInit.biomeShadowSea = new BiomeShadowSea(...)`),
+/// keyed `"<OwnerSimpleName>.<field>"` -> biome slug.
+pub fn biome_static_fields(index: &CompiledRegistryIndex, biomes: &[LegacyBiome]) -> BTreeMap<String, String> {
+    let mut fields = BTreeMap::new();
+    for class in index.parsed_classes.values() {
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            let mut last_biome: Option<String> = None;
+            for i in &instructions {
+                if i.operands.len() < 2 { continue; }
+                let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                match i.opcode {
+                    0xbb => if let Some(name) = class.class_name(idx).map(simple) {
+                        if let Some(b) = biomes.iter().find(|b| b.class_name == name) { last_biome = Some(b.slug.clone()); }
+                    },
+                    0xb3 => if let (Some(slug), Some((owner, name, _))) = (last_biome.take(), class.member_reference(idx)) {
+                        fields.insert(format!("{}.{name}", simple(&owner)), slug);
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+    fields
+}
+
+/// Biome slug a `BiomeProvider` constructs (`new BiomeX(...)`) or reads from a
+/// static holder (`DimensionInit.biomeX`).
 pub fn biome_for_provider(index: &CompiledRegistryIndex, provider_simple_name: &str, biomes: &[LegacyBiome]) -> Option<String> {
+    let static_fields = biome_static_fields(index, biomes);
     let provider = index.parsed_classes.values()
         .find(|c| c.this_name().map(simple).as_deref() == Some(provider_simple_name))?;
     for method in &provider.methods {
@@ -170,6 +199,11 @@ pub fn biome_for_provider(index: &CompiledRegistryIndex, provider_simple_name: &
         for i in &instructions {
             if matches!(i.opcode, 0xbb | 0xb2) && i.operands.len() >= 2 {
                 let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                if i.opcode == 0xb2 {
+                    if let Some(slug) = provider.member_reference(idx)
+                        .and_then(|(owner, name, _)| static_fields.get(&format!("{}.{name}", simple(&owner))))
+                    { return Some(slug.clone()); }
+                }
                 let class_name = if i.opcode == 0xbb { provider.class_name(idx).map(simple) }
                     else { provider.member_reference(idx).map(|(owner, _, _)| simple(&owner)) };
                 if let Some(class_name) = class_name {
