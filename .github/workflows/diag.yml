@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: claude/wip
+          ref: main
           path: modport
       - uses: actions/checkout@v4
         with:

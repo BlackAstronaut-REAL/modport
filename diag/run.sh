@@ -18,6 +18,5 @@ port() {
   fi
 }
 port li-compiled "ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4"
-port li-decompiled "ex/1.12.2/Lost Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com"
 port orespawn-compiled "ex/1.7.10/OreSpawn/Compiled/orespawn-1.7.10-20.3"
 port li-both "ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4" "ex/1.12.2/Lost Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com"
