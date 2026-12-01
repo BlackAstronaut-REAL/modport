@@ -7247,7 +7247,7 @@ mod tests {
         assert!(generated.contains("createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder)"));
         assert!(generated.contains("context.getHorizontalDirection().getOpposite()"));
         assert!(generated.contains("context.getClickedFace()"));
-        assert!(generated.contains("new FacingBlockSpawner(properties)"));
+        assert!(generated.contains("FacingBlockSpawner::new"));
     }
 
     #[test]
