@@ -1047,6 +1047,91 @@ pub fn source_blockstate_native_shape(
     selected
 }
 
+
+fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Option<&str>) -> Value {
+    fn normalize_wall_value(value: &mut Value) {
+        match value {
+            Value::String(raw) => {
+                let mapped = raw.split('|').map(|entry| match entry.trim() {
+                    "true" => "low",
+                    "false" => "none",
+                    other => other,
+                }).collect::<Vec<_>>().join("|");
+                *raw = mapped;
+            }
+            Value::Array(values) => {
+                for value in values {
+                    normalize_wall_value(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn visit(value: &mut Value, native_shape: Option<&str>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::Object(variants)) = map.get_mut("variants") {
+                    let mut normalized = Map::new();
+                    for (key, variant) in std::mem::take(variants) {
+                        let next_key = key.split(',')
+                            .map(|part| {
+                                let Some((property, raw_value)) = part.split_once('=') else {
+                                    return part.to_owned();
+                                };
+                                let mut property = property.trim().to_owned();
+                                let mut value = raw_value.trim().to_owned();
+                                if native_shape == Some("slab")
+                                    && property == "half"
+                                    && matches!(value.as_str(), "bottom" | "top" | "double")
+                                {
+                                    property = "type".to_owned();
+                                }
+                                if native_shape == Some("wall")
+                                    && matches!(property.as_str(), "north" | "south" | "east" | "west")
+                                {
+                                    value = value.split('|').map(|entry| match entry.trim() {
+                                        "true" => "low",
+                                        "false" => "none",
+                                        other => other,
+                                    }).collect::<Vec<_>>().join("|");
+                                }
+                                format!("{property}={value}")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        normalized.entry(next_key).or_insert(variant);
+                    }
+                    *variants = normalized;
+                }
+
+                if native_shape == Some("wall") {
+                    if let Some(when) = map.get_mut("when") {
+                        normalize_wall_value(when);
+                    }
+                    if let Some(when) = map.get_mut("OR") {
+                        visit(when, native_shape);
+                    }
+                    if let Some(when) = map.get_mut("AND") {
+                        visit(when, native_shape);
+                    }
+                }
+                for child in map.values_mut() {
+                    visit(child, native_shape);
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    visit(child, native_shape);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(&mut payload, native_shape);
+    payload
+}
+
 /// Copy exact source blockstate and referenced block-model JSON into the target
 /// workspace resource tree while remapping only the imported mod namespace.
 pub fn copy_source_block_model_resources(
@@ -1057,6 +1142,7 @@ pub fn copy_source_block_model_resources(
     workspace_root: &Path,
 ) -> Result<Vec<PathBuf>> {
     let registry = snake_case(registry);
+    let native_shape = source_blockstate_native_shape(source_roots, source_modid, &registry);
     let output_assets = workspace_root.join("src/main/resources/assets").join(target_modid);
     let mut outputs = Vec::new();
     let mut seen_outputs = BTreeSet::new();
@@ -1081,6 +1167,7 @@ pub fn copy_source_block_model_resources(
                 // Modern resource locations require the explicit "block/"
                 // segment, so canonicalize before copying and namespace rewrite.
                 let payload = normalize_legacy_blockstate_model_paths(payload, source_modid);
+                let payload = normalize_native_blockstate_properties(payload, native_shape);
                 pending_models.extend(collect_model_refs(&payload));
                 let rewritten = rewrite_unqualified_source_model_refs(
                     payload, &models_root, source_modid, target_modid
@@ -1242,6 +1329,46 @@ mod tests {
             copied_model["textures"]["top"],
             "converted:blocks/stone_top_override"
         );
+    }
+
+    #[test]
+    fn copied_blockstates_normalize_legacy_slab_and_wall_properties_for_native_classes() {
+        let temp = tempdir().unwrap();
+        let assets = temp.path().join("assets/demo");
+        let states = assets.join("blockstates");
+        let models = assets.join("models/block");
+        fs::create_dir_all(&states).unwrap();
+        fs::create_dir_all(&models).unwrap();
+
+        fs::write(
+            states.join("slab.json"),
+            br#"{ "variants": { "half=bottom": { "model": "demo:slab" }, "half=top": { "model": "demo:slab_top" } } }"#,
+        ).unwrap();
+        fs::write(models.join("slab.json"), br#"{ "parent": "minecraft:block/slab" }"#).unwrap();
+        fs::write(models.join("slab_top.json"), br#"{ "parent": "minecraft:block/slab_top" }"#).unwrap();
+
+        fs::write(
+            states.join("wall.json"),
+            br#"{ "variants": { "north=true,east=false,south=true,west=false": { "model": "demo:wall" } } }"#,
+        ).unwrap();
+        fs::write(models.join("wall.json"), br#"{ "parent": "minecraft:block/wall_post" }"#).unwrap();
+
+        let output = temp.path().join("workspace");
+        copy_source_block_model_resources(
+            &[temp.path().to_path_buf()], "demo", "converted", "slab", &output
+        ).unwrap();
+        copy_source_block_model_resources(
+            &[temp.path().to_path_buf()], "demo", "converted", "wall", &output
+        ).unwrap();
+
+        let target = output.join("src/main/resources/assets/converted/blockstates");
+        let slab: Value = serde_json::from_slice(&fs::read(target.join("slab.json")).unwrap()).unwrap();
+        assert!(slab["variants"].get("type=bottom").is_some());
+        assert!(slab["variants"].get("type=top").is_some());
+        assert!(slab["variants"].get("half=bottom").is_none());
+
+        let wall: Value = serde_json::from_slice(&fs::read(target.join("wall.json")).unwrap()).unwrap();
+        assert!(wall["variants"].get("north=low,east=none,south=low,west=none").is_some());
     }
 
     #[test]
