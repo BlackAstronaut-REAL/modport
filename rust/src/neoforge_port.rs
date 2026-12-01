@@ -4691,6 +4691,15 @@ public final class ModBlocks {{
         if block.properties.get("no_terrain_particles").and_then(Value::as_bool).unwrap_or(false) {
             properties.push_str(".noTerrainParticles()");
         }
+        if block.properties.get("dynamic_shape").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".dynamicShape()");
+        }
+        if block.properties.get("liquid").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".liquid()");
+        }
+        if block.properties.get("no_loot_table").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".noLootTable()");
+        }
         for (key, method) in [
             ("emissive_rendering", "emissiveRendering"),
             ("is_suffocating", "isSuffocating"),
@@ -4701,6 +4710,9 @@ public final class ModBlocks {{
             if let Some(value) = block.properties.get(key).and_then(Value::as_bool) {
                 properties.push_str(&format!(".{method}((state, level, pos) -> {value})"));
             }
+        }
+        if let Some(value) = block.properties.get("is_valid_spawn").and_then(Value::as_bool) {
+            properties.push_str(&format!(".isValidSpawn((state, level, pos, entityType) -> {value})"));
         }
         if let Some(value) = block.properties.get("map_color").and_then(Value::as_str)
             .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
@@ -7081,6 +7093,10 @@ mod tests {
                 "replaceable": true,
                 "force_solid_off": true,
                 "no_terrain_particles": true,
+                "dynamic_shape": true,
+                "liquid": true,
+                "no_loot_table": true,
+                "is_valid_spawn": false,
                 "map_color": "COLOR_ORANGE",
                 "push_reaction": "DESTROY",
                 "instrument": "BELL",
@@ -7108,6 +7124,10 @@ mod tests {
             ".replaceable()",
             ".forceSolidOff()",
             ".noTerrainParticles()",
+            ".dynamicShape()",
+            ".liquid()",
+            ".noLootTable()",
+            ".isValidSpawn((state, level, pos, entityType) -> false)",
             ".mapColor(net.minecraft.world.level.material.MapColor.COLOR_ORANGE)",
             ".pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)",
             ".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.BELL)",
