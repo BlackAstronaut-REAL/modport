@@ -1328,7 +1328,7 @@ pub fn copy_source_block_model_resources(
                 }
                 fs::write(
                     &destination,
-                    format!("{}\\n", serde_json::to_string_pretty(&double_model)?),
+                    format!("{}\n", serde_json::to_string_pretty(&double_model)?),
                 ).with_context(|| format!("Writing generated double-slab model {}", destination.display()))?;
                 let key = destination.to_string_lossy().to_ascii_lowercase();
                 if seen_outputs.insert(key) {
