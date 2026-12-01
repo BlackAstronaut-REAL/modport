@@ -4651,6 +4651,8 @@ public final class ModBlocks {{
         let hardness = block.properties.get("hardness").and_then(Value::as_f64).unwrap_or(1.0).clamp(-1.0, 3600000.0);
         let resistance = block.properties.get("resistance").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 3600000.0);
         let friction = block.properties.get("friction").and_then(Value::as_f64).map(|value| value.clamp(0.0, 1.0));
+        let speed_factor = block.properties.get("speed_factor").and_then(Value::as_f64).map(|value| value.clamp(0.0, 100.0));
+        let jump_factor = block.properties.get("jump_factor").and_then(Value::as_f64).map(|value| value.clamp(0.0, 100.0));
         let light = block.properties.get("light_level").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 15.0) as u32;
         let requires_tool = block.properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false);
         let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false);
@@ -4660,15 +4662,66 @@ public final class ModBlocks {{
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
         let no_collision = block.properties.get("no_collision").and_then(Value::as_bool).unwrap_or(block.plant_like);
-        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool).unwrap_or(block.plant_like)
-            || light_opacity < 15;
+        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
+            .unwrap_or(block.plant_like || light_opacity < 15);
         let mut properties = format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)");
         if let Some(friction) = friction { properties.push_str(&format!(".friction({friction}F)")); }
+        if let Some(speed_factor) = speed_factor { properties.push_str(&format!(".speedFactor({speed_factor}F)")); }
+        if let Some(jump_factor) = jump_factor { properties.push_str(&format!(".jumpFactor({jump_factor}F)")); }
         if light > 0 { properties.push_str(&format!(".lightLevel(state -> {light})")); }
         if requires_tool { properties.push_str(".requiresCorrectToolForDrops()"); }
         if random_ticks { properties.push_str(".randomTicks()"); }
         if no_collision { properties.push_str(".noCollission()"); }
         if no_occlusion { properties.push_str(".noOcclusion()"); }
+        if block.properties.get("ignited_by_lava").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".ignitedByLava()");
+        }
+        if block.properties.get("replaceable").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".replaceable()");
+        }
+        if block.properties.get("is_air").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".air()");
+        }
+        if block.properties.get("force_solid_on").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".forceSolidOn()");
+        }
+        if block.properties.get("force_solid_off").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".forceSolidOff()");
+        }
+        if block.properties.get("no_terrain_particles").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".noTerrainParticles()");
+        }
+        for (key, method) in [
+            ("emissive_rendering", "emissiveRendering"),
+            ("is_suffocating", "isSuffocating"),
+            ("is_view_blocking", "isViewBlocking"),
+            ("is_redstone_conductor", "isRedstoneConductor"),
+            ("has_post_process", "hasPostProcess"),
+        ] {
+            if let Some(value) = block.properties.get(key).and_then(Value::as_bool) {
+                properties.push_str(&format!(".{method}((state, level, pos) -> {value})"));
+            }
+        }
+        if let Some(value) = block.properties.get("map_color").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
+        {
+            properties.push_str(&format!(".mapColor(net.minecraft.world.level.material.MapColor.{value})"));
+        }
+        if let Some(value) = block.properties.get("push_reaction").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
+        {
+            properties.push_str(&format!(".pushReaction(net.minecraft.world.level.material.PushReaction.{value})"));
+        }
+        if let Some(value) = block.properties.get("instrument").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
+        {
+            properties.push_str(&format!(".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.{value})"));
+        }
+        if let Some(value) = block.properties.get("offset_type").and_then(Value::as_str)
+            .filter(|value| matches!(*value, "NONE" | "XZ" | "XYZ"))
+        {
+            properties.push_str(&format!(".offsetType(BlockBehaviour.OffsetType.{value})"));
+        }
         properties.push_str(&format!(".sound(SoundType.{sound})"));
 
         let entity = block_entities.iter()
@@ -7007,6 +7060,66 @@ mod tests {
         assert_eq!(java_field_name("ruby_beast", "ENTITY"), "ENTITY_RUBY_BEAST");
         assert_eq!(java_field_name("iron-ore", "BLOCK"), "BLOCK_IRON_ORE");
         assert_eq!(java_field_name("1st_item", "ITEM"), "ITEM_N_1ST_ITEM");
+    }
+
+    #[test]
+    fn generated_blocks_keep_light_and_extended_behaviour_properties() {
+        let block = BlockRecord {
+            id: "glowing_special".to_owned(),
+            class_name: "GlowingSpecial".to_owned(),
+            source_path: "GlowingSpecial.java".to_owned(),
+            properties: serde_json::from_value(json!({
+                "hardness": 4.0,
+                "resistance": 18.0,
+                "friction": 0.91,
+                "speed_factor": 0.7,
+                "jump_factor": 1.2,
+                "light_level": 13,
+                "no_collision": true,
+                "no_occlusion": true,
+                "ignited_by_lava": true,
+                "replaceable": true,
+                "force_solid_off": true,
+                "no_terrain_particles": true,
+                "map_color": "COLOR_ORANGE",
+                "push_reaction": "DESTROY",
+                "instrument": "BELL",
+                "offset_type": "XYZ",
+                "emissive_rendering": true,
+                "is_suffocating": false,
+                "is_view_blocking": false,
+                "is_redstone_conductor": true,
+                "has_post_process": true
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        for expected in [
+            ".lightLevel(state -> 13)",
+            ".friction(0.91F)",
+            ".speedFactor(0.7F)",
+            ".jumpFactor(1.2F)",
+            ".noCollission()",
+            ".noOcclusion()",
+            ".ignitedByLava()",
+            ".replaceable()",
+            ".forceSolidOff()",
+            ".noTerrainParticles()",
+            ".mapColor(net.minecraft.world.level.material.MapColor.COLOR_ORANGE)",
+            ".pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)",
+            ".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.BELL)",
+            ".offsetType(BlockBehaviour.OffsetType.XYZ)",
+            ".emissiveRendering((state, level, pos) -> true)",
+            ".isSuffocating((state, level, pos) -> false)",
+            ".isViewBlocking((state, level, pos) -> false)",
+            ".isRedstoneConductor((state, level, pos) -> true)",
+            ".hasPostProcess((state, level, pos) -> true)",
+        ] {
+            assert!(generated.contains(expected), "missing generated property {expected}: {generated}");
+        }
     }
 
     #[test]
