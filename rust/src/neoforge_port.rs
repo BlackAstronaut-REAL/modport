@@ -4830,11 +4830,6 @@ public final class ModBlocks {{
         } else {
             String::new()
         };
-        let block_constructor = if is_facing_block {
-            facing_block_constructor(&block_class, &block.shape)
-        } else {
-            format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
-        };
         let block_parent = if has_gravity {
             "ColoredFallingBlock"
         } else {
@@ -4855,6 +4850,11 @@ public final class ModBlocks {{
                 "stairs" => "super(Blocks.STONE_STAIRS.defaultBlockState(), properties);",
                 _ => "super(properties);",
             }
+        };
+        let block_constructor = if is_facing_block {
+            facing_block_constructor(&block_class, &block.shape)
+        } else {
+            format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
         };
         let block_factory = if has_gravity {
             format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties}){light_opacity_override}")
