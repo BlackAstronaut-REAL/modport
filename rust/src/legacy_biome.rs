@@ -142,7 +142,7 @@ pub fn biome_json(biome: &LegacyBiome) -> Value {
         },
         "spawners": {},
         "spawn_costs": {},
-        "carvers": [],
+        "carvers": { "air": [] },
         "features": features,
     })
 }
@@ -229,6 +229,8 @@ mod tests {
         let biome = LegacyBiome { slug: "utopia".into(), class_name: "BiomeUtopia".into(), display_name: "Utopia".into(), temperature: 0.7, rainfall: 0.3 };
         let value = biome_json(&biome);
         assert_eq!(value["features"].as_array().unwrap().len(), 11);
+        assert!(value["carvers"].is_object());
+        assert_eq!(value["carvers"]["air"], json!([]));
         assert!(value["effects"]["water_fog_color"].is_number());
     }
 }
