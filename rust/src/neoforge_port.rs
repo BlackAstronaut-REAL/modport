@@ -5572,8 +5572,10 @@ fn write_native_resources(
                     let side = format!("{mod_id}:block/{}_side", block.id);
                     let mut multipart = vec![json!({"apply":{"model":post}})];
                     for (direction, rotation) in [("north",0),("east",90),("south",180),("west",270)] {
+                        let mut when = Map::new();
+                        when.insert(direction.to_owned(), json!("true"));
                         multipart.push(json!({
-                            "when":{direction:"true"},
+                            "when":Value::Object(when),
                             "apply":{"model":side,"y":rotation,"uvlock":true}
                         }));
                     }
@@ -5595,8 +5597,12 @@ fn write_native_resources(
                     let side_tall = format!("{mod_id}:block/{}_side_tall", block.id);
                     let mut multipart = vec![json!({"when":{"up":"true"},"apply":{"model":post}})];
                     for direction in ["north","east","south","west"] {
-                        multipart.push(json!({"when":{direction:"low"},"apply":{"model":side}}));
-                        multipart.push(json!({"when":{direction:"tall"},"apply":{"model":side_tall}}));
+                        let mut low_when = Map::new();
+                        low_when.insert(direction.to_owned(), json!("low"));
+                        multipart.push(json!({"when":Value::Object(low_when),"apply":{"model":side}}));
+                        let mut tall_when = Map::new();
+                        tall_when.insert(direction.to_owned(), json!("tall"));
+                        multipart.push(json!({"when":Value::Object(tall_when),"apply":{"model":side_tall}}));
                     }
                     write_json_file(&block_state, &json!({"multipart":multipart}))?;
                     written.push(relative_to(resources_root, &block_state));
