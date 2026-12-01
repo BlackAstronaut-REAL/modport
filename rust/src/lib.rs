@@ -14,6 +14,7 @@ pub mod compiled_registry;
 pub mod legacy_biome;
 pub mod legacy_dimension;
 pub mod legacy_item_actions;
+pub mod legacy_grid_bytecode;
 pub mod legacy_grid_worldgen;
 pub mod legacy_spawn;
 pub mod discovery;

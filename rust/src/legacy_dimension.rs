@@ -344,6 +344,7 @@ mod tests {
             display_name: "Custom Void".into(), has_skylight: false, has_ceiling: false,
             natural: false, fixed_time: None,
             chunk_generator: Some("GridChunkGenerator".into()), biome_provider: None,
+            biome_slug: None,
         };
         let mut pieces = std::collections::BTreeMap::new();
         pieces.insert("0entry".to_owned(), LegacyGridCell {

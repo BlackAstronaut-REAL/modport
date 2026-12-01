@@ -357,7 +357,7 @@ fn parse_cell_alternatives(
     alternatives
 }
 
-fn find_csv_relative_path(roots: &[PathBuf], source_modid: &str, file_name: &str) -> Option<String> {
+pub(crate) fn find_csv_relative_path(roots: &[PathBuf], source_modid: &str, file_name: &str) -> Option<String> {
     let mut matches = Vec::new();
     for root in roots {
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
@@ -446,7 +446,7 @@ pub fn parse_grid_generator_source(
 
 pub fn scan_legacy_grid_generators(
     roots: &[PathBuf],
-    _index: &CompiledRegistryIndex,
+    index: &CompiledRegistryIndex,
     dimensions: &[crate::legacy_dimension::LegacyDimension],
     source_modid: &str,
     target_modid: &str,
@@ -467,11 +467,19 @@ pub fn scan_legacy_grid_generators(
             }
         }
         sources.sort();
+        let mut found = false;
         for path in sources {
             let Ok(source) = fs::read_to_string(&path) else { continue };
             if let Some(plan) = parse_grid_generator_source(&source, &class_name, roots, source_modid, target_modid) {
                 plans.push(plan);
+                found = true;
                 break;
+            }
+        }
+        if !found {
+            // Compiled-only mods: interpret the generator's bytecode instead.
+            if let Some(plan) = crate::legacy_grid_bytecode::plan_from_bytecode(index, &class_name, roots, source_modid, target_modid) {
+                plans.push(plan);
             }
         }
     }
