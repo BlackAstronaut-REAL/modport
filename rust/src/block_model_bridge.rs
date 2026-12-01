@@ -627,6 +627,96 @@ fn resolve_texture_alias<'a>(
     resolve_texture_alias(next, textures, visited)
 }
 
+/// Resolve a model texture ResourceLocation to its source-namespace PNG path.
+/// Model JSON keeps the original path (for example `demo:blocks/stone`), so
+/// placed-block assets must be copied without flattening it into MCreator's
+/// separate `textures/block` element-icon directory.
+fn safe_source_model_texture_reference(reference: &str, source_modid: &str) -> Option<PathBuf> {
+    let reference = reference.trim().replace('\\\\', "/");
+    let (namespace, raw_path) = reference.split_once(':')
+        .unwrap_or(("minecraft", reference.as_str()));
+    if !namespace.eq_ignore_ascii_case(source_modid) {
+        return None;
+    }
+
+    let mut path = raw_path.trim_start_matches('/').to_owned();
+    if path.to_ascii_lowercase().starts_with("textures/") {
+        path = path["textures/".len()..].to_owned();
+    }
+    if path.to_ascii_lowercase().ends_with(".png") {
+        path.truncate(path.len() - 4);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let relative = PathBuf::from(format!("{path}.png"));
+    if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
+        return None;
+    }
+    Some(relative)
+}
+
+/// Copy all source-owned textures resolved by a block model and its parent chain.
+/// Child texture variables override inherited parent variables, matching model
+/// baking, and aliases are resolved only after the full inherited table is built.
+fn copy_source_model_chain_textures(
+    models_root: &Path,
+    reference: &str,
+    source_modid: &str,
+    texture_index: &BTreeMap<String, PathBuf>,
+    output_assets: &Path,
+) -> Result<Vec<PathBuf>> {
+    let mut chain = Vec::new();
+    collect_source_model_chain(
+        models_root,
+        reference,
+        source_modid,
+        &mut BTreeSet::new(),
+        &mut chain,
+    );
+    if chain.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut textures = Map::new();
+    for model in chain.iter().rev() {
+        if let Some(values) = model.get("textures").and_then(Value::as_object) {
+            for (key, value) in values {
+                textures.insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    let mut copied = Vec::new();
+    let mut seen = BTreeSet::new();
+    for value in textures.values().filter_map(Value::as_str) {
+        let Some(reference) = resolve_texture_alias(value, &textures, &mut BTreeSet::new()) else {
+            continue;
+        };
+        let Some(relative) = safe_source_model_texture_reference(reference, source_modid) else {
+            continue;
+        };
+        let key = relative.to_string_lossy().replace('\\\\', "/").to_ascii_lowercase();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let Some(source) = texture_index.get(&key) else {
+            continue;
+        };
+
+        let destination = output_assets.join("textures").join(&relative);
+        copy_file_with_metadata(source, &destination)
+            .with_context(|| format!("Staging placed-block model texture {}", reference))?;
+        copied.push(destination.clone());
+
+        let sidecar = PathBuf::from(format!("{}.mcmeta", destination.display()));
+        if sidecar.is_file() {
+            copied.push(sidecar);
+        }
+    }
+    Ok(copied)
+}
+
 fn alpha_render_info(
     textures: &Map<String, Value>,
     source_modid: &str,
@@ -828,6 +918,22 @@ pub fn copy_source_block_model_resources(
                     continue;
                 };
 
+                // The copied model JSON retains its original texture resource paths.
+                // Stage every source-owned texture used anywhere in its inherited
+                // texture table at that exact path (including legacy "blocks/" paths).
+                for texture_path in copy_source_model_chain_textures(
+                    &models_root,
+                    &reference,
+                    source_modid,
+                    &texture_index,
+                    &output_assets,
+                )? {
+                    let key = texture_path.to_string_lossy().to_ascii_lowercase();
+                    if seen_outputs.insert(key) {
+                        outputs.push(texture_path);
+                    }
+                }
+
                 if let Some(parent) = payload.get("parent").and_then(Value::as_str) {
                     pending_models.push(parent.to_owned());
                 }
@@ -864,6 +970,78 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn copies_all_placed_block_model_textures_at_their_original_resource_paths() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let assets = source.join("assets/demo");
+        let state = assets.join("blockstates/stone_stairs.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::write(
+            &state,
+            br#"{ "variants": { "": { "model": "demo:block/stone_stairs" } } }"#,
+        ).unwrap();
+
+        let models = assets.join("models/block");
+        fs::create_dir_all(&models).unwrap();
+        fs::write(
+            models.join("stone_stairs.json"),
+            br##"{
+                "parent": "demo:block/shared_stairs",
+                "textures": { "top": "demo:blocks/stone_top_override" }
+            }"##,
+        ).unwrap();
+        fs::write(
+            models.join("shared_stairs.json"),
+            br##"{
+                "parent": "minecraft:block/stairs",
+                "textures": {
+                    "bottom": "demo:blocks/stone_bottom",
+                    "side": "demo:blocks/stone_side",
+                    "top": "demo:blocks/stone_top"
+                }
+            }"##,
+        ).unwrap();
+
+        let texture_dir = assets.join("textures/blocks");
+        fs::create_dir_all(&texture_dir).unwrap();
+        for name in ["stone_bottom", "stone_side", "stone_top_override"] {
+            fs::write(texture_dir.join(format!("{name}.png")), name.as_bytes()).unwrap();
+        }
+        fs::write(
+            PathBuf::from(format!("{}", texture_dir.join("stone_side.png").display()) + ".mcmeta"),
+            br#"{ "animation": {} }"#,
+        ).unwrap();
+
+        let output = temp.path().join("workspace");
+        let copied = copy_source_block_model_resources(
+            &[source],
+            "demo",
+            "converted",
+            "stone_stairs",
+            &output,
+        ).unwrap();
+
+        let target = output.join("src/main/resources/assets/converted");
+        for name in ["stone_bottom", "stone_side", "stone_top_override"] {
+            assert!(
+                target.join(format!("textures/blocks/{name}.png")).is_file(),
+                "missing placed-block texture {name}"
+            );
+        }
+        assert!(target.join("textures/blocks/stone_side.png.mcmeta").is_file());
+        assert!(copied.iter().any(|path| path.ends_with("textures/blocks/stone_side.png")));
+        assert!(copied.iter().any(|path| path.ends_with("textures/blocks/stone_side.png.mcmeta")));
+
+        let copied_model: Value = serde_json::from_slice(
+            &fs::read(target.join("models/block/stone_stairs.json")).unwrap()
+        ).unwrap();
+        assert_eq!(
+            copied_model["textures"]["top"],
+            "converted:blocks/stone_top_override"
+        );
+    }
 
     #[test]
     fn upgrades_legacy_112_blockstate_model_ids_to_modern_block_paths() {
