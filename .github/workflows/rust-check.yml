@@ -84,9 +84,25 @@ jobs:
           public class ModBlocks {
               public static final Block RUBY_ORE = new RubyOre();
               public static final Block FALLING_SAND = new FallingSand();
+              public static final Block AXIS_LOG = new LogSample();
+              public static final Block FENCE = new FenceSample();
+              public static final Block WALL = new WallSample();
+              public static final Block CROP = new CropSample();
+              public static final Block CROSS = new CrossSample();
+              public static final Block SLAB = new SlabSample();
+              public static final Block STAIRS = new StairsSample();
+              public static final Block GLOW_BLOCK = new GlowSample();
               public static void register() {
                   GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
+                  GameRegistry.registerBlock(AXIS_LOG, "axis_log");
+                  GameRegistry.registerBlock(FENCE, "fence_sample");
+                  GameRegistry.registerBlock(WALL, "wall_sample");
+                  GameRegistry.registerBlock(CROP, "crop_sample");
+                  GameRegistry.registerBlock(CROSS, "cross_sample");
+                  GameRegistry.registerBlock(SLAB, "slab_sample");
+                  GameRegistry.registerBlock(STAIRS, "stairs_sample");
+                  GameRegistry.registerBlock(GLOW_BLOCK, "glow_block");
               }
           }
           class RubyOre extends Block {
@@ -101,7 +117,44 @@ jobs:
           class FallingSand extends BlockFalling {
               public FallingSand() { setHardness(0.5F); }
           }
+          class LogSample extends Block { }
+          class FenceSample extends Block { }
+          class WallSample extends Block { }
+          class CropSample extends BlockCrops { }
+          class CrossSample extends BlockFlower { }
+          class SlabSample extends BlockSlab { }
+          class StairsSample extends BlockStairs { }
+          class GlowSample extends Block {
+              public GlowSample() {
+                  setLightLevel(0.8F);
+                  setLightOpacity(4);
+              }
+          }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModBlocks.java")
+
+          $stateRoot = Join-Path $source "assets/smoke_mod/blockstates"
+          $modelRoot = Join-Path $source "assets/smoke_mod/models/block"
+          New-Item -ItemType Directory -Force -Path $stateRoot, $modelRoot | Out-Null
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "axis_log.json") -Value '{"variants":{"axis=x":{"model":"smoke_mod:axis_log","x":90,"y":90},"axis=y":{"model":"smoke_mod:axis_log"},"axis=z":{"model":"smoke_mod:axis_log","x":90}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "axis_log.json") -Value '{"parent":"minecraft:block/cube_column","textures":{"side":"minecraft:block/oak_log","end":"minecraft:block/oak_log_top"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "fence_sample.json") -Value '{"multipart":[{"apply":{"model":"smoke_mod:fence_post"}},{"when":{"north":"true"},"apply":{"model":"smoke_mod:fence_side"}}]}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "fence_post.json") -Value '{"parent":"minecraft:block/fence_post","textures":{"texture":"minecraft:block/oak_planks"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "fence_side.json") -Value '{"parent":"minecraft:block/fence_side","textures":{"texture":"minecraft:block/oak_planks"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "wall_sample.json") -Value '{"multipart":[{"apply":{"model":"smoke_mod:wall_post"}},{"when":{"north":"true"},"apply":{"model":"smoke_mod:wall_side"}}]}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "wall_post.json") -Value '{"parent":"minecraft:block/wall_post","textures":{"wall":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "wall_side.json") -Value '{"parent":"minecraft:block/wall_side","textures":{"wall":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "crop_sample.json") -Value '{"variants":{"age=0":{"model":"smoke_mod:crop_sample"},"age=7":{"model":"smoke_mod:crop_sample"}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "crop_sample.json") -Value '{"parent":"minecraft:block/crop","textures":{"crop":"minecraft:block/wheat_stage7"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "cross_sample.json") -Value '{"variants":{"normal":{"model":"smoke_mod:cross_sample"}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "cross_sample.json") -Value '{"parent":"minecraft:block/cross","textures":{"cross":"minecraft:block/grass"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "slab_sample.json") -Value '{"variants":{"type=bottom":{"model":"smoke_mod:slab_sample"},"type=top":{"model":"smoke_mod:slab_top"},"type=double":{"model":"smoke_mod:slab_double"}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "slab_sample.json") -Value '{"parent":"minecraft:block/slab","textures":{"bottom":"minecraft:block/stone","top":"minecraft:block/stone","side":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "slab_top.json") -Value '{"parent":"minecraft:block/slab_top","textures":{"bottom":"minecraft:block/stone","top":"minecraft:block/stone","side":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "slab_double.json") -Value '{"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "stairs_sample.json") -Value '{"variants":{"facing=north,half=bottom,shape=straight":{"model":"smoke_mod:stairs_sample"}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "stairs_sample.json") -Value '{"parent":"minecraft:block/stairs","textures":{"bottom":"minecraft:block/stone","top":"minecraft:block/stone","side":"minecraft:block/stone"}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $stateRoot "glow_block.json") -Value '{"variants":{"normal":{"model":"smoke_mod:glow_block"}}}'
+          Set-Content -Encoding utf8 -Path (Join-Path $modelRoot "glow_block.json") -Value '{"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/glowstone"}}'
 
           @'
           class EntityRubyBeast extends EntityMob {
@@ -129,6 +182,23 @@ jobs:
           $nativeBlocksJava = Get-Content -Raw $nativeBlocksPath
           if ($nativeBlocksJava -notmatch 'new ColoredFallingBlock\(new ColorRGBA\(0xFFFFFFFF\),') { throw "Legacy BlockFalling was not generated as a concrete native FallingBlock implementation." }
           if ($nativeBlocksJava -match 'new FallingBlock\(') { throw "Generated source attempts to instantiate abstract FallingBlock directly." }
+          foreach ($expected in @(
+              'new RotatedPillarBlock\(',
+              'new FenceBlock\(',
+              'new WallBlock\(',
+              'new CropBlock\(',
+              'new SlabBlock\(',
+              'new StairBlock\('
+          )) {
+              if ($nativeBlocksJava -notmatch $expected) { throw "A blockstate family was emitted without its native state-aware class: $expected" }
+          }
+          if ($nativeBlocksJava -notmatch 'protected int getLightBlock\(BlockState state, BlockGetter level, BlockPos pos\)' -or
+              $nativeBlocksJava -notmatch 'return 4;') {
+              throw "Compiled-style legacy block light opacity was not carried into generated NeoForge block behavior."
+          }
+          if ($nativeBlocksJava -notmatch '\.lightLevel\(state -> 12\)') {
+              throw "Legacy setLightLevel(0.8F) was not normalized to 12/15 light emission."
+          }
           $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_tables/blocks/ruby_ore.json"
           if (!(Test-Path $rubyLootPath)) { throw "Registered item block-drop loot table was not generated." }
           $rubyLoot = Get-Content -Raw $rubyLootPath | ConvertFrom-Json
