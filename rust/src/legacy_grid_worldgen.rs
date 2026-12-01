@@ -203,23 +203,23 @@ fn strip_outer_parentheses(mut expression: &str) -> &str {
 fn random_piece_index_start(source: &str) -> usize {
     let Some(body) = java_method_body(source, "randomPiece") else { return 0 };
     let assignment = Regex::new(
-        r"(?:int|long)\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:this\\.)?rand\\.nextInt\\s*\\("
+        r"(?:int|long)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:this\.)?rand\.nextInt\s*\("
     ).unwrap();
-    if let Some(variable) = assignment.captures(&body).and_then(|capture| capture.get(1)) {
+    if let Some(variable) = assignment.captures(body).and_then(|capture| capture.get(1)) {
         let name = regex::escape(variable.as_str());
         let increment = Regex::new(&format!(
-            r"(?:\\+\\+\\s*{name}\\b|\\b{name}\\s*\\+\\+|\\b{name}\\s*\\+=\\s*1\\b|\\b{name}\\s*=\\s*(?:{name}\\s*\\+\\s*1|1\\s*\\+\\s*{name}))"
+            r"(?:\+\+\s*{name}\b|\b{name}\s*\+\+|\b{name}\s*\+=\s*1\b|\b{name}\s*=\s*(?:{name}\s*\+\s*1|1\s*\+\s*{name}))"
         )).unwrap();
-        if increment.is_match(&body) { return 1; }
+        if increment.is_match(body) { return 1; }
     }
     let inline_increment = Regex::new(
-        r"(?:this\\.)?rand\\.nextInt\\s*\\([^)]*\\)\\s*\\+\\s*1\\b"
+        r"(?:this\.)?rand\.nextInt\s*\([^)]*\)\s*\+\s*1\b"
     ).unwrap();
-    usize::from(inline_increment.is_match(&body))
+    if inline_increment.is_match(body) { 1 } else { 0 }
 }
 
 fn direct_random_piece(source: &str, expression: &str) -> Option<Vec<String>> {
-    let call = Regex::new(r#"randomPiece\\s*\\(\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*,\\s*(\\d+)\\s*\\)"#).unwrap();
+    let call = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
     let capture = call.captures(expression)?;
     let folder = capture.get(1)?.as_str().trim_matches('/');
     let stem = capture.get(2)?.as_str();
