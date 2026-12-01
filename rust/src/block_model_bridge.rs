@@ -632,7 +632,7 @@ fn resolve_texture_alias<'a>(
 /// placed-block assets must be copied without flattening it into MCreator's
 /// separate `textures/block` element-icon directory.
 fn safe_source_model_texture_reference(reference: &str, source_modid: &str) -> Option<PathBuf> {
-    let reference = reference.trim().replace('\\\\', "/");
+    let reference = reference.trim().replace('\\', "/");
     let (namespace, raw_path) = reference.split_once(':')
         .unwrap_or(("minecraft", reference.as_str()));
     if !namespace.eq_ignore_ascii_case(source_modid) {
@@ -696,7 +696,7 @@ fn copy_source_model_chain_textures(
         let Some(relative) = safe_source_model_texture_reference(reference, source_modid) else {
             continue;
         };
-        let key = relative.to_string_lossy().replace('\\\\', "/").to_ascii_lowercase();
+        let key = relative.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
         if !seen.insert(key.clone()) {
             continue;
         }
