@@ -95,6 +95,9 @@ pub struct EntityBehavior {
     pub hurt_sound: Option<String>,
     pub death_sound: Option<String>,
     pub step_sound: Option<String>,
+    /// Entity texture named by the mod's own renderer class (`ns:path.png` or `path.png`).
+    #[serde(default)]
+    pub texture_hint: Option<String>,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -803,6 +806,62 @@ fn compiled_registration_from_call(
     })
 }
 
+/// Renderer class created by an `IRenderFactory` lambda or constructor reference.
+fn lambda_renderer_class(class: &ClassFile, bootstrap_index: u16) -> Option<String> {
+    let bootstrap = class.bootstrap_methods.get(bootstrap_index as usize)?;
+    for argument in &bootstrap.arguments {
+        let Some(Some(crate::bytecode::ConstantPoolEntry::MethodHandle { reference_index, .. })) =
+            class.constant_pool.get(*argument as usize) else { continue };
+        let (owner, name, descriptor) = class.member_reference(*reference_index)?;
+        if name == "<init>" { return Some(owner); }
+        if owner != class.this_name().unwrap_or("") { continue; }
+        let method = class.methods.iter().find(|m| m.name == name && m.descriptor == descriptor)?;
+        let code = method.code.as_ref()?;
+        let instructions = decode_instructions(&code.code).ok()?;
+        return instructions.iter().find(|i| i.opcode == 0xbb)
+            .and_then(|i| compiled_u16(&i.operands, 0))
+            .and_then(|index| class.class_name(index))
+            .map(str::to_owned);
+    }
+    None
+}
+
+/// First `.png` string constant of a renderer class: the entity texture it binds.
+pub fn renderer_texture_hint(class: &ClassFile) -> Option<String> {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in &instructions {
+            if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
+            if let Some(CompiledValue::Text(text)) = compiled_constant(class, instruction) {
+                if text.to_ascii_lowercase().ends_with(".png") { return Some(text); }
+            }
+        }
+    }
+    None
+}
+
+/// Model class and shadow size a compiled renderer constructor builds.
+pub fn renderer_model_info(class: &ClassFile) -> (Option<String>, Option<f64>) {
+    let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some()) else { return (None, None) };
+    let Ok(instructions) = decode_instructions(&init.code.as_ref().unwrap().code) else { return (None, None) };
+    let mut model = None;
+    let mut shadow = None;
+    for instruction in &instructions {
+        if instruction.opcode == 0xbb && model.is_none() {
+            if let Some(name) = compiled_u16(&instruction.operands, 0).and_then(|i| class.class_name(i)) {
+                if simple_name(name).starts_with("Model") { model = Some(simple_name(name).to_owned()); }
+            }
+        }
+        if (0x0b..=0x0d).contains(&instruction.opcode) || matches!(instruction.opcode, 0x12 | 0x13) {
+            if let Some(CompiledValue::Number(v)) = compiled_constant(class, instruction) {
+                if model.is_some() && shadow.is_none() && v > 0.0 && v < 8.0 { shadow = Some(v); }
+            }
+        }
+    }
+    (model, shadow)
+}
+
 fn class_texture_references(class: &ClassFile) -> Vec<String> {
     let pattern = cached_regex(r"(?i)[A-Za-z0-9_./\\-]{1,240}\.png")
         .expect("class PNG texture reference regex");
@@ -986,7 +1045,17 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
                         .map(|descriptor| descriptor.parameters.len())
                         .unwrap_or(0);
                     let _ = compiled_pop_n(&mut stack, argument_count);
-                    stack.push(CompiledValue::Null);
+                    // 1.12 renderer factories are lambdas / `RenderX::new` handles.
+                    let renderer = class.invoke_dynamic(cp_index)
+                        .and_then(|(bootstrap, _, _)| lambda_renderer_class(class, bootstrap));
+                    match renderer {
+                        Some(name) => {
+                            let object_index = objects.len();
+                            objects.push(CompiledObject { class_name: name, arguments: Vec::new() });
+                            stack.push(CompiledValue::Object(object_index));
+                        }
+                        None => stack.push(CompiledValue::Null),
+                    }
                 }
                 0xc0 | 0xc1 => {}
                 0xac..=0xb1 | 0xbf => break,
@@ -1590,7 +1659,16 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
             (entity_name.clone(), metadata)
         })
         .collect();
-    let entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
+    let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
+    for registration in &registrations {
+        let Some(path) = class_files.get(&registration.renderer_class) else { continue };
+        let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
+        if let Some(hint) = renderer_texture_hint(class.as_ref()) {
+            if let Some(entity) = entities.get_mut(&registration.entity_class) {
+                entity.behavior.texture_hint.get_or_insert(hint);
+            }
+        }
+    }
 
     if registrations.is_empty() {
         warnings.push("No supported source or compiled renderer registrations were found in the supplied roots.".to_owned());

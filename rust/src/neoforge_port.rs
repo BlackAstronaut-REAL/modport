@@ -4324,6 +4324,15 @@ fn collect_native_entity_models(
                 }
             }
             if resolved_model_class.is_empty() {
+                // Compiled renderer: its constructor builds the model.
+                let compiled_info = graph.class_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+                    .and_then(|(_, path)| fs::read(path).ok())
+                    .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+                    .map(|class| crate::mod_graph::renderer_model_info(&class));
+                if let Some((Some(model), _)) = compiled_info { resolved_model_class = model; }
+            }
+            if resolved_model_class.is_empty() {
                 warnings.push(format!(
                     "Renderer '{}' was linked to entity '{}', but no model class reference could be recovered.",
                     registration.renderer_class, entity.registry_name
@@ -4447,7 +4456,8 @@ public final class ModEntityRenderers {
     for entity in entities {
         let field = java_field_name(&entity.registry_name, "ENTITY");
         let class_name = generated_entity_class(entity);
-        let texture = find_entity_texture(resources_root, mod_id, entity)
+        let texture = entity_texture_from_hint(resources_root, mod_id, entity)
+            .or_else(|| find_entity_texture(resources_root, mod_id, entity))
             .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
             .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/steve.png\")".to_owned());
         if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
@@ -4485,6 +4495,14 @@ public final class ModEntityRenderers {
     body
 }
 
+
+/// Texture named by the mod's own renderer, if that file was copied into assets.
+fn entity_texture_from_hint(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
+    let hint = entity.behavior.texture_hint.as_deref()?.replace('\\', "/");
+    let path = hint.split_once(':').map(|(_, rest)| rest).unwrap_or(&hint).to_ascii_lowercase();
+    let root = resources_root.join("assets").join(mod_id);
+    root.join(&path).is_file().then_some(path)
+}
 
 fn find_entity_texture(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
     let namespace_root = resources_root.join("assets").join(mod_id);
