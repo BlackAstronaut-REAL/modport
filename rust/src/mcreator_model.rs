@@ -698,10 +698,17 @@ fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> 
         if additions.is_empty() { continue; }
         let field_name = animation_field_name(&class_name, animation_name, &mut used_fields);
         let length = max_time.max(0.05);
-        let looped = match clip.get("loop") {
-            Some(Value::String(value)) => value.eq_ignore_ascii_case("loop"),
-            Some(Value::Bool(value)) => *value,
-            _ => true,
+        let lower_name = animation_name.to_ascii_lowercase();
+        let one_shot = ["attack", "hurt", "death", "die", "hit", "spawn", "bite", "swing", "interact", "cast"]
+            .iter().any(|m| lower_name.contains(m));
+        let cyclic = ["walk", "run", "idle", "stand", "rest", "hover", "fly", "swim", "flap"]
+            .iter().any(|m| lower_name.contains(m));
+        let looped = if cyclic { true } else if one_shot { false } else {
+            match clip.get("loop") {
+                Some(Value::String(value)) => value.eq_ignore_ascii_case("loop"),
+                Some(Value::Bool(value)) => *value,
+                _ => false,
+            }
         };
         declarations.push(format!("\tpublic static final AnimationDefinition {field_name} = build{field_name}();"));
         let chunks: Vec<Vec<String>> = additions.chunks(channel_limit).map(|chunk| chunk.to_vec()).collect();
