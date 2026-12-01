@@ -393,6 +393,10 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
             let Some(next) = parents.get(&parent_name) else { break };
             parent_name = simple_name(next);
         }
+        // Compiled-only block classes have no Java source_text to parse. Decode their
+        // constructor setters and append an equivalent source fragment so both the
+        // NeoForge and MCreator exporters consume the same normalized property map.
+        source_text.push_str(&crate::compiled_block_properties::source_fragment(&compiled, &class));
         let Some(source_path) = class_paths.get(&class) else { continue };
         for registry in registries {
             let source = BlockSource {
