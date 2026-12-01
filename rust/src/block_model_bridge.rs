@@ -1068,6 +1068,26 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
         }
     }
 
+    fn normalize_wall_condition(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    if matches!(key.as_str(), "north" | "south" | "east" | "west") {
+                        normalize_wall_value(child);
+                    } else {
+                        normalize_wall_condition(child);
+                    }
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    normalize_wall_condition(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn visit(value: &mut Value, native_shape: Option<&str>) {
         match value {
             Value::Object(map) => {
@@ -1107,13 +1127,7 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
 
                 if native_shape == Some("wall") {
                     if let Some(when) = map.get_mut("when") {
-                        normalize_wall_value(when);
-                    }
-                    if let Some(when) = map.get_mut("OR") {
-                        visit(when, native_shape);
-                    }
-                    if let Some(when) = map.get_mut("AND") {
-                        visit(when, native_shape);
+                        normalize_wall_condition(when);
                     }
                 }
                 for child in map.values_mut() {
@@ -1349,7 +1363,7 @@ mod tests {
 
         fs::write(
             states.join("wall.json"),
-            br#"{ "variants": { "north=true,east=false,south=true,west=false": { "model": "demo:wall" } } }"#,
+            br#"{ "variants": { "north=true,east=false,south=true,west=false": { "model": "demo:wall" } }, "multipart": [{ "when": { "north": "true", "east": "false" }, "apply": { "model": "demo:wall" } }] }"#,
         ).unwrap();
         fs::write(models.join("wall.json"), br#"{ "parent": "minecraft:block/wall_post" }"#).unwrap();
 
@@ -1369,6 +1383,8 @@ mod tests {
 
         let wall: Value = serde_json::from_slice(&fs::read(target.join("wall.json")).unwrap()).unwrap();
         assert!(wall["variants"].get("north=low,east=none,south=low,west=none").is_some());
+        assert_eq!(wall["multipart"][0]["when"]["north"], "low");
+        assert_eq!(wall["multipart"][0]["when"]["east"], "none");
     }
 
     #[test]
