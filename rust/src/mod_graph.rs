@@ -1965,9 +1965,9 @@ mod tests {
             &mut entities,
         );
         let behavior = &entities["EntityPiglin"].behavior;
-        assert_eq!(behavior.living_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_AMBIENT"));
-        assert_eq!(behavior.hurt_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_HURT"));
-        assert_eq!(behavior.death_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_DEATH"));
+        assert_eq!(behavior.living_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_AMBIENT"));
+        assert_eq!(behavior.hurt_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_HURT"));
+        assert_eq!(behavior.death_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_DEATH"));
     }
 
     #[test]
