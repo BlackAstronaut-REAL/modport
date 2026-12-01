@@ -806,6 +806,77 @@ fn compiled_registration_from_call(
     })
 }
 
+/// Maps `@Owner.FIELD` sound references to the sound name each static
+/// `SoundEvent` field is registered under (`ldc "name"; ...; putstatic FIELD`).
+fn resolve_sound_event_fields(
+    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    entities: &mut BTreeMap<String, EntityMetadata>,
+) {
+    let mut names: HashMap<String, String> = HashMap::new();
+    // class -> (superclass, [ambient, hurt, death]) for inheriting mod base classes.
+    let mut hierarchy: HashMap<String, (String, [Option<String>; 3])> = HashMap::new();
+    for class in compiled.parsed_class_paths.values() {
+        let class = class.as_ref();
+        let mut slots: [Option<String>; 3] = [None, None, None];
+        for method in &class.methods {
+            let slot = match method.name.as_str() {
+                "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+                "func_70621_aR" | "getHurtSound" | "func_184601_bQ" => 1,
+                "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
+                _ => continue,
+            };
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            slots[slot] = instructions.iter().filter(|i| i.opcode == 0xb2).find_map(|i| {
+                let (owner, field, descriptor) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n))?;
+                (descriptor == "Lnet/minecraft/util/SoundEvent;").then(|| format!("{}.{}", simple_name(&owner), field))
+            });
+        }
+        hierarchy.insert(
+            simple_name(class.this_name().unwrap_or("")).to_owned(),
+            (class.super_name().map(simple_name).unwrap_or("").to_owned(), slots),
+        );
+    }
+    for class in compiled.parsed_class_paths.values() {
+        let class = class.as_ref();
+        let Some(clinit) = class.methods.iter().find(|m| m.name == "<clinit>") else { continue };
+        let Some(code) = clinit.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let owner = simple_name(class.this_name().unwrap_or("")).to_owned();
+        let mut last = None;
+        for i in &instructions {
+            if matches!(i.opcode, 0x12 | 0x13) {
+                if let Some(CompiledValue::Text(t)) = compiled_constant(class, i) { last = Some(t); }
+            } else if i.opcode == 0xb3 {
+                if let Some((_, field, descriptor)) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n)) {
+                    if descriptor == "Lnet/minecraft/util/SoundEvent;" {
+                        if let Some(name) = last.take() { names.insert(format!("{owner}.{field}"), name); }
+                    }
+                }
+            }
+        }
+    }
+    for (class_name, entity) in entities.iter_mut() {
+        let mut inherited: [Option<String>; 3] = [None, None, None];
+        let mut current = hierarchy.get(simple_name(class_name)).map(|(parent, _)| parent.clone());
+        for _ in 0..8 {
+            let Some(name) = current.take() else { break };
+            let Some((parent, slots)) = hierarchy.get(&name) else { break };
+            for (target, found) in inherited.iter_mut().zip(slots) {
+                if target.is_none() { *target = found.clone(); }
+            }
+            current = Some(parent.clone());
+        }
+        let slots = [&mut entity.behavior.living_sound, &mut entity.behavior.hurt_sound, &mut entity.behavior.death_sound];
+        for (slot, inherit) in slots.into_iter().zip(inherited) {
+            if slot.is_none() { *slot = inherit.map(|r| format!("@{r}")); }
+            if let Some(reference) = slot.as_deref().and_then(|v| v.strip_prefix('@')) {
+                *slot = names.get(reference).cloned();
+            }
+        }
+    }
+}
+
 /// Renderer class created by an `IRenderFactory` lambda or constructor reference.
 fn lambda_renderer_class(class: &ClassFile, bootstrap_index: u16) -> Option<String> {
     let bootstrap = class.bootstrap_methods.get(bootstrap_index as usize)?;
@@ -1172,9 +1243,9 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
 
     for method in &class.methods {
         let slot = match method.name.as_str() {
-            "func_70639_aQ" | "getLivingSound" => 0,
-            "func_70621_aR" | "getHurtSound" => 1,
-            "func_70673_aS" | "getDeathSound" => 2,
+            "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+            "func_70621_aR" | "getHurtSound" | "func_184601_bQ" | "getHurtSound_" => 1,
+            "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
             _ => continue,
         };
         let Some(code) = method.code.as_ref() else { continue; };
@@ -1183,6 +1254,14 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
             .find_map(|i| match compiled_constant(class, i) {
                 Some(CompiledValue::Text(t)) if !t.trim().is_empty() => Some(t),
                 _ => None,
+            })
+            .or_else(|| {
+                // 1.12: `return SoundInit.FIELD;` -- resolved after all classes are parsed.
+                instructions.iter().filter(|i| i.opcode == 0xb2).find_map(|i| {
+                    let (owner, field, descriptor) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n))?;
+                    (descriptor == "Lnet/minecraft/util/SoundEvent;")
+                        .then(|| format!("@{}.{}", simple_name(&owner), field))
+                })
             });
         if let Some(text) = text {
             match slot {
@@ -1660,6 +1739,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         })
         .collect();
     let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
+    resolve_sound_event_fields(&compiled_content, &mut entities);
     for registration in &registrations {
         let Some(path) = class_files.get(&registration.renderer_class) else { continue };
         let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
