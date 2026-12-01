@@ -197,19 +197,41 @@ fn strip_outer_parentheses(mut expression: &str) -> &str {
     }
 }
 
-fn direct_random_piece(expression: &str) -> Option<Vec<String>> {
-    let call = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
+/// Infer whether a source mod's randomPiece helper emits zero- or one-based
+/// template suffixes. Random.nextInt(n) is zero-based; only an explicit
+/// increment in the helper makes the generated resource names one-based.
+fn random_piece_index_start(source: &str) -> usize {
+    let Some(body) = java_method_body(source, "randomPiece") else { return 0 };
+    let assignment = Regex::new(
+        r"(?:int|long)\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:this\\.)?rand\\.nextInt\\s*\\("
+    ).unwrap();
+    if let Some(variable) = assignment.captures(&body).and_then(|capture| capture.get(1)) {
+        let name = regex::escape(variable.as_str());
+        let increment = Regex::new(&format!(
+            r"(?:\\+\\+\\s*{name}\\b|\\b{name}\\s*\\+\\+|\\b{name}\\s*\\+=\\s*1\\b|\\b{name}\\s*=\\s*(?:{name}\\s*\\+\\s*1|1\\s*\\+\\s*{name}))"
+        )).unwrap();
+        if increment.is_match(&body) { return 1; }
+    }
+    let inline_increment = Regex::new(
+        r"(?:this\\.)?rand\\.nextInt\\s*\\([^)]*\\)\\s*\\+\\s*1\\b"
+    ).unwrap();
+    usize::from(inline_increment.is_match(&body))
+}
+
+fn direct_random_piece(source: &str, expression: &str) -> Option<Vec<String>> {
+    let call = Regex::new(r#"randomPiece\\s*\\(\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*,\\s*(\\d+)\\s*\\)"#).unwrap();
     let capture = call.captures(expression)?;
     let folder = capture.get(1)?.as_str().trim_matches('/');
     let stem = capture.get(2)?.as_str();
     let count = capture[3].parse::<usize>().ok()?.min(512);
     if count == 0 { return None; }
-    Some((1..=count).map(|number| format!("{folder}/{stem}{number}")).collect())
+    let start = random_piece_index_start(source);
+    Some((0..count).map(|offset| format!("{folder}/{stem}{}", offset + start)).collect())
 }
 
 fn resolve_templates(source: &str, expression: &str, visited: &mut BTreeSet<String>) -> Vec<String> {
     let expression = strip_outer_parentheses(expression);
-    if let Some(values) = direct_random_piece(expression) { return values; }
+    if let Some(values) = direct_random_piece(source, expression) { return values; }
     if expression.starts_with('"') && expression.ends_with('"') && expression.len() >= 2 {
         return vec![expression[1..expression.len()-1].to_owned()];
     }
@@ -229,10 +251,10 @@ fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<
     let mut output = Vec::new();
     let random_piece_re = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
     for capture in random_piece_re.captures_iter(body) {
-        let folder = capture[1].trim_matches('/');
-        let stem = &capture[2];
-        if let Ok(count) = capture[3].parse::<usize>() {
-            for number in 1..=count.min(512) { output.push(format!("{folder}/{stem}{number}")); }
+        if let Some(call) = capture.get(0) {
+            if let Some(templates) = direct_random_piece(source, call.as_str()) {
+                output.extend(templates);
+            }
         }
     }
     let return_re = Regex::new(r"return\s+(.+?);").unwrap();
@@ -827,6 +849,72 @@ mod tests {
         assert_eq!(plan.chunk_center_offset, 8);
         assert_eq!(plan.pieces["0entry"].alternatives[0][0].templates, vec!["rooms/entry"]);
         assert_eq!(plan.pieces["0hall"].alternatives[0][0].templates,
+            vec!["rooms/hall1", "rooms/hall2", "rooms/hall3"]);
+    }
+
+    #[test]
+    fn parses_random_piece_templates_using_the_helper_index_convention() {
+        let source = r#"
+        class RandomPieceGridGenerator {
+            private GridParse grid = new GridParse("rooms.csv");
+            public void generateStructures(int chunkX, int chunkZ) {
+                GridNode node = grid.getNodeAtLocation(chunkX, chunkZ, 0, 0);
+                new WorldGenStructure(typeToStructureName(node.getPieceType())).generate(world, random,
+                    new BlockPos(chunkX * 16 + 8, 64 + node.getHeightDiff(), chunkZ * 16 + 8));
+            }
+            private String typeToStructureName(String pieceType) {
+                switch (0) {
+                    case 0: return this.pieces(pieceType);
+                    default: return "";
+                }
+            }
+            private String pieces(String pieceType) {
+                switch (pieceType) {
+                    case "hall": return this.randomPiece("rooms", "hall", 3);
+                    case "paired": return this.randomPiece("rooms", "lower", 2) + ",upper";
+                    default: return "";
+                }
+            }
+            private String extraStructureDetail(String marker) {
+                switch (marker) {
+                    case "upper": return this.randomPiece("rooms", "upper", 2) + ",12,1,1,0";
+                    default: return "";
+                }
+            }
+            private String randomPiece(String folder, String name, int count) {
+                int pick = this.rand.nextInt(count);
+                return folder + "/" + name + pick;
+            }
+            public Chunk generateChunk(int x, int z) {
+                ChunkPrimer primer = new ChunkPrimer();
+                return new Chunk(world, primer, x, z);
+            }
+        }
+        "#;
+
+        let plan = parse_grid_generator_source(source, "RandomPieceGridGenerator",
+            &[], "example", "ported").unwrap();
+        assert_eq!(plan.pieces["0hall"].alternatives[0][0].templates,
+            vec!["rooms/hall0", "rooms/hall1", "rooms/hall2"]);
+
+        let paired = &plan.pieces["0paired"].alternatives[0];
+        assert_eq!(paired[0].templates, vec!["rooms/lower0", "rooms/lower1"]);
+        assert_eq!(paired[1].templates, vec!["rooms/upper0", "rooms/upper1"]);
+        assert_eq!(paired[1].y_offset, 12);
+    }
+
+    #[test]
+    fn preserves_one_based_random_piece_helpers_when_the_source_increments() {
+        let source = r#"
+        class OneBasedGridGenerator {
+            private String randomPiece(String folder, String name, int count) {
+                int pick = this.rand.nextInt(count);
+                ++pick;
+                return folder + "/" + name + pick;
+            }
+        }
+        "#;
+        assert_eq!(direct_random_piece(source, r#"this.randomPiece("rooms", "hall", 3)"#).unwrap(),
             vec!["rooms/hall1", "rooms/hall2", "rooms/hall3"]);
     }
 
