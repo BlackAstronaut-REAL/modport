@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "y": {
+      "item": "lostinfinity:deviantstring"
+    }
+  },
+  "pattern": [
+    "yx ",
+    " x ",
+    " xy"
+  ],
+  "result": {
+    "id": "lostinfinity:unbreakablechain"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/seasand",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand6",
+        "weight": 100
+      }
+    ]
+  }
+}

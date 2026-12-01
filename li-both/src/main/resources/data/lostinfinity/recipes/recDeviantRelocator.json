@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantbone"
+    },
+    "x": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    },
+    "y": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "z": {
+      "item": "lostinfinity:sticky_hide"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:deviantrelocator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

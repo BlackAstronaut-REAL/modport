@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:launch_drive"
+    },
+    "m": {
+      "item": "lostinfinity:weightless_gem"
+    },
+    "v": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "x": {
+      "item": "lostinfinity:supermutated_batwing"
+    },
+    "y": {
+      "item": "lostinfinity:ultraflight_wing"
+    }
+  },
+  "pattern": [
+    "yay",
+    "xmx",
+    " v "
+  ],
+  "result": {
+    "item": "lostinfinity:synthetic_flight_apparatus"
+  },
+  "type": "minecraft:crafting_shaped"
+}

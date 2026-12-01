@@ -1,0 +1,30 @@
++ timeout 1500 /home/runner/work/modport/modport/modport/rust/target/release/mojmodelbridge port-neoforge /home/runner/work/modport/modport/out/li-compiled 'ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4'
+NeoForge 1.21.1 port created at /home/runner/work/modport/modport/out/li-compiled: 0 item(s), 831 block(s), 15258 resource file(s).
+Recognized but still pending: 335 entity class(es), 13 armor set(s), 133 projectile class(es).
+Detailed report: /home/runner/work/modport/modport/out/li-compiled/modport/port-analysis.json
+[WARN] Inspection only: model reconstruction and exporters are not yet wired into the Rust pipeline.
+[WARN] No legacy source behavior has been converted by this scaffold generator.
+[WARN] Run the source-driven content adapters before treating the generated project as a completed port.
+[WARN] The generated gradlew / gradlew.bat launcher downloads the pinned Gradle distribution on first build; internet access is required for that initial download.
+[WARN] Normalized 3010 copied model JSON texture reference(s) against the actual target texture files.
+[WARN] 504 native datapack recipe(s) were materialized.
+[WARN] 831 block(s) were inferred from the mod's blockstate JSON because their Java/bytecode registration could not be recovered. They receive basic Block + BlockItem registrations; source-specific properties and behavior remain unknown.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] No registered block matched GUI FABRICATION_STATION; it has a menu and screen but nothing opens it yet.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] No registered block matched GUI ITEM_CHARGER; it has a menu and screen but nothing opens it yet.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] No registered block matched GUI PORTABLE_BEACON; it has a menu and screen but nothing opens it yet.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] No registered block matched GUI SUPPLY_DEPOSIT; it has a menu and screen but nothing opens it yet.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] No registered block matched GUI SUPPLY_STORE; it has a menu and screen but nothing opens it yet.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] ... and 111 more warning(s); see port-analysis.json.
+
+real	0m4.717s
+user	0m4.583s
+sys	0m1.207s
+exit 0

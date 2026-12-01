@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gem_of_illusion"
+    },
+    "b": {
+      "item": "lostinfinity:face_tendrils"
+    },
+    "c": {
+      "item": "lostinfinity:giant_tentacle"
+    },
+    "x": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "xbx",
+    "cac",
+    "xbx"
+  ],
+  "result": {
+    "item": "lostinfinity:tentacle_synthesizer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

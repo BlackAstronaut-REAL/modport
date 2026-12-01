@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:welded_atomite"
+    },
+    "b": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "c": {
+      "item": "lostinfinity:glowing_organ"
+    },
+    "d": {
+      "item": "lostinfinity:power_control_disc"
+    },
+    "e": {
+      "item": "lostinfinity:supermutated_pelt"
+    }
+  },
+  "pattern": [
+    "aca",
+    "bdb",
+    "ebc"
+  ],
+  "result": {
+    "id": "lostinfinity:energetic_heart"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/astromud",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/astromud2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/astromud3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/astromud4",
+        "weight": 100
+      }
+    ]
+  }
+}

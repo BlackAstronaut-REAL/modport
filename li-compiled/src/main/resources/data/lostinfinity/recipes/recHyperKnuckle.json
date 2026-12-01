@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:saber_claw"
+    },
+    "m": {
+      "item": "lostinfinity:prismosis_rod"
+    },
+    "v": {
+      "item": "lostinfinity:clovinite_power_hub"
+    },
+    "x": {
+      "item": "lostinfinity:mortality_solution"
+    }
+  },
+  "pattern": [
+    "xmx",
+    "xvx",
+    " a "
+  ],
+  "result": {
+    "id": "lostinfinity:hyper_knuckle"
+  },
+  "type": "minecraft:crafting_shaped"
+}

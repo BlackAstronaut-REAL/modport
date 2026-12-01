@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:polycharge_solution"
+    },
+    "b": {
+      "item": "lostinfinity:nightmare_solution"
+    },
+    "c": {
+      "item": "lostinfinity:volatility_solution"
+    },
+    "d": {
+      "item": "lostinfinity:unstable_solution"
+    },
+    "e": {
+      "item": "lostinfinity:mastercharged_redstone"
+    },
+    "k": {
+      "item": "lostinfinity:deviantstring"
+    }
+  },
+  "pattern": [
+    " e ",
+    "akc",
+    "b d"
+  ],
+  "result": {
+    "id": "lostinfinity:gigacharge_solutions"
+  },
+  "type": "minecraft:crafting_shaped"
+}

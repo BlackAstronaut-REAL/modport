@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:quickflame_solution"
+    },
+    "v": {
+      "item": "lostinfinity:fused_synchronite"
+    },
+    "x": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    },
+    "y": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    " mx",
+    "yvv",
+    "  y"
+  ],
+  "result": {
+    "id": "lostinfinity:the_timekeeper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

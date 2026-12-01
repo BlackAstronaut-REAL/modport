@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "amount=0": {
+      "model": "lostinfinity:block/battle_snake_powerup_0"
+    },
+    "amount=1": {
+      "model": "lostinfinity:block/battle_snake_powerup_1"
+    },
+    "amount=2": {
+      "model": "lostinfinity:block/battle_snake_powerup_2"
+    }
+  }
+}

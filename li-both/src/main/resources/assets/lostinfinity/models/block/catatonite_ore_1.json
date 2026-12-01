@@ -1,0 +1,6 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "all": "lostinfinity:block/catatonite_ore_1"
+  }
+}

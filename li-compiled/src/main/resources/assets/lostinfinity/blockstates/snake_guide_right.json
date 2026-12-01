@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/snake_guide_right",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/snake_guide_right",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/snake_guide_right"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/snake_guide_right",
+      "y": 90
+    }
+  }
+}

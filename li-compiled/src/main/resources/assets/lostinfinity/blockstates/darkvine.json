@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/darkvine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/darkvine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/darkvine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/darkvine4",
+        "weight": 100
+      }
+    ]
+  }
+}

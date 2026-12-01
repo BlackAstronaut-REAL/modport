@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/forgeshroom_blue",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_blue2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_blue3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_blue4",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/fungal_astromud_blue",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astromud_blue2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astromud_blue3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astromud_blue4",
+        "weight": 100
+      }
+    ]
+  }
+}

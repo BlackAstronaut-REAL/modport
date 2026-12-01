@@ -1,0 +1,46 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/skyloom",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/skyloom10",
+        "weight": 100
+      }
+    ]
+  }
+}

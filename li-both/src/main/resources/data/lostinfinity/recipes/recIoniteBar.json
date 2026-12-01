@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    },
+    {
+      "item": "ionite"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:ionite_bar"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

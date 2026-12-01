@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    },
+    "v": {
+      "item": "lostinfinity:deviant_shard"
+    },
+    "x": {
+      "item": "lostinfinity:electrolysis_solution"
+    }
+  },
+  "pattern": [
+    " vx",
+    "xax",
+    "xv "
+  ],
+  "result": {
+    "id": "lostinfinity:electrolytic_rod"
+  },
+  "type": "minecraft:crafting_shaped"
+}

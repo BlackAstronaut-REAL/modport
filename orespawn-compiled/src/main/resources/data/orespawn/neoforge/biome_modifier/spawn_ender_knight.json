@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 4,
+    "minCount": 2,
+    "type": "orespawn:ender_knight",
+    "weight": 4
+  },
+  "type": "neoforge:add_spawns"
+}

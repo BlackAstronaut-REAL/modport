@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "m": {
+      "item": "lostinfinity:stone_of_rebirth"
+    },
+    "v": {
+      "item": "minecraft:tnt"
+    },
+    "x": {
+      "item": "lostinfinity:incarnation_of_the_bomb"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_iron"
+    }
+  },
+  "pattern": [
+    " vx",
+    "may",
+    "ay "
+  ],
+  "result": {
+    "item": "lostinfinity:tnt_strapper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

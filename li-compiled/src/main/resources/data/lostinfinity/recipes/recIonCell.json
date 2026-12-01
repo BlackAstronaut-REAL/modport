@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:organic_fuse"
+    },
+    "v": {
+      "item": "lostinfinity:ion_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:metallicized_rock"
+    }
+  },
+  "pattern": [
+    " xx",
+    "xvx",
+    "ax "
+  ],
+  "result": {
+    "id": "lostinfinity:ion_cell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

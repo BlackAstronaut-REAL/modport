@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:matter_condenser"
+    },
+    "c": {
+      "item": "lostinfinity:exothermite"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "cxc",
+    "xax",
+    "cxc"
+  ],
+  "result": {
+    "count": 4,
+    "id": "lostinfinity:fabric_reformulator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

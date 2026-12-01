@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "v": {
+      "item": "lostinfinity:malachite_inclinometer"
+    },
+    "x": {
+      "item": "lostinfinity:geocoordinated_orb"
+    },
+    "y": {
+      "item": "lostinfinity:starcut_metal"
+    }
+  },
+  "pattern": [
+    " yx",
+    " vy",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:gravitator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

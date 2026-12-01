@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "x": {
+      "item": "lostinfinity:blazingstar"
+    },
+    "y": {
+      "item": "lostinfinity:moltendiamond"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_string"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:starstorm"
+  },
+  "type": "minecraft:crafting_shaped"
+}

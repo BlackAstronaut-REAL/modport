@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "orespawn:mantis",
+    "weight": 1
+  },
+  "type": "neoforge:add_spawns"
+}

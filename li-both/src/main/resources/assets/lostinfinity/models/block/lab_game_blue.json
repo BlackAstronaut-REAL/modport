@@ -1,0 +1,6 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "all": "lostinfinity:block/lab_game_starter_blue"
+  }
+}

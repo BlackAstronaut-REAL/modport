@@ -1,0 +1,75 @@
+{
+  "variants": {
+    "axis=none": [
+      {
+        "model": "lostinfinity:block/sunderwood_sap"
+      }
+    ],
+    "axis=x": [
+      {
+        "model": "lostinfinity:block/sunderwood_sap",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap2",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap3",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap4",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y": [
+      {
+        "model": "lostinfinity:block/sunderwood_sap",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap4",
+        "weight": 100
+      }
+    ],
+    "axis=z": [
+      {
+        "model": "lostinfinity:block/sunderwood_sap",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap2",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap3",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/sunderwood_sap4",
+        "weight": 100,
+        "x": 90
+      }
+    ]
+  }
+}

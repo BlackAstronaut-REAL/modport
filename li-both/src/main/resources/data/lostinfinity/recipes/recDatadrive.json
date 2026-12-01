@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:masterfaceted_quartz"
+    },
+    {
+      "item": "lostinfinity:mastercharged_redstone"
+    },
+    {
+      "item": "lostinfinity:celestialiron"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:datadrive"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

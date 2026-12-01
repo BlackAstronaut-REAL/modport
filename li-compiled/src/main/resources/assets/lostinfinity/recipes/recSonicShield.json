@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "x": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "z": {
+      "item": "lostinfinity:voidcut_metal"
+    }
+  },
+  "pattern": [
+    "xax",
+    "aza",
+    "xax"
+  ],
+  "result": {
+    "item": "lostinfinity:sonic_shield"
+  },
+  "type": "minecraft:crafting_shaped"
+}

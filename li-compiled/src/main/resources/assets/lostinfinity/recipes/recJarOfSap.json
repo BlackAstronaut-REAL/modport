@@ -1,0 +1,23 @@
+{
+  "key": {
+    "v": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "x": {
+      "item": "lostinfinity:burning_sap"
+    },
+    "y": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "vxv",
+    "yxy"
+  ],
+  "result": {
+    "count": 3,
+    "item": "lostinfinity:jar_of_sap"
+  },
+  "type": "minecraft:crafting_shaped"
+}

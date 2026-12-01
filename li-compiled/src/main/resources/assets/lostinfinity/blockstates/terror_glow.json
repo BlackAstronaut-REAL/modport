@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/terror_glow"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/terror_glow_on"
+    }
+  }
+}

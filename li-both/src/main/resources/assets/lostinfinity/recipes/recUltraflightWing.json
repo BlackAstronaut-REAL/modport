@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_wing"
+    },
+    "x": {
+      "item": "lostinfinity:ultralight_dust"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:ultraflight_wing"
+  },
+  "type": "minecraft:crafting_shaped"
+}

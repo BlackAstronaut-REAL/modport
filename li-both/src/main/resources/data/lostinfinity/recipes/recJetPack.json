@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_fang"
+    },
+    "b": {
+      "item": "lostinfinity:gas_filled_balloon"
+    },
+    "c": {
+      "item": "lostinfinity:spark_chamber"
+    },
+    "d": {
+      "item": "lostinfinity:supermutated_sand"
+    },
+    "e": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "dad",
+    "ebe",
+    "aca"
+  ],
+  "result": {
+    "id": "lostinfinity:jet_pack"
+  },
+  "type": "minecraft:crafting_shaped"
+}

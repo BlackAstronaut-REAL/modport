@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:plated_bone"
+    },
+    "v": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "x": {
+      "item": "lostinfinity:glowing_globes"
+    },
+    "y": {
+      "item": "lostinfinity:glow_bulb"
+    }
+  },
+  "pattern": [
+    "xy ",
+    " av",
+    " va"
+  ],
+  "result": {
+    "item": "lostinfinity:signal_receiver"
+  },
+  "type": "minecraft:crafting_shaped"
+}

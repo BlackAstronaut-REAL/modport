@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_ocean",
+  "spawners": {
+    "maxCount": 10,
+    "minCount": 6,
+    "type": "orespawn:attack_squid",
+    "weight": 12
+  },
+  "type": "neoforge:add_spawns"
+}

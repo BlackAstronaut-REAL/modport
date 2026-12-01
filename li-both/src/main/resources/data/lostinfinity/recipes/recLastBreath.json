@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:last_breath"
+    },
+    "m": {
+      "item": "lostinfinity:incarnation_of_the_sword"
+    },
+    "x": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "y": {
+      "item": "lostinfinity:amber"
+    }
+  },
+  "pattern": [
+    " yx",
+    "xmy",
+    "ax "
+  ],
+  "result": {
+    "id": "lostinfinity:dominator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

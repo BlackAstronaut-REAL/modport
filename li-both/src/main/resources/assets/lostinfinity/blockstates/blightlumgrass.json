@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightlumgrass",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumgrass8",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/logs_archblighted_top",
+    "side": "lostinfinity:block/logs_archblighted_side2"
+  }
+}

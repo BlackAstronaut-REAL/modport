@@ -1,0 +1,7 @@
+{
+  "parent": "block/carpet",
+  "textures": {
+    "particle": "lostinfinity:block/fossil_track",
+    "wool": "lostinfinity:block/fossil_track"
+  }
+}

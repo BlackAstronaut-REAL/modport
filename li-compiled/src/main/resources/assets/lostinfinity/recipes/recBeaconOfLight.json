@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "m": {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    "v": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "y": {
+      "item": "lostinfinity:annealed_glass"
+    }
+  },
+  "pattern": [
+    "my ",
+    "yyv",
+    " va"
+  ],
+  "result": {
+    "item": "lostinfinity:beacon_of_light"
+  },
+  "type": "minecraft:crafting_shaped"
+}

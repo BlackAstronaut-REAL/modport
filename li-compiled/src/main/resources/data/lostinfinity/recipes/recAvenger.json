@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:everlasting_warlord"
+    },
+    "b": {
+      "item": "lostinfinity:catatonite_ingot"
+    },
+    "c": {
+      "item": "lostinfinity:velocitized_femur"
+    },
+    "d": {
+      "item": "lostinfinity:electrical_blubber"
+    },
+    "e": {
+      "item": "lostinfinity:welded_atomite"
+    }
+  },
+  "pattern": [
+    "cde",
+    "dad",
+    " b "
+  ],
+  "result": {
+    "id": "lostinfinity:avenger"
+  },
+  "type": "minecraft:crafting_shaped"
+}

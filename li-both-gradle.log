@@ -1,0 +1,167 @@
++ cd /home/runner/work/modport/modport/out/li-both
++ chmod +x gradlew
++ timeout 2400 ./gradlew build --no-daemon -q
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/registry/ModCreativeTabs.java:9: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+                                                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/registry/ModCreativeTabs.java:9: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+                                                                        ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBionicVeggitronChestplate.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBionicVeggitronBoots.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBionicVeggitronHelmet.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBionicVeggitronLeggings.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystChestplate.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystBoots.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystHelmet.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystLeggings.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystPrimeChestplate.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystPrimeBoots.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystPrimeHelmet.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorBlightcystPrimeLeggings.java:40: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorCelestialHeadguard.java:32: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorFiltrationMask.java:32: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorGraviteriumChestplate.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorGraviteriumBoots.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorGraviteriumHelmet.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorGraviteriumLeggings.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorPlasmythicChestplate.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorPlasmythicBoots.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorPlasmythicHelmet.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorPlasmythicLeggings.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosChestplate.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosBoots.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosHelmet.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosLeggings.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosPrimeChestplate.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosPrimeBoots.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosPrimeHelmet.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorSpectrosPrimeLeggings.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonChestplate.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonBoots.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonHelmet.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonLeggings.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonPrimeChestplate.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonPrimeBoots.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonPrimeHelmet.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVampyreonPrimeLeggings.java:39: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonChestplate.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonBoots.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonHelmet.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonLeggings.java:38: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonPrimeChestplate.java:41: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonPrimeBoots.java:41: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonPrimeHelmet.java:41: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/item/CustomArmorVitralitonPrimeLeggings.java:41: warning: [removal] initializeClient(Consumer<IClientItemExtensions>) in Item has been deprecated and marked for removal
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
+                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModArmorModels.java:19: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModArmorModels.java:19: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                                        ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModScreens.java:15: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModScreens.java:15: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                                        ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModEntityRenderers.java:19: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                ^
+/home/runner/work/modport/modport/out/li-both/src/main/java/com/modport/lostinfinity/client/ModEntityRenderers.java:19: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                                        ^
+54 warnings
+exit 0

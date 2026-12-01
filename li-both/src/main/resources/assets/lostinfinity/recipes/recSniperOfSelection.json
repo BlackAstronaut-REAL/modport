@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:sword_of_selection"
+    },
+    "b": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "c": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "d": {
+      "item": "lostinfinity:weightless_gem"
+    },
+    "e": {
+      "item": "lostinfinity:serpentine_bar"
+    },
+    "k": {
+      "item": "lostinfinity:direct_weapon_convertor"
+    }
+  },
+  "pattern": [
+    "kec",
+    "ebe",
+    "dae"
+  ],
+  "result": {
+    "item": "lostinfinity:sniper_of_selection"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "k": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "m": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "v": {
+      "item": "lostinfinity:heat_resistant_glass"
+    }
+  },
+  "pattern": [
+    "ama",
+    "ava",
+    "kaa"
+  ],
+  "result": {
+    "item": "lostinfinity:time_trigger"
+  },
+  "type": "minecraft:crafting_shaped"
+}

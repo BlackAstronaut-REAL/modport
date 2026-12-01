@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    },
+    {
+      "item": "lostinfinity:auradine"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:auradine_disc"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

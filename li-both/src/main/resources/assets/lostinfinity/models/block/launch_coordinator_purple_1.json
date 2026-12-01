@@ -1,0 +1,6 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "all": "lostinfinity:block/launch_coordinator_purple_1"
+  }
+}

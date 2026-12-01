@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/champion_steel_beam",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/champion_steel_beam",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/champion_steel_beam"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/champion_steel_beam",
+      "y": 90
+    }
+  }
+}

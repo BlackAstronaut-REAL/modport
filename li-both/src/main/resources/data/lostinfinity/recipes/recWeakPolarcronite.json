@@ -1,0 +1,22 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:volatility_solution"
+    },
+    "x": {
+      "item": "lostinfinity:positive_magnecronite"
+    },
+    "y": {
+      "item": "lostinfinity:negative_magnecronite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xmy",
+    "yyy"
+  ],
+  "result": {
+    "id": "lostinfinity:weak_polarcronite"
+  },
+  "type": "minecraft:crafting_shaped"
+}

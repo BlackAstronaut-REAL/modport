@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_wheat"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:trialllama"
+  },
+  "type": "minecraft:crafting_shaped"
+}

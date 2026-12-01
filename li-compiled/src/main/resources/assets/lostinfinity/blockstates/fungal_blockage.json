@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/fungal_blockage",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_blockage2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_blockage3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_blockage4",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/fungal_blockage_clear"
+      }
+    ]
+  }
+}

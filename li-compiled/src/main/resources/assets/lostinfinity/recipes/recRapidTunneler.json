@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:fractured_multiversite"
+    },
+    "b": {
+      "item": "lostinfinity:bioluminescent_power_supply"
+    },
+    "c": {
+      "item": "lostinfinity:super_booster"
+    }
+  },
+  "pattern": [
+    " ab",
+    "a a",
+    "ca "
+  ],
+  "result": {
+    "item": "lostinfinity:rapid_tunneling_device"
+  },
+  "type": "minecraft:crafting_shaped"
+}

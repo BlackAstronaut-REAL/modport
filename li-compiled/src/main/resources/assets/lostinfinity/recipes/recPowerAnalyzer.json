@@ -1,0 +1,22 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:heat_resistant_glass"
+    },
+    "v": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "xx ",
+    "xmv",
+    "  x"
+  ],
+  "result": {
+    "item": "lostinfinity:power_analyzer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

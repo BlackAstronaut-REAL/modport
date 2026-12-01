@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:bioluminescent_power_supply"
+    },
+    "v": {
+      "item": "lostinfinity:crystallized_alloy"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "vvv",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:augmentor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

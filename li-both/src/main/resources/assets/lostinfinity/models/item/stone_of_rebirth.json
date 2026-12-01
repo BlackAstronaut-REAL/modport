@@ -1,0 +1,6 @@
+{
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/stone_of_rebirth"
+  }
+}

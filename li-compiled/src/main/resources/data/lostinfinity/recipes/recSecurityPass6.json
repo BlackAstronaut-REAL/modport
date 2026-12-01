@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:security_pass_5"
+    },
+    {
+      "item": "lostinfinity:etherflower"
+    },
+    {
+      "item": "lostinfinity:synthesized_astrometal"
+    },
+    {
+      "item": "lostinfinity:synthesized_astrometal"
+    },
+    {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:security_pass_6"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

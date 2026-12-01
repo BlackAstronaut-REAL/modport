@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:serpentine_shield"
+    },
+    {
+      "item": "lostinfinity:phototenzyte_ingot"
+    },
+    {
+      "item": "lostinfinity:luminescent_stingers"
+    },
+    {
+      "item": "lostinfinity:luminescent_stingers"
+    },
+    {
+      "item": "lostinfinity:gem_cruelty"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:rift_maker"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/champion_carpet_bombers_cut",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/champion_carpet_bombers_cut",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/champion_carpet_bombers_cut"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/champion_carpet_bombers_cut",
+      "y": 90
+    }
+  }
+}

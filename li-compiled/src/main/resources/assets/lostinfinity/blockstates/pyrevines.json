@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/pyrevines",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/pyrevines2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/pyrevines3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/pyrevines4",
+        "weight": 100
+      }
+    ]
+  }
+}

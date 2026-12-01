@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:fused_synchronite"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:power_fuel"
+    },
+    "d": {
+      "item": "lostinfinity:ultrapowered_capacitor"
+    },
+    "e": {
+      "item": "lostinfinity:laser_pointer"
+    }
+  },
+  "pattern": [
+    "caa",
+    "eba",
+    "cdb"
+  ],
+  "result": {
+    "item": "lostinfinity:laser_gun"
+  },
+  "type": "minecraft:crafting_shaped"
+}

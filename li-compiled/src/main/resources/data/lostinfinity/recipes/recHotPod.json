@@ -1,0 +1,23 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:clovinite"
+    },
+    "y": {
+      "item": "lostinfinity:heat_resistant_glass"
+    },
+    "z": {
+      "item": "lostinfinity:ember_pods"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yzy",
+    "xxx"
+  ],
+  "result": {
+    "count": 3,
+    "id": "lostinfinity:hot_pod"
+  },
+  "type": "minecraft:crafting_shaped"
+}

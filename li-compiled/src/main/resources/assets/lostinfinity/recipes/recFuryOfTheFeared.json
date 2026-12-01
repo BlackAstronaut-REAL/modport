@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:the_apex"
+    },
+    "k": {
+      "item": "lostinfinity:gaze_of_nightmares"
+    },
+    "m": {
+      "item": "lostinfinity:gem_ambition"
+    },
+    "v": {
+      "item": "lostinfinity:myrite_chunk"
+    }
+  },
+  "pattern": [
+    "kvv",
+    "m a",
+    "kvv"
+  ],
+  "result": {
+    "item": "lostinfinity:fury_of_the_feared"
+  },
+  "type": "minecraft:crafting_shaped"
+}

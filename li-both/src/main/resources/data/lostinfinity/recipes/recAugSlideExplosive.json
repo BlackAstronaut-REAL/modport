@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:vile_sac"
+    },
+    {
+      "item": "lostinfinity:vile_sac"
+    },
+    {
+      "item": "lostinfinity:vile_sac"
+    },
+    {
+      "item": "lostinfinity:explosive_sack"
+    },
+    {
+      "item": "lostinfinity:explosive_sack"
+    },
+    {
+      "item": "lostinfinity:explosive_sack"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_explosive"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

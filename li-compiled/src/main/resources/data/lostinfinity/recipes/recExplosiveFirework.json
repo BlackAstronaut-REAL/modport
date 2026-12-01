@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:fireblood_solution"
+    },
+    {
+      "item": "lostinfinity:quickflame_solution"
+    },
+    {
+      "item": "minecraft:fireworks"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:explosive_strapped_firework"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_shell"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:trialshulker"
+  },
+  "type": "minecraft:crafting_shaped"
+}

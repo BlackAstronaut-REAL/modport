@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/starforge_declogger_top",
+    "east": "lostinfinity:block/starforge_declogger_side",
+    "north": "lostinfinity:block/starforge_declogger_side",
+    "particle": "lostinfinity:block/starforge_declogger_top",
+    "south": "lostinfinity:block/starforge_declogger_side",
+    "up": "lostinfinity:block/starforge_declogger_top",
+    "west": "lostinfinity:block/starforge_declogger_side"
+  }
+}

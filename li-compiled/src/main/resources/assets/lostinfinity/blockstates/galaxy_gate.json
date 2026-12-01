@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/galaxy_gate"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/galaxy_gate_pass"
+    }
+  }
+}

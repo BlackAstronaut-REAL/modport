@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "lostinfinity:imbuedcrystal"
+    },
+    {
+      "item": "lostinfinity:darkconcoction"
+    },
+    {
+      "item": "lostinfinity:magic_stone"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:magical_book"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

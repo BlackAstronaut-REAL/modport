@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:spectral_ingot"
+    },
+    "x": {
+      "item": "lostinfinity:electrified_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:gem_vengeance"
+    },
+    "z": {
+      "item": "lostinfinity:axiomavorum"
+    }
+  },
+  "pattern": [
+    "aza",
+    "xyx",
+    "axa"
+  ],
+  "result": {
+    "id": "lostinfinity:axiom_celestarium"
+  },
+  "type": "minecraft:crafting_shaped"
+}

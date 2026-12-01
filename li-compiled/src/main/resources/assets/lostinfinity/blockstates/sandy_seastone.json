@@ -1,0 +1,78 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/sandy_seastone",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone2",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone3",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone4",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone5",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone6",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone7",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone8",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone9",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone10",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone11",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/sandy_seastone12",
+        "weight": 50
+      },
+      {
+        "model": "lostinfinity:block/seasand",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seasand6",
+        "weight": 100
+      }
+    ]
+  }
+}

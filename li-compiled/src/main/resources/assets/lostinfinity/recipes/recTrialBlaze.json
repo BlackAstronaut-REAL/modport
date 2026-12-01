@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_flame"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:trialblaze"
+  },
+  "type": "minecraft:crafting_shaped"
+}

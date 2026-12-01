@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/logs_celestial_top",
+    "east": "lostinfinity:block/logs_celestial_side",
+    "north": "lostinfinity:block/logs_celestial_side",
+    "particle": "lostinfinity:block/logs_celestial_side",
+    "south": "lostinfinity:block/logs_celestial_side",
+    "up": "lostinfinity:block/logs_celestial_top",
+    "west": "lostinfinity:block/logs_celestial_side"
+  }
+}

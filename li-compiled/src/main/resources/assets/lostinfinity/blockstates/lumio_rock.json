@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/lumio_rock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumio_rock8",
+        "weight": 100
+      }
+    ]
+  }
+}

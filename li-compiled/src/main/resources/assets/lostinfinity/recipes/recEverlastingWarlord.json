@@ -1,0 +1,28 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:exothermite"
+    },
+    "e": {
+      "item": "lostinfinity:solar_spear"
+    },
+    "f": {
+      "item": "lostinfinity:fused_synchronite"
+    },
+    "v": {
+      "item": "lostinfinity:voidsplit_bone"
+    },
+    "x": {
+      "item": "lostinfinity:hyper_knuckle"
+    }
+  },
+  "pattern": [
+    "dfd",
+    "xve",
+    " v "
+  ],
+  "result": {
+    "item": "lostinfinity:everlasting_warlord"
+  },
+  "type": "minecraft:crafting_shaped"
+}

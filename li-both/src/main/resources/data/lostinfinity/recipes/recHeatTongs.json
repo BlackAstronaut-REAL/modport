@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:moltendiamond"
+    },
+    "x": {
+      "item": "lostinfinity:superheatedingot"
+    }
+  },
+  "pattern": [
+    "x x",
+    "x x",
+    "xax"
+  ],
+  "result": {
+    "id": "lostinfinity:heat_resistant_tongs"
+  },
+  "type": "minecraft:crafting_shaped"
+}

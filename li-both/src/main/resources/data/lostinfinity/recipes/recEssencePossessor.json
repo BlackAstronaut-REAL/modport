@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:entangled_heart"
+    },
+    "b": {
+      "item": "lostinfinity:sunstone_dust"
+    },
+    "c": {
+      "item": "lostinfinity:debt_collector"
+    },
+    "d": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "bdc",
+    "abd",
+    "b d"
+  ],
+  "result": {
+    "id": "lostinfinity:essence_possessor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:flurry_of_the_forbidden"
+    },
+    "b": {
+      "item": "lostinfinity:linked_bone"
+    },
+    "c": {
+      "item": "lostinfinity:ethercut_metal"
+    },
+    "d": {
+      "item": "lostinfinity:starcut_metal"
+    },
+    "e": {
+      "item": "lostinfinity:giant_heart"
+    }
+  },
+  "pattern": [
+    "cbd",
+    "bae",
+    "dbc"
+  ],
+  "result": {
+    "id": "lostinfinity:death_mark"
+  },
+  "type": "minecraft:crafting_shaped"
+}

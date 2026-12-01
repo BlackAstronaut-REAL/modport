@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/micro_rocket",
+    "east": "lostinfinity:block/micro_rocket",
+    "north": "lostinfinity:block/micro_rocket",
+    "particle": "lostinfinity:block/micro_rocket",
+    "south": "lostinfinity:block/micro_rocket",
+    "up": "lostinfinity:block/micro_rocket",
+    "west": "lostinfinity:block/micro_rocket"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/lumcubes",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumcubes2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumcubes3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/lumcubes4",
+        "weight": 100
+      }
+    ]
+  }
+}

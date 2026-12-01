@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/nicronium_infuser"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/nicronium_infuser_on"
+    }
+  }
+}

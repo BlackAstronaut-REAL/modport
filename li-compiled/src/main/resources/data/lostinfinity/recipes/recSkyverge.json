@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:celestialiron"
+    },
+    "x": {
+      "item": "lostinfinity:gem_aspiration"
+    },
+    "y": {
+      "item": "lostinfinity:deviantbearhide"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:theskyverge"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "c": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    },
+    "x": {
+      "item": "lostinfinity:multiversite_plates"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xcx"
+  ],
+  "result": {
+    "item": "lostinfinity:cthulhu_spawner"
+  },
+  "type": "minecraft:crafting_shaped"
+}

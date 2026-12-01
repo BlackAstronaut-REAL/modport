@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:dangerous_accelerant"
+    },
+    "b": {
+      "item": "lostinfinity:velocitized_femur"
+    },
+    "c": {
+      "item": "lostinfinity:radion_ingot"
+    },
+    "d": {
+      "item": "lostinfinity:reconfigured_matter"
+    },
+    "e": {
+      "item": "lostinfinity:ghostly_husk"
+    }
+  },
+  "pattern": [
+    "dcc",
+    "aec",
+    "bac"
+  ],
+  "result": {
+    "id": "lostinfinity:ethereal_grasp"
+  },
+  "type": "minecraft:crafting_shaped"
+}

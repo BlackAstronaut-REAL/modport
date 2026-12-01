@@ -1,0 +1,31 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 3,
+                "min": 2
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:reactive_crystal_xerovium",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:deviantllama_titan",
+      "rolls": 1
+    }
+  ]
+}

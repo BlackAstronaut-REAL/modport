@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/cavevine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavevine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavevine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavevine4",
+        "weight": 100
+      }
+    ]
+  }
+}

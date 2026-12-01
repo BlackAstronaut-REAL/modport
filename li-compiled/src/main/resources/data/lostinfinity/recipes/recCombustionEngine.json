@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "c": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xcx"
+  ],
+  "result": {
+    "id": "lostinfinity:combustion_engine"
+  },
+  "type": "minecraft:crafting_shaped"
+}

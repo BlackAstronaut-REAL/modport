@@ -1,0 +1,19 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:gigacharge_solutions"
+    },
+    "x": {
+      "item": "lostinfinity:potent_polarcronite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xmx",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:powerful_polarcronite"
+  },
+  "type": "minecraft:crafting_shaped"
+}

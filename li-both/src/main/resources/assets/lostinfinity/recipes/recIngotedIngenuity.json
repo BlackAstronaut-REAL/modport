@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cube_ingenuity"
+    },
+    "x": {
+      "item": "lostinfinity:deviantshulkershell"
+    },
+    "y": {
+      "item": "lostinfinity:celestialdiamond"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:gem_ingenuity"
+  },
+  "type": "minecraft:crafting_shaped"
+}

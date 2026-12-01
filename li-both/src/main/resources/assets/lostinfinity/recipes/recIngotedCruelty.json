@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cube_cruelty"
+    },
+    "x": {
+      "item": "lostinfinity:deviantshulkershell"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:gem_cruelty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

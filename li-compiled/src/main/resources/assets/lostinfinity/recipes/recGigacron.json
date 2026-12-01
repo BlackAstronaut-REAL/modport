@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:sonic_shield"
+    },
+    "m": {
+      "item": "lostinfinity:hard_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "z": {
+      "item": "lostinfinity:gem_ambition"
+    }
+  },
+  "pattern": [
+    "xax",
+    "mzm",
+    "xmx"
+  ],
+  "result": {
+    "item": "lostinfinity:gigacron"
+  },
+  "type": "minecraft:crafting_shaped"
+}

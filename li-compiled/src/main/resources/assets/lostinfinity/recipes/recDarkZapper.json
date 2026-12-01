@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:arc_zapper"
+    },
+    "b": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "c": {
+      "item": "lostinfinity:auradine_disc"
+    },
+    "d": {
+      "item": "lostinfinity:everwatching_eye"
+    },
+    "e": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    }
+  },
+  "pattern": [
+    " bb",
+    "dea",
+    " bc"
+  ],
+  "result": {
+    "item": "lostinfinity:dark_zapper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

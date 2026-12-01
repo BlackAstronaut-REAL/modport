@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "v": {
+      "item": "lostinfinity:anti_radar_chip"
+    },
+    "x": {
+      "item": "lostinfinity:cerulean_lens"
+    }
+  },
+  "pattern": [
+    "ava",
+    "vxv",
+    "ava"
+  ],
+  "result": {
+    "item": "lostinfinity:cloaking_device"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,19 @@
+{
+  "key": {
+    "y": {
+      "item": "lostinfinity:organic_calcium"
+    },
+    "z": {
+      "item": "lostinfinity:plated_bone"
+    }
+  },
+  "pattern": [
+    "yy ",
+    " z ",
+    " yy"
+  ],
+  "result": {
+    "id": "lostinfinity:bone_blocks"
+  },
+  "type": "minecraft:crafting_shaped"
+}

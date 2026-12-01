@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/sunderwood_planks",
+    "east": "lostinfinity:block/sunderwood_planks",
+    "north": "lostinfinity:block/sunderwood_planks",
+    "particle": "lostinfinity:block/sunderwood_planks",
+    "south": "lostinfinity:block/sunderwood_planks",
+    "up": "lostinfinity:block/sunderwood_planks",
+    "west": "lostinfinity:block/sunderwood_planks"
+  }
+}

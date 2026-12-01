@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:arc_blaster"
+    },
+    "v": {
+      "item": "lostinfinity:darkworld_data_chip"
+    },
+    "x": {
+      "item": "lostinfinity:high_speed_wire"
+    },
+    "y": {
+      "item": "lostinfinity:nanofluoric_acid"
+    }
+  },
+  "pattern": [
+    " xv",
+    "xmy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:holo_point"
+  },
+  "type": "minecraft:crafting_shaped"
+}

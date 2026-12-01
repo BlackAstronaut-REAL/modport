@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/generator_top",
+    "east": "lostinfinity:block/shockwave_generator",
+    "north": "lostinfinity:block/shockwave_generator",
+    "particle": "lostinfinity:block/shockwave_generator",
+    "south": "lostinfinity:block/shockwave_generator",
+    "up": "lostinfinity:block/generator_top",
+    "west": "lostinfinity:block/shockwave_generator"
+  }
+}

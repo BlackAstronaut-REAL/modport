@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    },
+    "b": {
+      "item": "lostinfinity:nightmare_solution"
+    },
+    "c": {
+      "item": "lostinfinity:darksteel_sheets"
+    },
+    "d": {
+      "item": "lostinfinity:dark_magic_powder"
+    }
+  },
+  "pattern": [
+    "bcd",
+    " ac",
+    "a b"
+  ],
+  "result": {
+    "item": "lostinfinity:nightmare_pickaxe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

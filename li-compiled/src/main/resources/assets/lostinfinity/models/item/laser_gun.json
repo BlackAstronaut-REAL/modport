@@ -1,0 +1,91 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        -3
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        -3
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        1,
+        -8
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        1,
+        -8
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/laser_gun_charging",
+      "predicate": {
+        "lostinfinity:charging": 1
+      }
+    },
+    {
+      "model": "lostinfinity:item/laser_gun_charged",
+      "predicate": {
+        "lostinfinity:charge": 1,
+        "lostinfinity:charging": 1
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/laser_gun"
+  }
+}

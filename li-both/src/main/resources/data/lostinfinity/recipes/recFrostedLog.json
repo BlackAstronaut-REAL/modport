@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "y": {
+      "item": "lostinfinity:frozen_ingot"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:frosted_log"
+  },
+  "type": "minecraft:crafting_shaped"
+}

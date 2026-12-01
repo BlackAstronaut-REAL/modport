@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "minecraft:ender_eye"
+    },
+    "x": {
+      "item": "minecraft:stick"
+    },
+    "y": {
+      "item": "minecraft:nether_star"
+    }
+  },
+  "pattern": [
+    "yay",
+    " x ",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:celestialminerspickaxe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

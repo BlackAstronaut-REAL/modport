@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ghostly_husk"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:toothy_tendril"
+    },
+    "d": {
+      "item": "lostinfinity:electrolytic_rod"
+    },
+    "e": {
+      "item": "lostinfinity:mortality_solution"
+    }
+  },
+  "pattern": [
+    "bcb",
+    "ade",
+    "ade"
+  ],
+  "result": {
+    "id": "lostinfinity:infinity_trident"
+  },
+  "type": "minecraft:crafting_shaped"
+}

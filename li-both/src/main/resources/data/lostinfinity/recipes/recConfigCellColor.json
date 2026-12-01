@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:mastercharged_redstone"
+    },
+    {
+      "item": "lostinfinity:volatility_solution"
+    },
+    {
+      "item": "lostinfinity:celestialiron"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:configuration_cell_color"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

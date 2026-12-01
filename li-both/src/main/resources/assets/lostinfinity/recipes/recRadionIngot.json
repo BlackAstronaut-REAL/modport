@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    },
+    {
+      "item": "lostinfinity:radion_fragment"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:radion_ingot"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

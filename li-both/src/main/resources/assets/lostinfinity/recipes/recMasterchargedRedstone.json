@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:ghostly_redstone"
+    },
+    "y": {
+      "item": "lostinfinity:celestialredstone"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "x y",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:mastercharged_redstone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/launch_coordinator_blue_1",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/launch_coordinator_blue_1",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/launch_coordinator_blue_1"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/launch_coordinator_blue_1",
+      "y": 90
+    }
+  }
+}

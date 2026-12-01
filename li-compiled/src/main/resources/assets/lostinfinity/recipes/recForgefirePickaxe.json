@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:blazingstar"
+    },
+    "x": {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    "y": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "z": {
+      "item": "lostinfinity:superchargedcell"
+    }
+  },
+  "pattern": [
+    "yay",
+    "yzy",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:forgefirepickaxe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "k": {
+      "item": "lostinfinity:starstorm"
+    },
+    "x": {
+      "item": "lostinfinity:gem_anxiety"
+    },
+    "y": {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    "z": {
+      "item": "lostinfinity:spectral_ingot"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zky",
+    "az "
+  ],
+  "result": {
+    "item": "lostinfinity:comet_shower"
+  },
+  "type": "minecraft:crafting_shaped"
+}

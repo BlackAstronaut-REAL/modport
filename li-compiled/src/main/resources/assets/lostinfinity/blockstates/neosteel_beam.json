@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/neosteel_beam_top"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/neosteel_beam",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/neosteel_beam"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/neosteel_beam",
+      "x": 90
+    }
+  }
+}

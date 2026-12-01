@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ironheart_elixir"
+    },
+    "d": {
+      "item": "lostinfinity:razor_edged_crystal"
+    },
+    "e": {
+      "item": "lostinfinity:supermutated_batwing"
+    },
+    "m": {
+      "item": "lostinfinity:citrine_thyratron"
+    },
+    "v": {
+      "item": "lostinfinity:amber"
+    }
+  },
+  "pattern": [
+    "dvd",
+    "vmv",
+    "eae"
+  ],
+  "result": {
+    "item": "lostinfinity:guardian_elixir"
+  },
+  "type": "minecraft:crafting_shaped"
+}

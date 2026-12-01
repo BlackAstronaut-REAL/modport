@@ -1,0 +1,7 @@
+{
+  "parent": "block/carpet",
+  "textures": {
+    "particle": "lostinfinity:block/acidic_concoction_gel",
+    "wool": "lostinfinity:block/acidic_concoction_gel"
+  }
+}

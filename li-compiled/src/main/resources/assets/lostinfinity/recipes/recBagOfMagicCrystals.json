@@ -1,0 +1,26 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:perfectpearl"
+    },
+    "b": {
+      "item": "lostinfinity:supermutated_ink"
+    },
+    "c": {
+      "item": "lostinfinity:deviant_shard"
+    },
+    "d": {
+      "item": "lostinfinity:deviantbearhide"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "dad",
+    "ddd"
+  ],
+  "result": {
+    "count": 2,
+    "item": "lostinfinity:bag_of_magic_crystals"
+  },
+  "type": "minecraft:crafting_shaped"
+}

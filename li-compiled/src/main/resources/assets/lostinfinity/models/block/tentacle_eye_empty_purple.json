@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/tentacle_purple_top",
+    "side": "lostinfinity:block/tentacle_eye_empty_purple"
+  }
+}

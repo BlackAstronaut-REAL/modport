@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_blight",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_blight2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_blight3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_blight4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_blight5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_blight6",
+        "weight": 100
+      }
+    ]
+  }
+}

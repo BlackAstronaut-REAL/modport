@@ -1,0 +1,72 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/smokeweed",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed8",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/smokeweed_bulb",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/smokeweed_bulb8",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/clovinite_ore"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/clovinite_ore",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/clovinite_ore"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/clovinite_ore",
+      "x": 90
+    }
+  }
+}

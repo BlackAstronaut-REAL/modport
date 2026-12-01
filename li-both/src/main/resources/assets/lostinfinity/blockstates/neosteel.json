@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/neosteel",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/neosteel2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/neosteel3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/neosteel4",
+        "weight": 100
+      }
+    ]
+  }
+}

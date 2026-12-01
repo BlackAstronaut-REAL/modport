@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:infinitemurk"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:scorpwing",
+    "weight": 10
+  },
+  "type": "neoforge:add_spawns"
+}

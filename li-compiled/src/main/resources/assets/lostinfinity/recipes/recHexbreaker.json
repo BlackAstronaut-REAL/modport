@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystal_of_curses"
+    },
+    "v": {
+      "item": "lostinfinity:haunted_ingot"
+    },
+    "z": {
+      "item": "lostinfinity:gem_ingenuity"
+    }
+  },
+  "pattern": [
+    "v v",
+    "aza",
+    "vav"
+  ],
+  "result": {
+    "item": "lostinfinity:hexbreaker"
+  },
+  "type": "minecraft:crafting_shaped"
+}

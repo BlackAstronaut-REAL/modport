@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "b": {
+      "item": "lostinfinity:murky_clay"
+    },
+    "c": {
+      "item": "lostinfinity:firefeather"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "aca",
+    "aca"
+  ],
+  "result": {
+    "id": "lostinfinity:welding_chamber"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/rainfall_generator_side_active",
+    "east": "lostinfinity:block/rainfall_generator_side_active",
+    "north": "lostinfinity:block/rainfall_generator_side_active",
+    "particle": "lostinfinity:block/rainfall_generator_side_active",
+    "south": "lostinfinity:block/rainfall_generator_side_active",
+    "up": "lostinfinity:block/rainfall_generator_top_active",
+    "west": "lostinfinity:block/rainfall_generator_side_active"
+  }
+}

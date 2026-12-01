@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "minecraft:iron_ingot"
+    },
+    "x": {
+      "item": "lostinfinity:variantanalyzerfull"
+    },
+    "y": {
+      "item": "lostinfinity:celestialemerald"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:rodofdeviation"
+  },
+  "type": "minecraft:crafting_shaped"
+}

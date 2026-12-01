@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:metal_branch"
+    },
+    "x": {
+      "item": "lostinfinity:synthetic_fibre"
+    }
+  },
+  "pattern": [
+    " ax",
+    "xax",
+    "xa "
+  ],
+  "result": {
+    "id": "lostinfinity:high_tolerance_wire"
+  },
+  "type": "minecraft:crafting_shaped"
+}

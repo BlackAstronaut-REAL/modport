@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_powder"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:trialcreeper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

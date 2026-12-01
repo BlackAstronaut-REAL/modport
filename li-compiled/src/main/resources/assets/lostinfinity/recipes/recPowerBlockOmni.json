@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:omni_crystal"
+    },
+    "y": {
+      "item": "lostinfinity:polycharge_solution"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xyx",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:omni_power_block"
+  },
+  "type": "minecraft:crafting_shaped"
+}

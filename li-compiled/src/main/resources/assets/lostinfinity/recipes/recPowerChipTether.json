@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_pearl"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "xax",
+    "axa"
+  ],
+  "result": {
+    "item": "lostinfinity:powerchip_tether"
+  },
+  "type": "minecraft:crafting_shaped"
+}

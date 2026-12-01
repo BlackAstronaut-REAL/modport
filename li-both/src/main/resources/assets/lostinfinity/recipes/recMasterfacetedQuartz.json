@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:electrified_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:celestialquartz"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "x y",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:masterfaceted_quartz"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:element_stone"
+    },
+    "k": {
+      "item": "lostinfinity:supermutated_string"
+    }
+  },
+  "pattern": [
+    "ka ",
+    "k a",
+    "ka "
+  ],
+  "result": {
+    "item": "lostinfinity:elementium_bow_mk1"
+  },
+  "type": "minecraft:crafting_shaped"
+}

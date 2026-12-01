@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:plated_bone"
+    },
+    {
+      "item": "lostinfinity:plated_bone"
+    },
+    {
+      "item": "lostinfinity:metal_branch"
+    },
+    {
+      "item": "lostinfinity:unpoweredblade"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:reinforced_blade"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

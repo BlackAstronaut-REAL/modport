@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:microstorage_power_cluster"
+    },
+    "b": {
+      "item": "lostinfinity:fused_synchronite"
+    },
+    "c": {
+      "item": "lostinfinity:deviant_batwing"
+    },
+    "d": {
+      "item": "lostinfinity:chemical_synchronizer"
+    },
+    "e": {
+      "item": "lostinfinity:dominator"
+    }
+  },
+  "pattern": [
+    "dc ",
+    "cab",
+    " be"
+  ],
+  "result": {
+    "id": "lostinfinity:kingslayer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

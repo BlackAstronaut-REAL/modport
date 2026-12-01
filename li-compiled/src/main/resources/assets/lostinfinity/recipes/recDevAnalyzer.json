@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantegg"
+    },
+    "b": {
+      "item": "lostinfinity:deviantbone"
+    },
+    "c": {
+      "item": "lostinfinity:skywormtooth"
+    },
+    "x": {
+      "item": "lostinfinity:mechanicalpowercell"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "abc",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:deviationanalyzerempty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

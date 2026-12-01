@@ -1,0 +1,78 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightgrass",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightgrass18",
+        "weight": 100
+      }
+    ]
+  }
+}

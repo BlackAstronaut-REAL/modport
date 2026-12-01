@@ -1,0 +1,25 @@
+{
+  "key": {
+    "q": {
+      "item": "lostinfinity:supermutated_powder"
+    },
+    "x": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "y": {
+      "item": "lostinfinity:celestialredstone"
+    },
+    "z": {
+      "item": "lostinfinity:celestialquartz"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "zqz",
+    "xyx"
+  ],
+  "result": {
+    "id": "lostinfinity:power_module"
+  },
+  "type": "minecraft:crafting_shaped"
+}

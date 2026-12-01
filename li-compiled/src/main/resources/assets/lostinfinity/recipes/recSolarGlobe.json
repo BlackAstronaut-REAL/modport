@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:starlitglobe"
+    },
+    "b": {
+      "item": "lostinfinity:dimensional_building_blocks_blue"
+    },
+    "c": {
+      "item": "lostinfinity:dimensional_building_blocks_red"
+    },
+    "d": {
+      "item": "lostinfinity:dimensional_building_blocks_purple"
+    }
+  },
+  "pattern": [
+    " a ",
+    "bcd",
+    "bcd"
+  ],
+  "result": {
+    "item": "lostinfinity:solar_globe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

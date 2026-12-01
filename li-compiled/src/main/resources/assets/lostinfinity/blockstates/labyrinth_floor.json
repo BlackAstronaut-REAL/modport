@@ -1,0 +1,58 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/labyrinth_floor",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/labyrinth_floor13",
+        "weight": 100
+      }
+    ]
+  }
+}

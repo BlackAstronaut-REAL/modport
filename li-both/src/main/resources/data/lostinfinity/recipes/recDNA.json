@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:celestialemerald"
+    },
+    "x": {
+      "item": "minecraft:iron_ingot"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "aaa",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:variantanalyzerempty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

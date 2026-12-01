@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "minecraft:nether_star"
+    },
+    "y": {
+      "item": "lostinfinity:frozen_ingot"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:frosted_star"
+  },
+  "type": "minecraft:crafting_shaped"
+}

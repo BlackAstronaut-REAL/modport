@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "y": {
+      "item": "lostinfinity:fractured_multiversite"
+    },
+    "z": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    }
+  },
+  "pattern": [
+    "yyy",
+    "yxy",
+    "yzy"
+  ],
+  "result": {
+    "item": "lostinfinity:murky_mirror"
+  },
+  "type": "minecraft:crafting_shaped"
+}

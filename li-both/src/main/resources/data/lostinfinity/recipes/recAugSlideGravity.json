@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:gravity_core"
+    },
+    {
+      "item": "lostinfinity:gravity_core"
+    },
+    {
+      "item": "lostinfinity:gravity_core"
+    },
+    {
+      "item": "lostinfinity:gravity_dust"
+    },
+    {
+      "item": "lostinfinity:gravity_dust"
+    },
+    {
+      "item": "lostinfinity:gravity_dust"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_gravity"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

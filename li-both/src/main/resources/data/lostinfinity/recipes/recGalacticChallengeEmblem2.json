@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:incarnation_of_the_bomb"
+    },
+    "k": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:incandescite_ingot"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "xax",
+    "xkx"
+  ],
+  "result": {
+    "id": "lostinfinity:galactic_challenge_emblem"
+  },
+  "type": "minecraft:crafting_shaped"
+}

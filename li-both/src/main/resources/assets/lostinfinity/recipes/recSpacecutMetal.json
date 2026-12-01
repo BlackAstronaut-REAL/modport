@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:perfectpearl"
+    },
+    {
+      "item": "lostinfinity:celestialiron"
+    },
+    {
+      "item": "lostinfinity:razor_fangs"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:spacecut_metal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/sunderwood_top"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/sunderwood",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/sunderwood"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/sunderwood",
+      "x": 90
+    }
+  }
+}

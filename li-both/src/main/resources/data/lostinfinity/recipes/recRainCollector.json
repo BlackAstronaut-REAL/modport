@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_shard"
+    }
+  },
+  "pattern": [
+    " x ",
+    " a ",
+    "aaa"
+  ],
+  "result": {
+    "id": "lostinfinity:rainfall_collector"
+  },
+  "type": "minecraft:crafting_shaped"
+}

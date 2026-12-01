@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "amount=0": {
+      "model": "lostinfinity:block/timeline_stabilizer_portal_0"
+    },
+    "amount=1": {
+      "model": "lostinfinity:block/timeline_stabilizer_portal_1"
+    },
+    "amount=2": {
+      "model": "lostinfinity:block/timeline_stabilizer_portal_2"
+    },
+    "amount=3": {
+      "model": "lostinfinity:block/timeline_stabilizer_portal_3"
+    }
+  }
+}

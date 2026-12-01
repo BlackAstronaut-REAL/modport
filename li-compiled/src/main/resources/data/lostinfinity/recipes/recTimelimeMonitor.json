@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:exothermite"
+    },
+    "x": {
+      "item": "lostinfinity:basic_storage_chip"
+    },
+    "y": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    }
+  },
+  "pattern": [
+    " y ",
+    "ax ",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:timeline_monitor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

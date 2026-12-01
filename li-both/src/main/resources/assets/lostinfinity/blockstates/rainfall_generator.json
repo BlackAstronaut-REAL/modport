@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/rainfall_generator"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/rainfall_generator_active"
+    }
+  }
+}

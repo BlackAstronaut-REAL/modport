@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:aligned_disc"
+    },
+    "b": {
+      "item": "lostinfinity:solarum_vial"
+    },
+    "c": {
+      "item": "lostinfinity:polyionite"
+    },
+    "d": {
+      "item": "lostinfinity:gravity_core"
+    },
+    "e": {
+      "item": "lostinfinity:dimensional_polymer"
+    },
+    "f": {
+      "item": "lostinfinity:supermutated_fang"
+    }
+  },
+  "pattern": [
+    "fdc",
+    "acb",
+    "ecc"
+  ],
+  "result": {
+    "id": "lostinfinity:emberstorm"
+  },
+  "type": "minecraft:crafting_shaped"
+}

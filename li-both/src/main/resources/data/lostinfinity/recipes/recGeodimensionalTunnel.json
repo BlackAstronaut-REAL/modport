@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:geocoordinated_orb"
+    },
+    "m": {
+      "item": "lostinfinity:malachite_inclinometer"
+    },
+    "x": {
+      "item": "lostinfinity:crystalized_bone"
+    },
+    "y": {
+      "item": "lostinfinity:power_plug"
+    }
+  },
+  "pattern": [
+    "ymy",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:geodimensional_tunnel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

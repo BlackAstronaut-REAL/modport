@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:combustion_chamber"
+    },
+    "b": {
+      "item": "lostinfinity:colixium"
+    },
+    "c": {
+      "item": "lostinfinity:laraxium"
+    },
+    "d": {
+      "item": "lostinfinity:exothermite"
+    },
+    "e": {
+      "item": "lostinfinity:high_speed_wire"
+    },
+    "f": {
+      "item": "lostinfinity:laser_pointer"
+    }
+  },
+  "pattern": [
+    "ddb",
+    "dfc",
+    "eca"
+  ],
+  "result": {
+    "id": "lostinfinity:deployable_cluster_cannon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

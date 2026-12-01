@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:blank_chargestone"
+    },
+    "y": {
+      "item": "lostinfinity:bioreactive_solution"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:gloomshadow_stone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

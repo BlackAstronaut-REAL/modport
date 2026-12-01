@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/kelp",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/kelp2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/kelp3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/kelp4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/kelp5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/kelp6",
+        "weight": 100
+      }
+    ]
+  }
+}

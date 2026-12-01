@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 5,
+    "minCount": 3,
+    "type": "orespawn:dragonfly",
+    "weight": 5
+  },
+  "type": "neoforge:add_spawns"
+}

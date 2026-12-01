@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/rhythm_tile_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/rhythm_tile_active"
+    }
+  }
+}

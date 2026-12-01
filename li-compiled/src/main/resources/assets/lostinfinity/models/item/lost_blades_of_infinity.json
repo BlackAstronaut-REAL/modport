@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        -170,
+        117,
+        90
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2,
+        5.5,
+        2.25
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        -170,
+        -63,
+        -90
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2,
+        5.5,
+        2.25
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        90,
+        -115
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        8,
+        3
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -75,
+        -90,
+        -35
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        8,
+        3
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/lost_blades_of_infinity"
+  }
+}

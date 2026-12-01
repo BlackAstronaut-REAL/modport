@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/row_toggle_tile_off"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/row_toggle_tile"
+    }
+  }
+}

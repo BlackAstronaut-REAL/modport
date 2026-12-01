@@ -1,0 +1,70 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/searock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/searock16",
+        "weight": 100
+      }
+    ]
+  }
+}

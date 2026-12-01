@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:glow_bulb"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "z": {
+      "item": "lostinfinity:voidstone"
+    }
+  },
+  "pattern": [
+    " z ",
+    "yxy",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:blank_chargestone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

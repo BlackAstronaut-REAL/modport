@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:hypnotic_eye"
+    },
+    "y": {
+      "item": "lostinfinity:voidcut_metal"
+    }
+  },
+  "pattern": [
+    "y y",
+    "yxy",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:voidstone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

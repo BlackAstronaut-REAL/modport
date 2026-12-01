@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:superstimulant"
+    },
+    "y": {
+      "item": "lostinfinity:unstable_solution"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:mix_of_dominance"
+  },
+  "type": "minecraft:crafting_shaped"
+}

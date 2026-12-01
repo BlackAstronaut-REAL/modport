@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "minecraft:slime_ball"
+    },
+    "y": {
+      "item": "lostinfinity:deviantbearhide"
+    },
+    "z": {
+      "item": "lostinfinity:deviantmilk"
+    }
+  },
+  "pattern": [
+    " z ",
+    "yxy",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:bagofslime"
+  },
+  "type": "minecraft:crafting_shaped"
+}

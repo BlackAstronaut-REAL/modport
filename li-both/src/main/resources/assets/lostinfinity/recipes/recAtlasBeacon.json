@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_drive"
+    },
+    "x": {
+      "item": "minecraft:beacon"
+    },
+    "y": {
+      "item": "lostinfinity:magic_stone"
+    }
+  },
+  "pattern": [
+    "aya",
+    "yxy",
+    "aya"
+  ],
+  "result": {
+    "item": "lostinfinity:atlas_beacon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

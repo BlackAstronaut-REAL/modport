@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "amount=0": {
+      "model": "lostinfinity:block/puzzle_arena_floor_0"
+    },
+    "amount=1": {
+      "model": "lostinfinity:block/puzzle_arena_floor_1"
+    },
+    "amount=2": {
+      "model": "lostinfinity:block/puzzle_arena_floor_2"
+    }
+  }
+}

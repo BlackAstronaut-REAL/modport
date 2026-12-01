@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/arena_summoner_top",
+    "east": "lostinfinity:block/arena_summoner_side",
+    "north": "lostinfinity:block/arena_summoner_side",
+    "particle": "lostinfinity:block/arena_summoner_side",
+    "south": "lostinfinity:block/arena_summoner_side",
+    "up": "lostinfinity:block/arena_summoner_top",
+    "west": "lostinfinity:block/arena_summoner_side"
+  }
+}

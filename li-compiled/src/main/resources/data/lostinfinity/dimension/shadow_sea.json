@@ -1,0 +1,11 @@
+{
+  "generator": {
+    "biome_source": {
+      "biome": "lostinfinity:shadowsea",
+      "type": "minecraft:fixed"
+    },
+    "settings": "minecraft:nether",
+    "type": "minecraft:noise"
+  },
+  "type": "lostinfinity:shadow_sea"
+}

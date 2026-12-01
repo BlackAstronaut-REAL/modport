@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:navigation_mechanism"
+    },
+    "b": {
+      "item": "lostinfinity:super_cell"
+    },
+    "c": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "a  ",
+    " bc",
+    " cc"
+  ],
+  "result": {
+    "item": "lostinfinity:cthulhu_sword_of_uncertainty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

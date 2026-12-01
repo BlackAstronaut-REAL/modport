@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_fuel"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:super_booster"
+    },
+    "d": {
+      "item": "lostinfinity:aligned_disc"
+    },
+    "e": {
+      "item": "lostinfinity:comet_shower"
+    }
+  },
+  "pattern": [
+    "bde",
+    "a c",
+    "bde"
+  ],
+  "result": {
+    "item": "lostinfinity:call_of_the_cosmos"
+  },
+  "type": "minecraft:crafting_shaped"
+}

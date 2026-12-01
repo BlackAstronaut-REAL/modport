@@ -1,0 +1,14 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:clovinite_power_bank"
+    },
+    {
+      "item": "lostinfinity:high_tolerance_wire"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:external_clovinite_battery"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        180,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        180,
+        90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        90,
+        -90,
+        -25
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        -2,
+        2
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        90,
+        90,
+        25
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        -2,
+        2
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/rift_walker"
+  }
+}

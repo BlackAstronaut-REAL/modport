@@ -1,0 +1,22 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "v": {
+      "item": "lostinfinity:supermutated_crystals"
+    },
+    "x": {
+      "item": "lostinfinity:electrolytic_rod"
+    }
+  },
+  "pattern": [
+    "xvd",
+    "x d",
+    "xdd"
+  ],
+  "result": {
+    "id": "lostinfinity:arc_blaster"
+  },
+  "type": "minecraft:crafting_shaped"
+}

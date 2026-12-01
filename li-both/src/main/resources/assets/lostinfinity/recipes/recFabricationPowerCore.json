@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "y": {
+      "item": "lostinfinity:ion_crystal"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "xyx",
+    "xyx"
+  ],
+  "result": {
+    "item": "lostinfinity:fabrication_power_core"
+  },
+  "type": "minecraft:crafting_shaped"
+}

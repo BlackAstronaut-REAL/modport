@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/puff_spore",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/puff_spore8",
+        "weight": 100
+      }
+    ]
+  }
+}

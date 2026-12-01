@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:phantom_blade"
+    },
+    "v": {
+      "item": "lostinfinity:serpentine_bar"
+    },
+    "x": {
+      "item": "lostinfinity:polyswitch"
+    },
+    "y": {
+      "item": "lostinfinity:auradine_disc"
+    }
+  },
+  "pattern": [
+    "xxv",
+    "xmy",
+    "vyv"
+  ],
+  "result": {
+    "id": "lostinfinity:abyssal_curse"
+  },
+  "type": "minecraft:crafting_shaped"
+}

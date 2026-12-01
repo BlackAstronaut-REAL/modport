@@ -1,0 +1,20 @@
+{
+  "overrides": [
+    {
+      "model": "lostinfinity:item/champion_dodgeball_rapid",
+      "predicate": {
+        "lostinfinity:balltype": 0.5
+      }
+    },
+    {
+      "model": "lostinfinity:item/champion_dodgeball_super",
+      "predicate": {
+        "lostinfinity:balltype": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/champion_dodgeball"
+  }
+}

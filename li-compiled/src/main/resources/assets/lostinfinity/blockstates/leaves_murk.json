@@ -1,0 +1,46 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_murk",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk2",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk3",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk4",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk5",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk6",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk7",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk8",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk9",
+        "weight": 2
+      },
+      {
+        "model": "lostinfinity:block/leaves_murk10",
+        "weight": 2
+      }
+    ]
+  }
+}

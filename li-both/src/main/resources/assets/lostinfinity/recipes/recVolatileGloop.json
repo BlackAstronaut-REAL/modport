@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:volatility_solution"
+    },
+    "b": {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    "d": {
+      "item": "lostinfinity:explosive_goo_sample"
+    }
+  },
+  "pattern": [
+    " a ",
+    "b b",
+    " d "
+  ],
+  "result": {
+    "item": "lostinfinity:volatile_gloop"
+  },
+  "type": "minecraft:crafting_shaped"
+}

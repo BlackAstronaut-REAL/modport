@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:hypersonic_drive_chamber"
+    },
+    "b": {
+      "item": "lostinfinity:radion_ingot"
+    },
+    "c": {
+      "item": "lostinfinity:dimensional_polymer"
+    },
+    "d": {
+      "item": "lostinfinity:multiversite_plates"
+    },
+    "e": {
+      "item": "lostinfinity:overcharged_cell"
+    }
+  },
+  "pattern": [
+    "bde",
+    "a c",
+    "bde"
+  ],
+  "result": {
+    "item": "lostinfinity:power_puncher"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:prismatic_calcium"
+    },
+    "v": {
+      "item": "lostinfinity:gem_anxiety"
+    },
+    "y": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "z": {
+      "item": "lostinfinity:spacecut_metal"
+    }
+  },
+  "pattern": [
+    " yv",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:plasma_materializer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

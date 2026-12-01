@@ -1,0 +1,75 @@
+{
+  "variants": {
+    "axis=none": [
+      {
+        "model": "lostinfinity:block/forgeshroom_stem"
+      }
+    ],
+    "axis=x": [
+      {
+        "model": "lostinfinity:block/forgeshroom_stem",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem2",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem3",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem4",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y": [
+      {
+        "model": "lostinfinity:block/forgeshroom_stem",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem4",
+        "weight": 100
+      }
+    ],
+    "axis=z": [
+      {
+        "model": "lostinfinity:block/forgeshroom_stem",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem2",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem3",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/forgeshroom_stem4",
+        "weight": 100,
+        "x": 90
+      }
+    ]
+  }
+}

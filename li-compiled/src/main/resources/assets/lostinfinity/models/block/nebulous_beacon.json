@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/nebulous_beacon_bottom",
+    "east": "lostinfinity:block/nebulous_beacon_side",
+    "north": "lostinfinity:block/nebulous_beacon_side",
+    "particle": "lostinfinity:block/nebulous_beacon_top",
+    "south": "lostinfinity:block/nebulous_beacon_side",
+    "up": "lostinfinity:block/nebulous_beacon_top",
+    "west": "lostinfinity:block/nebulous_beacon_side"
+  }
+}

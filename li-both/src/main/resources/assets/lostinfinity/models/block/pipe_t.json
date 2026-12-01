@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/pipe_none",
+    "east": "lostinfinity:block/pipe_t",
+    "north": "lostinfinity:block/pipe_t",
+    "particle": "lostinfinity:block/pipe_t",
+    "south": "lostinfinity:block/pipe_t",
+    "up": "lostinfinity:block/pipe_none",
+    "west": "lostinfinity:block/pipe_t"
+  }
+}

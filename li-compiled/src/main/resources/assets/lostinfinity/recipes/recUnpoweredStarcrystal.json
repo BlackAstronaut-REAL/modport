@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:geocoordinated_orb"
+    },
+    "x": {
+      "item": "lostinfinity:masterfaceted_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:dimensional_capacitor"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:unpowered_starcrystal"
+  },
+  "type": "minecraft:crafting_shaped"
+}

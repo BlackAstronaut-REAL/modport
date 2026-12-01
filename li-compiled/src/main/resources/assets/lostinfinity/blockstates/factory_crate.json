@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/factory_crate",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_crate7",
+        "weight": 100
+      }
+    ]
+  }
+}

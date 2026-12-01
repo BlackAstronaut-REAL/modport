@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:adhesive_fibre"
+    },
+    "e": {
+      "item": "lostinfinity:rapid_growth_solution"
+    },
+    "k": {
+      "item": "lostinfinity:crystallized_alloy"
+    },
+    "m": {
+      "item": "lostinfinity:heart_of_darkness"
+    },
+    "x": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "y": {
+      "item": "lostinfinity:nanofluoric_acid"
+    }
+  },
+  "pattern": [
+    "myk",
+    "axy",
+    "eex"
+  ],
+  "result": {
+    "id": "lostinfinity:dryads_grip"
+  },
+  "type": "minecraft:crafting_shaped"
+}

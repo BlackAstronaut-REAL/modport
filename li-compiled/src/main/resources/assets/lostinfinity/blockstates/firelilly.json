@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/firelilly",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/firelilly2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/firelilly3",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercut_diamond"
+    },
+    "x": {
+      "item": "lostinfinity:ion_crystal"
+    },
+    "y": {
+      "item": "lostinfinity:voidcut_metal"
+    }
+  },
+  "pattern": [
+    " a ",
+    "yxy",
+    "yyy"
+  ],
+  "result": {
+    "id": "lostinfinity:mounted_crystal"
+  },
+  "type": "minecraft:crafting_shaped"
+}

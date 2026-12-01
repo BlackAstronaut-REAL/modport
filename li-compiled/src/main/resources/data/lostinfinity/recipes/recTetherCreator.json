@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:powerchip_tether"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:tether_creator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

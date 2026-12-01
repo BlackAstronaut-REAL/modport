@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cube_anxiety"
+    },
+    "x": {
+      "item": "lostinfinity:deviantshulkershell"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:gem_anxiety"
+  },
+  "type": "minecraft:crafting_shaped"
+}

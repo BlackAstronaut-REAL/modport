@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_star"
+    },
+    "x": {
+      "item": "lostinfinity:masterfaceted_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:dimensional_capacitor"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:unpowered_emberstar"
+  },
+  "type": "minecraft:crafting_shaped"
+}

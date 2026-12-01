@@ -1,0 +1,25 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "x": {
+      "item": "lostinfinity:basic_storage_chip"
+    },
+    "y": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "z": {
+      "item": "lostinfinity:high_tolerance_wire"
+    }
+  },
+  "pattern": [
+    "kzk",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:power_override_device"
+  },
+  "type": "minecraft:crafting_shaped"
+}

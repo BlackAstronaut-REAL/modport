@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "m": {
+      "item": "lostinfinity:quantum_shield"
+    },
+    "v": {
+      "item": "lostinfinity:time_trigger"
+    },
+    "x": {
+      "item": "lostinfinity:blade_of_the_conqueror"
+    },
+    "y": {
+      "item": "lostinfinity:basic_storage_chip"
+    }
+  },
+  "pattern": [
+    "xav",
+    "aaa",
+    "yam"
+  ],
+  "result": {
+    "id": "lostinfinity:the_black_hole"
+  },
+  "type": "minecraft:crafting_shaped"
+}

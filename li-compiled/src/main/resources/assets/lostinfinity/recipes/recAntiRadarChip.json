@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:movement_sensor"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "xax",
+    "axa"
+  ],
+  "result": {
+    "item": "lostinfinity:anti_radar_chip"
+  },
+  "type": "minecraft:crafting_shaped"
+}

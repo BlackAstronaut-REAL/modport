@@ -1,0 +1,84 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        -25
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        0.7
+      ],
+      "translation": [
+        0.5,
+        4,
+        2
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        25
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        0.7
+      ],
+      "translation": [
+        0.5,
+        4,
+        2
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        -40
+      ],
+      "scale": [
+        1,
+        1,
+        0.7
+      ],
+      "translation": [
+        0,
+        0,
+        -7
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        40
+      ],
+      "scale": [
+        1,
+        1,
+        0.7
+      ],
+      "translation": [
+        0,
+        0,
+        -7
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/attractor_beam_red",
+      "predicate": {
+        "lostinfinity:beamtype": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/attractor_beam"
+  }
+}

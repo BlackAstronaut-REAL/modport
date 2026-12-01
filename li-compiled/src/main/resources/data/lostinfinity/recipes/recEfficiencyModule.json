@@ -1,0 +1,25 @@
+{
+  "key": {
+    "q": {
+      "item": "lostinfinity:supermutated_pearl"
+    },
+    "x": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "y": {
+      "item": "lostinfinity:celestialredstone"
+    },
+    "z": {
+      "item": "lostinfinity:celestialquartz"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "zqz",
+    "xyx"
+  ],
+  "result": {
+    "id": "lostinfinity:efficiency_module"
+  },
+  "type": "minecraft:crafting_shaped"
+}

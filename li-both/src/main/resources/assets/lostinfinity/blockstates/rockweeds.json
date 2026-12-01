@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/rockweeds",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/rockweeds2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/rockweeds3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/rockweeds4",
+        "weight": 100
+      }
+    ]
+  }
+}

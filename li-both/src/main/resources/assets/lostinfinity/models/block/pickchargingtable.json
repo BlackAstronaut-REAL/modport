@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/pickchargingtable_top",
+    "east": "lostinfinity:block/pickchargingtable_side",
+    "north": "lostinfinity:block/pickchargingtable_side",
+    "particle": "lostinfinity:block/pickchargingtable_top",
+    "south": "lostinfinity:block/pickchargingtable_side",
+    "up": "lostinfinity:block/pickchargingtable_top",
+    "west": "lostinfinity:block/pickchargingtable_side"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:voidstone"
+    },
+    "b": {
+      "item": "lostinfinity:inverse_magnecronite"
+    },
+    "c": {
+      "item": "lostinfinity:positive_magnecronite"
+    },
+    "d": {
+      "item": "lostinfinity:deviant_gold"
+    }
+  },
+  "pattern": [
+    "dbd",
+    "bab",
+    "cbc"
+  ],
+  "result": {
+    "count": 2,
+    "item": "lostinfinity:ball_of_contained_gluons"
+  },
+  "type": "minecraft:crafting_shaped"
+}

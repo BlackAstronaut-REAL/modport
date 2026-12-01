@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:cursedemerald"
+    },
+    "y": {
+      "item": "lostinfinity:celestialemerald"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "x y",
+    "yyy"
+  ],
+  "result": {
+    "id": "lostinfinity:masterenthralled_emerald"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:deviant_fragment_tr"
+    },
+    {
+      "item": "lostinfinity:deviant_fragment_br"
+    },
+    {
+      "item": "lostinfinity:deviant_fragment_bl"
+    },
+    {
+      "item": "lostinfinity:deviant_fragment_tl"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:deviant_tablet"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

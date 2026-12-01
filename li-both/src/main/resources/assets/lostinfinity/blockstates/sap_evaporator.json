@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/sap_evaporator"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/sap_evaporator_on"
+    }
+  }
+}

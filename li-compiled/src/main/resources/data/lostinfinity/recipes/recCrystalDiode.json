@@ -1,0 +1,25 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:heavy_crystal"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "z": {
+      "item": "lostinfinity:mastercharged_redstone"
+    }
+  },
+  "pattern": [
+    " z ",
+    "yxy",
+    " yk"
+  ],
+  "result": {
+    "id": "lostinfinity:crystal_diode"
+  },
+  "type": "minecraft:crafting_shaped"
+}

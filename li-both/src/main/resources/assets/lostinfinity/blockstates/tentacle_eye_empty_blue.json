@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/tentacle_eye_empty_blue_top"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/tentacle_eye_empty_blue",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/tentacle_eye_empty_blue"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/tentacle_eye_empty_blue",
+      "x": 90
+    }
+  }
+}

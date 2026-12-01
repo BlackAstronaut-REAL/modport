@@ -1,0 +1,52 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 1,
+                "min": 1
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:explosive_sack",
+          "type": "item",
+          "weight": 5
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 1,
+                "min": 1
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 0,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:emberleaf_seeds",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:giantfyreweed",
+      "rolls": 1
+    }
+  ]
+}

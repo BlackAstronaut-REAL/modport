@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/hivenite_ore",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/hivenite_ore2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/hivenite_ore3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/hivenite_ore4",
+        "weight": 100
+      }
+    ]
+  }
+}

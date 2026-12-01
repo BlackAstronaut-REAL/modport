@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:blank_chargestone"
+    },
+    "y": {
+      "item": "lostinfinity:glowblood_solution"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:illumination_stone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

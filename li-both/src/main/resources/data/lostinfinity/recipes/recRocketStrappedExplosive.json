@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:quickflame_solution"
+    },
+    {
+      "item": "lostinfinity:elastic_thread"
+    },
+    {
+      "item": "lostinfinity:explosive_strapped_firework"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:rocket_strapped_explosive"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

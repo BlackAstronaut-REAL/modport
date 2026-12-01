@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:blazingstar"
+    },
+    "x": {
+      "item": "lostinfinity:celestialredstone"
+    },
+    "z": {
+      "item": "lostinfinity:deviantenderpearl"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "zaz",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:galaxybeacon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

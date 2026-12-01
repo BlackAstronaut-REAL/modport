@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:razor_fangs"
+    },
+    "c": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xcx"
+  ],
+  "result": {
+    "item": "lostinfinity:grinder"
+  },
+  "type": "minecraft:crafting_shaped"
+}

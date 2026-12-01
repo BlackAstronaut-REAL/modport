@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "x": {
+      "item": "lostinfinity:cursedemerald"
+    },
+    "z": {
+      "item": "minecraft:stick"
+    }
+  },
+  "pattern": [
+    "xxx",
+    " ax",
+    "z x"
+  ],
+  "result": {
+    "id": "lostinfinity:etherealmirror"
+  },
+  "type": "minecraft:crafting_shaped"
+}

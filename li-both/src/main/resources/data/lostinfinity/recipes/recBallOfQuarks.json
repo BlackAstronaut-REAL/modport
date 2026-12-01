@@ -1,0 +1,26 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:voidstone"
+    },
+    "b": {
+      "item": "lostinfinity:inverse_magnecronite"
+    },
+    "c": {
+      "item": "lostinfinity:negative_magnecronite"
+    },
+    "d": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "dbd",
+    "bab",
+    "cbc"
+  ],
+  "result": {
+    "count": 2,
+    "id": "lostinfinity:ball_of_contained_quarks"
+  },
+  "type": "minecraft:crafting_shaped"
+}

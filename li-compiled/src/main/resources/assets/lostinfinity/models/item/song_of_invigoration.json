@@ -1,0 +1,84 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        -170,
+        117,
+        90
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2,
+        5.5,
+        2.25
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        -170,
+        -63,
+        -90
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2,
+        5.5,
+        2.25
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        90,
+        13,
+        -114
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        -1,
+        0.5,
+        1
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -90,
+        -12,
+        -75
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        -1,
+        -0.5,
+        0
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/song_of_invigoration_channeling",
+      "predicate": {
+        "lostinfinity:charging": 1
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/song_of_invigoration"
+  }
+}

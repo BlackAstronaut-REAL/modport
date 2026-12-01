@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/welding_table"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/welding_table_on"
+    }
+  }
+}

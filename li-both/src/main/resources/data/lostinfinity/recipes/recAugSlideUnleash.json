@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:branch_of_energy"
+    },
+    {
+      "item": "lostinfinity:branch_of_energy"
+    },
+    {
+      "item": "lostinfinity:branch_of_energy"
+    },
+    {
+      "item": "lostinfinity:glowing_pustules"
+    },
+    {
+      "item": "lostinfinity:glowing_pustules"
+    },
+    {
+      "item": "lostinfinity:glowing_pustules"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_unleash"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

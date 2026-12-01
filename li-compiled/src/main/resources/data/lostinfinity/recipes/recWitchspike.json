@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cursedemerald"
+    },
+    "x": {
+      "item": "lostinfinity:imbuedcrystal"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_tooth"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_hide"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:witchspike"
+  },
+  "type": "minecraft:crafting_shaped"
+}

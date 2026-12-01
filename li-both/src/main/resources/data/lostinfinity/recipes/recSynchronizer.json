@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ion_cell"
+    },
+    "v": {
+      "item": "lostinfinity:warped_disc"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "xvx",
+    " a ",
+    "xvx"
+  ],
+  "result": {
+    "id": "lostinfinity:synchronizer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

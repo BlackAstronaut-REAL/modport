@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/weaver_web",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/weaver_web2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/weaver_web3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/weaver_web4",
+        "weight": 100
+      }
+    ]
+  }
+}

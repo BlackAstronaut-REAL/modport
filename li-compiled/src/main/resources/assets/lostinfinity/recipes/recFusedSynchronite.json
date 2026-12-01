@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:synchronite_typea"
+    },
+    "b": {
+      "item": "lostinfinity:synchronite_typeb"
+    },
+    "c": {
+      "item": "lostinfinity:synchronite_typec"
+    },
+    "d": {
+      "item": "lostinfinity:synchronite_typed"
+    }
+  },
+  "pattern": [
+    "aab",
+    "d b",
+    "dcc"
+  ],
+  "result": {
+    "item": "lostinfinity:fused_synchronite"
+  },
+  "type": "minecraft:crafting_shaped"
+}

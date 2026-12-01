@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:high_tolerance_wire"
+    }
+  },
+  "pattern": [
+    " x ",
+    "xyx",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:module_container"
+  },
+  "type": "minecraft:crafting_shaped"
+}

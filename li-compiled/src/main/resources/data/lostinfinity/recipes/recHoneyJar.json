@@ -1,0 +1,20 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "y": {
+      "item": "lostinfinity:hivenite"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "yxy",
+    "yyy"
+  ],
+  "result": {
+    "count": 2,
+    "id": "lostinfinity:honey_jar_empty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

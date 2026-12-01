@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "k": {
+      "item": "lostinfinity:deviantbottle"
+    },
+    "x": {
+      "item": "lostinfinity:celestialquartz"
+    },
+    "y": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "z": {
+      "item": "lostinfinity:gem_misdirection"
+    }
+  },
+  "pattern": [
+    "yay",
+    "xzx",
+    "k k"
+  ],
+  "result": {
+    "item": "lostinfinity:lifevessel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

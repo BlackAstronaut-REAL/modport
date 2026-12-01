@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystallized_alloy"
+    },
+    "k": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "m": {
+      "item": "lostinfinity:launch_drive"
+    },
+    "v": {
+      "item": "lostinfinity:advanced_signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:electron_recycler"
+    }
+  },
+  "pattern": [
+    "aav",
+    "amk",
+    " yk"
+  ],
+  "result": {
+    "id": "lostinfinity:sticky_bomb_launcher"
+  },
+  "type": "minecraft:crafting_shaped"
+}

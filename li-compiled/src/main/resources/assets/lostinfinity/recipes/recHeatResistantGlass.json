@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cellular_crystal"
+    },
+    "k": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "v": {
+      "item": "lostinfinity:superheatedingot"
+    }
+  },
+  "pattern": [
+    "aaa",
+    "kkk",
+    " v "
+  ],
+  "result": {
+    "count": 3,
+    "item": "lostinfinity:heat_resistant_glass"
+  },
+  "type": "minecraft:crafting_shaped"
+}

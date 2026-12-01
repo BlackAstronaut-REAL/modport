@@ -1,0 +1,96 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        2,
+        -1
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        2,
+        -1
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/sniper_of_selection_io",
+      "predicate": {
+        "lostinfinity:characters": 0.33
+      }
+    },
+    {
+      "model": "lostinfinity:item/sniper_of_selection_pz",
+      "predicate": {
+        "lostinfinity:characters": 0.66
+      }
+    },
+    {
+      "model": "lostinfinity:item/sniper_of_selection_09",
+      "predicate": {
+        "lostinfinity:characters": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/sniper_of_selection_ah"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:starfire_bomb"
+    },
+    {
+      "item": "lostinfinity:aurorus_bomb"
+    },
+    {
+      "item": "lostinfinity:novacron_bomb"
+    },
+    {
+      "item": "lostinfinity:moonglow_bomb"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:galactic_fragments"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

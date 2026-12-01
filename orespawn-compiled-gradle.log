@@ -1,0 +1,23 @@
++ cd /home/runner/work/modport/modport/out/orespawn-compiled
++ chmod +x gradlew
++ timeout 2400 ./gradlew build --no-daemon -q
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/registry/ModCreativeTabs.java:9: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+                                                ^
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/registry/ModCreativeTabs.java:9: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+                                                                        ^
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/client/ModScreens.java:15: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                ^
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/client/ModScreens.java:15: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                                        ^
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/client/ModEntityRenderers.java:19: warning: [removal] bus() in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                ^
+/home/runner/work/modport/modport/out/orespawn-compiled/src/main/java/com/modport/orespawn/client/ModEntityRenderers.java:19: warning: [removal] Bus in EventBusSubscriber has been deprecated and marked for removal
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+                                                                        ^
+6 warnings
+exit 0

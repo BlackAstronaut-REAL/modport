@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "m": {
+      "item": "lostinfinity:bladesofconvergence"
+    },
+    "v": {
+      "item": "lostinfinity:incarnation_of_the_sword"
+    },
+    "x": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    }
+  },
+  "pattern": [
+    " mv",
+    " ax",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:blade_of_the_conqueror"
+  },
+  "type": "minecraft:crafting_shaped"
+}

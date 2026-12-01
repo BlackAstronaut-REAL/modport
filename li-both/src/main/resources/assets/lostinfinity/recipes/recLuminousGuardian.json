@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "b": {
+      "item": "lostinfinity:welded_atomite"
+    },
+    "c": {
+      "item": "lostinfinity:organic_shadow_matter"
+    },
+    "d": {
+      "item": "lostinfinity:hypersonic_drive_chamber"
+    }
+  },
+  "pattern": [
+    "adb",
+    "aac",
+    "  a"
+  ],
+  "result": {
+    "item": "lostinfinity:luminous_guardian"
+  },
+  "type": "minecraft:crafting_shaped"
+}

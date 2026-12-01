@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:imbuedcrystal"
+    },
+    "v": {
+      "item": "lostinfinity:gaze_of_nightmares"
+    },
+    "z": {
+      "item": "lostinfinity:hard_crystal"
+    }
+  },
+  "pattern": [
+    "v v",
+    "aza",
+    "v v"
+  ],
+  "result": {
+    "item": "lostinfinity:crystal_of_curses"
+  },
+  "type": "minecraft:crafting_shaped"
+}

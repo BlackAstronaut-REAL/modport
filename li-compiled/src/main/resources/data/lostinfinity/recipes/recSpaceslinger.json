@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cursedemerald"
+    },
+    "x": {
+      "item": "lostinfinity:lifeboundemerald"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_gel"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_pearl"
+    }
+  },
+  "pattern": [
+    " yx",
+    "aaz",
+    " a "
+  ],
+  "result": {
+    "id": "lostinfinity:spaceslinger"
+  },
+  "type": "minecraft:crafting_shaped"
+}

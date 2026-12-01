@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/murkbricks",
+    "east": "lostinfinity:block/murkbricks",
+    "north": "lostinfinity:block/murkbricks",
+    "particle": "lostinfinity:block/murkbricks",
+    "south": "lostinfinity:block/murkbricks",
+    "up": "lostinfinity:block/rift_entangled_tile_9",
+    "west": "lostinfinity:block/murkbricks"
+  }
+}

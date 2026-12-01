@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:organic_fuse"
+    },
+    "m": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:ember_pods"
+    }
+  },
+  "pattern": [
+    "xx ",
+    "x a",
+    "xma"
+  ],
+  "result": {
+    "count": 3,
+    "id": "lostinfinity:bio_energizer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

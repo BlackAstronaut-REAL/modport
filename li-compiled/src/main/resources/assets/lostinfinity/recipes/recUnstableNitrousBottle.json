@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "k": {
+      "item": "lostinfinity:powerful_polarcronite"
+    },
+    "m": {
+      "item": "lostinfinity:nanofluoric_acid"
+    },
+    "v": {
+      "item": "lostinfinity:quickflame_solution"
+    }
+  },
+  "pattern": [
+    "kmk",
+    "ava",
+    "ava"
+  ],
+  "result": {
+    "item": "lostinfinity:unstable_nitrous_bottle"
+  },
+  "type": "minecraft:crafting_shaped"
+}

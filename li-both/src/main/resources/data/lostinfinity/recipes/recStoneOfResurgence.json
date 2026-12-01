@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gigacharge_solutions"
+    },
+    "v": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "y": {
+      "item": "lostinfinity:stone_of_rebirth"
+    },
+    "z": {
+      "item": "lostinfinity:biofuel_battery"
+    }
+  },
+  "pattern": [
+    "vy ",
+    "vza",
+    "vvv"
+  ],
+  "result": {
+    "id": "lostinfinity:stone_of_resurgence"
+  },
+  "type": "minecraft:crafting_shaped"
+}

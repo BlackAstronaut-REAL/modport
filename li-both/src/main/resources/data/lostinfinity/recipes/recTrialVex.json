@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_wing"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:trialvex"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/modulation_station_top",
+    "east": "lostinfinity:block/modulation_station_side",
+    "north": "lostinfinity:block/modulation_station_side",
+    "particle": "lostinfinity:block/modulation_station_top",
+    "south": "lostinfinity:block/modulation_station_side",
+    "up": "lostinfinity:block/modulation_station_top",
+    "west": "lostinfinity:block/modulation_station_side"
+  }
+}

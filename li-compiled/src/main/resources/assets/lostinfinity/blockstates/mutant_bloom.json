@@ -1,0 +1,46 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/mutant_bloom",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mutant_bloom10",
+        "weight": 100
+      }
+    ]
+  }
+}

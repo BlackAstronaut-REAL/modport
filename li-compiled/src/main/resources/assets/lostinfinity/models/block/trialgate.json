@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/trialgate_top",
+    "east": "lostinfinity:block/trialgate_side",
+    "north": "lostinfinity:block/trialgate_side",
+    "particle": "lostinfinity:block/trialgate_top",
+    "south": "lostinfinity:block/trialgate_side",
+    "up": "lostinfinity:block/trialgate_top",
+    "west": "lostinfinity:block/trialgate_side"
+  }
+}

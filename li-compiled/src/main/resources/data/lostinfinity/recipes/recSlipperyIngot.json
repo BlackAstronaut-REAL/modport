@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:frozen_ingot"
+    },
+    {
+      "item": "lostinfinity:acidicooze"
+    },
+    {
+      "item": "lostinfinity:acidicooze"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:slippery_ingot"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

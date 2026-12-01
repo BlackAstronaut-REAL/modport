@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cellular_crystal"
+    },
+    "m": {
+      "item": "lostinfinity:incarnation_of_the_knife"
+    },
+    "y": {
+      "item": "lostinfinity:iron_hide"
+    }
+  },
+  "pattern": [
+    "yyy",
+    "yaa",
+    "yam"
+  ],
+  "result": {
+    "item": "lostinfinity:cluster_knives"
+  },
+  "type": "minecraft:crafting_shaped"
+}

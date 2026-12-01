@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/crystal_deposit",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_deposit2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_deposit3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_deposit4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_deposit5",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    {
+      "item": "lostinfinity:ember_pods"
+    }
+  ],
+  "result": {
+    "count": 3,
+    "id": "lostinfinity:rockfeed"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:plated_bone"
+    },
+    "v": {
+      "item": "lostinfinity:salivated_crystals"
+    },
+    "y": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "z": {
+      "item": "lostinfinity:shimmering_gloss"
+    }
+  },
+  "pattern": [
+    " yv",
+    "yvz",
+    "az "
+  ],
+  "result": {
+    "item": "lostinfinity:sword_of_reverberance"
+  },
+  "type": "minecraft:crafting_shaped"
+}

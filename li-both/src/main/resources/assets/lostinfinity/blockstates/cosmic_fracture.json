@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/cosmic_fracture",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cosmic_fracture2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cosmic_fracture3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cosmic_fracture4",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/enghouled_astrorock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/enghouled_astrorock8",
+        "weight": 100
+      }
+    ]
+  }
+}

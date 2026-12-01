@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:etherflower"
+    },
+    "b": {
+      "item": "lostinfinity:supermutated_wool"
+    },
+    "c": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "a  ",
+    " bc",
+    " cc"
+  ],
+  "result": {
+    "item": "lostinfinity:cthulhu_sword_of_balance"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,78 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/seabush",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/seabush18",
+        "weight": 100
+      }
+    ]
+  }
+}

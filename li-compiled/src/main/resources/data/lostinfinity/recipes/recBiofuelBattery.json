@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ember_pods"
+    },
+    "k": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "m": {
+      "item": "lostinfinity:burning_sap"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "y": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "z": {
+      "item": "lostinfinity:organic_power_cell"
+    }
+  },
+  "pattern": [
+    "ymx",
+    "akz",
+    "y x"
+  ],
+  "result": {
+    "id": "lostinfinity:biofuel_battery"
+  },
+  "type": "minecraft:crafting_shaped"
+}

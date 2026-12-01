@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:moltensea"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:sea_serpent",
+    "weight": 1
+  },
+  "type": "neoforge:add_spawns"
+}

@@ -1,0 +1,40 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/strangleweed",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed4",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/strangleweed_lash",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed_lash2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed_lash3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/strangleweed_lash4",
+        "weight": 100
+      }
+    ]
+  }
+}

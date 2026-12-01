@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:supermutated_string"
+    },
+    "y": {
+      "item": "lostinfinity:sunder_log"
+    }
+  },
+  "pattern": [
+    " yx",
+    "xyy",
+    "yx "
+  ],
+  "result": {
+    "id": "lostinfinity:webbed_idol"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/rhythm_button_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/rhythm_button_active"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 6,
+    "minCount": 2,
+    "type": "orespawn:leaf_monster",
+    "weight": 5
+  },
+  "type": "neoforge:add_spawns"
+}

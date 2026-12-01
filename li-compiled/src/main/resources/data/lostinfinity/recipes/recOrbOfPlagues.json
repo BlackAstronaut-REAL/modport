@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystal_plating"
+    },
+    "k": {
+      "item": "lostinfinity:clovinite_power_hub"
+    },
+    "m": {
+      "item": "lostinfinity:biotoxin"
+    },
+    "v": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "x": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    }
+  },
+  "pattern": [
+    "mam",
+    "axa",
+    "vkv"
+  ],
+  "result": {
+    "id": "lostinfinity:orb_of_plagues"
+  },
+  "type": "minecraft:crafting_shaped"
+}

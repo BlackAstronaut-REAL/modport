@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/neosteel_beam_top",
+    "side": "lostinfinity:block/pipe_game"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:audio_synchronized_disc"
+    },
+    "b": {
+      "item": "lostinfinity:astral_generator"
+    },
+    "c": {
+      "item": "lostinfinity:void_altered_spine"
+    },
+    "d": {
+      "item": "lostinfinity:hypersonic_drive_chamber"
+    },
+    "e": {
+      "item": "lostinfinity:multiversite_plates"
+    },
+    "f": {
+      "item": "lostinfinity:fused_synchronite"
+    }
+  },
+  "pattern": [
+    "da ",
+    "bef",
+    " fc"
+  ],
+  "result": {
+    "id": "lostinfinity:rise_of_phantoms"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "y": {
+      "item": "lostinfinity:crystalized_bone"
+    }
+  },
+  "pattern": [
+    " y ",
+    "axa",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:crystallized_alloy"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/champion_steel_floor",
+    "east": "lostinfinity:block/champion_steel_floor",
+    "north": "lostinfinity:block/champion_steel_floor",
+    "particle": "lostinfinity:block/champion_steel_floor",
+    "south": "lostinfinity:block/champion_steel_floor",
+    "up": "lostinfinity:block/champion_carpet_laserwarz_cut",
+    "west": "lostinfinity:block/champion_steel_floor"
+  }
+}

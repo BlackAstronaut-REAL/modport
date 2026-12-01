@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "x": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "aaa",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:astralbeamer_blueprint"
+  },
+  "type": "minecraft:crafting_shaped"
+}

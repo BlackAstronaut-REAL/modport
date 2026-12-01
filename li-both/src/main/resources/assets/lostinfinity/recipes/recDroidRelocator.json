@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantbone"
+    },
+    "x": {
+      "item": "lostinfinity:droidlocationdata_n"
+    },
+    "y": {
+      "item": "lostinfinity:droidlocationdata_o"
+    },
+    "z": {
+      "item": "lostinfinity:droidlocationdata_e"
+    }
+  },
+  "pattern": [
+    " yx",
+    " az",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:droidrelocator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

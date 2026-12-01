@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_bone"
+    },
+    "x": {
+      "item": "lostinfinity:supermutated_pearl"
+    },
+    "y": {
+      "item": "lostinfinity:darkconcoction"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_egg"
+    }
+  },
+  "pattern": [
+    " yx",
+    " az",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:twigoftrickery"
+  },
+  "type": "minecraft:crafting_shaped"
+}

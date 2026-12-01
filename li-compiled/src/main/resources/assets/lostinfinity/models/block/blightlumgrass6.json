@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/archlumio_rock",
+    "east": "lostinfinity:block/blightlumgrass_side",
+    "north": "lostinfinity:block/blightlumgrass_side",
+    "particle": "lostinfinity:block/blightlumgrass_side",
+    "south": "lostinfinity:block/blightlumgrass_side",
+    "up": "lostinfinity:block/blightlumgrass_top6",
+    "west": "lostinfinity:block/blightlumgrass_side"
+  }
+}

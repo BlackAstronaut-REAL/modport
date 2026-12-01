@@ -1,0 +1,14 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/murkbricks",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/murkbricks2",
+        "weight": 100
+      }
+    ]
+  }
+}

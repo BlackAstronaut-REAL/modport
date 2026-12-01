@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightstocks_top",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightstocks_top2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightstocks_top3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightstocks_top4",
+        "weight": 100
+      }
+    ]
+  }
+}

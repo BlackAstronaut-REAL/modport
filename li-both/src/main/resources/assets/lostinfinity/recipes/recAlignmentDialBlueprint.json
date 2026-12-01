@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "x": {
+      "item": "lostinfinity:auradine_disc"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "aaa",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:space_dial_blueprint"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,58 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 2,
+                "min": 1
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:deviantbeef",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:deviantcow",
+      "rolls": 1
+    },
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:deviantmilk",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:deviantcow",
+      "rolls": 1
+    }
+  ]
+}

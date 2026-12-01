@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_shell"
+    },
+    "x": {
+      "item": "lostinfinity:supermutated_flame"
+    },
+    "y": {
+      "item": "lostinfinity:imbuedcrystal"
+    }
+  },
+  "pattern": [
+    "x y",
+    "xay",
+    "x y"
+  ],
+  "result": {
+    "id": "lostinfinity:twinned_jewel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

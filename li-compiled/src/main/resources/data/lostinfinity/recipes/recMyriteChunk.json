@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:myrite_chunk"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

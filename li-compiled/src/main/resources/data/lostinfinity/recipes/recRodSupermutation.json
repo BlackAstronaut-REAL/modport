@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "x": {
+      "item": "lostinfinity:deviationanalyzerfull"
+    },
+    "y": {
+      "item": "lostinfinity:celestialemerald"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:supermutationrod"
+  },
+  "type": "minecraft:crafting_shaped"
+}

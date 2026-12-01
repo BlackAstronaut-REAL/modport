@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/glowvine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowvine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowvine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowvine4",
+        "weight": 100
+      }
+    ]
+  }
+}

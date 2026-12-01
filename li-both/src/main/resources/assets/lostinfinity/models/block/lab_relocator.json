@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/arena_brick_black",
+    "east": "lostinfinity:block/lab_relocator",
+    "north": "lostinfinity:block/lab_relocator",
+    "particle": "lostinfinity:block/lab_relocator",
+    "south": "lostinfinity:block/lab_relocator",
+    "up": "lostinfinity:block/arena_brick_black",
+    "west": "lostinfinity:block/lab_relocator"
+  }
+}

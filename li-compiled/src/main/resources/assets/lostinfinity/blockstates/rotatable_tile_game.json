@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "lostinfinity:block/rotatable_tile_game"
+    }
+  }
+}

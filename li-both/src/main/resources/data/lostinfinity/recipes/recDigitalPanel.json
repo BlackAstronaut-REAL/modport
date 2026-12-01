@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:glistening_crystals"
+    },
+    "y": {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    "z": {
+      "item": "lostinfinity:polycharge_solution"
+    }
+  },
+  "pattern": [
+    "yyy",
+    "yxy",
+    "yzy"
+  ],
+  "result": {
+    "id": "lostinfinity:digital_panel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,31 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 2,
+                "min": 1
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:deviant_pelt",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:deviantocelote",
+      "rolls": 1
+    }
+  ]
+}

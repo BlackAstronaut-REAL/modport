@@ -1,0 +1,20 @@
+{
+  "overrides": [
+    {
+      "model": "lostinfinity:item/solar_globe_middle",
+      "predicate": {
+        "lostinfinity:floor": 0.5
+      }
+    },
+    {
+      "model": "lostinfinity:item/solar_globe_bottom",
+      "predicate": {
+        "lostinfinity:floor": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/solar_globe_top"
+  }
+}

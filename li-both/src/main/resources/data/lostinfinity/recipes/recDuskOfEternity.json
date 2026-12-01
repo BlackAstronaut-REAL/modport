@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystallized_alloy"
+    },
+    "b": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "c": {
+      "item": "lostinfinity:dark_magic_powder"
+    },
+    "d": {
+      "item": "lostinfinity:hexbreaker"
+    },
+    "e": {
+      "item": "lostinfinity:vitalitus"
+    }
+  },
+  "pattern": [
+    "bcd",
+    "cba",
+    "eaa"
+  ],
+  "result": {
+    "id": "lostinfinity:dusk_of_eternity"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:rapier_of_revenge"
+    },
+    "b": {
+      "item": "lostinfinity:pickle"
+    },
+    "c": {
+      "item": "lostinfinity:auradine_disc"
+    },
+    "d": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    }
+  },
+  "pattern": [
+    "bc ",
+    "cdb",
+    " ba"
+  ],
+  "result": {
+    "id": "lostinfinity:sabre_of_the_pickle_lord"
+  },
+  "type": "minecraft:crafting_shaped"
+}

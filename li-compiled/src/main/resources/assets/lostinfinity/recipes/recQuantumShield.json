@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:spacecut_metal"
+    },
+    "k": {
+      "item": "lostinfinity:lifestrain_enigma"
+    },
+    "v": {
+      "item": "lostinfinity:dual_power_assembly"
+    },
+    "x": {
+      "item": "lostinfinity:starcut_metal"
+    },
+    "z": {
+      "item": "lostinfinity:sonic_shield"
+    }
+  },
+  "pattern": [
+    "xax",
+    "aza",
+    "vkv"
+  ],
+  "result": {
+    "item": "lostinfinity:quantum_shield"
+  },
+  "type": "minecraft:crafting_shaped"
+}

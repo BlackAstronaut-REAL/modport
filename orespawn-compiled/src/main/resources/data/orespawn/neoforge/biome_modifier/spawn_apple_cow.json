@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 8,
+    "minCount": 4,
+    "type": "orespawn:apple_cow",
+    "weight": 8
+  },
+  "type": "neoforge:add_spawns"
+}

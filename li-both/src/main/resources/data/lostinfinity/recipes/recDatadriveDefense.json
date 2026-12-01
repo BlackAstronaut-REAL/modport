@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:datadrive"
+    },
+    {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    {
+      "item": "lostinfinity:crystal_plating"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:datadrive_defense"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

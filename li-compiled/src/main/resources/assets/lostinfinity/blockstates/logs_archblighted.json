@@ -1,0 +1,165 @@
+{
+  "variants": {
+    "axis=none": [
+      {
+        "model": "lostinfinity:block/logs_archblighted"
+      }
+    ],
+    "axis=x": [
+      {
+        "model": "lostinfinity:block/logs_archblighted",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted2",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted3",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted4",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted5",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted6",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted7",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted8",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted9",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted10",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y": [
+      {
+        "model": "lostinfinity:block/logs_archblighted",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted10",
+        "weight": 100
+      }
+    ],
+    "axis=z": [
+      {
+        "model": "lostinfinity:block/logs_archblighted",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted2",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted3",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted4",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted5",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted6",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted7",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted8",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted9",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/logs_archblighted10",
+        "weight": 100,
+        "x": 90
+      }
+    ]
+  }
+}

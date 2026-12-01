@@ -1,0 +1,22 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "v": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "x": {
+      "item": "lostinfinity:energy_splitter"
+    }
+  },
+  "pattern": [
+    " kk",
+    "kxv",
+    "kvv"
+  ],
+  "result": {
+    "item": "lostinfinity:plasma_receiver"
+  },
+  "type": "minecraft:crafting_shaped"
+}

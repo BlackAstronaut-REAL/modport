@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:signal_receiver"
+    },
+    "v": {
+      "item": "lostinfinity:geocoordinated_orb"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "xvx",
+    "vav",
+    "xvx"
+  ],
+  "result": {
+    "item": "lostinfinity:geocorrelator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

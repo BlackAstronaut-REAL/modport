@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:hypersonic_drive_chamber"
+    },
+    "b": {
+      "item": "lostinfinity:void_altered_spine"
+    },
+    "c": {
+      "item": "lostinfinity:giant_heart"
+    },
+    "d": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "e": {
+      "item": "lostinfinity:sticky_darksteel"
+    },
+    "f": {
+      "item": "lostinfinity:polyionite"
+    }
+  },
+  "pattern": [
+    "dbe",
+    "adf",
+    "efc"
+  ],
+  "result": {
+    "item": "lostinfinity:lost_blades_of_infinity"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_spidereye"
+    },
+    "x": {
+      "item": "lostinfinity:hivenite"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_gold"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "yay",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:pendant_of_the_storm"
+  },
+  "type": "minecraft:crafting_shaped"
+}

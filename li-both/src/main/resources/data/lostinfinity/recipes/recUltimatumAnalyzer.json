@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    "v": {
+      "item": "lostinfinity:atlas_beacon"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "ava",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:ultimatum_analyzer_empty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

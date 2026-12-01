@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:corrupted_root"
+    },
+    "x": {
+      "item": "lostinfinity:gloom_bulb"
+    }
+  },
+  "pattern": [
+    " ax",
+    "xax",
+    "xa "
+  ],
+  "result": {
+    "item": "lostinfinity:organic_wire"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/exothermite_ore"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/exothermite_ore_active"
+    }
+  }
+}

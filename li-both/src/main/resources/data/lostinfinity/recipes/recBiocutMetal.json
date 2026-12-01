@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:burning_sap"
+    },
+    {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    {
+      "item": "lostinfinity:hivenite"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:biocut_metal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

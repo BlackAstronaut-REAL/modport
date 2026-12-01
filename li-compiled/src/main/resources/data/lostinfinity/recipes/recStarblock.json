@@ -1,0 +1,25 @@
+{
+  "key": {
+    "q": {
+      "item": "minecraft:nether_star"
+    },
+    "x": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "y": {
+      "item": "lostinfinity:celestialredstone"
+    },
+    "z": {
+      "item": "lostinfinity:celestialquartz"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "zqz",
+    "xyx"
+  ],
+  "result": {
+    "id": "lostinfinity:starblock"
+  },
+  "type": "minecraft:crafting_shaped"
+}

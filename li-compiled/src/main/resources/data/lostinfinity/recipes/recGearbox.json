@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_iron"
+    },
+    "c": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xcx"
+  ],
+  "result": {
+    "id": "lostinfinity:gearbox"
+  },
+  "type": "minecraft:crafting_shaped"
+}

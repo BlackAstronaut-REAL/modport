@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:envenomed_diamond"
+    },
+    "y": {
+      "item": "lostinfinity:celestialdiamond"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "x y",
+    "yyy"
+  ],
+  "result": {
+    "id": "lostinfinity:mastercut_diamond"
+  },
+  "type": "minecraft:crafting_shaped"
+}

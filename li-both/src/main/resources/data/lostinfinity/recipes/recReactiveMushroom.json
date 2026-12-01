@@ -1,0 +1,14 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:strange_mushroom"
+    },
+    {
+      "item": "lostinfinity:negametric_isotope"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:reactive_mushroom"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,26 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:crystalizedgel"
+    },
+    {
+      "item": "lostinfinity:supermutated_bonemeal"
+    },
+    {
+      "item": "lostinfinity:supermutated_bonemeal"
+    },
+    {
+      "item": "lostinfinity:superstimulant"
+    },
+    {
+      "item": "lostinfinity:superstimulant"
+    },
+    {
+      "item": "lostinfinity:potent_polarcronite"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:ultragrowth_crystal_gel"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

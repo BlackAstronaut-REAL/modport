@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:glowing_sac"
+    },
+    {
+      "item": "lostinfinity:glowing_sac"
+    },
+    {
+      "item": "lostinfinity:glowing_sac"
+    },
+    {
+      "item": "lostinfinity:luminescent_stingers"
+    },
+    {
+      "item": "lostinfinity:luminescent_stingers"
+    },
+    {
+      "item": "lostinfinity:luminescent_stingers"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:augment_slide_summon"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

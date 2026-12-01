@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blazing_dahila_top1",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blazing_dahila_top2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blazing_dahila_top3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blazing_dahila_top4",
+        "weight": 100
+      }
+    ]
+  }
+}

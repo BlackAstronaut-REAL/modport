@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:exothermite"
+    },
+    "b": {
+      "item": "lostinfinity:spark_chamber"
+    },
+    "c": {
+      "item": "lostinfinity:cluster_knives"
+    },
+    "d": {
+      "item": "lostinfinity:ktek"
+    }
+  },
+  "pattern": [
+    " aa",
+    " cd",
+    "b  "
+  ],
+  "result": {
+    "item": "lostinfinity:knifegun"
+  },
+  "type": "minecraft:crafting_shaped"
+}

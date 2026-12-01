@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/champion_wall",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_wall2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_wall3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_wall4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_wall5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_wall6",
+        "weight": 100
+      }
+    ]
+  }
+}

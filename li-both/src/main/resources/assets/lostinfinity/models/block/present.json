@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/present_bottom",
+    "east": "lostinfinity:block/present_side",
+    "north": "lostinfinity:block/present_side",
+    "particle": "lostinfinity:block/present_side",
+    "south": "lostinfinity:block/present_side",
+    "up": "lostinfinity:block/present_top",
+    "west": "lostinfinity:block/present_side"
+  }
+}

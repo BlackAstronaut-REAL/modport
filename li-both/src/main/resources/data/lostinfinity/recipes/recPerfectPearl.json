@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantenderpearl"
+    },
+    "x": {
+      "item": "minecraft:prismarine_crystals"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:perfectpearl"
+  },
+  "type": "minecraft:crafting_shaped"
+}

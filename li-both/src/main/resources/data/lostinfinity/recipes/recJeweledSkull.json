@@ -1,0 +1,20 @@
+{
+  "key": {
+    "x": {
+      "data": 1,
+      "item": "minecraft:skull"
+    },
+    "y": {
+      "item": "lostinfinity:celestialemerald"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:jeweledskulltrophy"
+  },
+  "type": "minecraft:crafting_shaped"
+}

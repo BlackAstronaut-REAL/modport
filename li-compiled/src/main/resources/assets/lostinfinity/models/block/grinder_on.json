@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/grinder",
+    "east": "lostinfinity:block/grinder",
+    "north": "lostinfinity:block/grinder",
+    "particle": "lostinfinity:block/grinder",
+    "south": "lostinfinity:block/grinder",
+    "up": "lostinfinity:block/grinder_top_on",
+    "west": "lostinfinity:block/grinder"
+  }
+}

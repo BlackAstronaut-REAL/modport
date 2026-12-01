@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:combustion_chamber"
+    },
+    "v": {
+      "item": "lostinfinity:elastic_fibre"
+    },
+    "x": {
+      "item": "lostinfinity:element_stone"
+    },
+    "y": {
+      "item": "lostinfinity:high_tolerance_wire"
+    }
+  },
+  "pattern": [
+    "vyy",
+    "xvm",
+    "vy "
+  ],
+  "result": {
+    "id": "lostinfinity:arc_zapper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

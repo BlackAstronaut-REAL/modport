@@ -1,0 +1,25 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:deviant_slimeball"
+    },
+    {
+      "item": "lostinfinity:deviant_magmacream"
+    },
+    {
+      "item": "lostinfinity:deviantgel"
+    },
+    {
+      "item": "forge:bucketFilled",
+      "nbt": {
+        "Amount": 1000,
+        "FluidName": "concentrated_acid"
+      },
+      "type": "minecraft:item_nbt"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:acidicooze"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

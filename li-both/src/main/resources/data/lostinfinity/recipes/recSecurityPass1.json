@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_gold"
+    },
+    "k": {
+      "item": "lostinfinity:galactic_fragments"
+    },
+    "v": {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    "z": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    }
+  },
+  "pattern": [
+    "aaa",
+    "avz",
+    "ak "
+  ],
+  "result": {
+    "id": "lostinfinity:security_pass_1"
+  },
+  "type": "minecraft:crafting_shaped"
+}

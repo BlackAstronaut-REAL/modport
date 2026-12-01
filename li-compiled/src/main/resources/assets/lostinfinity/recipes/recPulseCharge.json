@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:echo_bomb"
+    },
+    "e": {
+      "item": "lostinfinity:linked_bone"
+    },
+    "v": {
+      "item": "lostinfinity:radion_fragment"
+    }
+  },
+  "pattern": [
+    " v ",
+    "vav",
+    " e "
+  ],
+  "result": {
+    "item": "lostinfinity:pulse_charge"
+  },
+  "type": "minecraft:crafting_shaped"
+}

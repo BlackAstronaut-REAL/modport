@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:bone_blocks"
+    },
+    {
+      "item": "lostinfinity:crystalizedgel"
+    },
+    {
+      "item": "lostinfinity:prismatic_calcium"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:crystalized_bone"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ion_bomb_receiver"
+    },
+    "e": {
+      "item": "lostinfinity:interspace_transmitter"
+    },
+    "v": {
+      "item": "lostinfinity:negametric_isotope"
+    },
+    "x": {
+      "item": "lostinfinity:advanced_signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:radiochronic_isotope"
+    }
+  },
+  "pattern": [
+    " x ",
+    "vay",
+    " e "
+  ],
+  "result": {
+    "id": "lostinfinity:nuclear_receiver"
+  },
+  "type": "minecraft:crafting_shaped"
+}

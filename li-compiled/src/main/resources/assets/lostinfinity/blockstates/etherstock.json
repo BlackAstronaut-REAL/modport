@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/etherstock"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/etherstock_bloom"
+    }
+  }
+}

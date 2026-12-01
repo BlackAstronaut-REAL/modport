@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_drive"
+    },
+    "x": {
+      "item": "lostinfinity:lifeboundemerald"
+    },
+    "y": {
+      "item": "lostinfinity:shimmering_gloss"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:wand_of_self_reflection"
+  },
+  "type": "minecraft:crafting_shaped"
+}

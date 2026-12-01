@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:giant_heart"
+    },
+    "d": {
+      "item": "lostinfinity:clay_support_base"
+    },
+    "e": {
+      "item": "lostinfinity:clay_support_cap"
+    }
+  },
+  "pattern": [
+    "beb",
+    "aca",
+    "bdb"
+  ],
+  "result": {
+    "item": "lostinfinity:potion_polarizer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

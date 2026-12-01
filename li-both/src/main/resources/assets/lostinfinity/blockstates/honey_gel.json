@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/honey_gel",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/honey_gel2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/honey_gel3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/honey_gel4",
+        "weight": 100
+      }
+    ]
+  }
+}

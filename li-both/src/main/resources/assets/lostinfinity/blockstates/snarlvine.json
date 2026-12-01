@@ -1,0 +1,70 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/snarlvine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/snarlvine16",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cube_anticipation"
+    },
+    "x": {
+      "item": "lostinfinity:deviantshulkershell"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:gem_anticipation"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:nightmare_solution"
+    },
+    {
+      "item": "lostinfinity:supermutated_spidereye"
+    },
+    {
+      "item": "lostinfinity:mutant_fungus"
+    },
+    {
+      "item": "lostinfinity:mutant_fungus"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:mortality_solution"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

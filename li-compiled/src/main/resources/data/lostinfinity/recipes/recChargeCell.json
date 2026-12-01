@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:glistening_crystals"
+    },
+    "x": {
+      "item": "lostinfinity:fractured_multiversite"
+    },
+    "z": {
+      "item": "lostinfinity:polyamplification_solution"
+    }
+  },
+  "pattern": [
+    " xz",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:charge_cell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:neverwatching_eye"
+    },
+    "e": {
+      "item": "lostinfinity:organic_fuse"
+    },
+    "k": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "v": {
+      "item": "lostinfinity:everwatching_eye"
+    }
+  },
+  "pattern": [
+    " k ",
+    "a v",
+    " e "
+  ],
+  "result": {
+    "id": "lostinfinity:eye_battery"
+  },
+  "type": "minecraft:crafting_shaped"
+}

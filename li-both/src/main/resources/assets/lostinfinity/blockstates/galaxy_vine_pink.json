@@ -1,0 +1,14 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/galaxy_vine_pink",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/galaxy_vine_pink2",
+        "weight": 100
+      }
+    ]
+  }
+}

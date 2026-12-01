@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:datadrive"
+    },
+    "k": {
+      "item": "lostinfinity:digital_panel"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    "x x",
+    "xax",
+    "xkx"
+  ],
+  "result": {
+    "id": "lostinfinity:augmenticon_box"
+  },
+  "type": "minecraft:crafting_shaped"
+}

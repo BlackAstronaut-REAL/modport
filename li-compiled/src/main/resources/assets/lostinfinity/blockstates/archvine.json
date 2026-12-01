@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/archvine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archvine7",
+        "weight": 100
+      }
+    ]
+  }
+}

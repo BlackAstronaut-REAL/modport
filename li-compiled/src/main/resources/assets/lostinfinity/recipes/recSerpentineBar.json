@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    {
+      "item": "lostinfinity:serpentine_crystal"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:serpentine_bar"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

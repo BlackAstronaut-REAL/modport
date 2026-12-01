@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/deviation_field_top",
+    "east": "lostinfinity:block/deviation_field_side",
+    "north": "lostinfinity:block/deviation_field_side",
+    "particle": "lostinfinity:block/deviation_field_side",
+    "south": "lostinfinity:block/deviation_field_side",
+    "up": "lostinfinity:block/deviation_field_top",
+    "west": "lostinfinity:block/deviation_field_side"
+  }
+}

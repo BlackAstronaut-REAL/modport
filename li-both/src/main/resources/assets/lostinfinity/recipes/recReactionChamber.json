@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ring_of_illusions"
+    },
+    "b": {
+      "item": "lostinfinity:blight_cure"
+    },
+    "c": {
+      "item": "lostinfinity:nanofluoric_acid"
+    },
+    "d": {
+      "item": "lostinfinity:supermutated_pelt"
+    }
+  },
+  "pattern": [
+    " d ",
+    "dad",
+    "bcb"
+  ],
+  "result": {
+    "item": "lostinfinity:reaction_chamber"
+  },
+  "type": "minecraft:crafting_shaped"
+}

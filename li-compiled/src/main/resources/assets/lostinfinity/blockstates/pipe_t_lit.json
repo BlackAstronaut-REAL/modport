@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/pipe_t_lit_east"
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/pipe_t_lit"
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/pipe_t_lit_south"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/pipe_t_lit_west"
+    }
+  }
+}

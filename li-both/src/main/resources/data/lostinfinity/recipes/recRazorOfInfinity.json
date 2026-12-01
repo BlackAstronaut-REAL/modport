@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:darksteel_sheets"
+    },
+    "b": {
+      "item": "lostinfinity:flexible_husk"
+    },
+    "c": {
+      "item": "lostinfinity:prismosis_rod"
+    },
+    "d": {
+      "item": "lostinfinity:razor_edged_crystal"
+    }
+  },
+  "pattern": [
+    "dad",
+    "abc",
+    "dcd"
+  ],
+  "result": {
+    "id": "lostinfinity:razor_of_infinity"
+  },
+  "type": "minecraft:crafting_shaped"
+}

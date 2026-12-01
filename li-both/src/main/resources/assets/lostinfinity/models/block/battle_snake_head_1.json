@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/battle_snake_bottom",
+    "east": "lostinfinity:block/battle_snake_1_side",
+    "north": "lostinfinity:block/battle_snake_1_side",
+    "particle": "lostinfinity:block/battle_snake_1_side",
+    "south": "lostinfinity:block/battle_snake_1_side",
+    "up": "lostinfinity:block/battle_snake_head_1_top",
+    "west": "lostinfinity:block/battle_snake_1_side"
+  }
+}

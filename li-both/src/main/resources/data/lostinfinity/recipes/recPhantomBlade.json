@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gem_of_illusion"
+    },
+    "m": {
+      "item": "lostinfinity:blade_of_the_dead"
+    },
+    "v": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "x": {
+      "item": "lostinfinity:laser_blade"
+    }
+  },
+  "pattern": [
+    "x x",
+    "xmx",
+    "vav"
+  ],
+  "result": {
+    "id": "lostinfinity:phantom_blade"
+  },
+  "type": "minecraft:crafting_shaped"
+}

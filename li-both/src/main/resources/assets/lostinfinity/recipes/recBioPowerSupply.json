@@ -1,0 +1,28 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:organic_fuse"
+    },
+    "m": {
+      "item": "lostinfinity:polycharge_solution"
+    },
+    "x": {
+      "item": "lostinfinity:dimensional_capacitor"
+    },
+    "y": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "z": {
+      "item": "lostinfinity:luminescent_stingers"
+    }
+  },
+  "pattern": [
+    "zmz",
+    "yxy",
+    "yky"
+  ],
+  "result": {
+    "item": "lostinfinity:bioluminescent_power_supply"
+  },
+  "type": "minecraft:crafting_shaped"
+}

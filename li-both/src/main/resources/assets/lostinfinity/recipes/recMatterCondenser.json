@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_funnel"
+    },
+    "v": {
+      "item": "lostinfinity:unstable_ingot"
+    },
+    "x": {
+      "item": "lostinfinity:reinforced_glass"
+    }
+  },
+  "pattern": [
+    "xvx",
+    "vav",
+    "xvx"
+  ],
+  "result": {
+    "item": "lostinfinity:matter_condenser"
+  },
+  "type": "minecraft:crafting_shaped"
+}

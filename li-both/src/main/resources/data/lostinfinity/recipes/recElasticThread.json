@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:supermutated_string"
+    },
+    {
+      "item": "lostinfinity:supermutated_gel"
+    },
+    {
+      "item": "lostinfinity:livingslime"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:elastic_thread"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

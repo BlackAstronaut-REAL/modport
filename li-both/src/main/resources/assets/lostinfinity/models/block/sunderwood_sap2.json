@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/sunderwood_top",
+    "side": "lostinfinity:block/sunderwood_sap2"
+  }
+}

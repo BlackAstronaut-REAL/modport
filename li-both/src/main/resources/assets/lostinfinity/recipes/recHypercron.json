@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gigacron"
+    },
+    "e": {
+      "item": "lostinfinity:basic_storage_chip"
+    },
+    "f": {
+      "item": "lostinfinity:heavy_crystal"
+    },
+    "g": {
+      "item": "lostinfinity:chemical_synchronizer"
+    },
+    "x": {
+      "item": "lostinfinity:hyper_knuckle"
+    }
+  },
+  "pattern": [
+    " fe",
+    "afx",
+    "gf "
+  ],
+  "result": {
+    "item": "lostinfinity:hypercron"
+  },
+  "type": "minecraft:crafting_shaped"
+}

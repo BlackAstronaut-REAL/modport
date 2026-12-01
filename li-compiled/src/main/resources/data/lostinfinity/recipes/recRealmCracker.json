@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ender_jumper"
+    },
+    "b": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "c": {
+      "item": "lostinfinity:sticky_darksteel"
+    },
+    "d": {
+      "item": "lostinfinity:ionite_bar"
+    },
+    "e": {
+      "item": "lostinfinity:myrite_chunk"
+    }
+  },
+  "pattern": [
+    "dec",
+    "edb",
+    "cba"
+  ],
+  "result": {
+    "id": "lostinfinity:realm_cracker"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/chip_formatter_top",
+    "side": "lostinfinity:block/chip_formatter_side"
+  }
+}

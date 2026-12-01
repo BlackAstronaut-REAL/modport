@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_flesh"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:starcrystal_capacitor"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "xax",
+    "axa"
+  ],
+  "result": {
+    "id": "lostinfinity:powerchip_ripper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

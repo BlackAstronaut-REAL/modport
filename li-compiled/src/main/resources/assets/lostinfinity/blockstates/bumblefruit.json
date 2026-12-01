@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/bumblefruit",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/bumblefruit8",
+        "weight": 100
+      }
+    ]
+  }
+}

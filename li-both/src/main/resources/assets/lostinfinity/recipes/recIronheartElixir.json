@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "d": {
+      "item": "lostinfinity:gem_imposition"
+    },
+    "k": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "m": {
+      "item": "lostinfinity:superstimulant"
+    },
+    "v": {
+      "item": "lostinfinity:stone_of_rebirth"
+    }
+  },
+  "pattern": [
+    "mdk",
+    "ava",
+    " a "
+  ],
+  "result": {
+    "item": "lostinfinity:ironheart_elixir"
+  },
+  "type": "minecraft:crafting_shaped"
+}

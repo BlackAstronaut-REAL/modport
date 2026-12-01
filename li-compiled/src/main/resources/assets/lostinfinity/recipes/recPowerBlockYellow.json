@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:powercrystal_yellow"
+    },
+    "y": {
+      "item": "lostinfinity:powersphere_yellow"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xyx",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:power_block_yellow"
+  },
+  "type": "minecraft:crafting_shaped"
+}

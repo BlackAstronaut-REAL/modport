@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/cavecrystal_pink",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavecrystal_pink2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavecrystal_pink3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cavecrystal_pink4",
+        "weight": 100
+      }
+    ]
+  }
+}

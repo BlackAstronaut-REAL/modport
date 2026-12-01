@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/striped_steel_yellow"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/striped_steel_yellow",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/striped_steel_yellow"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/striped_steel_yellow",
+      "x": 90
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:infinity_trident"
+    },
+    {
+      "item": "lostinfinity:audio_synchronized_disc"
+    },
+    {
+      "item": "lostinfinity:polyionite"
+    },
+    {
+      "item": "lostinfinity:polyionite"
+    },
+    {
+      "item": "lostinfinity:astral_organ"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:infinity_trident_mk2"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

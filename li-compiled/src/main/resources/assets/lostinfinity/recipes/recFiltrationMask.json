@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:toxin_filter"
+    },
+    "x": {
+      "item": "lostinfinity:unbreakablechain"
+    },
+    "y": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "z": {
+      "item": "lostinfinity:reflectiveshard"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "yzy",
+    " a "
+  ],
+  "result": {
+    "item": "lostinfinity:filtrationmask"
+  },
+  "type": "minecraft:crafting_shaped"
+}

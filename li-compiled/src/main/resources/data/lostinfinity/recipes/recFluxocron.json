@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "v": {
+      "item": "lostinfinity:fluxlantern"
+    },
+    "y": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    }
+  },
+  "pattern": [
+    " yv",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:fluxocron"
+  },
+  "type": "minecraft:crafting_shaped"
+}

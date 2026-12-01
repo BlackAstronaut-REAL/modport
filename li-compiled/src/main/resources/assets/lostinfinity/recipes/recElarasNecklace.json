@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "minecraft:string"
+    },
+    "x": {
+      "item": "lostinfinity:perfectpearl"
+    }
+  },
+  "pattern": [
+    "aaa",
+    "x x",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:elarasnecklace"
+  },
+  "type": "minecraft:crafting_shaped"
+}

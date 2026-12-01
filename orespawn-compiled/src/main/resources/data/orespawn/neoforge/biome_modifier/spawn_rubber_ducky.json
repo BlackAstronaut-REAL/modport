@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_ocean",
+  "spawners": {
+    "maxCount": 20,
+    "minCount": 10,
+    "type": "orespawn:rubber_ducky",
+    "weight": 10
+  },
+  "type": "neoforge:add_spawns"
+}

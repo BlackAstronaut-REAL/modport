@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    },
+    "m": {
+      "item": "lostinfinity:bladesofconvergence"
+    },
+    "y": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    }
+  },
+  "pattern": [
+    " yy",
+    "m a",
+    "yy "
+  ],
+  "result": {
+    "id": "lostinfinity:blade_of_the_forbidden"
+  },
+  "type": "minecraft:crafting_shaped"
+}

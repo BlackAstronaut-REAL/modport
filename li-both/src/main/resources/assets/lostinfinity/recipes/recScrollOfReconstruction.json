@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:book_of_translation"
+    },
+    {
+      "item": "lostinfinity:organic_shadow_matter"
+    },
+    {
+      "item": "lostinfinity:ghostly_husk"
+    },
+    {
+      "item": "lostinfinity:photochromic_husk"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:scroll_of_dark_reconstruction"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

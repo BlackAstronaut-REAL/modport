@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/deviant_weeds",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/deviant_weeds2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/deviant_weeds3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/deviant_weeds4",
+        "weight": 100
+      }
+    ]
+  }
+}

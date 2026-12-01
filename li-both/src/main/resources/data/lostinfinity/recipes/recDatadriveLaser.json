@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:datadrive"
+    },
+    {
+      "item": "lostinfinity:organic_fuse"
+    },
+    {
+      "item": "lostinfinity:organic_fuse"
+    },
+    {
+      "item": "lostinfinity:organic_fuse"
+    },
+    {
+      "item": "lostinfinity:crimson_transducer"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:datadrive_laser"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

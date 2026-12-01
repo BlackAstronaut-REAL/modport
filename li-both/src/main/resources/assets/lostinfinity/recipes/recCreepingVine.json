@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_sand"
+    },
+    "b": {
+      "item": "lostinfinity:radiochronic_isotope"
+    },
+    "c": {
+      "item": "lostinfinity:contained_lifeforce"
+    },
+    "d": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "e": {
+      "item": "lostinfinity:terracut_metal"
+    }
+  },
+  "pattern": [
+    "dae",
+    "abc",
+    "dae"
+  ],
+  "result": {
+    "item": "lostinfinity:creeping_vine"
+  },
+  "type": "minecraft:crafting_shaped"
+}

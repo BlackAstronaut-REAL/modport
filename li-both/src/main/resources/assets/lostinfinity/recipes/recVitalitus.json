@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_bone"
+    },
+    "x": {
+      "item": "lostinfinity:lifeboundemerald"
+    },
+    "y": {
+      "item": "lostinfinity:darkconcoction"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_hide"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "item": "lostinfinity:vitalitus"
+  },
+  "type": "minecraft:crafting_shaped"
+}

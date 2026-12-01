@@ -1,0 +1,19 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:ion_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:weak_polarcronite"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xmx",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:potent_polarcronite"
+  },
+  "type": "minecraft:crafting_shaped"
+}

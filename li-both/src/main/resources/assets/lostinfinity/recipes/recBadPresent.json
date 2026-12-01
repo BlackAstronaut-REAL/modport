@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystal_of_curses"
+    },
+    "e": {
+      "item": "lostinfinity:elastic_thread"
+    },
+    "x": {
+      "item": "lostinfinity:radion_fragment"
+    }
+  },
+  "pattern": [
+    "xex",
+    "xax",
+    "xex"
+  ],
+  "result": {
+    "item": "lostinfinity:present"
+  },
+  "type": "minecraft:crafting_shaped"
+}

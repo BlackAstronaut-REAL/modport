@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_saddle"
+    },
+    "b": {
+      "item": "lostinfinity:rapid_illuminator"
+    },
+    "c": {
+      "item": "lostinfinity:super_cell"
+    },
+    "d": {
+      "item": "lostinfinity:biocut_metal"
+    },
+    "f": {
+      "item": "lostinfinity:terracut_metal"
+    },
+    "g": {
+      "item": "lostinfinity:sticky_shell"
+    }
+  },
+  "pattern": [
+    "dad",
+    "fbf",
+    "cgc"
+  ],
+  "result": {
+    "id": "lostinfinity:x_screacher"
+  },
+  "type": "minecraft:crafting_shaped"
+}

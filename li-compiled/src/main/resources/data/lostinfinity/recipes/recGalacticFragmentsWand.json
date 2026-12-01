@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:starfire_wand"
+    },
+    {
+      "item": "lostinfinity:aurorus_wand"
+    },
+    {
+      "item": "lostinfinity:novacron_wand"
+    },
+    {
+      "item": "lostinfinity:moonglow_wand"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:galactic_fragments"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

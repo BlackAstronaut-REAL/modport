@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:purple_tendril"
+    },
+    {
+      "item": "lostinfinity:firefeather"
+    },
+    {
+      "item": "lostinfinity:firefeather"
+    },
+    {
+      "item": "lostinfinity:firefeather"
+    },
+    {
+      "item": "lostinfinity:livingslime"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:shimmering_gloss"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

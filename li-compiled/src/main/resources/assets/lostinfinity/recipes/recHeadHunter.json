@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "b": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "c": {
+      "item": "lostinfinity:interspace_transmitter"
+    },
+    "d": {
+      "item": "lostinfinity:contained_lifeforce"
+    },
+    "e": {
+      "item": "lostinfinity:mechanical_sextant"
+    }
+  },
+  "pattern": [
+    "dec",
+    "bba",
+    " aa"
+  ],
+  "result": {
+    "item": "lostinfinity:head_hunter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

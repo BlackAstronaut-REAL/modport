@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:unpoweredblade"
+    },
+    "x": {
+      "item": "lostinfinity:gem_duality"
+    }
+  },
+  "pattern": [
+    "  a",
+    " x ",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:bladesofduality"
+  },
+  "type": "minecraft:crafting_shaped"
+}

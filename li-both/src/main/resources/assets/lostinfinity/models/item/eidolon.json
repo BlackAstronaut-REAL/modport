@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        73,
+        90,
+        -25
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2.25,
+        9.75,
+        1
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        73,
+        -90,
+        25
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        2.25,
+        9.75,
+        1
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        90,
+        -35
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        13,
+        3
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -75,
+        -90,
+        -125
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        13,
+        3
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/eidolon"
+  }
+}

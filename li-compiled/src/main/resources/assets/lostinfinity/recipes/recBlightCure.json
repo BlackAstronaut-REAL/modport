@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gloominessence_cubes"
+    },
+    "v": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "x": {
+      "item": "lostinfinity:jar_of_syrup"
+    }
+  },
+  "pattern": [
+    "x  ",
+    " v ",
+    "  a"
+  ],
+  "result": {
+    "count": 5,
+    "item": "lostinfinity:blight_cure"
+  },
+  "type": "minecraft:crafting_shaped"
+}

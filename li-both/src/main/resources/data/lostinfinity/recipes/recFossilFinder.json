@@ -1,0 +1,22 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "v": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:sunder_log"
+    }
+  },
+  "pattern": [
+    "xx ",
+    "xmv",
+    "  x"
+  ],
+  "result": {
+    "id": "lostinfinity:fossil_finder"
+  },
+  "type": "minecraft:crafting_shaped"
+}

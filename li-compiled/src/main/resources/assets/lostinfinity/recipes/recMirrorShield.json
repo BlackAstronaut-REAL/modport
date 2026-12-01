@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reflective_plating"
+    },
+    "m": {
+      "item": "lostinfinity:crimson_transducer"
+    },
+    "v": {
+      "item": "lostinfinity:crystallized_alloy"
+    },
+    "z": {
+      "item": "lostinfinity:gem_misdirection"
+    }
+  },
+  "pattern": [
+    "vav",
+    "aza",
+    "vmv"
+  ],
+  "result": {
+    "item": "lostinfinity:mirror_shield"
+  },
+  "type": "minecraft:crafting_shaped"
+}

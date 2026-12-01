@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/sunderleaves",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/sunderleaves2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/sunderleaves3",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/moltrock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/moltrock12",
+        "weight": 100
+      }
+    ]
+  }
+}

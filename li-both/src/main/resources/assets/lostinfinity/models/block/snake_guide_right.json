@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/champion_reinforcement",
+    "east": "lostinfinity:block/champion_reinforcement",
+    "north": "lostinfinity:block/champion_reinforcement",
+    "particle": "lostinfinity:block/champion_reinforcement",
+    "south": "lostinfinity:block/champion_reinforcement",
+    "up": "lostinfinity:block/snake_guide_right",
+    "west": "lostinfinity:block/champion_reinforcement"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:starcut_metal"
+    },
+    "v": {
+      "item": "lostinfinity:minor_multiversal_device"
+    },
+    "y": {
+      "item": "lostinfinity:bone_blocks"
+    },
+    "z": {
+      "item": "lostinfinity:dimensional_capacitor"
+    }
+  },
+  "pattern": [
+    " yy",
+    "zvy",
+    "az "
+  ],
+  "result": {
+    "item": "lostinfinity:sword_of_selection"
+  },
+  "type": "minecraft:crafting_shaped"
+}

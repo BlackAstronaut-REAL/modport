@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 3,
+    "minCount": 1,
+    "type": "orespawn:peacock",
+    "weight": 1
+  },
+  "type": "neoforge:add_spawns"
+}

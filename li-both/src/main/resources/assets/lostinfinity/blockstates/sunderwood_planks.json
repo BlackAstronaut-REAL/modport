@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/sunderwood_planks",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/sunderwood_planks",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/sunderwood_planks"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/sunderwood_planks",
+      "y": 90
+    }
+  }
+}

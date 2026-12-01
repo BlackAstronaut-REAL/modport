@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/prismosis_ore",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/prismosis_ore2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/prismosis_ore3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/prismosis_ore4",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:welded_atomite"
+    },
+    "b": {
+      "item": "lostinfinity:polyionite"
+    },
+    "c": {
+      "item": "lostinfinity:organic_shadow_matter"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "aca",
+    "aca"
+  ],
+  "result": {
+    "id": "lostinfinity:nebulous_beacon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

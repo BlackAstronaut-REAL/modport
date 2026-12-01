@@ -1,0 +1,30 @@
++ timeout 1500 /home/runner/work/modport/modport/modport/rust/target/release/mojmodelbridge port-neoforge /home/runner/work/modport/modport/out/orespawn-compiled ex/1.7.10/OreSpawn/Compiled/orespawn-1.7.10-20.3
+NeoForge 1.21.1 port created at /home/runner/work/modport/modport/out/orespawn-compiled: 417 item(s), 211 block(s), 1369 resource file(s).
+Recognized but still pending: 125 entity class(es), 0 armor set(s), 13 projectile class(es).
+Detailed report: /home/runner/work/modport/modport/out/orespawn-compiled/modport/port-analysis.json
+[WARN] Inspection only: model reconstruction and exporters are not yet wired into the Rust pipeline.
+[WARN] No legacy source behavior has been converted by this scaffold generator.
+[WARN] Run the source-driven content adapters before treating the generated project as a completed port.
+[WARN] The generated gradlew / gradlew.bat launcher downloads the pinned Gradle distribution on first build; internet access is required for that initial download.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.
+[WARN] Renderer 'RenderItemUrchin' was linked to entity 'acid', but no model class reference could be recovered.
+[WARN] Renderer 'RenderEnchantedCow' references model 'ModelCow' for entity 'apple_cow', but that source/class file was not found.
+[WARN] Renderer 'RenderBoyfriend' references model 'ModelBiped' for entity 'boyfriend', but that source/class file was not found.
+[WARN] Renderer 'RenderEnchantedCow' references model 'ModelCow' for entity 'crystal_apple_cow', but that source/class file was not found.
+[WARN] Renderer 'RenderItemUrchin' was linked to entity 'deadirukandji', but no model class reference could be recovered.
+[WARN] Renderer 'RenderEnchantedCow' references model 'ModelCow' for entity 'enchanted_golden_apple_cow', but that source/class file was not found.
+[WARN] Renderer 'RenderGirlfriend' references model 'ModelBiped' for entity 'girlfriend', but that source/class file was not found.
+[WARN] Renderer 'RenderEnchantedCow' references model 'ModelCow' for entity 'golden_apple_cow', but that source/class file was not found.
+[WARN] Renderer 'RenderItemUrchin' was linked to entity 'iceball', but no model class reference could be recovered.
+[WARN] Renderer 'RenderKingHead' was linked to entity 'kinghead', but no model class reference could be recovered.
+[WARN] Renderer 'RenderGodzillaHead' was linked to entity 'mobzillahead', but no model class reference could be recovered.
+[WARN] Renderer 'RenderQueenHead' was linked to entity 'queenhead', but no model class reference could be recovered.
+[WARN] Renderer 'RenderSpiderDriver' references model 'ModelSpider' for entity 'spider_driver', but that source/class file was not found.
+[WARN] ... and 32 more warning(s); see port-analysis.json.
+
+real	0m4.983s
+user	0m5.186s
+sys	0m0.222s
+exit 0

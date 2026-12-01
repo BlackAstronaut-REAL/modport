@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:malachite_inclinometer"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:glow_bulb"
+    }
+  },
+  "pattern": [
+    "  x",
+    "ya ",
+    "xy "
+  ],
+  "result": {
+    "item": "lostinfinity:spaceward_gyroscope"
+  },
+  "type": "minecraft:crafting_shaped"
+}

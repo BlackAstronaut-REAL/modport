@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/sea_clay_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/sea_clay_active"
+    }
+  }
+}

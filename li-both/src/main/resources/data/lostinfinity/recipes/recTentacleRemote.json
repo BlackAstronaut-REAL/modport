@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:tentacle_synthesizer"
+    },
+    "v": {
+      "item": "lostinfinity:spacetime_trigger"
+    },
+    "x": {
+      "item": "lostinfinity:advanced_signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    " x ",
+    "vav",
+    "yvy"
+  ],
+  "result": {
+    "id": "lostinfinity:tentacle_remote"
+  },
+  "type": "minecraft:crafting_shaped"
+}

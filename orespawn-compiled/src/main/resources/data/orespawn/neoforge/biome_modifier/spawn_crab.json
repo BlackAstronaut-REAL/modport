@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_ocean",
+  "spawners": {
+    "maxCount": 6,
+    "minCount": 3,
+    "type": "orespawn:crab",
+    "weight": 2
+  },
+  "type": "neoforge:add_spawns"
+}

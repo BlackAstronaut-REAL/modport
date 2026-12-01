@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:crystal_diode"
+    },
+    "m": {
+      "item": "lostinfinity:galactic_fragments"
+    },
+    "v": {
+      "item": "lostinfinity:crystal_fins"
+    },
+    "x": {
+      "item": "lostinfinity:sunder_log"
+    },
+    "y": {
+      "item": "lostinfinity:fractured_ingot"
+    }
+  },
+  "pattern": [
+    "ya ",
+    "ymv",
+    " vx"
+  ],
+  "result": {
+    "item": "lostinfinity:infinite_fracture"
+  },
+  "type": "minecraft:crafting_shaped"
+}

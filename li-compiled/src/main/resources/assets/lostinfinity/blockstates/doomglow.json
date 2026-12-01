@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/doomglow",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/doomglow2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/doomglow3",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:chewed_skull"
+    },
+    "b": {
+      "item": "lostinfinity:multiversite_plates"
+    },
+    "c": {
+      "item": "lostinfinity:dark_magic_powder"
+    },
+    "x": {
+      "item": "lostinfinity:infused_nicronium"
+    }
+  },
+  "pattern": [
+    "xbx",
+    "cac",
+    "xbx"
+  ],
+  "result": {
+    "count": 2,
+    "id": "lostinfinity:darkworld_converter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

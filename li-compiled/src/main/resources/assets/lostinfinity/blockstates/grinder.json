@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/grinder"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/grinder_on"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:digital_panel"
+    },
+    "x": {
+      "item": "lostinfinity:polycharge_solution"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    "xax",
+    "aya",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:launch_coordinator_empty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

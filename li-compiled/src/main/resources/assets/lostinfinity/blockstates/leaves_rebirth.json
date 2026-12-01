@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_rebirth",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_rebirth2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_rebirth3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_rebirth4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_rebirth5",
+        "weight": 100
+      }
+    ]
+  }
+}

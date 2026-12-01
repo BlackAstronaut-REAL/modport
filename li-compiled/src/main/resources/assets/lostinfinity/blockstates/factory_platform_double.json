@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "variant=default": {
+      "model": "lostinfinity:block/factory_platform"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/neosteel",
+    "east": "lostinfinity:block/module_creator_side",
+    "north": "lostinfinity:block/module_creator_side",
+    "particle": "lostinfinity:block/module_creator_top",
+    "south": "lostinfinity:block/module_creator_side",
+    "up": "lostinfinity:block/module_creator_top",
+    "west": "lostinfinity:block/module_creator_side"
+  }
+}

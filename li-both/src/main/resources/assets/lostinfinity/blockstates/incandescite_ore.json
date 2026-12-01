@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/incandescite_ore_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/incandescite_ore_active"
+    }
+  }
+}

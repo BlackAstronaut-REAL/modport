@@ -1,0 +1,40 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/heatweed",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed4",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/heatweed_bulbs",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed_bulbs2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed_bulbs3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatweed_bulbs4",
+        "weight": 100
+      }
+    ]
+  }
+}

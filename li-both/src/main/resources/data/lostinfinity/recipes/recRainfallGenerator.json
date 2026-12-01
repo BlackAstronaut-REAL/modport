@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:darksteel_sheets"
+    },
+    "b": {
+      "item": "lostinfinity:murky_clay"
+    },
+    "c": {
+      "item": "lostinfinity:deviant_shard"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "aca",
+    "aca"
+  ],
+  "result": {
+    "id": "lostinfinity:rainfall_generator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

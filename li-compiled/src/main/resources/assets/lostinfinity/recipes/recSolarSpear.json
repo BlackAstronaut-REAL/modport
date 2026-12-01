@@ -1,0 +1,25 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "e": {
+      "item": "lostinfinity:astral_plane_analyzer"
+    },
+    "f": {
+      "item": "lostinfinity:mortality_solution"
+    },
+    "x": {
+      "item": "lostinfinity:auradine_disc"
+    }
+  },
+  "pattern": [
+    "xxe",
+    "xd ",
+    "f d"
+  ],
+  "result": {
+    "item": "lostinfinity:solar_spear"
+  },
+  "type": "minecraft:crafting_shaped"
+}

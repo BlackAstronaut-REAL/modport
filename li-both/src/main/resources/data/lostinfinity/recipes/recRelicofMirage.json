@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gem_perception"
+    },
+    "m": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "v": {
+      "item": "lostinfinity:spaceward_gyroscope"
+    },
+    "x": {
+      "item": "lostinfinity:supermutated_gold"
+    }
+  },
+  "pattern": [
+    "axv",
+    "xxm",
+    "vmx"
+  ],
+  "result": {
+    "id": "lostinfinity:relic_of_the_mirage"
+  },
+  "type": "minecraft:crafting_shaped"
+}

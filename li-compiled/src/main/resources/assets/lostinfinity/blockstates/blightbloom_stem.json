@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/archbloom_stem",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archbloom_stem2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightbloom_stem3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightbloom_stem4",
+        "weight": 100
+      }
+    ]
+  }
+}

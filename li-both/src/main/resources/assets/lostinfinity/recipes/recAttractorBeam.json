@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "x": {
+      "item": "lostinfinity:weightless_gem"
+    },
+    "y": {
+      "item": "lostinfinity:powerful_polarcronite"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:attractor_beam"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:ion_crystal"
+    },
+    "y": {
+      "item": "lostinfinity:deviant_wing"
+    },
+    "z": {
+      "item": "lostinfinity:power_drive"
+    }
+  },
+  "pattern": [
+    " x ",
+    "zyz",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:launch_drive"
+  },
+  "type": "minecraft:crafting_shaped"
+}

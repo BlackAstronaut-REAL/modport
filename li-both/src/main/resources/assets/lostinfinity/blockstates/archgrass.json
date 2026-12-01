@@ -1,0 +1,86 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/archgrass",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass18",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass19",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archgrass20",
+        "weight": 100
+      }
+    ]
+  }
+}

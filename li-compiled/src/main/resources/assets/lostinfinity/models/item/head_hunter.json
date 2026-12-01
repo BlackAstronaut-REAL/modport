@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        170,
+        -110,
+        55
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.2
+      ],
+      "translation": [
+        0,
+        1.75,
+        -1.25
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        -170,
+        110,
+        125
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.2
+      ],
+      "translation": [
+        0,
+        5.25,
+        2.25
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        55,
+        90,
+        110
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.2
+      ],
+      "translation": [
+        0,
+        1.75,
+        -1.25
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -55,
+        90,
+        20
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.2
+      ],
+      "translation": [
+        0,
+        1.75,
+        -1.25
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/head_hunter"
+  }
+}

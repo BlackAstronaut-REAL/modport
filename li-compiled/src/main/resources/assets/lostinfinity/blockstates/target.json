@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/target_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/target_active"
+    }
+  }
+}

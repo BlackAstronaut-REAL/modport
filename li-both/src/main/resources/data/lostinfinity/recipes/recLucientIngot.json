@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    },
+    {
+      "item": "lostinfinity:lucient"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:lucient_ingot"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

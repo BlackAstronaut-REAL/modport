@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/watcherweeds",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/watcherweeds2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/watcherweeds3",
+        "weight": 100
+      }
+    ]
+  }
+}

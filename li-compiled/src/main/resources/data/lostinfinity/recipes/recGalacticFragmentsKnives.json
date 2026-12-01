@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:starfire_throwingknife"
+    },
+    {
+      "item": "lostinfinity:aurorus_throwingknife"
+    },
+    {
+      "item": "lostinfinity:novacron_throwingknife"
+    },
+    {
+      "item": "lostinfinity:moonglow_throwingknife"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:galactic_fragments"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

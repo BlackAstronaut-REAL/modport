@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:superstimulant"
+    },
+    {
+      "item": "lostinfinity:superstimulant"
+    },
+    {
+      "item": "lostinfinity:superstimulant"
+    },
+    {
+      "item": "lostinfinity:supermutated_egg"
+    },
+    {
+      "item": "lostinfinity:supermutated_egg"
+    },
+    {
+      "item": "lostinfinity:supermutated_egg"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_dash"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

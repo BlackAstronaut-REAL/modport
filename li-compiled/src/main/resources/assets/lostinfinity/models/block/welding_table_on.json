@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/welding_chamber_bottom",
+    "east": "lostinfinity:block/welding_chamber_side",
+    "north": "lostinfinity:block/welding_chamber_side",
+    "particle": "lostinfinity:block/welding_chamber_top_active",
+    "south": "lostinfinity:block/welding_chamber_side",
+    "up": "lostinfinity:block/welding_chamber_top_active",
+    "west": "lostinfinity:block/welding_chamber_side"
+  }
+}

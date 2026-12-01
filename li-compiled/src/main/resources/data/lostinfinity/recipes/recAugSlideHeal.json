@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:hivenite"
+    },
+    {
+      "item": "lostinfinity:hivenite"
+    },
+    {
+      "item": "lostinfinity:hivenite"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_heal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

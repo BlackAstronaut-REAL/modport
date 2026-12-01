@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/empty_hivenite",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/empty_hivenite2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/empty_hivenite3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/empty_hivenite4",
+        "weight": 100
+      }
+    ]
+  }
+}

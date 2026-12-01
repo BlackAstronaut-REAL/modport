@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:bioluminescent_power_supply"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:crystallized_alloy"
+    }
+  },
+  "pattern": [
+    " ya",
+    " xy",
+    "x  "
+  ],
+  "result": {
+    "id": "lostinfinity:crystal_pickaxe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

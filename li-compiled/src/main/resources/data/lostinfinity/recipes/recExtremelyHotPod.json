@@ -1,0 +1,30 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:hot_pod"
+    },
+    {
+      "item": "lostinfinity:solarum_vial"
+    }
+  ],
+  "result": {
+    "count": 6,
+    "id": "lostinfinity:extremely_hot_pod"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

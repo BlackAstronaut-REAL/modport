@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:infinite_fracture"
+    },
+    "v": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "x": {
+      "item": "lostinfinity:lightcut_metal"
+    },
+    "y": {
+      "item": "lostinfinity:nightglazed_crystal"
+    }
+  },
+  "pattern": [
+    " xy",
+    "vxa",
+    "yvx"
+  ],
+  "result": {
+    "item": "lostinfinity:moonshaker"
+  },
+  "type": "minecraft:crafting_shaped"
+}

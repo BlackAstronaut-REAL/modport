@@ -1,0 +1,4655 @@
+{
+  "generator": {
+    "base_y": 80,
+    "biome_source": {
+      "biome": "minecraft:the_void",
+      "type": "minecraft:fixed"
+    },
+    "chunk_center_offset": 8,
+    "column_offset": 52,
+    "grid": "data/lostinfinity/legacy_grid/predefined/starforge_dungeon.csv",
+    "pieces": {
+      "0end": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgeminesend1",
+                "lostinfinity:forgemines/forgeminesend2",
+                "lostinfinity:forgemines/forgeminesend3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0forgegen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/forgemines_powergen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0forgeterm": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/forgemines_powerterminal"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0rworm": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_rockworm1",
+                "lostinfinity:forgemines/forgemines_rockworm2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0secur1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/forgeclearance1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0secur3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/forgeclearance3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0shaft": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgeminesshaft1",
+                "lostinfinity:forgemines/forgeminesshaft2",
+                "lostinfinity:forgemines/forgeminesshaft3",
+                "lostinfinity:forgemines/forgeminesshaft4",
+                "lostinfinity:forgemines/forgeminesshaft5",
+                "lostinfinity:forgemines/forgeminesshaft6",
+                "lostinfinity:forgemines/forgeminesshaft7",
+                "lostinfinity:forgemines/forgeminesshaft8"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0stairs": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_stairs1",
+                "lostinfinity:forgemines/forge_mines_stairs2",
+                "lostinfinity:forgemines/forge_mines_stairs3",
+                "lostinfinity:forgemines/forge_mines_stairs4",
+                "lostinfinity:forgemines/forge_mines_stairs5",
+                "lostinfinity:forgemines/forge_mines_stairs6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0tsect": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgeminestsect1",
+                "lostinfinity:forgemines/forgeminestsect2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "0turn": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgeminesturn1",
+                "lostinfinity:forgemines/forgeminesturn2",
+                "lostinfinity:forgemines/forgeminesturn3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12exo1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/exothermite_cave1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12exo2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/exothermite_cave2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manent1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twisted_manufact_entry1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manent2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twisted_manufact_entry2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manent3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twisted_manufact_entry3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manup1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/manufacturing_outpost_p1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manup2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/manufacturing_outpost_p2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manup3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/manufacturing_outpost_p3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12manup4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/manufacturing_outpost_p4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp5": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave5"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12serp6": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/serpentine_cave6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12sun1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/sunstone_mine1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "12sun2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:manufacturing/sunstone_mine2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13funblock": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_blockage"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungat": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_tunnel1",
+                "lostinfinity:fungal/fungalcavern_tunnel2",
+                "lostinfinity:fungal/fungalcavern_tunnel3",
+                "lostinfinity:fungal/fungalcavern_tunnel4",
+                "lostinfinity:fungal/fungalcavern_tunnel5",
+                "lostinfinity:fungal/fungalcavern_tunnel6",
+                "lostinfinity:fungal/fungalcavern_tunnel7",
+                "lostinfinity:fungal/fungalcavern_tunnel8",
+                "lostinfinity:fungal/fungalcavern_tunnel9",
+                "lostinfinity:fungal/fungalcavern_tunnel10",
+                "lostinfinity:fungal/fungalcavern_tunnel11",
+                "lostinfinity:fungal/fungalcavern_tunnel12",
+                "lostinfinity:fungal/fungalcavern_tunnel13",
+                "lostinfinity:fungal/fungalcavern_tunnel14",
+                "lostinfinity:fungal/fungalcavern_tunnel15",
+                "lostinfinity:fungal/fungalcavern_tunnel16",
+                "lostinfinity:fungal/fungalcavern_tunnel17",
+                "lostinfinity:fungal/fungalcavern_tunnel18",
+                "lostinfinity:fungal/fungalcavern_tunnel19",
+                "lostinfinity:fungal/fungalcavern_tunnel20",
+                "lostinfinity:fungal/fungalcavern_tunnel21",
+                "lostinfinity:fungal/fungalcavern_tunnel22",
+                "lostinfinity:fungal/fungalcavern_tunnel23",
+                "lostinfinity:fungal/fungalcavern_tunnel24",
+                "lostinfinity:fungal/fungalcavern_tunnel25",
+                "lostinfinity:fungal/fungalcavern_tunnel26",
+                "lostinfinity:fungal/fungalcavern_tunnel27",
+                "lostinfinity:fungal/fungalcavern_tunnel28",
+                "lostinfinity:fungal/fungalcavern_tunnel29",
+                "lostinfinity:fungal/fungalcavern_tunnel30",
+                "lostinfinity:fungal/fungalcavern_tunnel31",
+                "lostinfinity:fungal/fungalcavern_tunnel32",
+                "lostinfinity:fungal/fungalcavern_tunnel33",
+                "lostinfinity:fungal/fungalcavern_tunnel34",
+                "lostinfinity:fungal/fungalcavern_tunnel35",
+                "lostinfinity:fungal/fungalcavern_tunnel36",
+                "lostinfinity:fungal/fungalcavern_tunnel37",
+                "lostinfinity:fungal/fungalcavern_tunnel38",
+                "lostinfinity:fungal/fungalcavern_tunnel39",
+                "lostinfinity:fungal/fungalcavern_tunnel40",
+                "lostinfinity:fungal/fungalcavern_tunnel41",
+                "lostinfinity:fungal/fungalcavern_tunnel42",
+                "lostinfinity:fungal/fungalcavern_tunnel43",
+                "lostinfinity:fungal/fungalcavern_tunnel44",
+                "lostinfinity:fungal/fungalcavern_tunnel45",
+                "lostinfinity:fungal/fungalcavern_tunnel46",
+                "lostinfinity:fungal/fungalcavern_tunnel47",
+                "lostinfinity:fungal/fungalcavern_tunnel48",
+                "lostinfinity:fungal/fungalcavern_tunnel49",
+                "lostinfinity:fungal/fungalcavern_tunnel50",
+                "lostinfinity:fungal/fungalcavern_tunnel51",
+                "lostinfinity:fungal/fungalcavern_tunnel52",
+                "lostinfinity:fungal/fungalcavern_tunnel53",
+                "lostinfinity:fungal/fungalcavern_tunnel54",
+                "lostinfinity:fungal/fungalcavern_tunnel55",
+                "lostinfinity:fungal/fungalcavern_tunnel56",
+                "lostinfinity:fungal/fungalcavern_tunnel57",
+                "lostinfinity:fungal/fungalcavern_tunnel58",
+                "lostinfinity:fungal/fungalcavern_tunnel59",
+                "lostinfinity:fungal/fungalcavern_tunnel60",
+                "lostinfinity:fungal/fungalcavern_tunnel61",
+                "lostinfinity:fungal/fungalcavern_tunnel62",
+                "lostinfinity:fungal/fungalcavern_tunnel63",
+                "lostinfinity:fungal/fungalcavern_tunnel64",
+                "lostinfinity:fungal/fungalcavern_tunnel65",
+                "lostinfinity:fungal/fungalcavern_tunnel66",
+                "lostinfinity:fungal/fungalcavern_tunnel67",
+                "lostinfinity:fungal/fungalcavern_tunnel68",
+                "lostinfinity:fungal/fungalcavern_tunnel69",
+                "lostinfinity:fungal/fungalcavern_tunnel70",
+                "lostinfinity:fungal/fungalcavern_tunnel71",
+                "lostinfinity:fungal/fungalcavern_tunnel72"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc5": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient5"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungluc6": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_lucient6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungrot1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_turn_1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungrot2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_turn_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungrot3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_turn_3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungrot4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_turn_4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "13fungtun": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:fungal/fungalcavern_tunnel1",
+                "lostinfinity:fungal/fungalcavern_tunnel2",
+                "lostinfinity:fungal/fungalcavern_tunnel3",
+                "lostinfinity:fungal/fungalcavern_tunnel4",
+                "lostinfinity:fungal/fungalcavern_tunnel5",
+                "lostinfinity:fungal/fungalcavern_tunnel6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1cata1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/catatonite_mine1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1cata2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/catatonite_mine2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1cata3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/catatonite_mine3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1cata4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/catatonite_mine4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1clovm1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/clovinite_mine1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1clovm2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/clovinite_mine2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1clovm3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/clovinite_mine3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1clovm4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/clovinite_mine4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1dark": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_entrytop"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": -1,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_entrybot"
+              ],
+              "x_offset_max": 1,
+              "y_offset": -32,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1entry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1hive1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_bottom_1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_top_1"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 32,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1hive2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_bottom_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_top_2"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 32,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1hive3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_bottom_3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_top_3"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 32,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1hive4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_bottom_4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_top_4"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 32,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1starforge": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/starforge_forge"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1sunderbl": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sundertree1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1sunderbr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sundertree2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "1sundertl": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sundertree3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:starforge/sunder_hive_entry"
+              ],
+              "x_offset_max": 1,
+              "y_offset": -13,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "1sundertr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:starforge/sundertree4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2minegen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_powergen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mines": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines1",
+                "lostinfinity:forgemines/forge_mines10",
+                "lostinfinity:forgemines/forge_mines11",
+                "lostinfinity:forgemines/forge_mines12",
+                "lostinfinity:forgemines/forge_mines13",
+                "lostinfinity:forgemines/forge_mines14",
+                "lostinfinity:forgemines/forge_mines15",
+                "lostinfinity:forgemines/forge_mines16",
+                "lostinfinity:forgemines/forge_mines2",
+                "lostinfinity:forgemines/forge_mines3",
+                "lostinfinity:forgemines/forge_mines4",
+                "lostinfinity:forgemines/forge_mines5",
+                "lostinfinity:forgemines/forge_mines6",
+                "lostinfinity:forgemines/forge_mines7",
+                "lostinfinity:forgemines/forge_mines8",
+                "lostinfinity:forgemines/forge_mines9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2minescr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_corner"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2minesed": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_wall1",
+                "lostinfinity:forgemines/forge_mines_wall10",
+                "lostinfinity:forgemines/forge_mines_wall2",
+                "lostinfinity:forgemines/forge_mines_wall3",
+                "lostinfinity:forgemines/forge_mines_wall4",
+                "lostinfinity:forgemines/forge_mines_wall5",
+                "lostinfinity:forgemines/forge_mines_wall6",
+                "lostinfinity:forgemines/forge_mines_wall7",
+                "lostinfinity:forgemines/forge_mines_wall8",
+                "lostinfinity:forgemines/forge_mines_wall9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2minesgw": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_door"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2minesgwo": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forge_mines_dooropen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mycave1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_cave1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mycave2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_cave2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mycave3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_cave3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mycave4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_cave4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2myentry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mypass": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_passage"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "2mywall": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:forgemines/forgemines_myrite_wall"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galaxy1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_lower1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_upper1"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 19,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "3galaxy2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_lower2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_upper2"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 19,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "3galaxy3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_lower3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_upper3"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 19,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "3galaxy4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_lower4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_dungeon_upper4"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 19,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "3galblue": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_basic_blue"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galbomb": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_elite_bomb"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galgreen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_basic_green"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galknife": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_elite_knife"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3gallight1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_lightmaze1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3gallight2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_lightmaze2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3gallight3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_lightmaze3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3gallight4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_lightmaze4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galpink": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_basic_pink"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galsword": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_elite_sword"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galterror1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_shockarena1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galterror2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_shockarena2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galterror3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_shockarena3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galterror4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_shockarena4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "3galyellow": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:galaxy/galaxy_basic_yellow"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4compression": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_compression"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistdk1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_dusker1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistdk2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_dusker2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistdk3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_dusker3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistgen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_powergen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot5": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte5"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistphot6": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_phototenzyte6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistslug": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twisted_tunnel_rockslug1",
+                "lostinfinity:twistedtunnels/twisted_tunnel_rockslug2",
+                "lostinfinity:twistedtunnels/twisted_tunnel_rockslug3",
+                "lostinfinity:twistedtunnels/twisted_tunnel_rockslug4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistturn1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_turn_1_1",
+                "lostinfinity:twistedtunnels/twistedtunnel_turn_1_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistturn2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_turn_2_1",
+                "lostinfinity:twistedtunnels/twistedtunnel_turn_2_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twisttxde": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_tsect_xde"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twisttxin": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_tsect_xin"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twisttzde": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_tsect_zde"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twisttzin": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_tsect_zin"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistx": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_xshaft1",
+                "lostinfinity:twistedtunnels/twistedtunnel_xshaft2",
+                "lostinfinity:twistedtunnels/twistedtunnel_xshaft3",
+                "lostinfinity:twistedtunnels/twistedtunnel_xshaft4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "4twistz": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:twistedtunnels/twistedtunnel_zshaft1",
+                "lostinfinity:twistedtunnels/twistedtunnel_zshaft2",
+                "lostinfinity:twistedtunnels/twistedtunnel_zshaft3",
+                "lostinfinity:twistedtunnels/twistedtunnel_zshaft4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5corcavern": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/corrosive_cavern_1",
+                "lostinfinity:overgrown/corrosive_cavern_2",
+                "lostinfinity:overgrown/corrosive_cavern_3",
+                "lostinfinity:overgrown/corrosive_cavern_4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5corent": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/corrosive_cavern_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogaura1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_auradine1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogaura2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_auradine2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogaura3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_auradine3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogaura4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_auradine4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogentry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogfyre": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_giantfyreweed"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5oggen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_powergen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogstairs": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_stairs1",
+                "lostinfinity:overgrown/overgrown_stairs2",
+                "lostinfinity:overgrown/overgrown_stairs3",
+                "lostinfinity:overgrown/overgrown_stairs4",
+                "lostinfinity:overgrown/overgrown_stairs5",
+                "lostinfinity:overgrown/overgrown_stairs6",
+                "lostinfinity:overgrown/overgrown_stairs7",
+                "lostinfinity:overgrown/overgrown_stairs8",
+                "lostinfinity:overgrown/overgrown_stairs9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogtsect": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_tsect_1",
+                "lostinfinity:overgrown/overgrown_tsect_2",
+                "lostinfinity:overgrown/overgrown_tsect_3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "5ogturn": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:overgrown/overgrown_turn_1",
+                "lostinfinity:overgrown/overgrown_turn_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6cryblight": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_blight"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6crysent": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6crystal": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_1",
+                "lostinfinity:crystal/crystal_crevice_2",
+                "lostinfinity:crystal/crystal_crevice_3",
+                "lostinfinity:crystal/crystal_crevice_4",
+                "lostinfinity:crystal/crystal_crevice_5",
+                "lostinfinity:crystal/crystal_crevice_6",
+                "lostinfinity:crystal/crystal_crevice_7",
+                "lostinfinity:crystal/crystal_crevice_8",
+                "lostinfinity:crystal/crystal_crevice_9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6fabricator": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_fabricator"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6synch1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_synchro1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "6synch2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:crystal/crystal_crevice_synchro2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7augment": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_boss"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumboss": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_boss_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumcabove": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_tunnel1",
+                "lostinfinity:lumcavern/lumcavern_tunnel10",
+                "lostinfinity:lumcavern/lumcavern_tunnel11",
+                "lostinfinity:lumcavern/lumcavern_tunnel12",
+                "lostinfinity:lumcavern/lumcavern_tunnel13",
+                "lostinfinity:lumcavern/lumcavern_tunnel14",
+                "lostinfinity:lumcavern/lumcavern_tunnel15",
+                "lostinfinity:lumcavern/lumcavern_tunnel16",
+                "lostinfinity:lumcavern/lumcavern_tunnel17",
+                "lostinfinity:lumcavern/lumcavern_tunnel18",
+                "lostinfinity:lumcavern/lumcavern_tunnel19",
+                "lostinfinity:lumcavern/lumcavern_tunnel2",
+                "lostinfinity:lumcavern/lumcavern_tunnel20",
+                "lostinfinity:lumcavern/lumcavern_tunnel21",
+                "lostinfinity:lumcavern/lumcavern_tunnel22",
+                "lostinfinity:lumcavern/lumcavern_tunnel23",
+                "lostinfinity:lumcavern/lumcavern_tunnel24",
+                "lostinfinity:lumcavern/lumcavern_tunnel25",
+                "lostinfinity:lumcavern/lumcavern_tunnel26",
+                "lostinfinity:lumcavern/lumcavern_tunnel27",
+                "lostinfinity:lumcavern/lumcavern_tunnel28",
+                "lostinfinity:lumcavern/lumcavern_tunnel29",
+                "lostinfinity:lumcavern/lumcavern_tunnel3",
+                "lostinfinity:lumcavern/lumcavern_tunnel30",
+                "lostinfinity:lumcavern/lumcavern_tunnel31",
+                "lostinfinity:lumcavern/lumcavern_tunnel32",
+                "lostinfinity:lumcavern/lumcavern_tunnel33",
+                "lostinfinity:lumcavern/lumcavern_tunnel34",
+                "lostinfinity:lumcavern/lumcavern_tunnel35",
+                "lostinfinity:lumcavern/lumcavern_tunnel36",
+                "lostinfinity:lumcavern/lumcavern_tunnel4",
+                "lostinfinity:lumcavern/lumcavern_tunnel5",
+                "lostinfinity:lumcavern/lumcavern_tunnel6",
+                "lostinfinity:lumcavern/lumcavern_tunnel7",
+                "lostinfinity:lumcavern/lumcavern_tunnel8",
+                "lostinfinity:lumcavern/lumcavern_tunnel9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumcbelow": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_tunnel1",
+                "lostinfinity:lumcavern/lumcavern_tunnel10",
+                "lostinfinity:lumcavern/lumcavern_tunnel11",
+                "lostinfinity:lumcavern/lumcavern_tunnel12",
+                "lostinfinity:lumcavern/lumcavern_tunnel13",
+                "lostinfinity:lumcavern/lumcavern_tunnel14",
+                "lostinfinity:lumcavern/lumcavern_tunnel15",
+                "lostinfinity:lumcavern/lumcavern_tunnel16",
+                "lostinfinity:lumcavern/lumcavern_tunnel17",
+                "lostinfinity:lumcavern/lumcavern_tunnel18",
+                "lostinfinity:lumcavern/lumcavern_tunnel19",
+                "lostinfinity:lumcavern/lumcavern_tunnel2",
+                "lostinfinity:lumcavern/lumcavern_tunnel20",
+                "lostinfinity:lumcavern/lumcavern_tunnel21",
+                "lostinfinity:lumcavern/lumcavern_tunnel22",
+                "lostinfinity:lumcavern/lumcavern_tunnel23",
+                "lostinfinity:lumcavern/lumcavern_tunnel24",
+                "lostinfinity:lumcavern/lumcavern_tunnel25",
+                "lostinfinity:lumcavern/lumcavern_tunnel26",
+                "lostinfinity:lumcavern/lumcavern_tunnel27",
+                "lostinfinity:lumcavern/lumcavern_tunnel28",
+                "lostinfinity:lumcavern/lumcavern_tunnel29",
+                "lostinfinity:lumcavern/lumcavern_tunnel3",
+                "lostinfinity:lumcavern/lumcavern_tunnel30",
+                "lostinfinity:lumcavern/lumcavern_tunnel31",
+                "lostinfinity:lumcavern/lumcavern_tunnel32",
+                "lostinfinity:lumcavern/lumcavern_tunnel33",
+                "lostinfinity:lumcavern/lumcavern_tunnel34",
+                "lostinfinity:lumcavern/lumcavern_tunnel35",
+                "lostinfinity:lumcavern/lumcavern_tunnel36",
+                "lostinfinity:lumcavern/lumcavern_tunnel4",
+                "lostinfinity:lumcavern/lumcavern_tunnel5",
+                "lostinfinity:lumcavern/lumcavern_tunnel6",
+                "lostinfinity:lumcavern/lumcavern_tunnel7",
+                "lostinfinity:lumcavern/lumcavern_tunnel8",
+                "lostinfinity:lumcavern/lumcavern_tunnel9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumentry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumess": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_ess_seg1",
+                "lostinfinity:lumcavern/lumcavern_ess_seg10",
+                "lostinfinity:lumcavern/lumcavern_ess_seg11",
+                "lostinfinity:lumcavern/lumcavern_ess_seg12",
+                "lostinfinity:lumcavern/lumcavern_ess_seg2",
+                "lostinfinity:lumcavern/lumcavern_ess_seg3",
+                "lostinfinity:lumcavern/lumcavern_ess_seg4",
+                "lostinfinity:lumcavern/lumcavern_ess_seg5",
+                "lostinfinity:lumcavern/lumcavern_ess_seg6",
+                "lostinfinity:lumcavern/lumcavern_ess_seg7",
+                "lostinfinity:lumcavern/lumcavern_ess_seg8",
+                "lostinfinity:lumcavern/lumcavern_ess_seg9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumessent": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_ess_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumgate": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_archlum_gate"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumgen": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_powergen"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumportal": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_portal"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumprism1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_prism1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumprism2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_prism2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumprism3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_prism3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumshaft": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_tunnel1",
+                "lostinfinity:lumcavern/lumcavern_tunnel10",
+                "lostinfinity:lumcavern/lumcavern_tunnel11",
+                "lostinfinity:lumcavern/lumcavern_tunnel12",
+                "lostinfinity:lumcavern/lumcavern_tunnel13",
+                "lostinfinity:lumcavern/lumcavern_tunnel14",
+                "lostinfinity:lumcavern/lumcavern_tunnel15",
+                "lostinfinity:lumcavern/lumcavern_tunnel16",
+                "lostinfinity:lumcavern/lumcavern_tunnel17",
+                "lostinfinity:lumcavern/lumcavern_tunnel18",
+                "lostinfinity:lumcavern/lumcavern_tunnel19",
+                "lostinfinity:lumcavern/lumcavern_tunnel2",
+                "lostinfinity:lumcavern/lumcavern_tunnel20",
+                "lostinfinity:lumcavern/lumcavern_tunnel21",
+                "lostinfinity:lumcavern/lumcavern_tunnel22",
+                "lostinfinity:lumcavern/lumcavern_tunnel23",
+                "lostinfinity:lumcavern/lumcavern_tunnel24",
+                "lostinfinity:lumcavern/lumcavern_tunnel25",
+                "lostinfinity:lumcavern/lumcavern_tunnel26",
+                "lostinfinity:lumcavern/lumcavern_tunnel27",
+                "lostinfinity:lumcavern/lumcavern_tunnel28",
+                "lostinfinity:lumcavern/lumcavern_tunnel29",
+                "lostinfinity:lumcavern/lumcavern_tunnel3",
+                "lostinfinity:lumcavern/lumcavern_tunnel30",
+                "lostinfinity:lumcavern/lumcavern_tunnel31",
+                "lostinfinity:lumcavern/lumcavern_tunnel32",
+                "lostinfinity:lumcavern/lumcavern_tunnel33",
+                "lostinfinity:lumcavern/lumcavern_tunnel34",
+                "lostinfinity:lumcavern/lumcavern_tunnel35",
+                "lostinfinity:lumcavern/lumcavern_tunnel36",
+                "lostinfinity:lumcavern/lumcavern_tunnel4",
+                "lostinfinity:lumcavern/lumcavern_tunnel5",
+                "lostinfinity:lumcavern/lumcavern_tunnel6",
+                "lostinfinity:lumcavern/lumcavern_tunnel7",
+                "lostinfinity:lumcavern/lumcavern_tunnel8",
+                "lostinfinity:lumcavern/lumcavern_tunnel9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumtree": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_lumtree"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumtsect": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_tsect1",
+                "lostinfinity:lumcavern/lumcavern_tsect10",
+                "lostinfinity:lumcavern/lumcavern_tsect11",
+                "lostinfinity:lumcavern/lumcavern_tsect12",
+                "lostinfinity:lumcavern/lumcavern_tsect13",
+                "lostinfinity:lumcavern/lumcavern_tsect14",
+                "lostinfinity:lumcavern/lumcavern_tsect15",
+                "lostinfinity:lumcavern/lumcavern_tsect16",
+                "lostinfinity:lumcavern/lumcavern_tsect2",
+                "lostinfinity:lumcavern/lumcavern_tsect3",
+                "lostinfinity:lumcavern/lumcavern_tsect4",
+                "lostinfinity:lumcavern/lumcavern_tsect5",
+                "lostinfinity:lumcavern/lumcavern_tsect6",
+                "lostinfinity:lumcavern/lumcavern_tsect7",
+                "lostinfinity:lumcavern/lumcavern_tsect8",
+                "lostinfinity:lumcavern/lumcavern_tsect9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumturn": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_turn1",
+                "lostinfinity:lumcavern/lumcavern_turn10",
+                "lostinfinity:lumcavern/lumcavern_turn11",
+                "lostinfinity:lumcavern/lumcavern_turn12",
+                "lostinfinity:lumcavern/lumcavern_turn2",
+                "lostinfinity:lumcavern/lumcavern_turn3",
+                "lostinfinity:lumcavern/lumcavern_turn4",
+                "lostinfinity:lumcavern/lumcavern_turn5",
+                "lostinfinity:lumcavern/lumcavern_turn6",
+                "lostinfinity:lumcavern/lumcavern_turn7",
+                "lostinfinity:lumcavern/lumcavern_turn8",
+                "lostinfinity:lumcavern/lumcavern_turn9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumupl": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_up_big1",
+                "lostinfinity:lumcavern/lumcavern_up_big10",
+                "lostinfinity:lumcavern/lumcavern_up_big2",
+                "lostinfinity:lumcavern/lumcavern_up_big3",
+                "lostinfinity:lumcavern/lumcavern_up_big4",
+                "lostinfinity:lumcavern/lumcavern_up_big5",
+                "lostinfinity:lumcavern/lumcavern_up_big6",
+                "lostinfinity:lumcavern/lumcavern_up_big7",
+                "lostinfinity:lumcavern/lumcavern_up_big8",
+                "lostinfinity:lumcavern/lumcavern_up_big9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "7lumups": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_up_small1",
+                "lostinfinity:lumcavern/lumcavern_up_small10",
+                "lostinfinity:lumcavern/lumcavern_up_small2",
+                "lostinfinity:lumcavern/lumcavern_up_small3",
+                "lostinfinity:lumcavern/lumcavern_up_small4",
+                "lostinfinity:lumcavern/lumcavern_up_small5",
+                "lostinfinity:lumcavern/lumcavern_up_small6",
+                "lostinfinity:lumcavern/lumcavern_up_small7",
+                "lostinfinity:lumcavern/lumcavern_up_small8",
+                "lostinfinity:lumcavern/lumcavern_up_small9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archabs": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_tunnel1",
+                "lostinfinity:archcavern/archcavern_tunnel2",
+                "lostinfinity:archcavern/archcavern_tunnel3",
+                "lostinfinity:archcavern/archcavern_tunnel4",
+                "lostinfinity:archcavern/archcavern_tunnel5",
+                "lostinfinity:archcavern/archcavern_tunnel6",
+                "lostinfinity:archcavern/archcavern_tunnel7",
+                "lostinfinity:archcavern/archcavern_tunnel8",
+                "lostinfinity:archcavern/archcavern_tunnel9",
+                "lostinfinity:archcavern/archcavern_tunnel10",
+                "lostinfinity:archcavern/archcavern_tunnel11",
+                "lostinfinity:archcavern/archcavern_tunnel12",
+                "lostinfinity:archcavern/archcavern_tunnel13",
+                "lostinfinity:archcavern/archcavern_tunnel14",
+                "lostinfinity:archcavern/archcavern_tunnel15",
+                "lostinfinity:archcavern/archcavern_tunnel16",
+                "lostinfinity:archcavern/archcavern_tunnel17",
+                "lostinfinity:archcavern/archcavern_tunnel18",
+                "lostinfinity:archcavern/archcavern_tunnel19",
+                "lostinfinity:archcavern/archcavern_tunnel20",
+                "lostinfinity:archcavern/archcavern_tunnel21",
+                "lostinfinity:archcavern/archcavern_tunnel22",
+                "lostinfinity:archcavern/archcavern_tunnel23",
+                "lostinfinity:archcavern/archcavern_tunnel24"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archabt": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_thintunnel1",
+                "lostinfinity:archcavern/archcavern_thintunnel2",
+                "lostinfinity:archcavern/archcavern_thintunnel3",
+                "lostinfinity:archcavern/archcavern_thintunnel4",
+                "lostinfinity:archcavern/archcavern_thintunnel5",
+                "lostinfinity:archcavern/archcavern_thintunnel6",
+                "lostinfinity:archcavern/archcavern_thintunnel7",
+                "lostinfinity:archcavern/archcavern_thintunnel8",
+                "lostinfinity:archcavern/archcavern_thintunnel9",
+                "lostinfinity:archcavern/archcavern_thintunnel10",
+                "lostinfinity:archcavern/archcavern_thintunnel11",
+                "lostinfinity:archcavern/archcavern_thintunnel12",
+                "lostinfinity:archcavern/archcavern_thintunnel13",
+                "lostinfinity:archcavern/archcavern_thintunnel14",
+                "lostinfinity:archcavern/archcavern_thintunnel15",
+                "lostinfinity:archcavern/archcavern_thintunnel16",
+                "lostinfinity:archcavern/archcavern_thintunnel17",
+                "lostinfinity:archcavern/archcavern_thintunnel18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archbirth": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_rebirth"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archblock": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_archblock1",
+                "lostinfinity:archcavern/archcavern_archblock2",
+                "lostinfinity:archcavern/archcavern_archblock3",
+                "lostinfinity:archcavern/archcavern_archblock4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archbls": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_tunnel1",
+                "lostinfinity:archcavern/archcavern_tunnel2",
+                "lostinfinity:archcavern/archcavern_tunnel3",
+                "lostinfinity:archcavern/archcavern_tunnel4",
+                "lostinfinity:archcavern/archcavern_tunnel5",
+                "lostinfinity:archcavern/archcavern_tunnel6",
+                "lostinfinity:archcavern/archcavern_tunnel7",
+                "lostinfinity:archcavern/archcavern_tunnel8",
+                "lostinfinity:archcavern/archcavern_tunnel9",
+                "lostinfinity:archcavern/archcavern_tunnel10",
+                "lostinfinity:archcavern/archcavern_tunnel11",
+                "lostinfinity:archcavern/archcavern_tunnel12",
+                "lostinfinity:archcavern/archcavern_tunnel13",
+                "lostinfinity:archcavern/archcavern_tunnel14",
+                "lostinfinity:archcavern/archcavern_tunnel15",
+                "lostinfinity:archcavern/archcavern_tunnel16",
+                "lostinfinity:archcavern/archcavern_tunnel17",
+                "lostinfinity:archcavern/archcavern_tunnel18",
+                "lostinfinity:archcavern/archcavern_tunnel19",
+                "lostinfinity:archcavern/archcavern_tunnel20",
+                "lostinfinity:archcavern/archcavern_tunnel21",
+                "lostinfinity:archcavern/archcavern_tunnel22",
+                "lostinfinity:archcavern/archcavern_tunnel23",
+                "lostinfinity:archcavern/archcavern_tunnel24"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archblt": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_thintunnel1",
+                "lostinfinity:archcavern/archcavern_thintunnel2",
+                "lostinfinity:archcavern/archcavern_thintunnel3",
+                "lostinfinity:archcavern/archcavern_thintunnel4",
+                "lostinfinity:archcavern/archcavern_thintunnel5",
+                "lostinfinity:archcavern/archcavern_thintunnel6",
+                "lostinfinity:archcavern/archcavern_thintunnel7",
+                "lostinfinity:archcavern/archcavern_thintunnel8",
+                "lostinfinity:archcavern/archcavern_thintunnel9",
+                "lostinfinity:archcavern/archcavern_thintunnel10",
+                "lostinfinity:archcavern/archcavern_thintunnel11",
+                "lostinfinity:archcavern/archcavern_thintunnel12",
+                "lostinfinity:archcavern/archcavern_thintunnel13",
+                "lostinfinity:archcavern/archcavern_thintunnel14",
+                "lostinfinity:archcavern/archcavern_thintunnel15",
+                "lostinfinity:archcavern/archcavern_thintunnel16",
+                "lostinfinity:archcavern/archcavern_thintunnel17",
+                "lostinfinity:archcavern/archcavern_thintunnel18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archentry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archgate": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:lumcavern/lumcavern_archlum_top"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archinc1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper1"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper2"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper3"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper4"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc5": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower5"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper5"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc6": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower6"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper6"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc7": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower7"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper7"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc8": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower8"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper8"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archinc9": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_lower9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            },
+            {
+              "rotation": 0,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_incandescite_upper9"
+              ],
+              "x_offset_max": 1,
+              "y_offset": 30,
+              "z_offset_max": 1
+            }
+          ]
+        ]
+      },
+      "8archld": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archll": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archlr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archlu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archmd": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archml": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archmr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archmu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_largeup1",
+                "lostinfinity:archcavern/archcavern_largeup2",
+                "lostinfinity:archcavern/archcavern_largeup3",
+                "lostinfinity:archcavern/archcavern_largeup4",
+                "lostinfinity:archcavern/archcavern_largeup5",
+                "lostinfinity:archcavern/archcavern_largeup6",
+                "lostinfinity:archcavern/archcavern_largeup7",
+                "lostinfinity:archcavern/archcavern_largeup8",
+                "lostinfinity:archcavern/archcavern_largeup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archpipe": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_pipe"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archport": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_portal"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archsd": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archshaft": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_tunnel1",
+                "lostinfinity:archcavern/archcavern_tunnel2",
+                "lostinfinity:archcavern/archcavern_tunnel3",
+                "lostinfinity:archcavern/archcavern_tunnel4",
+                "lostinfinity:archcavern/archcavern_tunnel5",
+                "lostinfinity:archcavern/archcavern_tunnel6",
+                "lostinfinity:archcavern/archcavern_tunnel7",
+                "lostinfinity:archcavern/archcavern_tunnel8",
+                "lostinfinity:archcavern/archcavern_tunnel9",
+                "lostinfinity:archcavern/archcavern_tunnel10",
+                "lostinfinity:archcavern/archcavern_tunnel11",
+                "lostinfinity:archcavern/archcavern_tunnel12",
+                "lostinfinity:archcavern/archcavern_tunnel13",
+                "lostinfinity:archcavern/archcavern_tunnel14",
+                "lostinfinity:archcavern/archcavern_tunnel15",
+                "lostinfinity:archcavern/archcavern_tunnel16",
+                "lostinfinity:archcavern/archcavern_tunnel17",
+                "lostinfinity:archcavern/archcavern_tunnel18",
+                "lostinfinity:archcavern/archcavern_tunnel19",
+                "lostinfinity:archcavern/archcavern_tunnel20",
+                "lostinfinity:archcavern/archcavern_tunnel21",
+                "lostinfinity:archcavern/archcavern_tunnel22",
+                "lostinfinity:archcavern/archcavern_tunnel23",
+                "lostinfinity:archcavern/archcavern_tunnel24"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archsl": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archsr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archsu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_smallup1",
+                "lostinfinity:archcavern/archcavern_smallup2",
+                "lostinfinity:archcavern/archcavern_smallup3",
+                "lostinfinity:archcavern/archcavern_smallup4",
+                "lostinfinity:archcavern/archcavern_smallup5",
+                "lostinfinity:archcavern/archcavern_smallup6",
+                "lostinfinity:archcavern/archcavern_smallup7",
+                "lostinfinity:archcavern/archcavern_smallup8",
+                "lostinfinity:archcavern/archcavern_smallup9"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archthin": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_thintunnel1",
+                "lostinfinity:archcavern/archcavern_thintunnel2",
+                "lostinfinity:archcavern/archcavern_thintunnel3",
+                "lostinfinity:archcavern/archcavern_thintunnel4",
+                "lostinfinity:archcavern/archcavern_thintunnel5",
+                "lostinfinity:archcavern/archcavern_thintunnel6",
+                "lostinfinity:archcavern/archcavern_thintunnel7",
+                "lostinfinity:archcavern/archcavern_thintunnel8",
+                "lostinfinity:archcavern/archcavern_thintunnel9",
+                "lostinfinity:archcavern/archcavern_thintunnel10",
+                "lostinfinity:archcavern/archcavern_thintunnel11",
+                "lostinfinity:archcavern/archcavern_thintunnel12",
+                "lostinfinity:archcavern/archcavern_thintunnel13",
+                "lostinfinity:archcavern/archcavern_thintunnel14",
+                "lostinfinity:archcavern/archcavern_thintunnel15",
+                "lostinfinity:archcavern/archcavern_thintunnel16",
+                "lostinfinity:archcavern/archcavern_thintunnel17",
+                "lostinfinity:archcavern/archcavern_thintunnel18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archwisp1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_wisp1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archwisp2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_wisp2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archwisp3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_wisp3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "8archwisp4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:archcavern/archcavern_wisp4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligabs": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_tunnel1",
+                "lostinfinity:blightcavern/blightcavern_tunnel2",
+                "lostinfinity:blightcavern/blightcavern_tunnel3",
+                "lostinfinity:blightcavern/blightcavern_tunnel4",
+                "lostinfinity:blightcavern/blightcavern_tunnel5",
+                "lostinfinity:blightcavern/blightcavern_tunnel6",
+                "lostinfinity:blightcavern/blightcavern_tunnel7",
+                "lostinfinity:blightcavern/blightcavern_tunnel8",
+                "lostinfinity:blightcavern/blightcavern_tunnel9",
+                "lostinfinity:blightcavern/blightcavern_tunnel10",
+                "lostinfinity:blightcavern/blightcavern_tunnel11",
+                "lostinfinity:blightcavern/blightcavern_tunnel12",
+                "lostinfinity:blightcavern/blightcavern_tunnel13",
+                "lostinfinity:blightcavern/blightcavern_tunnel14",
+                "lostinfinity:blightcavern/blightcavern_tunnel15",
+                "lostinfinity:blightcavern/blightcavern_tunnel16",
+                "lostinfinity:blightcavern/blightcavern_tunnel17",
+                "lostinfinity:blightcavern/blightcavern_tunnel18",
+                "lostinfinity:blightcavern/blightcavern_tunnel19",
+                "lostinfinity:blightcavern/blightcavern_tunnel20",
+                "lostinfinity:blightcavern/blightcavern_tunnel21",
+                "lostinfinity:blightcavern/blightcavern_tunnel22",
+                "lostinfinity:blightcavern/blightcavern_tunnel23",
+                "lostinfinity:blightcavern/blightcavern_tunnel24",
+                "lostinfinity:blightcavern/blightcavern_tunnel25",
+                "lostinfinity:blightcavern/blightcavern_tunnel26",
+                "lostinfinity:blightcavern/blightcavern_tunnel27",
+                "lostinfinity:blightcavern/blightcavern_tunnel28",
+                "lostinfinity:blightcavern/blightcavern_tunnel29",
+                "lostinfinity:blightcavern/blightcavern_tunnel30",
+                "lostinfinity:blightcavern/blightcavern_tunnel31",
+                "lostinfinity:blightcavern/blightcavern_tunnel32",
+                "lostinfinity:blightcavern/blightcavern_tunnel33",
+                "lostinfinity:blightcavern/blightcavern_tunnel34",
+                "lostinfinity:blightcavern/blightcavern_tunnel35",
+                "lostinfinity:blightcavern/blightcavern_tunnel36",
+                "lostinfinity:blightcavern/blightcavern_tunnel37",
+                "lostinfinity:blightcavern/blightcavern_tunnel38",
+                "lostinfinity:blightcavern/blightcavern_tunnel39",
+                "lostinfinity:blightcavern/blightcavern_tunnel40",
+                "lostinfinity:blightcavern/blightcavern_tunnel41",
+                "lostinfinity:blightcavern/blightcavern_tunnel42",
+                "lostinfinity:blightcavern/blightcavern_tunnel43",
+                "lostinfinity:blightcavern/blightcavern_tunnel44",
+                "lostinfinity:blightcavern/blightcavern_tunnel45",
+                "lostinfinity:blightcavern/blightcavern_tunnel46",
+                "lostinfinity:blightcavern/blightcavern_tunnel47",
+                "lostinfinity:blightcavern/blightcavern_tunnel48"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligabt": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_thintunnel1",
+                "lostinfinity:blightcavern/blightcavern_thintunnel2",
+                "lostinfinity:blightcavern/blightcavern_thintunnel3",
+                "lostinfinity:blightcavern/blightcavern_thintunnel4",
+                "lostinfinity:blightcavern/blightcavern_thintunnel5",
+                "lostinfinity:blightcavern/blightcavern_thintunnel6",
+                "lostinfinity:blightcavern/blightcavern_thintunnel7",
+                "lostinfinity:blightcavern/blightcavern_thintunnel8",
+                "lostinfinity:blightcavern/blightcavern_thintunnel9",
+                "lostinfinity:blightcavern/blightcavern_thintunnel10",
+                "lostinfinity:blightcavern/blightcavern_thintunnel11",
+                "lostinfinity:blightcavern/blightcavern_thintunnel12",
+                "lostinfinity:blightcavern/blightcavern_thintunnel13",
+                "lostinfinity:blightcavern/blightcavern_thintunnel14",
+                "lostinfinity:blightcavern/blightcavern_thintunnel15",
+                "lostinfinity:blightcavern/blightcavern_thintunnel16",
+                "lostinfinity:blightcavern/blightcavern_thintunnel17",
+                "lostinfinity:blightcavern/blightcavern_thintunnel18",
+                "lostinfinity:blightcavern/blightcavern_thintunnel19",
+                "lostinfinity:blightcavern/blightcavern_thintunnel20",
+                "lostinfinity:blightcavern/blightcavern_thintunnel21",
+                "lostinfinity:blightcavern/blightcavern_thintunnel22",
+                "lostinfinity:blightcavern/blightcavern_thintunnel23",
+                "lostinfinity:blightcavern/blightcavern_thintunnel24",
+                "lostinfinity:blightcavern/blightcavern_thintunnel25",
+                "lostinfinity:blightcavern/blightcavern_thintunnel26",
+                "lostinfinity:blightcavern/blightcavern_thintunnel27",
+                "lostinfinity:blightcavern/blightcavern_thintunnel28",
+                "lostinfinity:blightcavern/blightcavern_thintunnel29",
+                "lostinfinity:blightcavern/blightcavern_thintunnel30",
+                "lostinfinity:blightcavern/blightcavern_thintunnel31",
+                "lostinfinity:blightcavern/blightcavern_thintunnel32",
+                "lostinfinity:blightcavern/blightcavern_thintunnel33",
+                "lostinfinity:blightcavern/blightcavern_thintunnel34",
+                "lostinfinity:blightcavern/blightcavern_thintunnel35",
+                "lostinfinity:blightcavern/blightcavern_thintunnel36"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligblock": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_blightblock1",
+                "lostinfinity:blightcavern/blightcavern_blightblock2",
+                "lostinfinity:blightcavern/blightcavern_blightblock3",
+                "lostinfinity:blightcavern/blightcavern_blightblock4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligbls": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_tunnel1",
+                "lostinfinity:blightcavern/blightcavern_tunnel2",
+                "lostinfinity:blightcavern/blightcavern_tunnel3",
+                "lostinfinity:blightcavern/blightcavern_tunnel4",
+                "lostinfinity:blightcavern/blightcavern_tunnel5",
+                "lostinfinity:blightcavern/blightcavern_tunnel6",
+                "lostinfinity:blightcavern/blightcavern_tunnel7",
+                "lostinfinity:blightcavern/blightcavern_tunnel8",
+                "lostinfinity:blightcavern/blightcavern_tunnel9",
+                "lostinfinity:blightcavern/blightcavern_tunnel10",
+                "lostinfinity:blightcavern/blightcavern_tunnel11",
+                "lostinfinity:blightcavern/blightcavern_tunnel12",
+                "lostinfinity:blightcavern/blightcavern_tunnel13",
+                "lostinfinity:blightcavern/blightcavern_tunnel14",
+                "lostinfinity:blightcavern/blightcavern_tunnel15",
+                "lostinfinity:blightcavern/blightcavern_tunnel16",
+                "lostinfinity:blightcavern/blightcavern_tunnel17",
+                "lostinfinity:blightcavern/blightcavern_tunnel18",
+                "lostinfinity:blightcavern/blightcavern_tunnel19",
+                "lostinfinity:blightcavern/blightcavern_tunnel20",
+                "lostinfinity:blightcavern/blightcavern_tunnel21",
+                "lostinfinity:blightcavern/blightcavern_tunnel22",
+                "lostinfinity:blightcavern/blightcavern_tunnel23",
+                "lostinfinity:blightcavern/blightcavern_tunnel24",
+                "lostinfinity:blightcavern/blightcavern_tunnel25",
+                "lostinfinity:blightcavern/blightcavern_tunnel26",
+                "lostinfinity:blightcavern/blightcavern_tunnel27",
+                "lostinfinity:blightcavern/blightcavern_tunnel28",
+                "lostinfinity:blightcavern/blightcavern_tunnel29",
+                "lostinfinity:blightcavern/blightcavern_tunnel30",
+                "lostinfinity:blightcavern/blightcavern_tunnel31",
+                "lostinfinity:blightcavern/blightcavern_tunnel32",
+                "lostinfinity:blightcavern/blightcavern_tunnel33",
+                "lostinfinity:blightcavern/blightcavern_tunnel34",
+                "lostinfinity:blightcavern/blightcavern_tunnel35",
+                "lostinfinity:blightcavern/blightcavern_tunnel36",
+                "lostinfinity:blightcavern/blightcavern_tunnel37",
+                "lostinfinity:blightcavern/blightcavern_tunnel38",
+                "lostinfinity:blightcavern/blightcavern_tunnel39",
+                "lostinfinity:blightcavern/blightcavern_tunnel40",
+                "lostinfinity:blightcavern/blightcavern_tunnel41",
+                "lostinfinity:blightcavern/blightcavern_tunnel42",
+                "lostinfinity:blightcavern/blightcavern_tunnel43",
+                "lostinfinity:blightcavern/blightcavern_tunnel44",
+                "lostinfinity:blightcavern/blightcavern_tunnel45",
+                "lostinfinity:blightcavern/blightcavern_tunnel46",
+                "lostinfinity:blightcavern/blightcavern_tunnel47",
+                "lostinfinity:blightcavern/blightcavern_tunnel48"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligblt": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_thintunnel1",
+                "lostinfinity:blightcavern/blightcavern_thintunnel2",
+                "lostinfinity:blightcavern/blightcavern_thintunnel3",
+                "lostinfinity:blightcavern/blightcavern_thintunnel4",
+                "lostinfinity:blightcavern/blightcavern_thintunnel5",
+                "lostinfinity:blightcavern/blightcavern_thintunnel6",
+                "lostinfinity:blightcavern/blightcavern_thintunnel7",
+                "lostinfinity:blightcavern/blightcavern_thintunnel8",
+                "lostinfinity:blightcavern/blightcavern_thintunnel9",
+                "lostinfinity:blightcavern/blightcavern_thintunnel10",
+                "lostinfinity:blightcavern/blightcavern_thintunnel11",
+                "lostinfinity:blightcavern/blightcavern_thintunnel12",
+                "lostinfinity:blightcavern/blightcavern_thintunnel13",
+                "lostinfinity:blightcavern/blightcavern_thintunnel14",
+                "lostinfinity:blightcavern/blightcavern_thintunnel15",
+                "lostinfinity:blightcavern/blightcavern_thintunnel16",
+                "lostinfinity:blightcavern/blightcavern_thintunnel17",
+                "lostinfinity:blightcavern/blightcavern_thintunnel18",
+                "lostinfinity:blightcavern/blightcavern_thintunnel19",
+                "lostinfinity:blightcavern/blightcavern_thintunnel20",
+                "lostinfinity:blightcavern/blightcavern_thintunnel21",
+                "lostinfinity:blightcavern/blightcavern_thintunnel22",
+                "lostinfinity:blightcavern/blightcavern_thintunnel23",
+                "lostinfinity:blightcavern/blightcavern_thintunnel24",
+                "lostinfinity:blightcavern/blightcavern_thintunnel25",
+                "lostinfinity:blightcavern/blightcavern_thintunnel26",
+                "lostinfinity:blightcavern/blightcavern_thintunnel27",
+                "lostinfinity:blightcavern/blightcavern_thintunnel28",
+                "lostinfinity:blightcavern/blightcavern_thintunnel29",
+                "lostinfinity:blightcavern/blightcavern_thintunnel30",
+                "lostinfinity:blightcavern/blightcavern_thintunnel31",
+                "lostinfinity:blightcavern/blightcavern_thintunnel32",
+                "lostinfinity:blightcavern/blightcavern_thintunnel33",
+                "lostinfinity:blightcavern/blightcavern_thintunnel34",
+                "lostinfinity:blightcavern/blightcavern_thintunnel35",
+                "lostinfinity:blightcavern/blightcavern_thintunnel36"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligboss": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_bossgate"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligcrush": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_crusher"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligdark": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_darktree"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligentry": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligess": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_ess_seg1",
+                "lostinfinity:blightcavern/blightcavern_ess_seg2",
+                "lostinfinity:blightcavern/blightcavern_ess_seg3",
+                "lostinfinity:blightcavern/blightcavern_ess_seg4",
+                "lostinfinity:blightcavern/blightcavern_ess_seg5",
+                "lostinfinity:blightcavern/blightcavern_ess_seg6",
+                "lostinfinity:blightcavern/blightcavern_ess_seg7",
+                "lostinfinity:blightcavern/blightcavern_ess_seg8",
+                "lostinfinity:blightcavern/blightcavern_ess_seg9",
+                "lostinfinity:blightcavern/blightcavern_ess_seg10",
+                "lostinfinity:blightcavern/blightcavern_ess_seg11",
+                "lostinfinity:blightcavern/blightcavern_ess_seg12"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligessent": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_ess_entry"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligld": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligliblo": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_lightblockage"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligll": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bliglr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bliglu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligmd": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligml": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligmr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligmu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ],
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_largeup1",
+                "lostinfinity:blightcavern/blightcavern_largeup2",
+                "lostinfinity:blightcavern/blightcavern_largeup3",
+                "lostinfinity:blightcavern/blightcavern_largeup4",
+                "lostinfinity:blightcavern/blightcavern_largeup5",
+                "lostinfinity:blightcavern/blightcavern_largeup6",
+                "lostinfinity:blightcavern/blightcavern_largeup7",
+                "lostinfinity:blightcavern/blightcavern_largeup8",
+                "lostinfinity:blightcavern/blightcavern_largeup9",
+                "lostinfinity:blightcavern/blightcavern_largeup10",
+                "lostinfinity:blightcavern/blightcavern_largeup11",
+                "lostinfinity:blightcavern/blightcavern_largeup12",
+                "lostinfinity:blightcavern/blightcavern_largeup13",
+                "lostinfinity:blightcavern/blightcavern_largeup14",
+                "lostinfinity:blightcavern/blightcavern_largeup15",
+                "lostinfinity:blightcavern/blightcavern_largeup16",
+                "lostinfinity:blightcavern/blightcavern_largeup17",
+                "lostinfinity:blightcavern/blightcavern_largeup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligport": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_mouth"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligpow1": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_powercore_1"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligpow2": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_powercore_2"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligpow3": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_powercore_3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligpow4": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_powercore_4"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligpow5": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_powercore_5"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsap": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_sap"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsd": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsec": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_secu3"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligshaft": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_tunnel1",
+                "lostinfinity:blightcavern/blightcavern_tunnel2",
+                "lostinfinity:blightcavern/blightcavern_tunnel3",
+                "lostinfinity:blightcavern/blightcavern_tunnel4",
+                "lostinfinity:blightcavern/blightcavern_tunnel5",
+                "lostinfinity:blightcavern/blightcavern_tunnel6",
+                "lostinfinity:blightcavern/blightcavern_tunnel7",
+                "lostinfinity:blightcavern/blightcavern_tunnel8",
+                "lostinfinity:blightcavern/blightcavern_tunnel9",
+                "lostinfinity:blightcavern/blightcavern_tunnel10",
+                "lostinfinity:blightcavern/blightcavern_tunnel11",
+                "lostinfinity:blightcavern/blightcavern_tunnel12",
+                "lostinfinity:blightcavern/blightcavern_tunnel13",
+                "lostinfinity:blightcavern/blightcavern_tunnel14",
+                "lostinfinity:blightcavern/blightcavern_tunnel15",
+                "lostinfinity:blightcavern/blightcavern_tunnel16",
+                "lostinfinity:blightcavern/blightcavern_tunnel17",
+                "lostinfinity:blightcavern/blightcavern_tunnel18",
+                "lostinfinity:blightcavern/blightcavern_tunnel19",
+                "lostinfinity:blightcavern/blightcavern_tunnel20",
+                "lostinfinity:blightcavern/blightcavern_tunnel21",
+                "lostinfinity:blightcavern/blightcavern_tunnel22",
+                "lostinfinity:blightcavern/blightcavern_tunnel23",
+                "lostinfinity:blightcavern/blightcavern_tunnel24",
+                "lostinfinity:blightcavern/blightcavern_tunnel25",
+                "lostinfinity:blightcavern/blightcavern_tunnel26",
+                "lostinfinity:blightcavern/blightcavern_tunnel27",
+                "lostinfinity:blightcavern/blightcavern_tunnel28",
+                "lostinfinity:blightcavern/blightcavern_tunnel29",
+                "lostinfinity:blightcavern/blightcavern_tunnel30",
+                "lostinfinity:blightcavern/blightcavern_tunnel31",
+                "lostinfinity:blightcavern/blightcavern_tunnel32",
+                "lostinfinity:blightcavern/blightcavern_tunnel33",
+                "lostinfinity:blightcavern/blightcavern_tunnel34",
+                "lostinfinity:blightcavern/blightcavern_tunnel35",
+                "lostinfinity:blightcavern/blightcavern_tunnel36",
+                "lostinfinity:blightcavern/blightcavern_tunnel37",
+                "lostinfinity:blightcavern/blightcavern_tunnel38",
+                "lostinfinity:blightcavern/blightcavern_tunnel39",
+                "lostinfinity:blightcavern/blightcavern_tunnel40",
+                "lostinfinity:blightcavern/blightcavern_tunnel41",
+                "lostinfinity:blightcavern/blightcavern_tunnel42",
+                "lostinfinity:blightcavern/blightcavern_tunnel43",
+                "lostinfinity:blightcavern/blightcavern_tunnel44",
+                "lostinfinity:blightcavern/blightcavern_tunnel45",
+                "lostinfinity:blightcavern/blightcavern_tunnel46",
+                "lostinfinity:blightcavern/blightcavern_tunnel47",
+                "lostinfinity:blightcavern/blightcavern_tunnel48"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsl": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsr": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligsu": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_smallup1",
+                "lostinfinity:blightcavern/blightcavern_smallup2",
+                "lostinfinity:blightcavern/blightcavern_smallup3",
+                "lostinfinity:blightcavern/blightcavern_smallup4",
+                "lostinfinity:blightcavern/blightcavern_smallup5",
+                "lostinfinity:blightcavern/blightcavern_smallup6",
+                "lostinfinity:blightcavern/blightcavern_smallup7",
+                "lostinfinity:blightcavern/blightcavern_smallup8",
+                "lostinfinity:blightcavern/blightcavern_smallup9",
+                "lostinfinity:blightcavern/blightcavern_smallup10",
+                "lostinfinity:blightcavern/blightcavern_smallup11",
+                "lostinfinity:blightcavern/blightcavern_smallup12",
+                "lostinfinity:blightcavern/blightcavern_smallup13",
+                "lostinfinity:blightcavern/blightcavern_smallup14",
+                "lostinfinity:blightcavern/blightcavern_smallup15",
+                "lostinfinity:blightcavern/blightcavern_smallup16",
+                "lostinfinity:blightcavern/blightcavern_smallup17",
+                "lostinfinity:blightcavern/blightcavern_smallup18"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      },
+      "9bligthin": {
+        "alternatives": [
+          [
+            {
+              "rotation": -99,
+              "templates": [
+                "lostinfinity:blightcavern/blightcavern_thintunnel1",
+                "lostinfinity:blightcavern/blightcavern_thintunnel2",
+                "lostinfinity:blightcavern/blightcavern_thintunnel3",
+                "lostinfinity:blightcavern/blightcavern_thintunnel4",
+                "lostinfinity:blightcavern/blightcavern_thintunnel5",
+                "lostinfinity:blightcavern/blightcavern_thintunnel6",
+                "lostinfinity:blightcavern/blightcavern_thintunnel7",
+                "lostinfinity:blightcavern/blightcavern_thintunnel8",
+                "lostinfinity:blightcavern/blightcavern_thintunnel9",
+                "lostinfinity:blightcavern/blightcavern_thintunnel10",
+                "lostinfinity:blightcavern/blightcavern_thintunnel11",
+                "lostinfinity:blightcavern/blightcavern_thintunnel12",
+                "lostinfinity:blightcavern/blightcavern_thintunnel13",
+                "lostinfinity:blightcavern/blightcavern_thintunnel14",
+                "lostinfinity:blightcavern/blightcavern_thintunnel15",
+                "lostinfinity:blightcavern/blightcavern_thintunnel16",
+                "lostinfinity:blightcavern/blightcavern_thintunnel17",
+                "lostinfinity:blightcavern/blightcavern_thintunnel18",
+                "lostinfinity:blightcavern/blightcavern_thintunnel19",
+                "lostinfinity:blightcavern/blightcavern_thintunnel20",
+                "lostinfinity:blightcavern/blightcavern_thintunnel21",
+                "lostinfinity:blightcavern/blightcavern_thintunnel22",
+                "lostinfinity:blightcavern/blightcavern_thintunnel23",
+                "lostinfinity:blightcavern/blightcavern_thintunnel24",
+                "lostinfinity:blightcavern/blightcavern_thintunnel25",
+                "lostinfinity:blightcavern/blightcavern_thintunnel26",
+                "lostinfinity:blightcavern/blightcavern_thintunnel27",
+                "lostinfinity:blightcavern/blightcavern_thintunnel28",
+                "lostinfinity:blightcavern/blightcavern_thintunnel29",
+                "lostinfinity:blightcavern/blightcavern_thintunnel30",
+                "lostinfinity:blightcavern/blightcavern_thintunnel31",
+                "lostinfinity:blightcavern/blightcavern_thintunnel32",
+                "lostinfinity:blightcavern/blightcavern_thintunnel33",
+                "lostinfinity:blightcavern/blightcavern_thintunnel34",
+                "lostinfinity:blightcavern/blightcavern_thintunnel35",
+                "lostinfinity:blightcavern/blightcavern_thintunnel36"
+              ],
+              "x_offset_max": 0,
+              "y_offset": 0,
+              "z_offset_max": 0
+            }
+          ]
+        ]
+      }
+    },
+    "row_offset": -14,
+    "type": "lostinfinity:legacy_grid"
+  },
+  "type": "lostinfinity:nonexistence"
+}

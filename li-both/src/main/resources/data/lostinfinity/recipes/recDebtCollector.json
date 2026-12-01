@@ -1,0 +1,25 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    },
+    "m": {
+      "item": "lostinfinity:lifevessel"
+    },
+    "v": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "x": {
+      "item": "lostinfinity:prismosis_rod"
+    }
+  },
+  "pattern": [
+    "xvm",
+    "xdv",
+    "  v"
+  ],
+  "result": {
+    "id": "lostinfinity:debt_collector"
+  },
+  "type": "minecraft:crafting_shaped"
+}

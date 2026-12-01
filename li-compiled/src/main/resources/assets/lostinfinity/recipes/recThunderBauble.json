@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_shell"
+    },
+    "x": {
+      "item": "lostinfinity:celestialdiamond"
+    },
+    "y": {
+      "item": "lostinfinity:superchargedcell"
+    }
+  },
+  "pattern": [
+    "axa",
+    "xyx",
+    "axa"
+  ],
+  "result": {
+    "item": "lostinfinity:thunderbauble"
+  },
+  "type": "minecraft:crafting_shaped"
+}

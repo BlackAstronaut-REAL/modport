@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/blighted_core"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/blighted_core_active"
+    }
+  }
+}

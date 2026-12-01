@@ -1,0 +1,14 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:droidrelocator"
+    },
+    {
+      "item": "lostinfinity:veggi_enigmatic"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:veggi_relocator"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_string"
+    },
+    "k": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "v": {
+      "item": "lostinfinity:cellular_crystal"
+    }
+  },
+  "pattern": [
+    "kvv",
+    "k a",
+    "kvv"
+  ],
+  "result": {
+    "id": "lostinfinity:the_apex"
+  },
+  "type": "minecraft:crafting_shaped"
+}

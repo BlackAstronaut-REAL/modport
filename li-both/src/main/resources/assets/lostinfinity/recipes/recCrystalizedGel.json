@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:livingslime"
+    },
+    "x": {
+      "item": "lostinfinity:celestialquartz"
+    }
+  },
+  "pattern": [
+    " x ",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:crystalizedgel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

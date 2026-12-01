@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/heatsand",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatsand2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatsand3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatsand4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatsand5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/heatsand6",
+        "weight": 100
+      }
+    ]
+  }
+}

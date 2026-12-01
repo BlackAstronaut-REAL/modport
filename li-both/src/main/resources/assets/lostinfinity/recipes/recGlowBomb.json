@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:glow_bulb"
+    },
+    "v": {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    "x": {
+      "item": "lostinfinity:organic_fuse"
+    }
+  },
+  "pattern": [
+    " vx",
+    "vav",
+    " v "
+  ],
+  "result": {
+    "count": 4,
+    "item": "lostinfinity:glow_bomb"
+  },
+  "type": "minecraft:crafting_shaped"
+}

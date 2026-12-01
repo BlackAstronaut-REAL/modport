@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/atomite_ore"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/atomite_ore_reactive"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "k": {
+      "item": "lostinfinity:life_destabilizer"
+    },
+    "x": {
+      "item": "lostinfinity:gem_ingenuity"
+    },
+    "y": {
+      "item": "lostinfinity:unstable_ingot"
+    },
+    "z": {
+      "item": "lostinfinity:nightmare_solution"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zky",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:life_reconfigurator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

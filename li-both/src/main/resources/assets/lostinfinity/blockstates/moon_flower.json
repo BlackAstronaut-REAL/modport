@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "age=0": {
+      "model": "lostinfinity:block/moon_flower_stage1"
+    },
+    "age=1": {
+      "model": "lostinfinity:block/moon_flower_stage2"
+    },
+    "age=2": {
+      "model": "lostinfinity:block/moon_flower_stage2"
+    },
+    "age=3": {
+      "model": "lostinfinity:block/moon_flower_stage3"
+    },
+    "age=4": {
+      "model": "lostinfinity:block/moon_flower_stage3"
+    },
+    "age=5": {
+      "model": "lostinfinity:block/moon_flower_stage4"
+    },
+    "age=6": {
+      "model": "lostinfinity:block/moon_flower_stage4"
+    },
+    "age=7": {
+      "model": "lostinfinity:block/moon_flower_stage5"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "generator": {
+    "biome_source": {
+      "biome": "lostinfinity:infinitemurk",
+      "type": "minecraft:fixed"
+    },
+    "settings": "minecraft:nether",
+    "type": "minecraft:noise"
+  },
+  "type": "lostinfinity:infinite_murk"
+}

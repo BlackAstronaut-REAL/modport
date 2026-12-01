@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:deviantenderpearl"
+    },
+    {
+      "item": "lostinfinity:superheatedingot"
+    },
+    {
+      "item": "lostinfinity:skywormtooth"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:voidcut_metal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

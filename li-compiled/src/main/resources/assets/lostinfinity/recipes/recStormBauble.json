@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:amber"
+    },
+    "b": {
+      "item": "lostinfinity:chemical_synchronizer"
+    },
+    "c": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "d": {
+      "item": "lostinfinity:electrical_accelerator"
+    },
+    "e": {
+      "item": "lostinfinity:thunderbauble"
+    }
+  },
+  "pattern": [
+    "aca",
+    "cec",
+    "dcb"
+  ],
+  "result": {
+    "item": "lostinfinity:storm_bauble"
+  },
+  "type": "minecraft:crafting_shaped"
+}

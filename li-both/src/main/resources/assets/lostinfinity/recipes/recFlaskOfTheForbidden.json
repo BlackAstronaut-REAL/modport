@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "c": {
+      "item": "lostinfinity:electrical_accelerator"
+    },
+    "k": {
+      "item": "lostinfinity:vile_sac"
+    },
+    "m": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "v": {
+      "item": "lostinfinity:polyamplification_solution"
+    }
+  },
+  "pattern": [
+    "mck",
+    "ava",
+    " a "
+  ],
+  "result": {
+    "item": "lostinfinity:flask_of_the_forbidden"
+  },
+  "type": "minecraft:crafting_shaped"
+}

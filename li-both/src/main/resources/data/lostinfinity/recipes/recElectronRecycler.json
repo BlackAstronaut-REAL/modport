@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    "v": {
+      "item": "lostinfinity:mastercharged_redstone"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_gold"
+    }
+  },
+  "pattern": [
+    "xvx",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:electron_recycler"
+  },
+  "type": "minecraft:crafting_shaped"
+}

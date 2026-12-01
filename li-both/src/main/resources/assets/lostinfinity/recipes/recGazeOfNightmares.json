@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:nightmare_solution"
+    },
+    "x": {
+      "item": "lostinfinity:hypnotic_eye"
+    },
+    "z": {
+      "item": "lostinfinity:deviantenderpearl"
+    }
+  },
+  "pattern": [
+    " a ",
+    "x z",
+    " a "
+  ],
+  "result": {
+    "item": "lostinfinity:gaze_of_nightmares"
+  },
+  "type": "minecraft:crafting_shaped"
+}

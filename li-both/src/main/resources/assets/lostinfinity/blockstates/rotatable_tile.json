@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/rotatable_tile_east"
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/rotatable_tile"
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/rotatable_tile_south"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/rotatable_tile_west"
+    }
+  }
+}

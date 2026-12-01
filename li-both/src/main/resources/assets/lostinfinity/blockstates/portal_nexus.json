@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/portal_nexus"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/portal_nexus_active"
+    }
+  }
+}

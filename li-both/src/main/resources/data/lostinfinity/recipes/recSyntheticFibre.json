@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:deviantbearhide"
+    },
+    {
+      "item": "lostinfinity:sticky_hide"
+    },
+    {
+      "item": "lostinfinity:durable_husk"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:synthetic_fibre"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

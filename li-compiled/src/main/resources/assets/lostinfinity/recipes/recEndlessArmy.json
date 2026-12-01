@@ -1,0 +1,28 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:crushed_bones"
+    },
+    "m": {
+      "item": "lostinfinity:supermutated_skull"
+    },
+    "v": {
+      "item": "lostinfinity:tnt_strapper"
+    },
+    "x": {
+      "item": "lostinfinity:serpentine_bar"
+    },
+    "y": {
+      "item": "lostinfinity:spacetime_trigger"
+    }
+  },
+  "pattern": [
+    "dxy",
+    "xvm",
+    "dmd"
+  ],
+  "result": {
+    "item": "lostinfinity:endless_army"
+  },
+  "type": "minecraft:crafting_shaped"
+}

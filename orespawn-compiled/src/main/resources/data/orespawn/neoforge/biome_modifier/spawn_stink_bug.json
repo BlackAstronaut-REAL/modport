@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 4,
+    "minCount": 2,
+    "type": "orespawn:stink_bug",
+    "weight": 10
+  },
+  "type": "neoforge:add_spawns"
+}

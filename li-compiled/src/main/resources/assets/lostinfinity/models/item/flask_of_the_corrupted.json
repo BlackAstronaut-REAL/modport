@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        30,
+        90,
+        -25
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        5,
+        4,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        30,
+        -90,
+        25
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        5,
+        4,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        90,
+        90,
+        -35
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        5,
+        3
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -90,
+        -90,
+        -125
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        5,
+        3
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/flask_of_the_corrupted"
+  }
+}

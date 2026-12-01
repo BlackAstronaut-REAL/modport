@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_spidereye"
+    },
+    "v": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "ay ",
+    "yx ",
+    "  v"
+  ],
+  "result": {
+    "item": "lostinfinity:advanced_signal_receiver"
+  },
+  "type": "minecraft:crafting_shaped"
+}

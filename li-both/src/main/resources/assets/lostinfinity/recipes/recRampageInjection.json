@@ -1,0 +1,22 @@
+{
+  "key": {
+    "v": {
+      "item": "lostinfinity:gem_ambition"
+    },
+    "x": {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    "y": {
+      "item": "lostinfinity:metal_branch"
+    }
+  },
+  "pattern": [
+    " xy",
+    "xvx",
+    "yx "
+  ],
+  "result": {
+    "item": "lostinfinity:rampage_injection"
+  },
+  "type": "minecraft:crafting_shaped"
+}

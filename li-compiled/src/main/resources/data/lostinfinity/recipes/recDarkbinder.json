@@ -1,0 +1,22 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "v": {
+      "item": "lostinfinity:nightmare_solution"
+    },
+    "x": {
+      "item": "lostinfinity:interlocking_spine"
+    }
+  },
+  "pattern": [
+    "k  ",
+    "vx ",
+    " vk"
+  ],
+  "result": {
+    "id": "lostinfinity:darkbinder"
+  },
+  "type": "minecraft:crafting_shaped"
+}

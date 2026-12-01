@@ -1,0 +1,14 @@
+{
+  "overrides": [
+    {
+      "model": "lostinfinity:item/matter_recombiner_separated",
+      "predicate": {
+        "lostinfinity:separation": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/matter_recombiner_default"
+  }
+}

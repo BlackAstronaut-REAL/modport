@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:sticky_darksteel"
+    },
+    "b": {
+      "item": "lostinfinity:multiversite_plates"
+    },
+    "c": {
+      "item": "lostinfinity:crystallized_alloy"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "aca",
+    "aca"
+  ],
+  "result": {
+    "item": "lostinfinity:fusion_table"
+  },
+  "type": "minecraft:crafting_shaped"
+}

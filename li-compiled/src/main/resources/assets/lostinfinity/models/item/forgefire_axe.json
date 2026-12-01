@@ -1,0 +1,25 @@
+{
+  "display": {
+    "gui": {
+      "rotation": [
+        0,
+        180,
+        90
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "parent": "item/handheld",
+  "textures": {
+    "layer0": "lostinfinity:item/forgefire_axe"
+  }
+}

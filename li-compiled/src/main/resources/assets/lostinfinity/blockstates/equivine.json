@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/equivine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine6",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/equivine_bulb",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine_bulb2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine_bulb3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine_bulb4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine_bulb5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/equivine_bulb6",
+        "weight": 100
+      }
+    ]
+  }
+}

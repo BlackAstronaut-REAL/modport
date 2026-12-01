@@ -1,0 +1,22 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:elastic_thread"
+    },
+    "v": {
+      "item": "lostinfinity:elastic_tissue"
+    },
+    "x": {
+      "item": "lostinfinity:glowing_organ"
+    }
+  },
+  "pattern": [
+    " x ",
+    "x x",
+    "vdv"
+  ],
+  "result": {
+    "id": "lostinfinity:unstable_balloon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

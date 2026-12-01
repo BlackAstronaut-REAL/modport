@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:mysterious_gloop"
+    },
+    {
+      "item": "lostinfinity:masterfaceted_quartz"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:glistening_crystals"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/murksoil",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/murksoil2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/murksoil3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/murksoil4",
+        "weight": 100
+      }
+    ]
+  }
+}

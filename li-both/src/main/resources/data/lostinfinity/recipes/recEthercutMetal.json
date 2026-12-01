@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:deviant_wing"
+    },
+    {
+      "item": "lostinfinity:spectral_ingot"
+    },
+    {
+      "item": "lostinfinity:ultralight_dust"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:ethercut_metal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_righthand": {
+      "rotation": [
+        -80,
+        0,
+        0
+      ],
+      "scale": [
+        4,
+        4,
+        2
+      ],
+      "translation": [
+        -8,
+        -4,
+        -11
+      ]
+    },
+    "gui": {
+      "rotation": [
+        180,
+        0,
+        -90
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        -90,
+        0,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        -1,
+        -0.25,
+        -4
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -90,
+        0,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        -1,
+        -0.25,
+        -4
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/elementium_bow_earth"
+  }
+}

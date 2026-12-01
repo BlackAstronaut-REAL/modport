@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:sunder_log"
+    },
+    {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    {
+      "item": "lostinfinity:quickflame_solution"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:pyre_log"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

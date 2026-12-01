@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:hard_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:atlas_beacon"
+    },
+    "z": {
+      "item": "lostinfinity:gem_imposition"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "aza",
+    "xax"
+  ],
+  "result": {
+    "item": "lostinfinity:portable_beacon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

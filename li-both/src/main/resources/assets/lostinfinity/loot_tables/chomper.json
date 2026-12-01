@@ -1,0 +1,31 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 1,
+                "min": 1
+              },
+              "function": "set_count"
+            },
+            {
+              "count": {
+                "max": 1,
+                "min": 0
+              },
+              "function": "looting_enchant"
+            }
+          ],
+          "name": "lostinfinity:giant_tooth",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:chomper",
+      "rolls": 1
+    }
+  ]
+}

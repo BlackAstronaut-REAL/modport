@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:biocrystal_sample"
+    },
+    {
+      "item": "lostinfinity:biocrystal_sample"
+    },
+    {
+      "item": "lostinfinity:biocrystal_sample"
+    },
+    {
+      "item": "lostinfinity:ember_pods"
+    },
+    {
+      "item": "lostinfinity:ember_pods"
+    },
+    {
+      "item": "lostinfinity:ember_pods"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_destructive"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

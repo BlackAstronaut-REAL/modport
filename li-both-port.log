@@ -1,0 +1,30 @@
++ timeout 1500 /home/runner/work/modport/modport/modport/rust/target/release/mojmodelbridge port-neoforge /home/runner/work/modport/modport/out/li-both 'ex/1.12.2/Lost Infinity/Compiled/lostinfinity-1.16.4' 'ex/1.12.2/Lost Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com'
+NeoForge 1.21.1 port created at /home/runner/work/modport/modport/out/li-both: 1013 item(s), 831 block(s), 20657 resource file(s).
+Recognized but still pending: 335 entity class(es), 14 armor set(s), 136 projectile class(es).
+Detailed report: /home/runner/work/modport/modport/out/li-both/modport/port-analysis.json
+[WARN] Inspection only: model reconstruction and exporters are not yet wired into the Rust pipeline.
+[WARN] No legacy source behavior has been converted by this scaffold generator.
+[WARN] Run the source-driven content adapters before treating the generated project as a completed port.
+[WARN] The generated gradlew / gradlew.bat launcher downloads the pinned Gradle distribution on first build; internet access is required for that initial download.
+[WARN] Normalized 3010 copied model JSON texture reference(s) against the actual target texture files.
+[WARN] Duplicate recipe path 'RecCthulhuSpear.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAbyssalCurse.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAbyssalLantern.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAcidicConcoction.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAcidicOoze.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAdhesiveFibre.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAdvancedSignalReceiver.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAdvancedSynchronizer.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAlignmentDialBlueprint.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAndromeda.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAnnealedGlass.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recAntiRadarChip.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recArcBlaster.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recArcOfTheForbidden.json' found; retained the first sorted source.
+[WARN] Duplicate recipe path 'recArcZapper.json' found; retained the first sorted source.
+[WARN] ... and 621 more warning(s); see port-analysis.json.
+
+real	0m24.922s
+user	0m26.154s
+sys	0m1.959s
+exit 0

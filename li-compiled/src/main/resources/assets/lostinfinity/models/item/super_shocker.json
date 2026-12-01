@@ -1,0 +1,84 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        2,
+        4
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        2,
+        4
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/super_shocker_detonate",
+      "predicate": {
+        "lostinfinity:zaptype": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/super_shocker"
+  }
+}

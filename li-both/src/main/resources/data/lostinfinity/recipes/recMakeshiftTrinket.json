@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantbone"
+    },
+    "v": {
+      "item": "lostinfinity:deviantenderpearl"
+    },
+    "x": {
+      "item": "lostinfinity:skywormtooth"
+    },
+    "y": {
+      "item": "lostinfinity:livingslime"
+    },
+    "z": {
+      "item": "lostinfinity:deviantstring"
+    }
+  },
+  "pattern": [
+    " yv",
+    " xz",
+    "a  "
+  ],
+  "result": {
+    "id": "lostinfinity:makeshifttrinket"
+  },
+  "type": "minecraft:crafting_shaped"
+}

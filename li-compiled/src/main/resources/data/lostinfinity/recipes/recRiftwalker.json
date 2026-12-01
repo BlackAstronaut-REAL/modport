@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "b": {
+      "item": "lostinfinity:darksteel_sheets"
+    },
+    "c": {
+      "item": "lostinfinity:ghostly_husk"
+    },
+    "d": {
+      "item": "lostinfinity:voidsplit_bone"
+    }
+  },
+  "pattern": [
+    "dcb",
+    "c a",
+    "bab"
+  ],
+  "result": {
+    "id": "lostinfinity:rift_walker"
+  },
+  "type": "minecraft:crafting_shaped"
+}

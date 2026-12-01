@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:comet_cannon"
+    },
+    {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    {
+      "item": "lostinfinity:gem_anticipation"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:the_star_soldier"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

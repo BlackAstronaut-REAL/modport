@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/neosteel_beam_top",
+    "east": "lostinfinity:block/meta_materializer",
+    "north": "lostinfinity:block/meta_materializer",
+    "particle": "lostinfinity:block/meta_materializer",
+    "south": "lostinfinity:block/meta_materializer",
+    "up": "lostinfinity:block/neosteel_beam_top",
+    "west": "lostinfinity:block/meta_materializer"
+  }
+}

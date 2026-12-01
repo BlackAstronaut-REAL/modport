@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:glow_bomb"
+    },
+    {
+      "item": "lostinfinity:supermutated_crystals"
+    },
+    {
+      "item": "lostinfinity:glowing_organ"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:echo_bomb"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

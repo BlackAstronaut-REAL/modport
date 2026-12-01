@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "v": {
+      "item": "lostinfinity:gem_dread"
+    },
+    "x": {
+      "item": "lostinfinity:ghosthunter"
+    },
+    "y": {
+      "item": "lostinfinity:plucked_eye"
+    },
+    "z": {
+      "item": "lostinfinity:plated_bone"
+    }
+  },
+  "pattern": [
+    " yv",
+    "zxy",
+    "az "
+  ],
+  "result": {
+    "item": "lostinfinity:blade_of_the_dead"
+  },
+  "type": "minecraft:crafting_shaped"
+}

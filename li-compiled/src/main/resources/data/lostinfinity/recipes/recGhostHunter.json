@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:smoldering_ghasttear"
+    },
+    "x": {
+      "item": "lostinfinity:imbuedcrystal"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_tooth"
+    },
+    "z": {
+      "item": "lostinfinity:supermutated_powder"
+    }
+  },
+  "pattern": [
+    " yx",
+    "zay",
+    "az "
+  ],
+  "result": {
+    "id": "lostinfinity:ghosthunter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

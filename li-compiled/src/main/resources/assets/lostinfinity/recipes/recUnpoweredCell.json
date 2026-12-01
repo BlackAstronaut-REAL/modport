@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "b": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "c": {
+      "item": "lostinfinity:high_speed_wire"
+    },
+    "d": {
+      "item": "lostinfinity:organic_wire"
+    },
+    "e": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "ead",
+    "aca",
+    "bae"
+  ],
+  "result": {
+    "item": "lostinfinity:unpowered_cell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

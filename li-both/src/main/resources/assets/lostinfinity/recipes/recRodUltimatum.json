@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "k": {
+      "item": "lostinfinity:rodofdeviation"
+    },
+    "m": {
+      "item": "lostinfinity:supermutationrod"
+    },
+    "x": {
+      "item": "lostinfinity:ultimatum_analyzer_full"
+    },
+    "y": {
+      "item": "lostinfinity:crystal_plating"
+    }
+  },
+  "pattern": [
+    "myx",
+    " ay",
+    "a k"
+  ],
+  "result": {
+    "item": "lostinfinity:rod_of_ultimatum"
+  },
+  "type": "minecraft:crafting_shaped"
+}

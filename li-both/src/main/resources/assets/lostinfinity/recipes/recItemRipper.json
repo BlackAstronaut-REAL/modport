@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:powerchip_ripper"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "item": "lostinfinity:item_ripper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

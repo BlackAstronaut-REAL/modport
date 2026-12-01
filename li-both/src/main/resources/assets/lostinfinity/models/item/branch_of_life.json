@@ -1,0 +1,96 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        -90,
+        105
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        25
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        5,
+        4,
+        2
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        90,
+        90,
+        -35
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        9.25,
+        3
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -70,
+        -90,
+        -125
+      ],
+      "scale": [
+        2,
+        2,
+        1.5
+      ],
+      "translation": [
+        0,
+        9.25,
+        3
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "model": "lostinfinity:item/branch_of_life_sm",
+      "predicate": {
+        "lostinfinity:deviation": 0.33
+      }
+    },
+    {
+      "model": "lostinfinity:item/branch_of_life_hm",
+      "predicate": {
+        "lostinfinity:deviation": 0.66
+      }
+    },
+    {
+      "model": "lostinfinity:item/branch_of_life_mm",
+      "predicate": {
+        "lostinfinity:deviation": 1.0
+      }
+    }
+  ],
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/branch_of_life"
+  }
+}

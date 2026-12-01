@@ -1,0 +1,8 @@
+{
+  "parent": "block/inner_stairs",
+  "textures": {
+    "bottom": "lostinfinity:block/arena_brick_red",
+    "side": "lostinfinity:block/arena_brick_red",
+    "top": "lostinfinity:block/arena_brick_red"
+  }
+}

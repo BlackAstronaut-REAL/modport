@@ -1,0 +1,19 @@
+{
+  "key": {
+    "y": {
+      "item": "lostinfinity:luminescent_cubes"
+    },
+    "z": {
+      "item": "lostinfinity:digital_panel"
+    }
+  },
+  "pattern": [
+    "y  ",
+    "yz ",
+    "yyy"
+  ],
+  "result": {
+    "id": "lostinfinity:blank_augment_slide"
+  },
+  "type": "minecraft:crafting_shaped"
+}

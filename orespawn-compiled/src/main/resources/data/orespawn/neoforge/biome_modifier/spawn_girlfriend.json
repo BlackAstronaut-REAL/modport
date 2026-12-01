@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 15,
+    "minCount": 8,
+    "type": "orespawn:girlfriend",
+    "weight": 30
+  },
+  "type": "neoforge:add_spawns"
+}

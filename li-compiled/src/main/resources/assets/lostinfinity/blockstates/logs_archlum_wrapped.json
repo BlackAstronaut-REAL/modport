@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/logs_archlum_wrapped"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/logs_archlum_wrapped",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/logs_archlum_wrapped"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/logs_archlum_wrapped",
+      "x": 90
+    }
+  }
+}

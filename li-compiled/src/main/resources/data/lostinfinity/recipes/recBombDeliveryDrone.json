@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:advanced_signal_receiver"
+    },
+    "b": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "c": {
+      "item": "lostinfinity:interspace_transmitter"
+    },
+    "d": {
+      "item": "lostinfinity:spark_chamber"
+    }
+  },
+  "pattern": [
+    " a ",
+    "bcb",
+    "bdb"
+  ],
+  "result": {
+    "id": "lostinfinity:bomb_delivery_drone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

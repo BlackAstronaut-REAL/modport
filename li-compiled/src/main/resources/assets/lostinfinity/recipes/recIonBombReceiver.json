@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:combustion_chamber"
+    },
+    "v": {
+      "item": "lostinfinity:ion_cell"
+    },
+    "x": {
+      "item": "lostinfinity:signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:shockwave_generator"
+    }
+  },
+  "pattern": [
+    " x ",
+    "vav",
+    "yvy"
+  ],
+  "result": {
+    "item": "lostinfinity:ion_bomb_receiver"
+  },
+  "type": "minecraft:crafting_shaped"
+}

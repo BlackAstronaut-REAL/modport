@@ -1,0 +1,22 @@
+{
+  "display": {
+    "thirdperson_lefthand": {
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ]
+    },
+    "thirdperson_righthand": {
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/mirror_of_consumption_tele"
+  }
+}

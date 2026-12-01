@@ -1,0 +1,16 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:skywormtooth"
+    }
+  },
+  "pattern": [
+    "  x",
+    " x ",
+    "x  "
+  ],
+  "result": {
+    "id": "lostinfinity:unpoweredblade"
+  },
+  "type": "minecraft:crafting_shaped"
+}

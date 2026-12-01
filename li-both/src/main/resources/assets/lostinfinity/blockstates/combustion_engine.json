@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "burning=false": {
+      "model": "lostinfinity:block/combustion_engine"
+    },
+    "burning=true": {
+      "model": "lostinfinity:block/combustion_engine_active"
+    }
+  }
+}

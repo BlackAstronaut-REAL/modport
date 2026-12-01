@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:giant_tentacle"
+    },
+    "e": {
+      "item": "lostinfinity:multigalactic_power_crystal"
+    },
+    "k": {
+      "item": "lostinfinity:eye_battery"
+    },
+    "x": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "y": {
+      "item": "lostinfinity:simple_microcontroller"
+    },
+    "z": {
+      "item": "lostinfinity:crushed_bones"
+    }
+  },
+  "pattern": [
+    "ky ",
+    "zae",
+    " xa"
+  ],
+  "result": {
+    "item": "lostinfinity:staff_of_servitude"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/puzzle_master_turret"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/puzzle_master_turret_active"
+    }
+  }
+}

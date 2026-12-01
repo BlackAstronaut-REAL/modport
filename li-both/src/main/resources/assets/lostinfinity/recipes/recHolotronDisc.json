@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:holoscreen"
+    },
+    "y": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "z": {
+      "item": "lostinfinity:high_tolerance_wire"
+    }
+  },
+  "pattern": [
+    " yz",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "item": "lostinfinity:holotron_disc"
+  },
+  "type": "minecraft:crafting_shaped"
+}

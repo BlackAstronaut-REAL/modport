@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:glowing_organ"
+    },
+    "v": {
+      "item": "lostinfinity:multiversite_plates"
+    },
+    "x": {
+      "item": "lostinfinity:spacetime_trigger"
+    },
+    "y": {
+      "item": "lostinfinity:vacuum_container"
+    }
+  },
+  "pattern": [
+    "ymx",
+    "vvv",
+    " mv"
+  ],
+  "result": {
+    "id": "lostinfinity:clay_terraformer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

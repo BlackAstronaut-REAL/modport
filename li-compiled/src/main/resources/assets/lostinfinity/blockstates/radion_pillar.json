@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/radion_pillar_inactive"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/radion_pillar_active"
+    }
+  }
+}

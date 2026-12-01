@@ -1,0 +1,54 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/fungal_astrorock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/fungal_astrorock12",
+        "weight": 100
+      }
+    ]
+  }
+}

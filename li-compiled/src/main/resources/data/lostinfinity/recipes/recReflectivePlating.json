@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "x": {
+      "item": "lostinfinity:glistening_crystals"
+    },
+    "y": {
+      "item": "lostinfinity:reinforced_glass"
+    }
+  },
+  "pattern": [
+    "axa",
+    "xyx",
+    "axa"
+  ],
+  "result": {
+    "id": "lostinfinity:reflective_plating"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lostinfinity:block/light_reflector_east"
+    },
+    "facing=north": {
+      "model": "lostinfinity:block/light_reflector_north"
+    },
+    "facing=south": {
+      "model": "lostinfinity:block/light_reflector_south"
+    },
+    "facing=west": {
+      "model": "lostinfinity:block/light_reflector_west"
+    }
+  }
+}

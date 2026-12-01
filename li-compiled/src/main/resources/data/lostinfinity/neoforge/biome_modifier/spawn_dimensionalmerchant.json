@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:infinitemurk"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:dimensionalmerchant",
+    "weight": 2
+  },
+  "type": "neoforge:add_spawns"
+}

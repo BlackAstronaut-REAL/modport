@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:razor_of_infinity"
+    },
+    "b": {
+      "item": "lostinfinity:electrical_blubber"
+    },
+    "c": {
+      "item": "lostinfinity:super_booster"
+    },
+    "d": {
+      "item": "lostinfinity:power_clamp"
+    },
+    "e": {
+      "item": "lostinfinity:welded_atomite"
+    },
+    "f": {
+      "item": "lostinfinity:sticky_darksteel"
+    }
+  },
+  "pattern": [
+    "beb",
+    "eae",
+    "cdf"
+  ],
+  "result": {
+    "item": "lostinfinity:titan_ring"
+  },
+  "type": "minecraft:crafting_shaped"
+}

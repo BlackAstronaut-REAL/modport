@@ -1,0 +1,80 @@
+[1m[33mwarning[0m[1m: function `find_texture_reference` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6137:4
+     [1m[94m|[0m
+[1m[94m6137[0m [1m[94m|[0m fn find_texture_reference(textures_root: &Path, mod_id: &str, registry_id: &str, class_name: &str) -> Option<String> {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `normalized_id_field` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6328:4
+     [1m[94m|[0m
+[1m[94m6328[0m [1m[94m|[0m fn normalized_id_field(id: &str) -> String {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `write_dummy_keep` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6332:4
+     [1m[94m|[0m
+[1m[94m6332[0m [1m[94m|[0m fn write_dummy_keep() {}
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `display_name` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6334:4
+     [1m[94m|[0m
+[1m[94m6334[0m [1m[94m|[0m fn display_name(_metadata: &ModMetadata) -> String { String::new() }
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `inheritance_regex` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5832:4
+     [1m[94m|[0m
+[1m[94m5832[0m [1m[94m|[0m fn inheritance_regex() -> &'static Regex {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `implemented_interfaces_regex` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5839:4
+     [1m[94m|[0m
+[1m[94m5839[0m [1m[94m|[0m fn implemented_interfaces_regex() -> &'static Regex {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `declared_owner_candidates` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5846:4
+     [1m[94m|[0m
+[1m[94m5846[0m [1m[94m|[0m fn declared_owner_candidates(source: &str) -> BTreeSet<String> {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `parse_compiled_registration_class` is never used[0m
+   [1m[94m--> [0msrc/mod_graph.rs:966:4
+    [1m[94m|[0m
+[1m[94m966[0m [1m[94m|[0m fn parse_compiled_registration_class(path: &Path) -> Result<Vec<RendererRegistration>> {
+    [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `simple_name` is never used[0m
+  [1m[94m--> [0msrc/mcreator_armor.rs:57:4
+   [1m[94m|[0m
+[1m[94m57[0m [1m[94m|[0m fn simple_name(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `snake` is never used[0m
+  [1m[94m--> [0msrc/mcreator_block.rs:45:4
+   [1m[94m|[0m
+[1m[94m45[0m [1m[94m|[0m fn snake(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `compact` is never used[0m
+  [1m[94m--> [0msrc/mcreator_block.rs:95:4
+   [1m[94m|[0m
+[1m[94m95[0m [1m[94m|[0m fn compact(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `snake_name` is never used[0m
+  [1m[94m--> [0msrc/mcreator_worldgen.rs:29:4
+   [1m[94m|[0m
+[1m[94m29[0m [1m[94m|[0m fn snake_name(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `windows_command_line` is never used[0m
+  [1m[94m--> [0msrc/gradle_bridge.rs:53:4
+   [1m[94m|[0m
+[1m[94m53[0m [1m[94m|[0m fn windows_command_line(executable: &Path, args: &[String]) -> Result<String> {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m: `mojmodelbridge` (lib) generated 56 warnings (run `cargo fix --lib -p mojmodelbridge` to apply 28 suggestions)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 39.44s

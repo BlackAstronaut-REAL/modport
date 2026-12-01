@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviantbone"
+    },
+    "x": {
+      "item": "lostinfinity:gem_corruption"
+    },
+    "y": {
+      "item": "lostinfinity:mechanicalpowercell"
+    }
+  },
+  "pattern": [
+    " yx",
+    " ay",
+    "a  "
+  ],
+  "result": {
+    "item": "lostinfinity:droidconstructor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

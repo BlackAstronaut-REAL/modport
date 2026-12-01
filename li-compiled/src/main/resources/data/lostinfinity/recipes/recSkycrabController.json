@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "k": {
+      "item": "lostinfinity:synthetic_flight_apparatus"
+    },
+    "v": {
+      "item": "lostinfinity:citrine_supercharger"
+    },
+    "x": {
+      "item": "lostinfinity:advanced_signal_receiver"
+    },
+    "y": {
+      "item": "lostinfinity:overcharged_cell"
+    }
+  },
+  "pattern": [
+    "kyx",
+    " vy",
+    "a k"
+  ],
+  "result": {
+    "id": "lostinfinity:skycrab_controller"
+  },
+  "type": "minecraft:crafting_shaped"
+}

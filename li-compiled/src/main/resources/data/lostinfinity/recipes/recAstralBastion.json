@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:shimmering_gloss"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:colixium"
+    },
+    "d": {
+      "item": "lostinfinity:blight_cure"
+    },
+    "e": {
+      "item": "lostinfinity:dark_magic_powder"
+    }
+  },
+  "pattern": [
+    "bab",
+    "ece",
+    "bdb"
+  ],
+  "result": {
+    "id": "lostinfinity:astral_bastion"
+  },
+  "type": "minecraft:crafting_shaped"
+}

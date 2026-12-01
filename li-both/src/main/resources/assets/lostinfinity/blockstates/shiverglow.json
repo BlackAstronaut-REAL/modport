@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/shiverglow",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow6",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/shiverglow_bulb",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow_bulb2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow_bulb3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow_bulb4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow_bulb5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/shiverglow_bulb6",
+        "weight": 100
+      }
+    ]
+  }
+}

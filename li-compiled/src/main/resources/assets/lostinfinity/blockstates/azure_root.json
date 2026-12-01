@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/azure_root",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root6",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/azure_root_leaf",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root_leaf2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root_leaf3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root_leaf4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root_leaf5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/azure_root_leaf6",
+        "weight": 100
+      }
+    ]
+  }
+}

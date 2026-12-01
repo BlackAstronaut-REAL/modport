@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "lostinfinity:block/ring_tile"
+    },
+    "active=true": {
+      "model": "lostinfinity:block/ring_tile_active"
+    }
+  }
+}

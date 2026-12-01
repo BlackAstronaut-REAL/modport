@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/crystal_lily",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_lily2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_lily3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/crystal_lily4",
+        "weight": 100
+      }
+    ]
+  }
+}

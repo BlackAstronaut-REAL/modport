@@ -1,0 +1,22 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:serpentine_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:spiked_tendril"
+    },
+    "z": {
+      "item": "lostinfinity:sonic_shield"
+    }
+  },
+  "pattern": [
+    "xmx",
+    "mzm",
+    "xmx"
+  ],
+  "result": {
+    "id": "lostinfinity:serpentine_shield"
+  },
+  "type": "minecraft:crafting_shaped"
+}

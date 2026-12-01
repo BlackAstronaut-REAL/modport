@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:datadrive"
+    },
+    {
+      "item": "lostinfinity:item_ripper"
+    },
+    {
+      "item": "lostinfinity:item_ripper"
+    },
+    {
+      "item": "lostinfinity:item_ripper"
+    },
+    {
+      "item": "lostinfinity:matter_condenser"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:datadrive_timethief"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

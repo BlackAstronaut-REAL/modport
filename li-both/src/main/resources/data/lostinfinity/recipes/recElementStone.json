@@ -1,0 +1,22 @@
+{
+  "key": {
+    "v": {
+      "item": "lostinfinity:slimed_bedrock"
+    },
+    "x": {
+      "item": "lostinfinity:positive_magnecronite"
+    },
+    "z": {
+      "item": "lostinfinity:negative_magnecronite"
+    }
+  },
+  "pattern": [
+    "xvz",
+    "xvz",
+    "xvz"
+  ],
+  "result": {
+    "id": "lostinfinity:element_stone_unpowered"
+  },
+  "type": "minecraft:crafting_shaped"
+}

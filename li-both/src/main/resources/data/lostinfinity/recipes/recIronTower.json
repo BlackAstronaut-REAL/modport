@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:electrolytic_rod"
+    },
+    "b": {
+      "item": "lostinfinity:incandescite_ingot"
+    },
+    "c": {
+      "item": "lostinfinity:spacetime_trigger"
+    },
+    "d": {
+      "item": "lostinfinity:supermutated_iron"
+    }
+  },
+  "pattern": [
+    "bdb",
+    "aca",
+    "bdb"
+  ],
+  "result": {
+    "id": "lostinfinity:iron_tower"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_funnel"
+    },
+    "x": {
+      "item": "lostinfinity:broach_of_deviancy"
+    },
+    "y": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "aya",
+    "yxy",
+    "aya"
+  ],
+  "result": {
+    "item": "lostinfinity:lifestrain_enigma"
+  },
+  "type": "minecraft:crafting_shaped"
+}

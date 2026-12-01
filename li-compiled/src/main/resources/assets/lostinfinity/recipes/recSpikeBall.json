@@ -1,0 +1,20 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:razor_fangs"
+    },
+    "z": {
+      "item": "lostinfinity:slimed_bedrock"
+    }
+  },
+  "pattern": [
+    " x ",
+    "xzx",
+    " x "
+  ],
+  "result": {
+    "count": 2,
+    "item": "lostinfinity:spike_ball"
+  },
+  "type": "minecraft:crafting_shaped"
+}

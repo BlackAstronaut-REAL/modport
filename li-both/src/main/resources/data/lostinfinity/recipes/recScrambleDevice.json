@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ethercut_metal"
+    },
+    "v": {
+      "item": "lostinfinity:crystal_plating"
+    },
+    "x": {
+      "item": "lostinfinity:dual_power_assembly"
+    }
+  },
+  "pattern": [
+    " ax",
+    "aaa",
+    "va "
+  ],
+  "result": {
+    "id": "lostinfinity:scramble_device"
+  },
+  "type": "minecraft:crafting_shaped"
+}

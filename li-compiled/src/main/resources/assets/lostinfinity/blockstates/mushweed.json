@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/mushweed",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed6",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/mushweed_spore",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed_spore2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed_spore3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed_spore4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed_spore5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/mushweed_spore6",
+        "weight": 100
+      }
+    ]
+  }
+}

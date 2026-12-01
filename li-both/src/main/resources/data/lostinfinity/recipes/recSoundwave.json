@@ -1,0 +1,25 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:incandescite_ingot"
+    },
+    "e": {
+      "item": "lostinfinity:polyionite"
+    },
+    "v": {
+      "item": "lostinfinity:audio_synchronized_disc"
+    },
+    "x": {
+      "item": "lostinfinity:hypersonic_drive_chamber"
+    }
+  },
+  "pattern": [
+    "evx",
+    "ddd",
+    "e d"
+  ],
+  "result": {
+    "id": "lostinfinity:soundwave"
+  },
+  "type": "minecraft:crafting_shaped"
+}

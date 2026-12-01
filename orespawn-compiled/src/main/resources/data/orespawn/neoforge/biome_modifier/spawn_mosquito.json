@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 10,
+    "minCount": 5,
+    "type": "orespawn:mosquito",
+    "weight": 30
+  },
+  "type": "neoforge:add_spawns"
+}

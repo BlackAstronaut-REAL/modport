@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:deviant_mushroom"
+    },
+    "y": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "yxy",
+    "yxy"
+  ],
+  "result": {
+    "item": "lostinfinity:organic_power_cell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

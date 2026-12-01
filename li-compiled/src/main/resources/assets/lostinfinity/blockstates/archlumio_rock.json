@@ -1,0 +1,86 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/archlumio_rock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock18",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock19",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumio_rock20",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:lifestrain_enigma"
+    },
+    {
+      "item": "lostinfinity:deviant_sand"
+    },
+    {
+      "item": "lostinfinity:emberleaf_seeds"
+    },
+    {
+      "item": "lostinfinity:emberleaf_seeds"
+    },
+    {
+      "item": "lostinfinity:emberleaf_seeds"
+    }
+  ],
+  "result": {
+    "count": 3,
+    "item": "lostinfinity:carnivorous_seeds"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

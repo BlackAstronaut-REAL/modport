@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/deconstructor_end",
+    "east": "lostinfinity:block/deconstructor_end",
+    "north": "lostinfinity:block/deconstructor_end",
+    "particle": "lostinfinity:block/deconstructor_end",
+    "south": "lostinfinity:block/deconstructor_end",
+    "up": "lostinfinity:block/deconstructor",
+    "west": "lostinfinity:block/deconstructor_end"
+  }
+}

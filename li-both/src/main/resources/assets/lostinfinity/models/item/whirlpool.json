@@ -1,0 +1,76 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        -170,
+        -110,
+        170
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        0,
+        5.5,
+        2.25
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        -170,
+        110,
+        170
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        1,
+        4,
+        2.5
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        -90,
+        25
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        0,
+        6.25,
+        1.25
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        -75,
+        90,
+        125
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ],
+      "translation": [
+        0,
+        8,
+        3
+      ]
+    }
+  },
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "lostinfinity:item/whirlpool"
+  }
+}

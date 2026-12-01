@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:datadrive"
+    },
+    {
+      "item": "lostinfinity:spaceward_gyroscope"
+    },
+    {
+      "item": "lostinfinity:spaceward_gyroscope"
+    },
+    {
+      "item": "lostinfinity:spaceward_gyroscope"
+    },
+    {
+      "item": "lostinfinity:ether_chamber"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:datadrive_gravityfield"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

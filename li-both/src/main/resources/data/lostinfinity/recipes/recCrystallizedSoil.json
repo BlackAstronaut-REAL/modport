@@ -1,0 +1,23 @@
+{
+  "key": {
+    "v": {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    "x": {
+      "data": 0,
+      "item": "minecraft:dirt"
+    },
+    "y": {
+      "item": "lostinfinity:crystallized_alloy"
+    }
+  },
+  "pattern": [
+    " y ",
+    "vxv",
+    " v "
+  ],
+  "result": {
+    "id": "lostinfinity:crystallized_soil_unpowered"
+  },
+  "type": "minecraft:crafting_shaped"
+}

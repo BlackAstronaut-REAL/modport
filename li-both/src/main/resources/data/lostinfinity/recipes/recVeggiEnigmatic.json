@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:glowing_organ"
+    },
+    "v": {
+      "item": "lostinfinity:serpentine_bar"
+    },
+    "x": {
+      "item": "lostinfinity:spacetime_trigger"
+    },
+    "y": {
+      "item": "lostinfinity:rapid_growth_solution"
+    }
+  },
+  "pattern": [
+    "ymx",
+    "vvv",
+    " mv"
+  ],
+  "result": {
+    "id": "lostinfinity:veggi_enigmatic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

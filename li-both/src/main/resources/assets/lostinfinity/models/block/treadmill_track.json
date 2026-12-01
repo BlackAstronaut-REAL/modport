@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/champion_wall",
+    "east": "lostinfinity:block/champion_wall",
+    "north": "lostinfinity:block/champion_wall",
+    "particle": "lostinfinity:block/champion_wall",
+    "south": "lostinfinity:block/champion_wall",
+    "up": "lostinfinity:block/treadmill_track",
+    "west": "lostinfinity:block/champion_wall"
+  }
+}

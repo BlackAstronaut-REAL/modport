@@ -1,0 +1,8 @@
+{
+  "parent": "block/stairs",
+  "textures": {
+    "bottom": "lostinfinity:block/murkbricks",
+    "side": "lostinfinity:block/murkbricks",
+    "top": "lostinfinity:block/murkbricks"
+  }
+}

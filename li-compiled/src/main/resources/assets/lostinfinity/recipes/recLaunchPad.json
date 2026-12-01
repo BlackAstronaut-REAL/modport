@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:ultralight_dust"
+    },
+    "x": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "y": {
+      "item": "lostinfinity:launch_drive"
+    }
+  },
+  "pattern": [
+    "xax",
+    "aya",
+    "xax"
+  ],
+  "result": {
+    "item": "lostinfinity:launch_pad_unpowered"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,21 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:polycharge_solution"
+    },
+    {
+      "item": "lostinfinity:acidblood_solution"
+    },
+    {
+      "item": "lostinfinity:toxic_spore_sample"
+    },
+    {
+      "item": "lostinfinity:toxic_spore_sample"
+    }
+  ],
+  "result": {
+    "count": 4,
+    "id": "lostinfinity:chlorodivergent_solution"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

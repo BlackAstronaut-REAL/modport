@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:beacon_of_light"
+    },
+    "b": {
+      "item": "lostinfinity:ghostly_husk"
+    },
+    "c": {
+      "item": "lostinfinity:murky_ash"
+    }
+  },
+  "pattern": [
+    "cbc",
+    "bab",
+    "cbc"
+  ],
+  "result": {
+    "id": "lostinfinity:beacon_of_darkness"
+  },
+  "type": "minecraft:crafting_shaped"
+}

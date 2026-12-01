@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:stone_of_rebirth"
+    },
+    "v": {
+      "item": "lostinfinity:iron_hide"
+    },
+    "x": {
+      "item": "lostinfinity:laser_blade"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xvx",
+    "vav"
+  ],
+  "result": {
+    "item": "lostinfinity:saber_claw"
+  },
+  "type": "minecraft:crafting_shaped"
+}

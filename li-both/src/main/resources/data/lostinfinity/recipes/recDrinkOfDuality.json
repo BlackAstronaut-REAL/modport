@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:luminescent_cubes"
+    },
+    "d": {
+      "item": "lostinfinity:gem_duality"
+    },
+    "k": {
+      "item": "lostinfinity:lifestrain_enigma"
+    },
+    "m": {
+      "item": "lostinfinity:superstimulant"
+    },
+    "v": {
+      "item": "lostinfinity:unstable_ingot"
+    }
+  },
+  "pattern": [
+    "mdk",
+    "ava",
+    " a "
+  ],
+  "result": {
+    "id": "lostinfinity:drink_of_duality"
+  },
+  "type": "minecraft:crafting_shaped"
+}

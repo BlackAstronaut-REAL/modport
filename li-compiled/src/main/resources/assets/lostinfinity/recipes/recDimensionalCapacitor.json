@@ -1,0 +1,25 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:ion_crystal"
+    },
+    "x": {
+      "item": "lostinfinity:masterfaceted_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:synthetic_fibre"
+    },
+    "z": {
+      "item": "lostinfinity:dual_power_assembly"
+    }
+  },
+  "pattern": [
+    " z ",
+    "yxy",
+    "yky"
+  ],
+  "result": {
+    "item": "lostinfinity:dimensional_capacitor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

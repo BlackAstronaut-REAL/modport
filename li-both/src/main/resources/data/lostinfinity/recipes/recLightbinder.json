@@ -1,0 +1,22 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:catatonite_ingot"
+    },
+    "v": {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    "x": {
+      "item": "lostinfinity:interlocking_spine"
+    }
+  },
+  "pattern": [
+    "k  ",
+    "vx ",
+    " vk"
+  ],
+  "result": {
+    "id": "lostinfinity:lightbinder"
+  },
+  "type": "minecraft:crafting_shaped"
+}

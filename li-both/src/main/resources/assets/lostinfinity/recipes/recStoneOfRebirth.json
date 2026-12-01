@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:lifestrain_enigma"
+    },
+    "x": {
+      "item": "lostinfinity:voidstone"
+    },
+    "y": {
+      "item": "lostinfinity:lifeboundemerald"
+    },
+    "z": {
+      "item": "lostinfinity:plucked_eye"
+    }
+  },
+  "pattern": [
+    " m ",
+    "yzy",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:stone_of_rebirth"
+  },
+  "type": "minecraft:crafting_shaped"
+}

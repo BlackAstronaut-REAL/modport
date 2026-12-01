@@ -1,0 +1,25 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:corrosive_mix"
+    },
+    {
+      "item": "lostinfinity:corrosive_mix"
+    },
+    {
+      "item": "lostinfinity:corrosive_mix"
+    },
+    {
+      "item": "forge:bucketFilled",
+      "nbt": {
+        "Amount": 1000,
+        "FluidName": "concentrated_acid"
+      },
+      "type": "minecraft:item_nbt"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:carbonic_acid"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

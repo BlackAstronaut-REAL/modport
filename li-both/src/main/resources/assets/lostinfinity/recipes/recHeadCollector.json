@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:dual_power_assembly"
+    },
+    "k": {
+      "item": "lostinfinity:celestialiron"
+    },
+    "x": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "y": {
+      "item": "lostinfinity:gem_retrospection"
+    },
+    "z": {
+      "item": "lostinfinity:masterforged_ingot"
+    }
+  },
+  "pattern": [
+    "kxa",
+    "kzy",
+    " z "
+  ],
+  "result": {
+    "item": "lostinfinity:head_collector"
+  },
+  "type": "minecraft:crafting_shaped"
+}

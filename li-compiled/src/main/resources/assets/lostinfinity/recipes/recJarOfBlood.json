@@ -1,0 +1,22 @@
+{
+  "key": {
+    "v": {
+      "item": "lostinfinity:heat_resistant_glass"
+    },
+    "x": {
+      "item": "lostinfinity:volatile_blood"
+    },
+    "y": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "vxv",
+    "yxy"
+  ],
+  "result": {
+    "item": "lostinfinity:jar_of_blood"
+  },
+  "type": "minecraft:crafting_shaped"
+}

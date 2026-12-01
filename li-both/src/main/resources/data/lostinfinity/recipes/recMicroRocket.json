@@ -1,0 +1,26 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:power_fuel"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:dark_magic_powder"
+    },
+    "x": {
+      "item": "lostinfinity:fused_synchronite"
+    }
+  },
+  "pattern": [
+    "xbx",
+    "cac",
+    "xbx"
+  ],
+  "result": {
+    "count": 2,
+    "id": "lostinfinity:micro_rocket"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,178 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_aubergine",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_celadon",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_cerulean",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_citrine",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_crimson",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_ivory",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_malachite",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_midnight",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_musky",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_mythic",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_oyster",
+          "type": "item",
+          "weight": 1
+        },
+        {
+          "functions": [
+            {
+              "count": {
+                "max": 64,
+                "min": 2
+              },
+              "function": "set_count"
+            }
+          ],
+          "name": "lostinfinity:zirconia_rosewood",
+          "type": "item",
+          "weight": 1
+        }
+      ],
+      "name": "lostinfinity:mysterybox",
+      "rolls": 1
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightcubes",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightcubes2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightcubes3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightcubes4",
+        "weight": 100
+      }
+    ]
+  }
+}

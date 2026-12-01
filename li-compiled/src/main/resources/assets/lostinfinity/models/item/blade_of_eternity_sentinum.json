@@ -1,0 +1,6 @@
+{
+  "parent": "lostinfinity:item/dusk_of_eternity",
+  "textures": {
+    "layer0": "lostinfinity:item/blade_of_eternity_sentinum"
+  }
+}

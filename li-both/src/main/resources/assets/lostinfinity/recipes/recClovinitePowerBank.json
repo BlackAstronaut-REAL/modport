@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:clovinite"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    }
+  },
+  "pattern": [
+    " x ",
+    "xax",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:clovinite_power_bank"
+  },
+  "type": "minecraft:crafting_shaped"
+}

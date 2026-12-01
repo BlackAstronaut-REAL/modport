@@ -1,0 +1,34 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:gem_aspiration"
+    },
+    "b": {
+      "item": "lostinfinity:gem_corruption"
+    },
+    "c": {
+      "item": "lostinfinity:gem_ingenuity"
+    },
+    "d": {
+      "item": "lostinfinity:gem_duality"
+    },
+    "e": {
+      "item": "lostinfinity:gem_perception"
+    },
+    "f": {
+      "item": "lostinfinity:gem_resolve"
+    },
+    "h": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "ahd",
+    "bhe",
+    "chf"
+  ],
+  "result": {
+    "item": "lostinfinity:replica_infinity_gauntlet"
+  },
+  "type": "minecraft:crafting_shaped"
+}

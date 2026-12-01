@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "v": {
+      "item": "lostinfinity:clovinite_power_hub"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "y": {
+      "item": "lostinfinity:axiom_celestarium"
+    }
+  },
+  "pattern": [
+    "vxx",
+    "yxx",
+    " ax"
+  ],
+  "result": {
+    "item": "lostinfinity:pylon_protector"
+  },
+  "type": "minecraft:crafting_shaped"
+}

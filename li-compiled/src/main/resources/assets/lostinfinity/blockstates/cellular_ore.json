@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/cellular_ore",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cellular_ore2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cellular_ore3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/cellular_ore4",
+        "weight": 100
+      }
+    ]
+  }
+}

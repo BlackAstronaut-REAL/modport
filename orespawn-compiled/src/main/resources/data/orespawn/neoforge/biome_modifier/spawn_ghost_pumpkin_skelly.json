@@ -1,0 +1,10 @@
+{
+  "biomes": "#minecraft:is_overworld",
+  "spawners": {
+    "maxCount": 6,
+    "minCount": 3,
+    "type": "orespawn:ghost_pumpkin_skelly",
+    "weight": 15
+  },
+  "type": "neoforge:add_spawns"
+}

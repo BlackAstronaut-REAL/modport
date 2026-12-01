@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "m": {
+      "item": "lostinfinity:mirror_shield"
+    },
+    "v": {
+      "item": "lostinfinity:laser_blade"
+    },
+    "x": {
+      "item": "lostinfinity:bladesofduality"
+    },
+    "y": {
+      "item": "lostinfinity:glowing_globes"
+    }
+  },
+  "pattern": [
+    "xav",
+    "aaa",
+    "yam"
+  ],
+  "result": {
+    "id": "lostinfinity:dual_defender"
+  },
+  "type": "minecraft:crafting_shaped"
+}

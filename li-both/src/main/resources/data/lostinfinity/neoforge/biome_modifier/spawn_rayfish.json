@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:shadowsea"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:rayfish",
+    "weight": 15
+  },
+  "type": "neoforge:add_spawns"
+}

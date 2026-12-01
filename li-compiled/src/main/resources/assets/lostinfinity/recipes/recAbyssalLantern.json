@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:astral_organ"
+    },
+    "b": {
+      "item": "lostinfinity:flexible_exobone"
+    },
+    "c": {
+      "item": "lostinfinity:reconfigured_matter"
+    },
+    "d": {
+      "item": "lostinfinity:flexible_husk"
+    },
+    "e": {
+      "item": "lostinfinity:giant_tentacle"
+    },
+    "f": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "afb",
+    "fcf",
+    "ede"
+  ],
+  "result": {
+    "item": "lostinfinity:abyssal_lantern"
+  },
+  "type": "minecraft:crafting_shaped"
+}

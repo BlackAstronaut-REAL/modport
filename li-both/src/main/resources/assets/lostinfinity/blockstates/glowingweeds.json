@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/glowingweeds",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowingweeds2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowingweeds3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/glowingweeds4",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:solarum_vial"
+    },
+    "k": {
+      "item": "lostinfinity:scorchedpipe"
+    },
+    "m": {
+      "item": "lostinfinity:burning_sap"
+    },
+    "x": {
+      "item": "lostinfinity:deviant_iron"
+    },
+    "y": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "z": {
+      "item": "lostinfinity:organic_power_cell"
+    }
+  },
+  "pattern": [
+    "ymx",
+    "akz",
+    "y x"
+  ],
+  "result": {
+    "id": "lostinfinity:spark_plug"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,22 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:electrified_quartz"
+    },
+    "y": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "z": {
+      "item": "lostinfinity:mastercharged_redstone"
+    }
+  },
+  "pattern": [
+    " x ",
+    "zyz",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:power_drive"
+  },
+  "type": "minecraft:crafting_shaped"
+}

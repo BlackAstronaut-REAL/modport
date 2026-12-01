@@ -1,0 +1,46 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/forgebloom",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgebloom10",
+        "weight": 100
+      }
+    ]
+  }
+}

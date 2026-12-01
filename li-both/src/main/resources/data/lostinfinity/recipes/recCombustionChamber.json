@@ -1,0 +1,28 @@
+{
+  "key": {
+    "k": {
+      "item": "lostinfinity:organic_fuse"
+    },
+    "v": {
+      "item": "lostinfinity:power_funnel"
+    },
+    "x": {
+      "item": "lostinfinity:volatile_gloop"
+    },
+    "y": {
+      "item": "lostinfinity:masterforged_ingot"
+    },
+    "z": {
+      "item": "lostinfinity:gigacharge_solutions"
+    }
+  },
+  "pattern": [
+    "vzv",
+    "yxy",
+    "yky"
+  ],
+  "result": {
+    "id": "lostinfinity:combustion_chamber"
+  },
+  "type": "minecraft:crafting_shaped"
+}

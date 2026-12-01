@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/nightvines_flower",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/nightvines_flower7",
+        "weight": 100
+      }
+    ]
+  }
+}

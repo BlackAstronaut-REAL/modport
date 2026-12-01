@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/viral_growth",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/viral_growth7",
+        "weight": 100
+      }
+    ]
+  }
+}

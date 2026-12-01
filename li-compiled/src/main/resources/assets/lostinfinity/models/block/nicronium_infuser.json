@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/nicronium_infuser_bottom",
+    "east": "lostinfinity:block/nicronium_infuser",
+    "north": "lostinfinity:block/nicronium_infuser",
+    "particle": "lostinfinity:block/nicronium_infuser_top",
+    "south": "lostinfinity:block/nicronium_infuser",
+    "up": "lostinfinity:block/nicronium_infuser_top",
+    "west": "lostinfinity:block/nicronium_infuser"
+  }
+}

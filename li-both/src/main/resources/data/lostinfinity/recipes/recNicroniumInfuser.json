@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:darkworld_data_chip"
+    },
+    "b": {
+      "item": "lostinfinity:microstorage_power_cluster"
+    },
+    "c": {
+      "item": "lostinfinity:spacetime_trigger"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    "xax",
+    "xbx",
+    "xcx"
+  ],
+  "result": {
+    "id": "lostinfinity:nicronium_infuser"
+  },
+  "type": "minecraft:crafting_shaped"
+}

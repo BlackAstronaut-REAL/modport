@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:superheatedingot"
+    },
+    "x": {
+      "item": "lostinfinity:supermutated_gel"
+    },
+    "y": {
+      "item": "lostinfinity:reflectiveshard"
+    },
+    "z": {
+      "item": "lostinfinity:superchargedcell"
+    }
+  },
+  "pattern": [
+    "aza",
+    "xyx",
+    "axa"
+  ],
+  "result": {
+    "id": "lostinfinity:axiomavorum"
+  },
+  "type": "minecraft:crafting_shaped"
+}

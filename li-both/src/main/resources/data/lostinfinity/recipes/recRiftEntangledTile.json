@@ -1,0 +1,23 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:geodimensional_tunnel"
+    },
+    "b": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:murky_clay"
+    }
+  },
+  "pattern": [
+    " x ",
+    "xax",
+    " xb"
+  ],
+  "result": {
+    "count": 8,
+    "id": "lostinfinity:rift_entangled_tile"
+  },
+  "type": "minecraft:crafting_shaped"
+}

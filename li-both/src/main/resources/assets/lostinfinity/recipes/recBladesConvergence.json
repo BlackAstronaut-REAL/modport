@@ -1,0 +1,14 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:bladesofduality"
+    },
+    {
+      "item": "lostinfinity:theskyverge"
+    }
+  ],
+  "result": {
+    "item": "lostinfinity:bladesofconvergence"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

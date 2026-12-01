@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:annealed_glass"
+    },
+    "b": {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    "c": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    },
+    "d": {
+      "item": "lostinfinity:catatonite_ingot"
+    },
+    "e": {
+      "item": "lostinfinity:voidsplit_bone"
+    }
+  },
+  "pattern": [
+    "bcd",
+    "aea",
+    " a "
+  ],
+  "result": {
+    "id": "lostinfinity:dose_of_deception"
+  },
+  "type": "minecraft:crafting_shaped"
+}

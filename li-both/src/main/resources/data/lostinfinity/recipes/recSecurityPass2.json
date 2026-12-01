@@ -1,0 +1,23 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:security_pass_1"
+    },
+    {
+      "item": "lostinfinity:ember_pods"
+    },
+    {
+      "item": "lostinfinity:myrite_chunk"
+    },
+    {
+      "item": "lostinfinity:external_clovinite_battery"
+    },
+    {
+      "item": "lostinfinity:omni_crystal"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:security_pass_2"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

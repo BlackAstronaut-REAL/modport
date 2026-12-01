@@ -1,0 +1,31 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:razor_of_infinity"
+    },
+    "b": {
+      "item": "lostinfinity:ionite"
+    },
+    "c": {
+      "item": "lostinfinity:super_booster"
+    },
+    "d": {
+      "item": "lostinfinity:power_clamp"
+    },
+    "e": {
+      "item": "lostinfinity:power_fuel"
+    },
+    "f": {
+      "item": "lostinfinity:sticky_darksteel"
+    }
+  },
+  "pattern": [
+    "beb",
+    "eae",
+    "cdf"
+  ],
+  "result": {
+    "item": "lostinfinity:ionic_chakram"
+  },
+  "type": "minecraft:crafting_shaped"
+}

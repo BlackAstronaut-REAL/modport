@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cellular_crystal"
+    },
+    "b": {
+      "item": "lostinfinity:superchargedcell"
+    },
+    "c": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "d": {
+      "item": "lostinfinity:exothermite"
+    }
+  },
+  "pattern": [
+    "add",
+    "add",
+    "abc"
+  ],
+  "result": {
+    "item": "lostinfinity:thermosaw"
+  },
+  "type": "minecraft:crafting_shaped"
+}

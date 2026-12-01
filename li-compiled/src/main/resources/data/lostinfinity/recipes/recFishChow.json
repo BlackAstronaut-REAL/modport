@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_wheat"
+    },
+    "b": {
+      "item": "lostinfinity:supermutated_flesh"
+    },
+    "c": {
+      "item": "lostinfinity:supermutated_egg"
+    }
+  },
+  "pattern": [
+    "caa",
+    "aba",
+    "aac"
+  ],
+  "result": {
+    "id": "lostinfinity:fish_chow"
+  },
+  "type": "minecraft:crafting_shaped"
+}

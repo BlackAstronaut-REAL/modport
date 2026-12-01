@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/embergrass",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/embergrass2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/embergrass3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/embergrass4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/embergrass5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/embergrass6",
+        "weight": 100
+      }
+    ]
+  }
+}

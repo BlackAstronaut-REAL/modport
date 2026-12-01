@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:overcharged_cell"
+    },
+    "e": {
+      "item": "lostinfinity:ether_chamber"
+    },
+    "m": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "x": {
+      "item": "lostinfinity:electrolytic_rod"
+    }
+  },
+  "pattern": [
+    "xax",
+    "aea",
+    "mmm"
+  ],
+  "result": {
+    "item": "lostinfinity:deconstructor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

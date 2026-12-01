@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:masterenthralled_emerald"
+    },
+    "x": {
+      "item": "lostinfinity:smoldering_ghasttear"
+    },
+    "y": {
+      "item": "lostinfinity:superheatedingot"
+    }
+  },
+  "pattern": [
+    "x x",
+    "yay",
+    "y y"
+  ],
+  "result": {
+    "item": "lostinfinity:celestialheadguard"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/drill_head_end",
+    "side": "lostinfinity:block/drill_head"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "variants": {
+    "axis=none": [
+      {
+        "model": "lostinfinity:block/tentacle_blue_top"
+      }
+    ],
+    "axis=x": [
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye2",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye3",
+        "weight": 100,
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y": [
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye3",
+        "weight": 100
+      }
+    ],
+    "axis=z": [
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye2",
+        "weight": 100,
+        "x": 90
+      },
+      {
+        "model": "lostinfinity:block/tentacle_blue_eye3",
+        "weight": 100,
+        "x": 90
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    },
+    "b": {
+      "item": "lostinfinity:branch_of_energy"
+    },
+    "c": {
+      "item": "lostinfinity:spark_chamber"
+    },
+    "d": {
+      "item": "lostinfinity:polyamplification_solution"
+    }
+  },
+  "pattern": [
+    "aad",
+    "acb",
+    "dba"
+  ],
+  "result": {
+    "id": "lostinfinity:tesla_core"
+  },
+  "type": "minecraft:crafting_shaped"
+}

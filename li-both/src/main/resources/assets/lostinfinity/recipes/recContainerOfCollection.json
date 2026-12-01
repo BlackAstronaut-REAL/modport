@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:lifeboundemerald"
+    },
+    "x": {
+      "item": "lostinfinity:magic_stone"
+    },
+    "y": {
+      "item": "lostinfinity:synthetic_fibre"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    "yyy"
+  ],
+  "result": {
+    "item": "lostinfinity:container_of_collection_empty"
+  },
+  "type": "minecraft:crafting_shaped"
+}

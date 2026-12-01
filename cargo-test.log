@@ -1,0 +1,874 @@
+[1m[92m   Compiling[0m mojmodelbridge v4.0.0-dev (/home/runner/work/modport/modport/modport/rust)
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/animation/source.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: unused import: `HashSet`[0m
+ [1m[94m--> [0msrc/bytecode/legacy_model.rs:2:43
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use std::collections::{BTreeSet, HashMap, HashSet};
+  [1m[94m|[0m                                           [1m[33m^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `HashSet`[0m
+ [1m[94m--> [0msrc/bytecode/modern_model.rs:2:33
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use std::collections::{HashMap, HashSet};
+  [1m[94m|[0m                                 [1m[33m^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `Path`[0m
+  [1m[94m--> [0msrc/legacy_item_actions.rs:11:17
+   [1m[94m|[0m
+[1m[94m11[0m [1m[94m|[0m use std::path::{Path, PathBuf};
+   [1m[94m|[0m                 [1m[33m^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/metadata.rs:1:5
+  [1m[94m|[0m
+[1m[94m1[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+  [1m[94m--> [0msrc/neoforge_docs.rs:12:5
+   [1m[94m|[0m
+[1m[94m12[0m [1m[94m|[0m use regex::Regex;
+   [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `DEFAULT_NEOFORGE_VERSION`[0m
+  [1m[94m--> [0msrc/neoforge_port.rs:37:79
+   [1m[94m|[0m
+[1m[94m37[0m [1m[94m|[0m use crate::neoforge_project::{create_neoforge_project, NeoForgeProjectReport, DEFAULT_NEOFORGE_VERSION};
+   [1m[94m|[0m                                                                               [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `std::collections::BTreeSet`[0m
+ [1m[94m--> [0msrc/target_api_dictionary.rs:9:5
+  [1m[94m|[0m
+[1m[94m9[0m [1m[94m|[0m use std::collections::BTreeSet;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/native_block_entity.rs:8:5
+  [1m[94m|[0m
+[1m[94m8[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `Path`[0m
+  [1m[94m--> [0msrc/native_block_entity.rs:12:17
+   [1m[94m|[0m
+[1m[94m12[0m [1m[94m|[0m use std::path::{Path, PathBuf};
+   [1m[94m|[0m                 [1m[33m^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/native_gui.rs:8:5
+  [1m[94m|[0m
+[1m[94m8[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/localization.rs:1:5
+  [1m[94m|[0m
+[1m[94m1[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/recipe_bridge.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/source_bridge.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/source/java.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/source/model.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `HashMap`[0m
+ [1m[94m--> [0msrc/mcreator_workspace.rs:5:34
+  [1m[94m|[0m
+[1m[94m5[0m [1m[94m|[0m use std::collections::{BTreeMap, HashMap, HashSet};
+  [1m[94m|[0m                                  [1m[33m^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `RendererRegistration`[0m
+  [1m[94m--> [0msrc/mcreator_workspace.rs:15:66
+   [1m[94m|[0m
+[1m[94m15[0m [1m[94m|[0m use crate::mod_graph::{scan_mod_graph, EntityMetadata, ModGraph, RendererRegistration};
+   [1m[94m|[0m                                                                  [1m[33m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `Map`[0m
+ [1m[94m--> [0msrc/mcreator_armor.rs:5:24
+  [1m[94m|[0m
+[1m[94m5[0m [1m[94m|[0m use serde_json::{json, Map, Value};
+  [1m[94m|[0m                        [1m[33m^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `bail`[0m
+ [1m[94m--> [0msrc/mcreator_block.rs:1:14
+  [1m[94m|[0m
+[1m[94m1[0m [1m[94m|[0m use anyhow::{bail, Context, Result};
+  [1m[94m|[0m              [1m[33m^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/mcreator_block.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `regex::Regex`[0m
+ [1m[94m--> [0msrc/mcreator_projectile.rs:2:5
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m use regex::Regex;
+  [1m[94m|[0m     [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused import: `json`[0m
+ [1m[94m--> [0msrc/mcreator_pipeline.rs:3:18
+  [1m[94m|[0m
+[1m[94m3[0m [1m[94m|[0m use serde_json::{json, Value};
+  [1m[94m|[0m                  [1m[33m^^^^[0m
+
+[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc/bytecode/legacy_model.rs:413:9
+    [1m[94m|[0m
+[1m[94m413[0m [1m[94m|[0m     let mut warnings = seed.map(|state| state.warnings.clone()).unwrap_or_default();
+    [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^[0m
+    [1m[94m|[0m         [1m[94m|[0m
+    [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc/bytecode/modern_model.rs:492:9
+    [1m[94m|[0m
+[1m[94m492[0m [1m[94m|[0m     let mut preserved_analysis = serde_json::json!({
+    [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m         [1m[94m|[0m
+    [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5704:9
+     [1m[94m|[0m
+[1m[94m5649[0m [1m[94m|[0m         "MoveControl" => Some("net/minecraft/world/entity/ai/control/MoveControl.html"),
+     [1m[94m|[0m         [1m[94m-------------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5704[0m [1m[94m|[0m         "MoveControl" => Some("net/minecraft/world/entity/ai/control/MoveControl.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+     [1m[94m|[0m
+     [1m[94m= [0m[1mnote[0m: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5705:9
+     [1m[94m|[0m
+[1m[94m5650[0m [1m[94m|[0m         "LookControl" => Some("net/minecraft/world/entity/ai/control/LookControl.html"),
+     [1m[94m|[0m         [1m[94m-------------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5705[0m [1m[94m|[0m         "LookControl" => Some("net/minecraft/world/entity/ai/control/LookControl.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5706:9
+     [1m[94m|[0m
+[1m[94m5651[0m [1m[94m|[0m         "Sensing" => Some("net/minecraft/world/entity/ai/Sensing.html"),
+     [1m[94m|[0m         [1m[94m---------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5706[0m [1m[94m|[0m         "Sensing" => Some("net/minecraft/world/entity/ai/Sensing.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5709:9
+     [1m[94m|[0m
+[1m[94m5648[0m [1m[94m|[0m         "SpawnPlacements" => Some("net/minecraft/world/entity/SpawnPlacements.html"),
+     [1m[94m|[0m         [1m[94m-----------------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5709[0m [1m[94m|[0m         "SpawnPlacements" => Some("net/minecraft/world/entity/SpawnPlacements.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5735:9
+     [1m[94m|[0m
+[1m[94m5657[0m [1m[94m|[0m         "IFluidHandler" => Some("net/neoforged/neoforge/fluids/capability/IFluidHandler.html"),
+     [1m[94m|[0m         [1m[94m---------------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5735[0m [1m[94m|[0m         "IFluidHandler" => Some("net/neoforged/neoforge/fluids/capability/IFluidHandler.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5739:9
+     [1m[94m|[0m
+[1m[94m5668[0m [1m[94m|[0m         "BiomeModifier" => Some("net/neoforged/neoforge/common/world/BiomeModifier.html"),
+     [1m[94m|[0m         [1m[94m---------------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5739[0m [1m[94m|[0m         "BiomeModifier" => Some("net/neoforged/neoforge/common/world/BiomeModifier.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5743:9
+     [1m[94m|[0m
+[1m[94m5644[0m [1m[94m|[0m         "FoodData" => Some("net/minecraft/world/food/FoodData.html"),
+     [1m[94m|[0m         [1m[94m----------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5743[0m [1m[94m|[0m         "FoodData" => Some("net/minecraft/world/food/FoodData.html"),
+     [1m[94m|[0m         [1m[33m^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unreachable pattern[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5922:71
+     [1m[94m|[0m
+[1m[94m5878[0m [1m[94m|[0m         | "BlockOre" | "BlockRedstone" => {
+     [1m[94m|[0m           [1m[94m----------[0m [1m[94mmatches all the relevant values[0m
+[1m[94m...[0m
+[1m[94m5922[0m [1m[94m|[0m         | "BlockGrass" | "BlockSand" | "BlockGravel" | "BlockStone" | "BlockOre"
+     [1m[94m|[0m                                                                       [1m[33m^^^^^^^^^^[0m [1m[33mno value can reach this[0m
+
+[1m[33mwarning[0m[1m: unused variable: `definition`[0m
+   [1m[94m--> [0msrc/mcreator_equipment.rs:435:31
+    [1m[94m|[0m
+[1m[94m435[0m [1m[94m|[0m fn ranged_updates(text: &str, definition: &Map<String, Value>) -> Map<String, Value> {
+    [1m[94m|[0m                               [1m[33m^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_definition`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc/mcreator_equipment.rs:617:9
+    [1m[94m|[0m
+[1m[94m617[0m [1m[94m|[0m     let mut enchantability = method_return_number(source_text, &["getEnchantmentValue","getItemEnchantability"])
+    [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m         [1m[94m|[0m
+    [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+
+[1m[33mwarning[0m[1m: unused variable: `superclass`[0m
+   [1m[94m--> [0msrc/mcreator_equipment.rs:597:5
+    [1m[94m|[0m
+[1m[94m597[0m [1m[94m|[0m     superclass: &str,
+    [1m[94m|[0m     [1m[33m^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_superclass`[0m
+
+[1m[33mwarning[0m[1m: field `0` is never read[0m
+  [1m[94m--> [0msrc/bytecode/legacy_model.rs:58:12
+   [1m[94m|[0m
+[1m[94m58[0m [1m[94m|[0m     Opaque(String),
+   [1m[94m|[0m     [1m[94m------[0m [1m[33m^^^^^^[0m
+   [1m[94m|[0m     [1m[94m|[0m
+   [1m[94m|[0m     [1m[94mfield in this variant[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `Value` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+   [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+[1m[96mhelp[0m: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   [1m[94m|[0m
+[1m[94m58[0m [91m- [0m    Opaque([91mString[0m),
+[1m[94m58[0m [92m+ [0m    Opaque([92m()[0m),
+   [1m[94m|[0m
+
+[1m[33mwarning[0m[1m: method `object_mut` is never used[0m
+   [1m[94m--> [0msrc/bytecode/modern_model.rs:150:8
+    [1m[94m|[0m
+[1m[94m132[0m [1m[94m|[0m impl<'a> Interpreter<'a>{
+    [1m[94m|[0m [1m[94m------------------------[0m [1m[94mmethod in this implementation[0m
+[1m[94m...[0m
+[1m[94m150[0m [1m[94m|[0m     fn object_mut(&mut self,value:&Value)->Option<&mut Object>{
+    [1m[94m|[0m        [1m[33m^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: variant `Object` is never constructed[0m
+  [1m[94m--> [0msrc/compiled_registry.rs:52:5
+   [1m[94m|[0m
+[1m[94m48[0m [1m[94m|[0m enum Value {
+   [1m[94m|[0m      [1m[94m-----[0m [1m[94mvariant in this enum[0m
+[1m[94m...[0m
+[1m[94m52[0m [1m[94m|[0m     Object(String),
+   [1m[94m|[0m     [1m[33m^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `Value` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+[1m[33mwarning[0m[1m: field `source_path` is never read[0m
+   [1m[94m--> [0msrc/neoforge_port.rs:136:5
+    [1m[94m|[0m
+[1m[94m135[0m [1m[94m|[0m struct NativeArmorModelSource {
+    [1m[94m|[0m        [1m[94m----------------------[0m [1m[94mfield in this struct[0m
+[1m[94m136[0m [1m[94m|[0m     source_path: String,
+    [1m[94m|[0m     [1m[33m^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `NativeArmorModelSource` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+[1m[33mwarning[0m[1m: field `harvest_level` is never read[0m
+   [1m[94m--> [0msrc/neoforge_port.rs:287:5
+    [1m[94m|[0m
+[1m[94m281[0m [1m[94m|[0m struct ToolRecord {
+    [1m[94m|[0m        [1m[94m----------[0m [1m[94mfield in this struct[0m
+[1m[94m...[0m
+[1m[94m287[0m [1m[94m|[0m     harvest_level: i32,
+    [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `ToolRecord` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+[1m[33mwarning[0m[1m: function `find_texture_reference_for_source_indexed` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6001:4
+     [1m[94m|[0m
+[1m[94m6001[0m [1m[94m|[0m fn find_texture_reference_for_source_indexed(
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `find_texture_reference_from_source` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6047:4
+     [1m[94m|[0m
+[1m[94m6047[0m [1m[94m|[0m fn find_texture_reference_from_source(
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `find_texture_reference` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6137:4
+     [1m[94m|[0m
+[1m[94m6137[0m [1m[94m|[0m fn find_texture_reference(textures_root: &Path, mod_id: &str, registry_id: &str, class_name: &str) -> Option<String> {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `normalized_id_field` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6328:4
+     [1m[94m|[0m
+[1m[94m6328[0m [1m[94m|[0m fn normalized_id_field(id: &str) -> String {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `write_dummy_keep` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6332:4
+     [1m[94m|[0m
+[1m[94m6332[0m [1m[94m|[0m fn write_dummy_keep() {}
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `display_name` is never used[0m
+    [1m[94m--> [0msrc/neoforge_port.rs:6334:4
+     [1m[94m|[0m
+[1m[94m6334[0m [1m[94m|[0m fn display_name(_metadata: &ModMetadata) -> String { String::new() }
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `inheritance_regex` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5832:4
+     [1m[94m|[0m
+[1m[94m5832[0m [1m[94m|[0m fn inheritance_regex() -> &'static Regex {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `implemented_interfaces_regex` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5839:4
+     [1m[94m|[0m
+[1m[94m5839[0m [1m[94m|[0m fn implemented_interfaces_regex() -> &'static Regex {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `declared_owner_candidates` is never used[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:5846:4
+     [1m[94m|[0m
+[1m[94m5846[0m [1m[94m|[0m fn declared_owner_candidates(source: &str) -> BTreeSet<String> {
+     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `parse_compiled_registration_class` is never used[0m
+   [1m[94m--> [0msrc/mod_graph.rs:966:4
+    [1m[94m|[0m
+[1m[94m966[0m [1m[94m|[0m fn parse_compiled_registration_class(path: &Path) -> Result<Vec<RendererRegistration>> {
+    [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `simple_name` is never used[0m
+  [1m[94m--> [0msrc/mcreator_armor.rs:57:4
+   [1m[94m|[0m
+[1m[94m57[0m [1m[94m|[0m fn simple_name(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `snake` is never used[0m
+  [1m[94m--> [0msrc/mcreator_block.rs:45:4
+   [1m[94m|[0m
+[1m[94m45[0m [1m[94m|[0m fn snake(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `compact` is never used[0m
+  [1m[94m--> [0msrc/mcreator_block.rs:95:4
+   [1m[94m|[0m
+[1m[94m95[0m [1m[94m|[0m fn compact(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `snake_name` is never used[0m
+  [1m[94m--> [0msrc/mcreator_worldgen.rs:29:4
+   [1m[94m|[0m
+[1m[94m29[0m [1m[94m|[0m fn snake_name(value: &str) -> String {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: function `windows_command_line` is never used[0m
+  [1m[94m--> [0msrc/gradle_bridge.rs:53:4
+   [1m[94m|[0m
+[1m[94m53[0m [1m[94m|[0m fn windows_command_line(executable: &Path, args: &[String]) -> Result<String> {
+   [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[33mwarning[0m[1m: unused variable: `v17`[0m
+    [1m[94m--> [0msrc/legacy_api_dictionary.rs:8545:13
+     [1m[94m|[0m
+[1m[94m8545[0m [1m[94m|[0m         let v17 = legacy_api_dictionary_for_version("1.7.10");
+     [1m[94m|[0m             [1m[33m^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_v17`[0m
+     [1m[94m|[0m
+     [1m[94m= [0m[1mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: unused variable: `definition`[0m
+   [1m[94m--> [0msrc/mcreator_equipment.rs:435:31
+    [1m[94m|[0m
+[1m[94m435[0m [1m[94m|[0m fn ranged_updates(text: &str, definition: &Map<String, Value>) -> Map<String, Value> {
+    [1m[94m|[0m                               [1m[33m^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_definition`[0m
+
+[1m[33mwarning[0m: `mojmodelbridge` (lib) generated 56 warnings (run `cargo fix --lib -p mojmodelbridge` to apply 28 suggestions)
+[1m[33mwarning[0m: `mojmodelbridge` (lib test) generated 52 warnings (50 duplicates) (run `cargo fix --lib -p mojmodelbridge --tests` to apply 2 suggestions)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 17.02s
+[1m[92m     Running[0m unittests src/lib.rs (modport/rust/target/debug/build/mojmodelbridge/cab2a3f4d180772b/out/mojmodelbridge-cab2a3f4d180772b)
+
+running 420 tests
+test animation::legacy::tests::java_formula_names_are_translated_for_target_logic ... ok
+test animation::legacy::tests::classifies_animation_formula_channels ... ok
+test animation::legacy::tests::maps_legacy_modelrenderer_position_fields_to_correct_axes ... ok
+test animation::eval::tests::evaluates_java_animation_expressions ... ok
+test animation::eval::tests::finds_trigonometric_source_coefficients ... ok
+test animation::preview::tests::walk_clip_returns_to_its_first_pose_before_the_loop_restarts ... ok
+test animation::preview::tests::bakes_a_looping_walk_clip_as_bind_pose_deltas ... ok
+test archive::tests::extracts_a_jar_like_archive ... ok
+test archive::tests::refuses_to_overwrite_existing_destination ... ok
+test block_model_bridge::tests::blockstate_variants_resolve_referenced_models ... ok
+test block_model_bridge::tests::collisions_receive_registry_prefixed_texture_stem ... ok
+test block_model_bridge::tests::copies_blockstate_and_all_variant_multipart_models_with_namespace_remapping ... ok
+test block_model_bridge::tests::copies_custom_models_outside_the_block_folder_and_their_parent_chain ... ok
+test block_model_bridge::tests::cross_models_receive_cutout_render_type_and_non_occluding_block_properties ... ok
+test block_model_bridge::tests::cube_all_uses_single_texture_render_type ... ok
+test block_model_bridge::tests::explicit_translucent_model_type_disables_occlusion_without_removing_collision ... ok
+test block_model_bridge::tests::grass_block_parent_maps_to_native_render_type ... ok
+test block_model_bridge::tests::minecraft_textures_remain_namespaced ... ok
+test block_model_bridge::tests::model_texture_is_copied_with_animation_metadata ... ok
+test block_model_bridge::tests::normalizes_all_mcreator_texture_fields_and_keeps_unknown_fields ... ok
+test block_model_bridge::tests::plant_cross_parent_maps_to_cross_model_type ... ok
+test block_model_bridge::tests::upgrades_legacy_112_blockstate_model_ids_to_modern_block_paths ... ok
+test blockbench::tests::beta12_uuid_namespace_is_reproducible ... ok
+test blockbench::tests::serializes_nested_parts_and_preserves_beta12_coordinates ... ok
+test bytecode::classfile::tests::parses_class_header_pool_and_constructor ... ok
+test bytecode::classfile::tests::rejects_non_class_input ... ok
+test bytecode::descriptor::tests::parses_mixed_method_descriptor_and_slot_widths ... ok
+test bytecode::descriptor::tests::parses_nested_arrays_and_rejects_void_parameters ... ok
+test bytecode::instructions::tests::decodes_fixed_width_and_wide_instructions ... ok
+test bytecode::instructions::tests::decodes_tableswitch_boundaries ... ok
+test bytecode::instructions::tests::rejects_truncated_instructions ... ok
+test bytecode::legacy_model::position_field_tests::maps_legacy_modelrenderer_srg_position_fields_to_xyz ... ok
+test animation::source::tests::recovers_setup_anim_formula_and_bakes_walk_clip ... ok
+test animation::source::tests::legacy_set_rotation_angles_uses_float_first_parameter_order ... ok
+test compiled_registry::tests::field_keys_include_owner_to_avoid_name_collisions ... ok
+test compiled_registry::tests::indexes_compiled_registrations_directly_from_a_mod_jar ... ok
+test compiled_registry::tests::reads_class_headers_and_class_literal_registrations_without_java_sources ... ok
+test compiled_registry::tests::recovers_block_registrations_when_registry_values_are_stored_in_locals ... ok
+test compiled_registry::tests::registry_normalization_rejects_noise_and_preserves_paths ... ok
+test compiled_registry::tests::resolves_deferred_register_constructor_method_references ... ok
+test discovery::tests::discovers_named_model_renderer_and_resource_roots ... ok
+test gradle_bridge::tests::extracts_compiler_errors_and_warnings_without_gradle_noise ... ok
+test gradle_bridge::tests::installs_a_self_bootstrapping_launcher_for_existing_gradle_projects ... ok
+test gradle_bridge::tests::invokes_workspace_wrapper_and_persists_compile_report ... ok
+test gradle_bridge::tests::quotes_windows_wrapper_paths_and_gradle_arguments_for_cmd ... ok
+test gradle_bridge::tests::strips_windows_extended_path_prefix_for_cmd ... ok
+test bytecode::legacy_model::position_field_tests::recovers_inherited_modelbiped_renderer_geometry_for_lost_infinity_armor ... ok
+test item_method_dictionary::tests::detects_additional_itemstack_text_animation_and_nested_data_methods ... ok
+test item_method_dictionary::tests::detects_all_added_legacy_item_method_declarations ... ok
+test item_method_dictionary::tests::detects_declarations_but_not_method_invocations ... ok
+test item_method_dictionary::tests::detects_extended_112_item_api_declarations ... ok
+test animation::source::tests::tracks_local_reassignments_and_helper_methods_in_source_order ... ok
+test item_method_dictionary::tests::detects_extended_interaction_rarity_metadata_and_render_hooks ... ok
+test item_method_dictionary::tests::detects_legacy_armor_material_and_dye_hooks ... ok
+test item_method_dictionary::tests::detects_legacy_brewing_food_and_render_resource_hooks ... ok
+test item_method_dictionary::tests::detects_legacy_default_stack_speed_property_and_crafting_hooks ... ok
+test item_method_dictionary::tests::detects_legacy_display_damage_hook ... ok
+test item_method_dictionary::tests::detects_legacy_raytrace_and_chest_loot_hooks ... ok
+test item_method_dictionary::tests::detects_legacy_itemstack_18_9_and_17_10_helpers ... ok
+test item_method_dictionary::tests::detects_qualified_static_item_registry_helpers ... ok
+test item_method_dictionary::tests::detects_stack_nbt_localization_and_map_item_methods ... ok
+test item_method_dictionary::tests::dictionary_covers_item_method_families ... ok
+test item_method_dictionary::tests::ignores_same_named_calls_on_non_itemstack_receivers ... ok
+test item_method_dictionary::tests::detects_methods_called_on_declared_itemstack_variables ... ok
+test item_method_dictionary::tests::newer_item_method_entries_use_verified_21_1_api_hooks ... ok
+test item_method_dictionary::tests::detects_static_itemstack_comparison_helpers ... ok
+test item_method_dictionary::tests::maps_automatic_properties_and_component_backed_features ... ok
+test bytecode::legacy_model::position_field_tests::recovers_animation_from_legacy_modelbase_class_fixture ... ok
+test legacy_api_dictionary::tests::biome_dictionary_matches_legacy_and_112_forge_javadocs ... ok
+test legacy_api_dictionary::tests::block_dictionary_matches_versioned_forge_javadocs ... ok
+test legacy_api_dictionary::tests::biome_dictionary_and_manager_preserve_modded_biome_pools ... ok
+test legacy_api_dictionary::tests::block_harvest_placement_and_item_entity_callbacks_are_indexed ... ok
+test legacy_api_dictionary::tests::chunk_provider_border_gamerule_and_difficulty_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::chunk_storage_and_block_state_contracts_are_indexed ... ok
+test legacy_api_dictionary::tests::concrete_forge_event_types_resolve_inherited_api_usages ... ok
+test legacy_api_dictionary::tests::concrete_ai_goal_and_animal_hierarchy_methods_are_indexed ... ok
+test legacy_api_dictionary::tests::chunk_dictionary_matches_all_three_forge_javadocs_and_srg_aliases ... ok
+test legacy_api_dictionary::tests::detects_declared_methods_without_matching_call_sites ... ok
+test legacy_api_dictionary::tests::detects_methods_from_multiple_implemented_interfaces ... ok
+test legacy_api_dictionary::tests::detects_typed_call_sites_without_confusing_same_named_methods ... ok
+test legacy_api_dictionary::tests::command_dictionary_preserves_execution_permission_and_suggestions ... ok
+test legacy_api_dictionary::tests::covers_gameplay_and_forge_extension_domains ... ok
+test legacy_api_dictionary::tests::configuration_dictionary_preserves_defaults_validation_and_restart_flags ... ok
+test legacy_api_dictionary::tests::entity_base_passenger_collision_and_persistence_hooks_are_indexed ... ok
+test legacy_api_dictionary::tests::dimension_and_fluid_registries_preserve_legacy_ids_and_runtime_state ... ok
+test legacy_api_dictionary::tests::dictionary_has_broad_versioned_coverage ... ok
+test legacy_api_dictionary::tests::entity_data_and_attribute_dictionary_preserves_sync_and_modifier_semantics ... ok
+test legacy_api_dictionary::tests::entity_dimension_and_registry_functions_are_indexed ... ok
+test legacy_api_dictionary::tests::entity_dictionary_matches_legacy_forge_versions_and_srg_aliases ... ok
+test legacy_api_dictionary::tests::entity_lifecycle_and_ability_events_are_indexed ... ok
+test legacy_api_dictionary::tests::entity_living_base_movement_combat_and_persistence_methods_are_indexed ... ok
+test legacy_api_dictionary::tests::entity_living_base_dictionary_preserves_legacy_combat_and_potion_hooks ... ok
+test legacy_api_dictionary::tests::entity_player_inventory_combat_and_lifecycle_methods_are_indexed ... ok
+test legacy_api_dictionary::tests::entity_living_dictionary_covers_spawn_ai_leash_and_home_hooks ... ok
+test legacy_api_dictionary::tests::entity_player_dictionary_covers_all_three_legacy_javadocs ... ok
+test legacy_api_dictionary::tests::forced_chunk_tickets_and_world_generation_interfaces_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_ai_navigation_and_mob_behavior_contracts_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_112_item_and_block_extension_hooks_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_capability_fluid_and_fml_packet_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::entity_registry_dictionary_matches_versioned_entity_registration ... ok
+test legacy_api_dictionary::tests::forge_client_render_and_brewing_hooks_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_configuration_dimension_and_imc_methods_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_chunk_manager_dictionary_preserves_ticket_lifecycle ... ok
+test legacy_api_dictionary::tests::forge_fluid_definition_stack_and_item_container_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_event_contracts_are_version_scoped ... ok
+test legacy_api_dictionary::tests::forge_item_inventory_and_builtin_capability_functions_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_event_factory_maps_event_creation_and_cancellation ... ok
+test legacy_api_dictionary::tests::forge_json_crafting_and_ingredient_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_model_recipe_and_render_interfaces_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_hooks_cover_living_player_block_and_item_events ... ok
+test legacy_api_dictionary::tests::forge_registration_network_and_loader_helpers_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_registry_and_simple_network_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_static_factory_helpers_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_terrain_generation_methods_and_inheritance_are_indexed ... ok
+test legacy_api_dictionary::tests::geometry_vector_raytrace_and_facing_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::gui_chat_screenshot_and_entity_render_hooks_are_indexed ... ok
+test legacy_api_dictionary::tests::forge_simple_network_api_preserves_payload_and_routing_contracts ... ok
+test legacy_api_dictionary::tests::game_registry_dictionary_matches_legacy_and_112_forge_surfaces ... ok
+test legacy_api_dictionary::tests::legacy_mappings_resolve_target_signatures_and_semantics ... ok
+test legacy_api_dictionary::tests::item_api_coverage_matches_each_legacy_forge_release ... ok
+test legacy_api_dictionary::tests::item_stack_dictionary_matches_legacy_javadoc_surfaces ... ok
+test legacy_api_dictionary::tests::matches_methods_only_against_their_own_class_hierarchy ... ok
+test legacy_api_dictionary::tests::legacy_ai_goal_scheduler_and_pathfinding_apis_are_indexed ... ok
+test legacy_api_dictionary::tests::nbt_and_saved_data_persistence_contracts_are_indexed ... ok
+test legacy_api_dictionary::tests::legacy_special_armor_shear_and_throwable_interfaces_are_indexed ... ok
+test legacy_api_dictionary::tests::mappings_include_versioned_javadoc_sources ... ok
+test legacy_api_dictionary::tests::model_and_renderer_dictionary_preserves_geometry_uv_and_render_order ... ok
+test legacy_api_dictionary::tests::player_container_inventory_and_slot_functions_are_indexed ... ok
+test legacy_api_dictionary::tests::recognizes_package_private_overrides_from_decompiled_sources ... ok
+test legacy_api_dictionary::tests::ore_dictionary_preserves_legacy_tag_membership_semantics ... ok
+test legacy_api_dictionary::tests::remaining_living_player_and_world_event_functions_are_indexed ... ok
+test legacy_api_dictionary::tests::potion_and_effect_dictionary_preserves_ability_behavior ... ok
+test legacy_api_dictionary::tests::render_model_and_gui_screen_callbacks_are_indexed ... ok
+test legacy_api_dictionary::tests::recipe_and_fuel_dictionary_preserves_crafting_contracts ... ok
+test legacy_api_dictionary::tests::server_player_interaction_and_network_handlers_are_indexed ... ok
+test legacy_api_dictionary::tests::special_ability_hooks_are_version_scoped_and_documented ... ok
+test legacy_api_dictionary::tests::structure_and_feature_generation_apis_preserve_worldgen_order ... ok
+test legacy_api_dictionary::tests::tameable_and_animal_dictionary_covers_breeding_and_ownership ... ok
+test legacy_api_dictionary::tests::tile_entity_dictionary_matches_legacy_registration_and_sync_apis ... ok
+test legacy_api_dictionary::tests::tile_entity_sync_load_render_and_persistence_hooks_are_indexed ... ok
+test legacy_api_dictionary::tests::vanilla_item_block_and_itemstack_method_summaries_are_covered ... ok
+test legacy_api_dictionary::tests::world_access_state_containers_and_client_model_hooks_resolve_to_target_contracts ... ok
+test legacy_api_dictionary::tests::version_filter_preserves_version_specific_apis ... ok
+test legacy_api_dictionary::tests::villager_and_intermod_registries_keep_extension_points ... ok
+test legacy_api_dictionary::tests::villager_dictionary_covers_trade_and_profession_lifecycle ... ok
+test legacy_api_dictionary::tests::world_chunk_lighting_entity_and_tick_methods_are_indexed ... ok
+test legacy_api_dictionary::tests::world_provider_and_biome_generation_methods_are_indexed ... ok
+test legacy_biome::tests::biome_json_has_required_1_21_fields ... ok
+test legacy_biome::tests::relocates_pre_1_13_structure_templates_into_data_structure ... ok
+test legacy_dimension::tests::dimension_json_matches_sky_and_ceiling_flags ... ok
+test legacy_dimension::tests::emits_source_derived_void_grid_codec_and_namespaced_templates ... ok
+test legacy_dimension::tests::slugifies_legacy_dimension_names ... ok
+test legacy_grid_bytecode::tests::counts_descriptor_arguments_including_arrays_and_objects ... ok
+test legacy_grid_bytecode::tests::cross_product_is_capped ... ok
+test legacy_grid_bytecode::tests::splits_piece_marker_only_at_first_comma ... ok
+test legacy_grid_worldgen::tests::emits_registered_native_void_generator_and_template_placement ... ok
+test legacy_grid_worldgen::tests::extracts_literal_paired_template_markers_and_secondary_offsets ... ok
+test legacy_grid_worldgen::tests::extracts_void_grid_layout_and_source_driven_piece_variants ... ok
+test legacy_grid_worldgen::tests::preserves_fallthrough_switch_labels ... ok
+test legacy_grid_worldgen::tests::registers_the_custom_codec_under_the_target_modid ... ok
+test legacy_grid_worldgen::tests::rejects_grid_generator_that_also_places_terrain_blocks ... ok
+test legacy_item_actions::tests::links_break_event_to_registered_tool_and_recovers_block_dimension ... ok
+test legacy_item_actions::tests::recovers_dimension_toggle_and_static_entry_coordinates_from_item_use ... ok
+test legacy_sounds::tests::resolves_srg_legacy_names_and_renames ... ok
+test legacy_spawn::tests::writes_add_spawns_biome_modifiers_for_known_entities_only ... ok
+test localization::tests::reads_java_language_registry_calls_and_formatted_tooltips ... ok
+test localization::tests::reads_legacy_lang_and_modern_json_names_and_descriptions ... ok
+test localization::tests::resolves_vanilla_creative_tabs_through_java_inheritance ... ok
+test mcreator_armor::tests::builds_mcreator_armor_element_with_part_toggles_and_default_stats ... ok
+test mcreator_armor::tests::discovers_compiled_lost_infinity_armor_sets_and_model_sources_from_fixture ... ok
+test mcreator_armor::tests::discovers_lost_infinity_filtration_mask_as_a_single_slot_armor_item ... ok
+test mcreator_armor::tests::does_not_cross_assign_boot_texture_to_helmet ... ok
+test mcreator_armor::tests::exports_armor_set_icons_and_layer_textures_into_workspace ... ok
+test mcreator_armor::tests::groups_legacy_armor_fields_into_one_set ... ok
+test mcreator_armor::tests::groups_nested_armor_set_container ... ok
+test mcreator_armor::tests::maps_compiled_armor_stat_values_and_special_enchantments ... ok
+test mcreator_armor::tests::recognizes_compiled_armor_equipment_slot_and_custom_model_reference ... ok
+test mcreator_armor::tests::recovers_armor_defense_durability_and_enchantability_from_source_stats ... ok
+test mcreator_armor::tests::recovers_source_armor_special_enchantment_levels ... ok
+test mcreator_armor::tests::resolves_legacy_get_armor_texture_atlases_without_layer_suffixes ... ok
+test mcreator_block::tests::converts_common_legacy_block_constructor_properties ... ok
+test mcreator_block::tests::discovers_legacy_and_modern_registered_block_classes ... ok
+test mcreator_block::tests::excludes_plant_subclasses_from_block_elements ... ok
+test mcreator_block::tests::exports_registered_block_with_blockstate_model_texture_and_manifest ... ok
+test mcreator_block::tests::exposes_source_block_properties_as_editable_metadata ... ok
+test mcreator_block::tests::infers_block_properties_and_model_textures_into_template ... ok
+test mcreator_block::tests::infers_block_sound_event_and_normalizes_explicit_sound_types ... ok
+test mcreator_block::tests::isolates_properties_for_multiple_block_classes_in_one_source_file ... ok
+test mcreator_block::tests::maps_legacy_and_modern_block_sound_types_to_mcreator_values ... ok
+test mcreator_block::tests::plant_like_subclasses_are_not_emitted_as_regular_blocks ... ok
+test mcreator_block::tests::recognizes_intermediate_block_bases_and_inline_legacy_registrations ... ok
+test mcreator_block::tests::recovers_legacy_get_item_dropped_and_quantity_dropped_overrides ... ok
+test mcreator_block::tests::recovers_static_custom_block_drops_and_explicit_empty_drops ... ok
+test mcreator_entity::tests::builds_entity_element_from_recovered_stats_and_animations ... ok
+test mcreator_entity::tests::finds_sorted_living_entity_template ... ok
+test mcreator_entity::tests::preserves_template_specific_fields_and_format_version ... ok
+test mcreator_entity::tests::writes_element_json_to_workspace_elements ... ok
+test mcreator_equipment::equipment_discovery_tests::discovers_custom_item_base_weapons_and_keeps_them_as_tools ... ok
+test mcreator_equipment::equipment_discovery_tests::discovers_legacy_registered_items_and_tools_from_public_java_classes ... ok
+test mcreator_equipment::equipment_discovery_tests::discovers_modern_deferred_register_item_factories ... ok
+test mcreator_equipment::equipment_discovery_tests::existing_workspace_equipment_registry_is_not_duplicated ... ok
+test mcreator_equipment::equipment_discovery_tests::exports_registered_item_into_workspace_with_texture_and_manifest ... ok
+test mcreator_equipment::equipment_discovery_tests::identifies_unusual_ranged_and_melee_weapon_subclasses ... ok
+test mcreator_equipment::equipment_discovery_tests::recognizes_registered_weapon_from_inherited_custom_item_base ... ok
+test mcreator_equipment::equipment_discovery_tests::recovers_compiled_only_icon_register_literals ... ok
+test mcreator_equipment::equipment_discovery_tests::recovers_compiled_only_item_texture_string_constants ... ok
+test mcreator_equipment::equipment_discovery_tests::recovers_compiled_only_set_texture_name_constructor_argument ... ok
+test mcreator_equipment::equipment_discovery_tests::resolves_enumhelper_tool_material_to_registered_item ... ok
+test mcreator_equipment::equipment_discovery_tests::resolves_standalone_item_icon_from_models_item_layer0 ... ok
+test mcreator_equipment::tests::builds_native_item_schema_with_stack_and_damage_recovery ... ok
+test mcreator_equipment::tests::caps_stack_size_and_preserves_template_specific_fields ... ok
+test mcreator_equipment::tests::classifies_legacy_and_modern_tools ... ok
+test mcreator_equipment::tests::defaults_unrecovered_tool_stats_conservatively ... ok
+test mcreator_equipment::tests::maps_compiled_weapon_stat_tables_to_tool_material_properties ... ok
+test mcreator_equipment::tests::recognizes_modern_food_properties_and_food_creative_tab ... ok
+test mcreator_equipment::tests::recognizes_native_bow_behavior_and_projectile_trace ... ok
+test mcreator_equipment::tests::recovers_compiled_food_getters_without_decompiled_constructor_source ... ok
+test mcreator_equipment::tests::recovers_compiled_numeric_getters_by_method_identity ... ok
+test mcreator_equipment::tests::recovers_tool_durability_damage_enchantability_and_attack_speed ... ok
+test mcreator_model::procedural_motion_tests::bind_pose_models_get_generic_motion ... ok
+test mcreator_model::procedural_motion_tests::tokens_and_roles_follow_legacy_naming ... ok
+test mcreator_model::tests::armor_slot_inference_uses_name_tokens_instead_of_substrings ... ok
+test mcreator_model::tests::converts_blockbench_clips_to_split_animation_definitions_and_cloned_bones ... ok
+test mcreator_model::tests::detaches_named_head_armor_parts_from_torso_parents_and_anchors_them_to_head ... ok
+test mcreator_model::tests::emits_custom_armor_model_with_equipment_slot_visibility_hook ... ok
+test mcreator_model::tests::emits_mojmap_geometry_hierarchy_and_render_runtime ... ok
+test mcreator_model::tests::emits_one_shot_animation_definitions_without_autoplaying_them ... ok
+test mcreator_model::tests::exports_workspace_staging_paths_from_java_source ... ok
+test mcreator_model::tests::generates_native_hierarchical_entity_model_and_connects_animation_clips ... ok
+test mcreator_model::tests::normalizes_inherited_biped_arm_pivots_when_attaching_to_humanoid_anchors ... ok
+test mcreator_model::tests::reconstructs_and_emits_the_real_lost_infinity_bionic_armor_model ... ok
+test mcreator_pipeline::tests::builds_compact_recipe_registry_map_from_existing_workspace_elements ... ok
+test mcreator_pipeline::tests::count_field_supports_numeric_and_record_array_reports ... ok
+test mcreator_pipeline::tests::export_all_initializes_every_stage_for_an_empty_source_tree ... ok
+test mcreator_pipeline::tests::export_all_runs_all_stages_on_an_empty_source_workspace ... ok
+test mcreator_pipeline::tests::selects_highest_version_valid_workspace_descriptor ... ok
+test mcreator_pipeline::tests::stage_serialization_keeps_skipped_and_exported_counts ... ok
+test mcreator_plant::tests::builds_cross_model_plant_schema_with_growth_defaults ... ok
+test mcreator_plant::tests::exports_registered_flower_as_plant_element_with_texture ... ok
+test mcreator_projectile::tests::binds_projectile_pickup_item_and_updates_ranged_item_projectile_field ... ok
+test mcreator_projectile::tests::discovers_instantiated_legacy_arrow_subclasses_without_entity_registry ... ok
+test mcreator_workspace::tests::exports_renderer_linked_entity_into_existing_workspace ... ok
+test mcreator_worldgen::tests::exports_resource_biome_and_dimension_json_to_workspace_elements ... ok
+test mcreator_worldgen::tests::skips_existing_worldgen_elements_and_uses_template_fields ... ok
+test metadata::tests::dependency_version_range_is_scoped_to_dependency_table ... ok
+test metadata::tests::mcmod_info_minecraft_version_is_not_confused_with_mod_version ... ok
+test metadata::tests::mods_toml_minecraft_and_forge_dependencies_are_recovered ... ok
+test metadata::tests::neoforge_mods_toml_recovers_minecraft_and_loader_versions ... ok
+test mod_graph::tests::connects_compiled_entity_class_literal_to_renderer_and_model_constructors ... ok
+test mod_graph::tests::connects_legacy_class_literal_registration_and_registry_names ... ok
+test legacy_api_dictionary::tests::world_dictionary_matches_all_three_forge_versions_and_legacy_aliases ... ok
+test mod_graph::tests::connects_registry_entity_renderer_and_model_constructor ... ok
+test mod_graph::tests::discovers_renderer_registration_from_a_compiled_only_mod_jar ... ok
+test mod_graph::tests::discovers_registered_entity_without_renderer_registration ... ok
+test mod_graph::tests::parses_mojang_attribute_builder_values ... ok
+test legacy_api_dictionary::tests::world_generation_and_fml_lifecycle_callbacks_are_indexed ... ok
+test mod_graph::tests::recognizes_compiled_entity_subclasses_but_not_item_subclasses ... ok
+test mod_graph::tests::prioritizes_the_entity_texture_accessor_over_renderer_overlays ... ok
+test mod_graph::tests::recovers_compiled_entity_dimensions_attributes_xp_and_ai ... ok
+test mod_graph::tests::recovers_compiled_legacy_registry_name_from_class_and_string_constants ... ok
+test model::tests::cube_count_matches_legacy_render_instance_semantics ... ok
+test model::tests::expands_render_instances_into_transformed_part_copies ... ok
+test mod_graph::tests::parses_modern_and_legacy_entity_attribute_builder_values ... ok
+test mod_graph::tests::recovers_mob_texture_resource_locations_without_png_suffixes ... ok
+test native_gui::tests::decodes_lookupswitch_gui_handler_and_open_gui_ids_from_bytecode ... ok
+test native_block_entity::tests::discovers_legacy_tile_entity_registration_and_block_factory_relationship ... ok
+test native_block_entity::tests::finds_block_entity_type_and_owning_block_from_neoforge_registration ... ok
+test native_lore::tests::extracts_legacy_tooltip_lines_and_all_vanilla_formatting_codes ... ok
+test native_lore::tests::extracts_real_lost_infinity_formatted_item_lore_from_compiled_bytecode ... ok
+test native_lore::tests::extracts_modern_component_literal_lore_with_styles_applied_after_the_text ... ok
+test native_lore::tests::preserves_escaped_java_strings_and_ignores_unrecognized_format_constants ... ok
+test native_lore::tests::recovers_compiled_tooltip_strings_and_formatting_fields_in_bytecode_order ... ok
+test native_lore::tests::recognizes_standalone_and_prefixed_tooltip_collection_names ... ok
+test native_lore::tests::turns_legacy_format_codes_into_native_component_styles ... ok
+test native_gui::tests::links_gui_handler_screen_and_container_to_the_exact_open_gui_block ... ok
+test native_lore::tests::recovers_legacy_language_description_keys_and_java_localization_calls ... ok
+test native_recipe_bridge::tests::migrates_forge_ore_dictionary_recipe_json_and_result_schema ... ok
+test native_recipe_bridge::tests::recovers_java_helper_recipe_calls_into_modern_datapack_json ... ok
+test neoforge_docs::tests::embedded_neoforge_docs_are_self_contained_for_packaged_binaries ... ok
+test neoforge_docs::tests::bundled_neoforge_docs_are_complete_and_version_pinned ... ok
+test neoforge_docs::tests::domain_guidance_filters_to_conversion_area ... ok
+test neoforge_docs::tests::registration_api_query_finds_registry_docs ... ok
+test neoforge_docs::tests::search_results_include_api_symbols_and_domains ... ok
+test neoforge_docs::tests::java_api_identifiers_find_their_documentation_page ... ok
+test neoforge_port::tests::armor_model_slot_names_distinguish_each_piece_without_mod_specific_checks ... ok
+test legacy_api_dictionary::tests::world_provider_dictionary_covers_legacy_and_modern_dimension_hooks ... ok
+test neoforge_port::tests::assigns_generated_items_and_block_items_to_recovered_creative_tabs ... ok
+test neoforge_port::tests::block_registry_uses_qualified_block_entity_classes_without_package_imports ... ok
+test neoforge_port::tests::armor_item_icon_lookup_never_uses_the_uv_mapped_armor_atlas ... ok
+test neoforge_port::tests::custom_armor_adapter_uses_the_neo_forge_humanoid_pose_copy_contract ... ok
+test neoforge_docs::tests::structured_knowledge_extracts_registration_symbols_and_domains ... ok
+test neoforge_port::tests::entity_registry_uses_mob_category_enum_constants ... ok
+test neoforge_port::tests::entity_renderer_imports_generated_entity_classes_from_entity_package ... ok
+test neoforge_port::tests::detects_versioned_api_overrides_and_typed_calls_for_port_report ... ok
+test neoforge_port::tests::finds_legacy_namespaced_armor_texture_paths_with_leading_slash ... ok
+test neoforge_port::tests::food_properties_java_uses_neoforge_1211_builder_method_names ... ok
+test neoforge_port::tests::generated_armor_sources_import_their_model_types_and_lore_formatting ... ok
+test neoforge_port::tests::generated_dimension_toggle_uses_the_player_starting_dimension ... ok
+test neoforge_port::tests::generates_native_slab_and_stair_models_and_blockstate_variants ... ok
+test neoforge_port::tests::extracts_a_jar_then_imports_its_assets ... ok
+test neoforge_port::tests::infers_minimal_blocks_from_matching_blockstate_namespace_only ... ok
+test neoforge_port::tests::java_registry_field_names_keep_registry_word_boundaries ... ok
+test neoforge_port::tests::links_compiled_filtration_mask_texture_and_custom_armor_model ... ok
+test neoforge_port::tests::links_forge_112_item_and_block_texture_apis_to_native_121_models ... ok
+test neoforge_port::tests::maps_recovered_legacy_ai_tasks_and_normalizes_sound_ids ... ok
+test neoforge_port::tests::normalizes_legacy_block_registry_names_to_resource_paths ... ok
+test neoforge_port::tests::one_model_fallback_is_not_reused_across_distinct_armor_piece_classes ... ok
+test neoforge_port::tests::generates_registered_entity_classes_attributes_and_client_renderer ... ok
+test neoforge_port::tests::ports_legacy_armor_as_registered_wearable_material_and_pieces ... ok
+test neoforge_port::tests::ports_legacy_food_nutrition_and_saturation_into_food_properties ... ok
+test neoforge_port::tests::ports_legacy_numeric_food_potion_effects_with_seconds_to_ticks_conversion ... ok
+test neoforge_port::tests::ports_legacy_item_durability_rarity_fire_resistance_and_container_remainder ... ok
+test neoforge_port::tests::ports_legacy_tools_as_native_simple_tier_and_tiered_item_classes ... ok
+test neoforge_port::tests::ports_registered_block_entities_with_entity_block_owners ... ok
+test neoforge_port::tests::recovers_compiled_item_getter_constants_into_native_properties ... ok
+test neoforge_port::tests::common_legacy_item_setters_resolve_to_native_item_properties ... ok
+test neoforge_port::tests::resolves_compiled_armor_texture_paths_and_bare_item_texture_identifiers ... ok
+test neoforge_port::tests::resolves_direct_get_armor_texture_paths_from_java_source_literals ... ok
+test neoforge_port::tests::resolves_legacy_item_texture_names_to_imported_target_assets ... ok
+test neoforge_port::tests::resolves_lost_infinity_item_textures_from_legacy_class_names ... ok
+test neoforge_port::tests::resolves_registered_block_textures_from_generated_resources ... ok
+test neoforge_port::tests::resource_location_textures_are_linked_but_model_variants_are_not ... ok
+test neoforge_port::tests::shared_armor_geometry_is_not_locked_to_the_first_equipment_slot ... ok
+test neoforge_port::tests::uses_legacy_unlocalized_name_translation_for_registry_display_name ... ok
+test neoforge_port::tests::writes_item_and_block_models_with_matching_copied_textures ... ok
+test neoforge_project::tests::creates_a_neoforge_1_21_1_gradle_project ... ok
+test neoforge_project::tests::overwrite_replaces_generated_files_but_preserves_unmanaged_files ... ok
+test neoforge_project::tests::refuses_to_overwrite_existing_project_files_without_permission ... ok
+test neoforge_project::tests::upgrades_old_modport_launcher_without_overwriting_custom_launchers ... ok
+test neoforge_project::tests::validates_mod_id_and_java_package_before_writing ... ok
+test recipe_bridge::export_tests::emits_recipe_element_and_appends_workspace_descriptor ... ok
+test recipe_bridge::export_tests::emitted_names_are_unique_against_existing_workspace_elements ... ok
+test recipe_bridge::export_tests::preserves_recipe_subfolders_and_normalizes_copied_json ... ok
+test recipe_bridge::java_recipe_tests::derives_custom_field_registry_names_from_registration_calls ... ok
+test recipe_bridge::java_recipe_tests::derives_registry_names_from_modern_deferred_register_fields ... ok
+test recipe_bridge::java_recipe_tests::emitter_recovers_java_recipes_when_resource_json_is_absent ... ok
+test recipe_bridge::java_recipe_tests::normalizes_wrapped_vanilla_and_custom_java_recipe_references ... ok
+test recipe_bridge::java_recipe_tests::recovers_java_shaped_and_shapeless_recipe_helper_calls ... ok
+test recipe_bridge::tests::discovers_recipe_resources_across_assets_and_data_roots ... ok
+test recipe_bridge::tests::maps_custom_and_vanilla_item_block_references ... ok
+test recipe_bridge::tests::maps_shaped_recipe_grid_and_output_count ... ok
+test recipe_bridge::tests::maps_shapeless_and_cooking_recipe_kinds ... ok
+test recipe_bridge::tests::rejects_oversized_patterns_and_unrepresentable_recipe_types ... ok
+test recipe_bridge::workspace_export_tests::exports_recipe_resources_and_updates_selected_workspace_file ... ok
+test resource_bridge::tests::migrates_legacy_lang_names_to_target_namespace_json ... ok
+test resource_bridge::tests::migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths ... ok
+test resource_bridge::tests::migrates_legacy_recipe_result_item_to_modern_id_and_remaps_namespace ... ok
+test resource_bridge::tests::normalizes_namespaced_model_textures_against_copied_files ... ok
+test resource_bridge::tests::preserves_existing_plain_files_and_copies_animated_texture_metadata ... ok
+test resource_bridge::tests::relocates_legacy_block_item_and_adhoc_textures_into_atlas_folders ... ok
+test resource_bridge::tests::remaps_asset_namespaces_and_sound_sample_paths ... ok
+test resource_bridge::tests::rewrites_legacy_json_language_keys_and_keeps_vanilla_keys ... ok
+test resource_bridge::tests::rewrites_resource_location_values_but_not_object_keys ... ok
+test resource_bridge::tests::skips_generated_data_and_migrates_forge_biome_modifiers ... ok
+test resource_bridge::tests::unprefixed_vanilla_texture_references_resolve_to_minecraft_namespace ... ok
+test source::java::tests::evaluates_java_numeric_expressions_and_constants ... ok
+test source::java::tests::extracts_nested_balanced_call ... ok
+test source::java::tests::resolves_forward_referenced_constants_across_passes ... ok
+test source::java::tests::splits_only_top_level_commas ... ok
+test source::java::tests::strips_comments_but_keeps_strings_and_newlines ... ok
+test neoforge_port::tests::refuses_invalid_ids_without_creating_a_project ... ok
+test source::legacy_model::tests::applies_modelbase_named_texture_offsets_to_prefixed_renderer_boxes ... ok
+test source::legacy_model::tests::keeps_constructor_alias_position_adjustments ... ok
+test source::legacy_model::tests::preserves_renderer_texture_size_and_replaced_biped_uvs ... ok
+test source::legacy_model::tests::reads_direct_legacy_srg_and_named_rotation_point_assignments ... ok
+test source::legacy_model::tests::reconstructs_legacy_model_renderer_geometry_and_hierarchy ... ok
+test source::model::tests::detects_repeated_render_loop_as_per_instance_rotations ... ok
+test source_bridge::tests::copies_animation_metadata_and_updates_element_file_manifest ... ok
+test source_bridge::tests::copies_model_and_animation_sources_with_expected_headers ... ok
+test source_bridge::tests::preserves_existing_packages_and_rejects_unsafe_package_paths ... ok
+test source_version::tests::considers_metadata_from_every_supplied_source_root ... ok
+test source_version::tests::detects_112_from_forge_registry_api_signature ... ok
+test source_version::tests::detects_legacy_generation_from_mcmod_info_metadata ... ok
+test source_version::tests::detects_minecraft_version_from_gradle_properties ... ok
+test source_version::tests::detects_neoforge_family_and_loader_version_from_metadata ... ok
+test source_version::tests::refuses_to_guess_when_high_confidence_versions_conflict ... ok
+test target_api_dictionary::tests::animal_ageable_and_home_restriction_hooks_are_indexed ... ok
+test target_api_dictionary::tests::attribute_instances_and_death_loot_stages_remain_distinct ... ok
+test target_api_dictionary::tests::base_entity_motion_and_interpolation_contracts_preserve_side_effects ... ok
+test source::model::tests::parses_modern_geometry_hierarchy_pose_and_uv ... ok
+test target_api_dictionary::tests::block_access_state_and_client_registration_contracts_are_indexed ... ok
+test target_api_dictionary::tests::block_entity_tick_factory_and_tick_callback_are_distinct ... ok
+test target_api_dictionary::tests::base_entity_position_motion_vehicle_and_environment_apis_are_indexed ... ok
+test target_api_dictionary::tests::breeding_and_home_contracts_keep_tick_units_and_absent_home_state ... ok
+test target_api_dictionary::tests::common_legacy_block_property_aliases_resolve_to_native_properties ... ok
+test target_api_dictionary::tests::common_legacy_item_property_aliases_resolve_to_native_properties ... ok
+test target_api_dictionary::tests::dictionary_does_not_repeat_same_owner_and_method_contract ... ok
+test target_api_dictionary::tests::dynamic_block_queries_are_not_collapsed_into_static_properties ... ok
+test target_api_dictionary::tests::entity_attack_timestamps_are_not_reported_as_elapsed_counters ... ok
+test target_api_dictionary::tests::block_extension_environmental_and_interaction_hooks_are_indexed ... ok
+test target_api_dictionary::tests::legacy_leash_flags_are_explicitly_preserved ... ok
+test target_api_dictionary::tests::legacy_inventory_and_sided_inventory_contracts_map_to_container_interfaces ... ok
+test target_api_dictionary::tests::legacy_tile_entity_lifecycle_sync_and_render_hooks_are_indexed ... ok
+test target_api_dictionary::tests::legacy_player_survival_combat_experience_and_inventory_methods_are_indexed ... ok
+test target_api_dictionary::tests::living_entity_attribute_combat_and_movement_hooks_are_indexed ... ok
+test target_api_dictionary::tests::living_entity_combat_state_health_and_effect_helpers_are_indexed ... ok
+test target_api_dictionary::tests::player_action_bar_and_server_world_mappings_are_not_common_side_helpers ... ok
+test target_api_dictionary::tests::player_respawn_and_message_adapters_keep_server_only_semantics ... ok
+test target_api_dictionary::tests::path_cursor_and_length_operations_match_neoforge_1211_contracts ... ok
+test target_api_dictionary::tests::remaining_player_mining_messaging_and_server_session_hooks_are_indexed ... ok
+test target_api_dictionary::tests::potion_callbacks_and_pathfinding_leash_hooks_are_indexed ... ok
+test target_api_dictionary::tests::target_dictionary_has_broad_cross_domain_coverage ... ok
+test target_api_dictionary::tests::target_symbols_have_javadoc_links_and_legacy_cross_references ... ok
+test texture::tests::auxiliary_only_results_never_become_primary ... ok
+test texture::tests::auxiliary_texture_detection_keeps_token_and_suffix_semantics ... ok
+test target_api_dictionary::tests::vanilla_inventory_methods_are_not_misclassified_as_item_handler_operations ... ok
+test texture::tests::indexed_model_family_fallback_finds_exact_and_variant_skins ... ok
+test texture::tests::preindexed_texture_lookup_keeps_exact_and_basename_fallbacks ... ok
+test texture::tests::companion_references_rank_body_variants_and_separate_auxiliaries ... ok
+test viewer::tests::samples_position_and_rotation_from_existing_blockbench_clips ... ok
+test viewer::tests::scene_uses_the_exporters_pivot_and_cube_coordinate_conventions ... ok
+test workspace_validation::tests::dimension_custom_biome_references_are_checked ... ok
+test workspace_validation::tests::missing_workspace_definition_is_reported ... ok
+test workspace_validation::tests::discovers_highest_version_root_workspace_and_writes_reports ... ok
+test worldgen_bridge::tests::converts_biome_effects_and_spawn_tables ... ok
+test workspace_validation::tests::validates_collisions_metadata_textures_and_item_models ... ok
+test worldgen_bridge::tests::converts_dimension_worldgen_and_type_flags_to_mcreator_fields ... ok
+test worldgen_bridge::tests::discovers_resource_only_biomes_dimensions_and_dimension_types ... ok
+test neoforge_port::tests::common_legacy_block_setters_resolve_to_native_properties_across_releases ... ok
+test neoforge_port::tests::ports_registered_items_blocks_and_resources_from_java_source ... ok
+
+test result: ok. 420 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.64s
+
+[1m[92m     Running[0m unittests src/main.rs (modport/rust/target/debug/build/mojmodelbridge/2eaaa1ea386c0cb2/out/mojmodelbridge-2eaaa1ea386c0cb2)
+
+running 2 tests
+test cli_command_tests::documented_create_neoforge_project_command_is_registered ... ok
+test cli_command_tests::documented_port_neoforge_command_is_registered ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m tests/native_baseline.rs (modport/rust/target/debug/build/mojmodelbridge/b0210fdae26195a1/out/native_baseline-b0210fdae26195a1)
+
+running 8 tests
+test converts_compiled_modern_mojmap_model_without_jdk ... ok
+test converts_compiled_modern_model_and_samples_setup_anim_bytecode ... ok
+test converts_compiled_legacy_model_class_without_javap ... ok
+test reads_fabric_metadata_and_merges_a_project_scan ... ok
+test scans_and_converts_lost_infinity_112_smoke_fixture ... ok
+test converts_legacy_modelrenderer_java_model_to_blockbench ... ok
+test converts_modern_mojmap_java_model_to_blockbench ... ok
+test expands_repeated_helper_renders_into_blockbench_geometry ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+[1m[92m     Running[0m unittests examples/dump_legacy_api_dictionary.rs (modport/rust/target/debug/build/mojmodelbridge/18f793e17df9d3f7/out/dump_legacy_api_dictionary-18f793e17df9d3f7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit 0

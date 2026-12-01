@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:pylon_protector"
+    },
+    "b": {
+      "item": "lostinfinity:heart_of_light"
+    },
+    "c": {
+      "item": "lostinfinity:astral_plane_analyzer"
+    },
+    "d": {
+      "item": "lostinfinity:incandescite_ingot"
+    },
+    "e": {
+      "item": "lostinfinity:supermutated_skull"
+    }
+  },
+  "pattern": [
+    " cb",
+    "dae",
+    " d "
+  ],
+  "result": {
+    "id": "lostinfinity:world_splitter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

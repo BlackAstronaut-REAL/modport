@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:cube_aspiration"
+    },
+    "x": {
+      "item": "lostinfinity:deviantshulkershell"
+    },
+    "y": {
+      "item": "lostinfinity:celestialdiamond"
+    }
+  },
+  "pattern": [
+    " x ",
+    "yay",
+    " x "
+  ],
+  "result": {
+    "item": "lostinfinity:gem_aspiration"
+  },
+  "type": "minecraft:crafting_shaped"
+}

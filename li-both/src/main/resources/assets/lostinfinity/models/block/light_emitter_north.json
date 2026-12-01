@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "lostinfinity:block/neosteel_beam_top",
+    "east": "lostinfinity:block/neosteel_beam",
+    "north": "lostinfinity:block/light_reflector",
+    "particle": "lostinfinity:block/light_reflector",
+    "south": "lostinfinity:block/neosteel_beam",
+    "up": "lostinfinity:block/neosteel_beam_top",
+    "west": "lostinfinity:block/neosteel_beam"
+  }
+}

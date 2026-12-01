@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_archlum",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_archlum2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_archlum3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_archlum4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_archlum5",
+        "weight": 100
+      }
+    ]
+  }
+}

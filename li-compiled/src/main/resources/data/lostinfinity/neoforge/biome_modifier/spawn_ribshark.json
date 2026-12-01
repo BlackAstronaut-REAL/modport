@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:moltensea"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:ribshark",
+    "weight": 25
+  },
+  "type": "neoforge:add_spawns"
+}

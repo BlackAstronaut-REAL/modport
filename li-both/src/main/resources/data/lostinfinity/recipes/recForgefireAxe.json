@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:eternal_emberstar_generator"
+    },
+    "x": {
+      "item": "lostinfinity:starcut_metal"
+    },
+    "y": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    }
+  },
+  "pattern": [
+    " ay",
+    " xy",
+    " x "
+  ],
+  "result": {
+    "id": "lostinfinity:forgefire_axe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

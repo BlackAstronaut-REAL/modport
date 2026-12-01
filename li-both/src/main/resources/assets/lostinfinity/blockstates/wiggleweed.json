@@ -1,0 +1,88 @@
+{
+  "variants": {
+    "active=false": [
+      {
+        "model": "lostinfinity:block/wiggleweed",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed10",
+        "weight": 100
+      }
+    ],
+    "active=true": [
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/wiggleweed_bulb10",
+        "weight": 100
+      }
+    ]
+  }
+}

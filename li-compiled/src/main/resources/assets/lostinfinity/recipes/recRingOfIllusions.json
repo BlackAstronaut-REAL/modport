@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mortality_solution"
+    },
+    "k": {
+      "item": "lostinfinity:spaceslinger"
+    },
+    "v": {
+      "item": "lostinfinity:gem_of_illusion"
+    },
+    "x": {
+      "item": "lostinfinity:phototenzyte_ingot"
+    }
+  },
+  "pattern": [
+    "vxv",
+    "aka",
+    "vxv"
+  ],
+  "result": {
+    "item": "lostinfinity:ring_of_illusions"
+  },
+  "type": "minecraft:crafting_shaped"
+}

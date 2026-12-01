@@ -1,0 +1,86 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightlumio_rock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock18",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock19",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightlumio_rock20",
+        "weight": 100
+      }
+    ]
+  }
+}

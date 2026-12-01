@@ -1,0 +1,6 @@
+{
+  "parent": "block/cube_all",
+  "textures": {
+    "all": "lostinfinity:block/patterned_smooth_coral_9"
+  }
+}

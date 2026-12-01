@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:smoldering_ghasttear"
+    },
+    "x": {
+      "item": "minecraft:iron_ingot"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "xa ",
+    "x  "
+  ],
+  "result": {
+    "id": "lostinfinity:scorchedpipe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

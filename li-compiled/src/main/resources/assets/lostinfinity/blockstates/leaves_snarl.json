@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_snarl",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_snarl8",
+        "weight": 100
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/leaves_radiant",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_radiant2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_radiant3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/leaves_radiant4",
+        "weight": 100
+      }
+    ]
+  }
+}

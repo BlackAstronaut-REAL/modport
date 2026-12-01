@@ -1,0 +1,12 @@
+{
+  "biomes": [
+    "lostinfinity:infinitemurk"
+  ],
+  "spawners": {
+    "maxCount": 1,
+    "minCount": 1,
+    "type": "lostinfinity:caveterror",
+    "weight": 15
+  },
+  "type": "neoforge:add_spawns"
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "block/cube_column",
+  "textures": {
+    "end": "lostinfinity:block/factory_lantern_top",
+    "side": "lostinfinity:block/factory_lantern_side"
+  }
+}

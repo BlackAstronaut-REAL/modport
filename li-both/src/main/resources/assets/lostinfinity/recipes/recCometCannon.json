@@ -1,0 +1,28 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:comet_shower"
+    },
+    "d": {
+      "item": "lostinfinity:combustion_chamber"
+    },
+    "k": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "v": {
+      "item": "lostinfinity:digital_panel"
+    },
+    "x": {
+      "item": "lostinfinity:ultrapowered_capacitor"
+    }
+  },
+  "pattern": [
+    " a ",
+    "xvd",
+    "k k"
+  ],
+  "result": {
+    "item": "lostinfinity:comet_cannon"
+  },
+  "type": "minecraft:crafting_shaped"
+}

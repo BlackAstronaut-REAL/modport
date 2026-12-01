@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:rampage_injection"
+    },
+    "m": {
+      "item": "lostinfinity:chemical_synchronizer"
+    },
+    "x": {
+      "item": "lostinfinity:biocut_metal"
+    },
+    "y": {
+      "item": "lostinfinity:orb_of_plagues"
+    }
+  },
+  "pattern": [
+    "mxy",
+    "xx ",
+    "a x"
+  ],
+  "result": {
+    "id": "lostinfinity:contagionater"
+  },
+  "type": "minecraft:crafting_shaped"
+}

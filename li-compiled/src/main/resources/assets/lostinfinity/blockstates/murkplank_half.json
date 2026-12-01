@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "half=bottom,variant=default": {
+      "model": "lostinfinity:block/murkplank_half"
+    },
+    "half=top,variant=default": {
+      "model": "lostinfinity:block/murkplank_upper"
+    }
+  }
+}

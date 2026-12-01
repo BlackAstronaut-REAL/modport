@@ -1,0 +1,26 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:reinforced_glass"
+    },
+    {
+      "item": "lostinfinity:masterfaceted_quartz"
+    },
+    {
+      "item": "lostinfinity:perfectpearl"
+    },
+    {
+      "item": "lostinfinity:salivated_crystals"
+    },
+    {
+      "item": "lostinfinity:salivated_crystals"
+    },
+    {
+      "item": "lostinfinity:salivated_crystals"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:crystal_plating"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

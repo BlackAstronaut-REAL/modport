@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blisterbulb",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blisterbulb2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blisterbulb3",
+        "weight": 100
+      }
+    ]
+  }
+}

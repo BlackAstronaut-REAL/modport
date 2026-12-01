@@ -1,0 +1,78 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/dense_kelp",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp8",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp9",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp10",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp11",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp12",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp13",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp14",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp15",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp16",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp17",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/dense_kelp18",
+        "weight": 100
+      }
+    ]
+  }
+}

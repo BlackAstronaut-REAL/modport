@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:infused_nicronium"
+    },
+    "b": {
+      "item": "lostinfinity:exothermite"
+    },
+    "c": {
+      "item": "lostinfinity:dark_magic_powder"
+    },
+    "d": {
+      "item": "lostinfinity:ultrapowered_capacitor"
+    }
+  },
+  "pattern": [
+    "caa",
+    "bba",
+    " db"
+  ],
+  "result": {
+    "item": "lostinfinity:wormhole_rifle"
+  },
+  "type": "minecraft:crafting_shaped"
+}

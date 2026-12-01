@@ -1,0 +1,29 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:blank_augment_slide"
+    },
+    {
+      "item": "lostinfinity:sticky_shell"
+    },
+    {
+      "item": "lostinfinity:sticky_shell"
+    },
+    {
+      "item": "lostinfinity:sticky_shell"
+    },
+    {
+      "item": "lostinfinity:livingslime"
+    },
+    {
+      "item": "lostinfinity:livingslime"
+    },
+    {
+      "item": "lostinfinity:livingslime"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:augment_slide_trailing"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

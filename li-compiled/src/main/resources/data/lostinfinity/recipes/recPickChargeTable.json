@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:superchargedcell"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    },
+    "z": {
+      "item": "lostinfinity:electrified_quartz"
+    }
+  },
+  "pattern": [
+    "zzz",
+    "xax",
+    "xxx"
+  ],
+  "result": {
+    "id": "lostinfinity:pickchargingtable"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:interspace_transmitter"
+    },
+    "b": {
+      "item": "lostinfinity:branch_of_energy"
+    },
+    "c": {
+      "item": "lostinfinity:spark_chamber"
+    },
+    "d": {
+      "item": "lostinfinity:darksteel_sheets"
+    }
+  },
+  "pattern": [
+    "dac",
+    "db ",
+    "d b"
+  ],
+  "result": {
+    "item": "lostinfinity:tesla_towers"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/blightvine",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/blightvine7",
+        "weight": 100
+      }
+    ]
+  }
+}

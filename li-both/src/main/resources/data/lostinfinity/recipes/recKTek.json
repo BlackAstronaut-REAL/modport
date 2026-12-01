@@ -1,0 +1,25 @@
+{
+  "key": {
+    "d": {
+      "item": "lostinfinity:auradine_disc"
+    },
+    "e": {
+      "item": "lostinfinity:chemical_synchronizer"
+    },
+    "v": {
+      "item": "lostinfinity:nanofluoric_acid"
+    },
+    "x": {
+      "item": "lostinfinity:amber"
+    }
+  },
+  "pattern": [
+    " dv",
+    "xxe",
+    " xd"
+  ],
+  "result": {
+    "id": "lostinfinity:ktek"
+  },
+  "type": "minecraft:crafting_shaped"
+}

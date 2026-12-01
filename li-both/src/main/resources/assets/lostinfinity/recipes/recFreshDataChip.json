@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:clovinite"
+    },
+    "k": {
+      "item": "lostinfinity:metal_branch"
+    },
+    "v": {
+      "item": "lostinfinity:digital_panel"
+    }
+  },
+  "pattern": [
+    "kak",
+    "ava",
+    " a "
+  ],
+  "result": {
+    "item": "lostinfinity:fresh_data_chip"
+  },
+  "type": "minecraft:crafting_shaped"
+}

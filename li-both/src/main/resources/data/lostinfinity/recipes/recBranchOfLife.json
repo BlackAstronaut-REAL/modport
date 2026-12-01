@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:radioactive_isotopes"
+    },
+    "k": {
+      "item": "lostinfinity:terracut_metal"
+    },
+    "m": {
+      "item": "lostinfinity:twigoftrickery"
+    },
+    "v": {
+      "item": "lostinfinity:sunder_log"
+    }
+  },
+  "pattern": [
+    "kkm",
+    "kva",
+    "v  "
+  ],
+  "result": {
+    "id": "lostinfinity:branch_of_life"
+  },
+  "type": "minecraft:crafting_shaped"
+}

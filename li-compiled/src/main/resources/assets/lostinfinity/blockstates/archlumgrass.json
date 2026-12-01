@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/archlumgrass",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass5",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass6",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass7",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/archlumgrass8",
+        "weight": 100
+      }
+    ]
+  }
+}

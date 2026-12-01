@@ -1,0 +1,25 @@
+{
+  "key": {
+    "m": {
+      "item": "lostinfinity:georedirection_orb"
+    },
+    "v": {
+      "item": "lostinfinity:citrine_thyratron"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "y": {
+      "item": "lostinfinity:haunted_ingot"
+    }
+  },
+  "pattern": [
+    "xmy",
+    "vxv",
+    "ymx"
+  ],
+  "result": {
+    "id": "lostinfinity:ender_jumper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

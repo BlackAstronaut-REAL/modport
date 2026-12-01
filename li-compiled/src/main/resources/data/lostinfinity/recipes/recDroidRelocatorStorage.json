@@ -1,0 +1,17 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:droidrelocator"
+    },
+    {
+      "item": "lostinfinity:superchargedcell"
+    },
+    {
+      "item": "lostinfinity:droidlocationdata_d"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:droidrelocator_storage"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

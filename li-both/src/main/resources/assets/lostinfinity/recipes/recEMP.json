@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:supermutated_iron"
+    },
+    "v": {
+      "item": "lostinfinity:high_tolerance_wire"
+    },
+    "x": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "y": {
+      "item": "lostinfinity:rewired_ion_cell"
+    }
+  },
+  "pattern": [
+    "xyx",
+    "yav",
+    "xva"
+  ],
+  "result": {
+    "item": "lostinfinity:emp"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,19 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:amber"
+    },
+    "b": {
+      "item": "lostinfinity:annealed_glass"
+    }
+  },
+  "pattern": [
+    "bba",
+    "aaa",
+    "a a"
+  ],
+  "result": {
+    "item": "lostinfinity:basic_sextant"
+  },
+  "type": "minecraft:crafting_shaped"
+}

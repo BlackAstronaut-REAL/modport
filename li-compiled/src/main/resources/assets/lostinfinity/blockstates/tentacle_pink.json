@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "axis=none": {
+      "model": "lostinfinity:block/tentacle_pink_top"
+    },
+    "axis=x": {
+      "model": "lostinfinity:block/tentacle_pink",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "lostinfinity:block/tentacle_pink"
+    },
+    "axis=z": {
+      "model": "lostinfinity:block/tentacle_pink",
+      "x": 90
+    }
+  }
+}

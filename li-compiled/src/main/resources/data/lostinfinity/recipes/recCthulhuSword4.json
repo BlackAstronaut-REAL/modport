@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:solarum_vial"
+    },
+    "b": {
+      "item": "lostinfinity:lucient_ingot"
+    },
+    "c": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "a  ",
+    " bc",
+    " cc"
+  ],
+  "result": {
+    "id": "lostinfinity:cthulhu_sword_of_peace"
+  },
+  "type": "minecraft:crafting_shaped"
+}

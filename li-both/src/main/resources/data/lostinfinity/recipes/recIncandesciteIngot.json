@@ -1,0 +1,35 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    },
+    {
+      "item": "lostinfinity:incandescite"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:incandescite_ingot"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

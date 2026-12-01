@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:deviantgunpowder"
+    },
+    "y": {
+      "item": "lostinfinity:celestialiron"
+    }
+  },
+  "pattern": [
+    "yxy",
+    "yxy",
+    "yxy"
+  ],
+  "result": {
+    "item": "lostinfinity:mechanicalpowercell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

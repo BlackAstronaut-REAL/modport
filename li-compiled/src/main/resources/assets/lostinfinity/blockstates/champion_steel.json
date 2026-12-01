@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/champion_steel",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_steel2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_steel3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_steel4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/champion_steel5",
+        "weight": 100
+      }
+    ]
+  }
+}

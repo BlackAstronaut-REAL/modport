@@ -1,0 +1,21 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:glowblood_solution"
+    },
+    {
+      "item": "lostinfinity:unstable_solution"
+    },
+    {
+      "item": "lostinfinity:myrite"
+    },
+    {
+      "item": "lostinfinity:glowing_globes"
+    }
+  ],
+  "result": {
+    "count": 3,
+    "id": "lostinfinity:ultraviolet_solution"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/forgerock",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgerock2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgerock3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/forgerock4",
+        "weight": 100
+      }
+    ]
+  }
+}

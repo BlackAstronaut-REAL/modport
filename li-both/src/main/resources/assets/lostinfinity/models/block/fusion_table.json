@@ -1,0 +1,12 @@
+{
+  "parent": "block/cube",
+  "textures": {
+    "down": "lostinfinity:block/fusion_table_bottom",
+    "east": "lostinfinity:block/fusion_table_side",
+    "north": "lostinfinity:block/fusion_table_side",
+    "particle": "lostinfinity:block/fusion_table_top",
+    "south": "lostinfinity:block/fusion_table_side",
+    "up": "lostinfinity:block/fusion_table_top",
+    "west": "lostinfinity:block/fusion_table_side"
+  }
+}

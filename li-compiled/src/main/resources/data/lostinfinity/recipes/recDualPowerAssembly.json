@@ -1,0 +1,20 @@
+{
+  "ingredients": [
+    {
+      "item": "lostinfinity:organic_power_cell"
+    },
+    {
+      "item": "lostinfinity:mechanicalpowercell"
+    },
+    {
+      "item": "lostinfinity:deviant_slimeball"
+    },
+    {
+      "item": "lostinfinity:electrified_quartz"
+    }
+  ],
+  "result": {
+    "id": "lostinfinity:dual_power_assembly"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

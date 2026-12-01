@@ -1,0 +1,22 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:unbreakablechain"
+    },
+    "x": {
+      "item": "lostinfinity:gem_ingenuity"
+    },
+    "y": {
+      "item": "lostinfinity:superheatedingot"
+    }
+  },
+  "pattern": [
+    " a ",
+    " a ",
+    "yxy"
+  ],
+  "result": {
+    "item": "lostinfinity:fluxlantern"
+  },
+  "type": "minecraft:crafting_shaped"
+}

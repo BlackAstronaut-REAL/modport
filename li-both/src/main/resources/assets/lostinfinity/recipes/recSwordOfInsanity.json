@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:astral_generator"
+    },
+    "b": {
+      "item": "lostinfinity:super_cell"
+    },
+    "c": {
+      "item": "lostinfinity:mastercrafted_alloy"
+    },
+    "d": {
+      "item": "lostinfinity:synthesized_astrometal"
+    }
+  },
+  "pattern": [
+    "dda",
+    "dd ",
+    "b c"
+  ],
+  "result": {
+    "item": "lostinfinity:sword_of_insanity"
+  },
+  "type": "minecraft:crafting_shaped"
+}

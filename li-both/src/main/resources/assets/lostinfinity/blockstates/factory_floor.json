@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "lostinfinity:block/factory_floor",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_floor2",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_floor3",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_floor4",
+        "weight": 100
+      },
+      {
+        "model": "lostinfinity:block/factory_floor5",
+        "weight": 100
+      }
+    ]
+  }
+}

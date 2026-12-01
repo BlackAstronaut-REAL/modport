@@ -1,0 +1,25 @@
+{
+  "key": {
+    "a": {
+      "item": "lostinfinity:mechanicalpowercell"
+    },
+    "x": {
+      "item": "lostinfinity:celestialiron"
+    },
+    "y": {
+      "item": "lostinfinity:voidcut_metal"
+    },
+    "z": {
+      "item": "lostinfinity:superstimulant"
+    }
+  },
+  "pattern": [
+    "xxx",
+    "yay",
+    " z "
+  ],
+  "result": {
+    "id": "lostinfinity:toxin_filter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

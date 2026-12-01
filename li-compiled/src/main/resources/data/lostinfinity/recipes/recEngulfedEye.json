@@ -1,0 +1,19 @@
+{
+  "key": {
+    "x": {
+      "item": "lostinfinity:plucked_eye"
+    },
+    "y": {
+      "item": "lostinfinity:supermutated_flame"
+    }
+  },
+  "pattern": [
+    " y ",
+    "yxy",
+    " y "
+  ],
+  "result": {
+    "id": "lostinfinity:engulfed_eye"
+  },
+  "type": "minecraft:crafting_shaped"
+}
