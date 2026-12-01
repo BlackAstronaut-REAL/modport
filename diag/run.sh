@@ -4,6 +4,10 @@ BIN=$PWD/modport/rust/target/release/mojmodelbridge
 mkdir -p results
 cp build.log results/ 2>/dev/null
 git -C modport log --oneline -1 > results/modport-head.txt
+for v in 39-1.12 12-1.7.10; do
+  curl -sfL -o mcp-$v.zip "https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_stable/$v/mcp_stable-$v.zip" && unzip -o -q mcp-$v.zip fields.csv -d mcp-$v && cp mcp-$v/fields.csv results/mcp-$v-fields.csv
+done
+ls -la results/*.csv
 port() {
   name=$1; shift
   out=$PWD/out/$name
