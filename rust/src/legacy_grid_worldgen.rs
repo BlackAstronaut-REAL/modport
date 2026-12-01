@@ -1069,7 +1069,7 @@ mod tests {
     #[test]
     fn keeps_empty_csv_columns_and_original_grid_coordinates() {
         let source = generate_legacy_grid_generator_java("com.example", "example");
-        assert!(source.contains("line.split(",", -1)"));
+        assert!(source.contains("line.split(\",\", -1)"));
         assert!(source.contains("grid.size() - 1 - chunkX + this.rowOffset"));
         assert!(source.contains("chunkZ + this.columnOffset"));
     }
