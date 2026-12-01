@@ -159,7 +159,7 @@ fn record_call(
                 properties.insert("hardness".into(), json!(value));
             }
         }
-        "setResistance" | "func_149752_b" | "func_149712_f" => {
+        "setResistance" | "func_149752_b" => {
             if let Some(value) = as_number(first) {
                 // Legacy Forge setResistance scales its input by three internally.
                 properties.insert("resistance".into(), json!(value.max(0.0) * 3.0));
@@ -378,16 +378,17 @@ pub fn source_fragment(index: &CompiledRegistryIndex, class_name: &str) -> Strin
         output.push_str(&format!("setLightOpacity({value});\n"));
     }
     if let Some(value) = properties.get("harvest_level").and_then(Value::as_i64) {
-        output.push_str(&format!(".harvestLevel({value});\n"));
+        if let Some(tool) = properties.get("destroy_tool").and_then(Value::as_str) {
+            output.push_str(&format!("setHarvestLevel(\"{}\", {value});\n", tool.to_ascii_lowercase()));
+        } else {
+            output.push_str(&format!(".harvestLevel({value});\n"));
+        }
     }
     if properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false) {
         output.push_str(".requiresCorrectToolForDrops();\n");
     }
     if properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false) {
         output.push_str(".randomTicks();\n");
-    }
-    if let Some(value) = properties.get("destroy_tool").and_then(Value::as_str) {
-        output.push_str(&format!("/* {value} */\n"));
     }
     if let Some(value) = properties.get("step_sound").and_then(Value::as_str) {
         output.push_str(&format!(".sound(SoundType.{value});\n"));
@@ -497,6 +498,22 @@ mod tests {
         assert_eq!(found["random_ticks"], true);
         assert_eq!(found["harvest_level"], 2);
         assert_eq!(found["destroy_tool"], "Pickaxe");
-        assert!(source_fragment(&index, "GlowBlock").contains(".lightLevel(() -> 12)"));
+        let fragment = source_fragment(&index, "GlowBlock");
+        assert!(fragment.contains(".lightLevel(() -> 12)"));
+        let block_source = crate::mcreator_block::BlockSource {
+            class_name: "GlowBlock".into(),
+            superclass: "Block".into(),
+            registry_name: "glow_block".into(),
+            source_path: "GlowBlock.class".into(),
+            source_text: fragment,
+        };
+        let normalized = crate::mcreator_block::source_block_properties(&block_source);
+        assert_eq!(normalized["hardness"], 2.0);
+        assert_eq!(normalized["resistance"], 6.0);
+        assert_eq!(normalized["light_level"], 12.0);
+        assert_eq!(normalized["light_opacity"], 4);
+        assert_eq!(normalized["random_ticks"], true);
+        assert_eq!(normalized["harvest_level"], 2);
+        assert_eq!(normalized["destroy_tool"], "Pickaxe");
     }
 }
