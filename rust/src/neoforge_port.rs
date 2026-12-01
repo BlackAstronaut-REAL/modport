@@ -4815,7 +4815,11 @@ public final class ModBlocks {{
         let entity = block_entities.iter()
             .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
         let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional");
-        let facing_class = generated_facing_block_class(&block.id);
+        let facing_class = if entity.is_some() {
+            generated_entity_block_class(&block.id)
+        } else {
+            generated_facing_block_class(&block.id)
+        };
         let facing_members = if is_facing_block {
             facing_block_members(&block.shape).replace("__FACING_CLASS__", &facing_class)
         } else {
