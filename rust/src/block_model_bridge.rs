@@ -824,14 +824,14 @@ pub fn copy_source_block_model_resources(
                 if !source.is_file() {
                     continue;
                 }
-                let Some(mut payload) = read_json(&source) else {
+                let Some(payload) = read_json(&source) else {
                     continue;
                 };
 
                 if let Some(parent) = payload.get("parent").and_then(Value::as_str) {
                     pending_models.push(parent.to_owned());
                 }
-                let payload = rewrite_unqualified_source_model_parent(
+                let mut payload = rewrite_unqualified_source_model_parent(
                     payload, &models_root, source_modid, target_modid
                 );
                 if payload.get("render_type").is_none() {
