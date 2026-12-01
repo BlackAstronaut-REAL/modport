@@ -651,9 +651,21 @@ fn discover_enum_registered_guis(
                 let menu = format!("Container{pascal}");
                 let screen = format!("Gui{pascal}");
                 let Some(menu_class) = by_simple(&menu) else { continue };
-                let linked: Vec<String> = block_bindings.iter()
-                    .filter(|(block_id, _)| block_id.replace('/', "_").eq_ignore_ascii_case(&field.name))
+                let normalize = |value: &str| value.chars().filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>().to_ascii_lowercase();
+                let wanted = normalize(&field.name);
+                let mut linked: Vec<String> = block_bindings.iter()
+                    .filter(|(block_id, _)| normalize(block_id) == wanted)
                     .map(|(block_id, _)| block_id.clone()).collect();
+                if linked.is_empty() {
+                    // Registry names often drop or add separators or a suffix
+                    // (`COMPRESSION_TABLE` vs `compressiontable_block`); accept a
+                    // single unambiguous containment match only.
+                    let loose: Vec<String> = block_bindings.iter()
+                        .filter(|(block_id, _)| { let id = normalize(block_id); id.contains(&wanted) || (id.len() >= 6 && wanted.contains(&id)) })
+                        .map(|(block_id, _)| block_id.clone()).collect();
+                    if loose.len() == 1 { linked = loose; }
+                }
                 let key = linked_block_key(linked.first().map(String::as_str).unwrap_or(&field.name.to_ascii_lowercase()), &field.name.to_ascii_lowercase());
                 if seen.contains(&key) || !emitted.insert(key.clone()) { continue; }
                 let slots = compiled_container_slots(menu_class);

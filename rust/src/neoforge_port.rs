@@ -2840,6 +2840,10 @@ fn write_native_registries(
         fs::create_dir_all(&client_root)?;
         fs::write(client_root.join("ModScreens.java"), generate_screens_java(package, mod_id, guis))?;
         generated.push(format!("src/main/java/{}/client/ModScreens.java", package.replace('.', "/")));
+        if guis.iter().any(|gui| gui.associated_blocks.is_empty()) {
+            fs::write(registry_root.join("ModGuiCommands.java"), generate_gui_recovery_commands_java(package, mod_id, guis))?;
+            generated.push(format!("src/main/java/{}/registry/ModGuiCommands.java", package.replace('.', "/")));
+        }
     }
 
     if tools.iter().any(|tool| matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe")) {
@@ -4721,11 +4725,18 @@ public final class ModMenus {{
     public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
 "#);
     for gui in guis {
-        if gui.associated_blocks.is_empty() { continue; }
         let menu_class = generated_gui_menu_class(gui);
         let field = generated_gui_menu_field(gui);
         let slot_count = generated_gui_slot_count(gui);
-        let block_field = java_field_name(&gui.associated_blocks[0], "BLOCK");
+        // GUIs no block opens (recovered from the handler alone) stay open for
+        // anyone who reaches them through the generated recovery command.
+        let still_valid = match gui.associated_blocks.first() {
+            Some(block) => format!(
+                "AbstractContainerMenu.stillValid(this.access, player, ModBlocks.{}.get())",
+                java_field_name(block, "BLOCK")
+            ),
+            None => "true".to_owned(),
+        };
         body.push_str(&format!(r#"
     public static final DeferredHolder<MenuType<?>, MenuType<{menu_class}>> {field} =
         MENUS.register("{key}", () -> new MenuType<>({menu_class}::new, FeatureFlags.DEFAULT_FLAGS));
@@ -4761,7 +4772,7 @@ public final class ModMenus {{
 
         @Override
         public boolean stillValid(Player player) {
-            return AbstractContainerMenu.stillValid(this.access, player, ModBlocks.BLOCK_REPLACE.get());
+            return STILL_VALID_REPLACE;
         }
 
         @Override
@@ -4782,7 +4793,7 @@ public final class ModMenus {{
             return original;
         }
     }
-"#.replace("ModBlocks.BLOCK_REPLACE", &format!("ModBlocks.{block_field}"));
+"#.replace("STILL_VALID_REPLACE", &still_valid);
         body.push_str(&player_inventory_slots);
     }
     body.push_str(r#"
@@ -4793,6 +4804,50 @@ public final class ModMenus {{
     }
 }
 "#);
+    body
+}
+
+/// `/<modid>_gui <key>` opens every recovered GUI that no block could be tied to,
+/// so those screens are reachable in game instead of being dropped.
+fn generate_gui_recovery_commands_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ModGuiCommands {{
+    private ModGuiCommands() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterCommandsEvent event) {{
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        var root = Commands.literal("{mod_id}_gui").requires(source -> source.hasPermission(2));
+"#);
+    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty()) {
+        body.push_str(&format!(
+            "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
+            ServerPlayer player = context.getSource().getPlayerOrException();\n\
+            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.literal(\"{title}\")));\n\
+            return 1;\n\
+        }}));\n",
+            key = gui.key,
+            menu = generated_gui_menu_class(gui),
+            slots = generated_gui_slot_count(gui),
+            title = gui.source_gui_id.replace('"', ""),
+        ));
+    }
+    body.push_str("        dispatcher.register(root);\n    }\n}\n");
     body
 }
 
@@ -4819,7 +4874,6 @@ public final class ModScreens {{
     public static void register(RegisterMenuScreensEvent event) {{
 "#);
     for gui in guis {
-        if gui.associated_blocks.is_empty() { continue; }
         body.push_str(&format!(
             "        event.register(ModMenus.{field}.get(), {screen}::new);\n",
             field = generated_gui_menu_field(gui),
@@ -4828,7 +4882,6 @@ public final class ModScreens {{
     }
     body.push_str("    }\n");
     for gui in guis {
-        if gui.associated_blocks.is_empty() { continue; }
         let menu_class = generated_gui_menu_class(gui);
         let screen_class = generated_gui_screen_class(gui);
         let texture = gui.texture_path.as_ref().map(|path| {
