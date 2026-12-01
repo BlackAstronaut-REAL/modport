@@ -309,7 +309,7 @@ fn extra_details(source: &str) -> BTreeMap<String, Vec<ExtraDetail>> {
     let mut candidates = vec!["extraStructureDetail".to_owned()];
     candidates.extend(candidate_method_names(source));
     let literal = Regex::new(r#"^"([^"]+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
-    let suffix = Regex::new(r#"^(.+?)\s*\+\s*"(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
+    let suffix = Regex::new(r#"^(.+?)\s*\+\s*",(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
     for name in candidates {
         let Some(body) = java_method_body(source, &name) else { continue };
         let mut output = BTreeMap::new();
