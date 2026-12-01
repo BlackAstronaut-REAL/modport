@@ -842,6 +842,9 @@ pub fn source_block_properties_with_registry_map(
         ("force_solid_on", &["forceSolidOn"][..]),
         ("force_solid_off", &["forceSolidOff"][..]),
         ("no_terrain_particles", &["noTerrainParticles"][..]),
+        ("dynamic_shape", &["dynamicShape"][..]),
+        ("no_loot_table", &["noLootTable"][..]),
+        ("liquid", &["liquid"][..]),
     ] {
         if methods.iter().any(|method| builder_method_present(text, method)) {
             properties.insert(property.to_owned(), json!(true));
@@ -854,6 +857,7 @@ pub fn source_block_properties_with_registry_map(
         ("is_view_blocking", "isViewBlocking"),
         ("is_redstone_conductor", "isRedstoneConductor"),
         ("has_post_process", "hasPostProcess"),
+        ("is_valid_spawn", "isValidSpawn"),
     ] {
         if let Some(value) = builder_boolean_predicate(text, method) {
             properties.insert(property.to_owned(), json!(value));
@@ -1417,6 +1421,28 @@ mod tests{
         assert_eq!(properties["is_view_blocking"], false);
         assert_eq!(properties["is_redstone_conductor"], true);
         assert_eq!(properties["has_post_process"], true);
+    }
+
+    #[test]
+    fn recovers_dynamic_shape_liquid_and_loot_table_flags() {
+        let source = BlockSource {
+            class_name: "SpecialShapeBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "special_shape".to_owned(),
+            source_path: "SpecialShapeBlock.java".to_owned(),
+            source_text: r#"
+                BlockBehaviour.Properties.of()
+                    .dynamicShape()
+                    .liquid()
+                    .noLootTable()
+                    .isValidSpawn((state, level, pos, entityType) -> false);
+            "#.to_owned(),
+        };
+        let properties = source_block_properties(&source);
+        assert_eq!(properties["dynamic_shape"], true);
+        assert_eq!(properties["liquid"], true);
+        assert_eq!(properties["no_loot_table"], true);
+        assert_eq!(properties["is_valid_spawn"], false);
     }
 
     #[test]
