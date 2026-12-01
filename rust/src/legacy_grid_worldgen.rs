@@ -279,7 +279,7 @@ fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<
             }
             continue;
         }
-        if let Some(values) = direct_random_piece(expression) { output.extend(values); continue; }
+        if let Some(values) = direct_random_piece(source, expression) { output.extend(values); continue; }
         let call_re = Regex::new(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
         if let Some(call) = call_re.captures(expression) {
             let method = call[1].to_owned();
