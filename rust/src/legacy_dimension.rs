@@ -26,6 +26,8 @@ pub struct LegacyDimension {
     pub fixed_time: Option<i64>,
     pub chunk_generator: Option<String>,
     pub biome_provider: Option<String>,
+    /// Recovered biome (slug) the provider builds, so the dimension can use it.
+    pub biome_slug: Option<String>,
 }
 
 fn simple(name: &str) -> &str {
@@ -168,6 +170,7 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
             fixed_time,
             chunk_generator: first_new(class, &["func_186060_c", "func_76555_c", "createChunkGenerator", "createChunkGenerator"]),
             biome_provider: first_new(class, &["func_76572_b", "registerWorldChunkManager"]),
+            biome_slug: None,
         });
     }
     dims.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -175,6 +178,22 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
 }
 
 fn generator_for(dim: &LegacyDimension) -> (Value, &'static str) {
+    generator_for_mod(dim, None)
+}
+
+fn generator_for_mod(dim: &LegacyDimension, mod_id: Option<&str>) -> (Value, &'static str) {
+    let custom_biome = match (&dim.biome_slug, mod_id) {
+        (Some(slug), Some(mod_id)) => Some(format!("{mod_id}:{slug}")),
+        _ => None,
+    };
+    let (mut generator, effects) = generator_base(dim);
+    if let Some(biome) = custom_biome {
+        generator["biome_source"]["biome"] = json!(biome);
+    }
+    (generator, effects)
+}
+
+fn generator_base(dim: &LegacyDimension) -> (Value, &'static str) {
     if dim.has_ceiling {
         (json!({"type": "minecraft:noise", "settings": "minecraft:nether",
                 "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:nether_wastes"}}), "minecraft:the_nether")
@@ -263,7 +282,7 @@ pub fn dimension_json_with_grid_plan(
             "pieces": pieces
         })
     } else {
-        generator_for(dim).0
+        generator_for_mod(dim, Some(mod_id)).0
     };
     json!({
         "type": format!("{mod_id}:{}", dim.slug),
@@ -353,7 +372,7 @@ mod tests {
         let dim = LegacyDimension {
             slug: "void".into(), provider_class: "WorldProviderVoid".into(), display_name: "Void".into(),
             has_skylight: false, has_ceiling: false, natural: false, fixed_time: Some(18000),
-            chunk_generator: None, biome_provider: None,
+            chunk_generator: None, biome_provider: None, biome_slug: None,
         };
         let ty = dimension_type_json(&dim);
         assert_eq!(ty["effects"], "minecraft:the_end");

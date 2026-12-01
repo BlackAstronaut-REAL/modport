@@ -707,6 +707,17 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
     )?;
     let mut generated_resource_files = generated_resource_files;
+    match crate::legacy_biome::relocate_structure_templates(&resources_root) {
+        Ok(files) if !files.is_empty() => {
+            warnings.push(format!(
+                "{} legacy structure template(s) were moved to data/<mod>/structure; their placement code (world generators) was not translated.",
+                files.len()
+            ));
+            generated_resource_files.extend(files);
+        }
+        Ok(_) => {}
+        Err(error) => warnings.push(format!("Could not relocate structure templates: {error:#}")),
+    }
     match crate::compiled_registry::scan_compiled_registrations(input_roots) {
         Ok(index) => {
             let spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
@@ -726,7 +737,25 @@ pub fn port_to_neoforge(
                     Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
                 }
             }
-            let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+            let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+            if !biomes.is_empty() {
+                match crate::legacy_biome::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
+                    Ok(files) => {
+                        warnings.push(format!(
+                            "{} legacy biome(s) were emitted with their recovered climate values; their decoration/feature code was not translated.",
+                            files.len()
+                        ));
+                        generated_resource_files.extend(files);
+                    }
+                    Err(error) => warnings.push(format!("Could not write legacy biomes: {error:#}")),
+                }
+            }
+            let mut dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+            for dim in &mut dimensions {
+                if let Some(provider) = dim.biome_provider.clone() {
+                    dim.biome_slug = crate::legacy_biome::biome_for_provider(&index, &provider, &biomes);
+                }
+            }
             if !dimensions.is_empty() {
                 let detected_grid_plans = crate::legacy_grid_worldgen::scan_legacy_grid_generators(
                     roots, &index, &dimensions, &source_mod_id, &target_mod_id
