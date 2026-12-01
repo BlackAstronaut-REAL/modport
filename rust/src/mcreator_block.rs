@@ -1368,6 +1368,30 @@ mod tests{
 
 
     #[test]
+    fn mcreator_block_export_uses_normalized_legacy_light_emission() {
+        let source = BlockSource {
+            class_name: "LegacyGlowBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "legacy_glow".to_owned(),
+            source_path: "LegacyGlowBlock.java".to_owned(),
+            source_text: "setLightLevel(0.8F); setBlockUnbreakable();".to_owned(),
+        };
+        let template: Value = serde_json::from_str(
+            include_str!("../assets/mcreator_templates/BlockSchema.mod.json")
+        ).unwrap();
+        let (element, _) = build_block_element(
+            &template,
+            &source,
+            &json!({}),
+            &BTreeMap::new(),
+            89,
+            &BTreeMap::new(),
+        );
+        assert_eq!(element["definition"]["luminance"]["fixedValue"], 12.0);
+        assert_eq!(element["definition"]["hardness"], -1.0);
+    }
+
+    #[test]
     fn recovers_extended_neoforge_block_behaviour_properties() {
         let source = BlockSource {
             class_name: "SpecialBlock".to_owned(),
