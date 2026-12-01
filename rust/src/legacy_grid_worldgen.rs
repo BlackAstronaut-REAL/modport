@@ -617,7 +617,8 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     private final int chunkCenterOffset;
     private final Map<String, CellSpec> pieces;
     private volatile List<String[]> cachedGrid;
-    private volatile int cachedTemplateSearchRadius = -1;
+    private volatile int cachedTemplateSearchRadiusBackward = -1;
+    private volatile int cachedTemplateSearchRadiusForward = -1;
 
     public LegacyGridChunkGenerator(BiomeSource biomeSource, String gridResource, int rowOffset,
             int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces) {{
@@ -696,26 +697,27 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             targetChunkPos.getMinBlockX(), level.getMinBuildHeight(), targetChunkPos.getMinBlockZ(),
             targetChunkPos.getMaxBlockX(), level.getMaxBuildHeight() - 1, targetChunkPos.getMaxBlockZ());
         StructureTemplateManager manager = level.getLevel().getStructureManager();
-        int searchRadius = this.templateSearchRadius(manager);
+        this.cacheTemplateSearchRadii(manager);
+        int searchRadiusBackward = this.cachedTemplateSearchRadiusBackward;
+        int searchRadiusForward = this.cachedTemplateSearchRadiusForward;
 
         // A cell owns its template origin, but a template may cover neighboring chunks.
         // Revisit nearby cell origins for each chunk and clip placement to this chunk so
         // every segment is emitted by the chunk that owns it.
-        for (int anchorChunkX = targetChunkPos.x - searchRadius;
-                anchorChunkX <= targetChunkPos.x + searchRadius; anchorChunkX++) {{
-            for (int anchorChunkZ = targetChunkPos.z - searchRadius;
-                    anchorChunkZ <= targetChunkPos.z + searchRadius; anchorChunkZ++) {{
+        for (int anchorChunkX = targetChunkPos.x - searchRadiusBackward;
+                anchorChunkX <= targetChunkPos.x + searchRadiusForward; anchorChunkX++) {{
+            for (int anchorChunkZ = targetChunkPos.z - searchRadiusBackward;
+                    anchorChunkZ <= targetChunkPos.z + searchRadiusForward; anchorChunkZ++) {{
                 this.placeAnchorCell(level, manager, chunkBounds, anchorChunkX, anchorChunkZ);
             }}
         }}
     }}
 
-    private int templateSearchRadius(StructureTemplateManager manager) {{
-        int cached = this.cachedTemplateSearchRadius;
-        if (cached >= 0) return cached;
+    private void cacheTemplateSearchRadii(StructureTemplateManager manager) {{
+        if (this.cachedTemplateSearchRadiusBackward >= 0 && this.cachedTemplateSearchRadiusForward >= 0) return;
         synchronized (this) {{
-            if (this.cachedTemplateSearchRadius >= 0) return this.cachedTemplateSearchRadius;
-            int maxReach = Math.abs(this.chunkCenterOffset);
+            if (this.cachedTemplateSearchRadiusBackward >= 0 && this.cachedTemplateSearchRadiusForward >= 0) return;
+            int maxReach = this.chunkCenterOffset;
             for (CellSpec cellSpec : this.pieces.values()) {{
                 for (List<PlacementSpec> alternative : cellSpec.alternatives()) {{
                     for (PlacementSpec placement : alternative) {{
@@ -727,7 +729,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
                             if (template.isEmpty()) continue;
                             Vec3i size = template.get().getSize();
                             int maxDimension = Math.max(size.getX(), size.getZ());
-                            int reach = Math.abs(this.chunkCenterOffset)
+                            int reach = this.chunkCenterOffset
                                 + Math.max(0, maxOffset - 1)
                                 + Math.max(0, maxDimension - 1);
                             maxReach = Math.max(maxReach, reach);
@@ -735,8 +737,8 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
                     }}
                 }}
             }}
-            this.cachedTemplateSearchRadius = (maxReach + 15) / 16;
-            return this.cachedTemplateSearchRadius;
+            this.cachedTemplateSearchRadiusBackward = Math.max(0, maxReach / 16);
+            this.cachedTemplateSearchRadiusForward = Math.max(0, (-this.chunkCenterOffset + 15) / 16);
         }}
     }}
 
@@ -1060,7 +1062,9 @@ mod tests {
     #[test]
     fn emits_chunk_clipped_template_placement_for_neighboring_grid_cells() {
         let source = generate_legacy_grid_generator_java("com.example", "example");
-        assert!(source.contains("private int templateSearchRadius(StructureTemplateManager manager)"));
+        assert!(source.contains("private void cacheTemplateSearchRadii(StructureTemplateManager manager)"));
+        assert!(source.contains("cachedTemplateSearchRadiusBackward"));
+        assert!(source.contains("cachedTemplateSearchRadiusForward"));
         assert!(source.contains("this.cellAt(anchorChunkX, anchorChunkZ)"));
         assert!(source.contains("template.getBoundingBox(settings, position)"));
         assert!(source.contains("templateBounds.intersects(chunkBounds)"));
