@@ -5548,13 +5548,124 @@ fn write_native_resources(
                     }
                 }
             }
+            "pillar" => {
+                if !block_state.exists() {
+                    let model = format!("{mod_id}:block/{}", block.id);
+                    write_json_file(&block_state, &json!({"variants":{
+                        "axis=x":{"model":model,"x":90,"y":90},
+                        "axis=y":{"model":model},
+                        "axis=z":{"model":model,"x":90}
+                    }}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    write_json_file(&block_model, &json!({
+                        "parent":"minecraft:block/cube_column",
+                        "textures":{"side":texture,"end":texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+            "fence" => {
+                if !block_state.exists() {
+                    let post = format!("{mod_id}:block/{}_post", block.id);
+                    let side = format!("{mod_id}:block/{}_side", block.id);
+                    let mut multipart = vec![json!({"apply":{"model":post}})];
+                    for (direction, rotation) in [("north",0),("east",90),("south",180),("west",270)] {
+                        multipart.push(json!({
+                            "when":{direction:"true"},
+                            "apply":{"model":side,"y":rotation,"uvlock":true}
+                        }));
+                    }
+                    write_json_file(&block_state, &json!({"multipart":multipart}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                for (suffix,parent) in [("_post","minecraft:block/fence_post"),("_side","minecraft:block/fence_side")] {
+                    let path = namespace_root.join(format!("models/block/{}{suffix}.json", block.id));
+                    if !path.exists() {
+                        write_json_file(&path, &json!({"parent":parent,"textures":{"texture":texture}}))?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "wall" => {
+                if !block_state.exists() {
+                    let post = format!("{mod_id}:block/{}_post", block.id);
+                    let side = format!("{mod_id}:block/{}_side", block.id);
+                    let side_tall = format!("{mod_id}:block/{}_side_tall", block.id);
+                    let mut multipart = vec![json!({"when":{"up":"true"},"apply":{"model":post}})];
+                    for direction in ["north","east","south","west"] {
+                        multipart.push(json!({"when":{direction:"low"},"apply":{"model":side}}));
+                        multipart.push(json!({"when":{direction:"tall"},"apply":{"model":side_tall}}));
+                    }
+                    write_json_file(&block_state, &json!({"multipart":multipart}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                for (suffix,parent) in [
+                    ("_post","minecraft:block/wall_post"),
+                    ("_side","minecraft:block/wall_side"),
+                    ("_side_tall","minecraft:block/wall_side_tall")
+                ] {
+                    let path = namespace_root.join(format!("models/block/{}{suffix}.json", block.id));
+                    if !path.exists() {
+                        write_json_file(&path, &json!({"parent":parent,"textures":{"wall":texture}}))?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "crop" => {
+                if !block_state.exists() {
+                    let mut variants = Map::new();
+                    for age in 0..=7 {
+                        variants.insert(
+                            format!("age={age}"),
+                            json!({"model":format!("{mod_id}:block/{}", block.id)}),
+                        );
+                    }
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    write_json_file(&block_model, &json!({
+                        "parent":"minecraft:block/crop",
+                        "textures":{"crop":texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+            "directional" | "horizontal_directional" => {
+                if !block_state.exists() {
+                    let model = format!("{mod_id}:block/{}", block.id);
+                    let mut variants = Map::new();
+                    let entries: &[(&str,i64,i64)] = if block.shape == "directional" {
+                        &[("down",90,0),("up",270,0),("north",0,0),("south",0,180),("west",0,270),("east",0,90)]
+                    } else {
+                        &[("north",0,0),("south",0,180),("west",0,270),("east",0,90)]
+                    };
+                    for (facing,x,y) in entries {
+                        variants.insert(
+                            format!("facing={facing}"),
+                            json!({"model":model,"x":x,"y":y,"uvlock":true}),
+                        );
+                    }
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    write_json_file(&block_model, &json!({
+                        "parent":"minecraft:block/cube_all",
+                        "textures":{"all":texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
             _ => {
                 if !block_state.exists() {
                     write_json_file(&block_state, &json!({"variants":{"":{"model":format!("{mod_id}:block/{}", block.id)}}}))?;
                     written.push(relative_to(resources_root, &block_state));
                 }
                 if !block_model.exists() {
-                    let model = if block.plant_like {
+                    let model = if block.plant_like || block.shape == "cross" {
                         json!({"parent":"minecraft:block/cross","textures":{"cross":texture}})
                     } else {
                         json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}})
@@ -7345,6 +7456,55 @@ mod tests {
         assert!(generated.contains("return 4;"));
         assert!(generated.contains(".lightLevel(state -> 7)"));
         assert!(!generated.contains(".noOcclusion()"));
+    }
+
+    #[test]
+    fn generates_missing_native_blockstates_for_logs_fences_walls_crops_and_facing() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let make_block = |id: &str, shape: &str, plant_like: bool| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("axis_log", "pillar", false),
+            make_block("fence", "fence", false),
+            make_block("wall", "wall", false),
+            make_block("crop", "crop", true),
+            make_block("cross", "cross", false),
+            make_block("machine", "horizontal_directional", false),
+            make_block("six_way", "directional", false),
+        ];
+        write_native_resources(&resources, "shapes", &[], &[], &blocks, &[]).unwrap();
+        let root = resources.join("assets/shapes/blockstates");
+        let log: Value = serde_json::from_slice(&fs::read(root.join("axis_log.json")).unwrap()).unwrap();
+        assert!(log["variants"].get("axis=x").is_some());
+        assert!(log["variants"].get("axis=y").is_some());
+        assert!(log["variants"].get("axis=z").is_some());
+
+        let fence: Value = serde_json::from_slice(&fs::read(root.join("fence.json")).unwrap()).unwrap();
+        assert!(fence["multipart"].as_array().unwrap().len() >= 5);
+        let wall: Value = serde_json::from_slice(&fs::read(root.join("wall.json")).unwrap()).unwrap();
+        assert!(wall["multipart"].as_array().unwrap().len() >= 9);
+        let crop: Value = serde_json::from_slice(&fs::read(root.join("crop.json")).unwrap()).unwrap();
+        assert_eq!(crop["variants"].as_object().unwrap().len(), 8);
+        let cross: Value = serde_json::from_slice(&fs::read(root.join("cross.json")).unwrap()).unwrap();
+        assert!(cross["variants"].get("").is_some());
+        let horizontal: Value = serde_json::from_slice(&fs::read(root.join("machine.json")).unwrap()).unwrap();
+        assert!(horizontal["variants"].get("facing=north").is_some());
+        assert!(horizontal["variants"].get("facing=west").is_some());
+        let directional: Value = serde_json::from_slice(&fs::read(root.join("six_way.json")).unwrap()).unwrap();
+        assert_eq!(directional["variants"].as_object().unwrap().len(), 6);
+        assert!(resources.join("assets/shapes/models/block/axis_log.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/fence_post.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/wall_side_tall.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/crop.json").is_file());
     }
 
     #[test]
