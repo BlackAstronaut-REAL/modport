@@ -561,6 +561,7 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.StructureManager;
@@ -616,6 +617,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     private final int chunkCenterOffset;
     private final Map<String, CellSpec> pieces;
     private volatile List<String[]> cachedGrid;
+    private volatile int cachedTemplateSearchRadius = -1;
 
     public LegacyGridChunkGenerator(BiomeSource biomeSource, String gridResource, int rowOffset,
             int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces) {{
@@ -689,8 +691,58 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
 
     @Override
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structureManager) {{
-        ChunkPos chunkPos = chunk.getPos();
-        String cell = this.cellAt(chunkPos.x, chunkPos.z);
+        ChunkPos targetChunkPos = chunk.getPos();
+        BoundingBox chunkBounds = new BoundingBox(
+            targetChunkPos.getMinBlockX(), level.getMinBuildHeight(), targetChunkPos.getMinBlockZ(),
+            targetChunkPos.getMaxBlockX(), level.getMaxBuildHeight() - 1, targetChunkPos.getMaxBlockZ());
+        StructureTemplateManager manager = level.getLevel().getStructureManager();
+        int searchRadius = this.templateSearchRadius(manager);
+
+        // A cell owns its template origin, but a template may cover neighboring chunks.
+        // Revisit nearby cell origins for each chunk and clip placement to this chunk so
+        // every segment is emitted by the chunk that owns it.
+        for (int anchorChunkX = targetChunkPos.x - searchRadius;
+                anchorChunkX <= targetChunkPos.x + searchRadius; anchorChunkX++) {{
+            for (int anchorChunkZ = targetChunkPos.z - searchRadius;
+                    anchorChunkZ <= targetChunkPos.z + searchRadius; anchorChunkZ++) {{
+                this.placeAnchorCell(level, manager, chunkBounds, anchorChunkX, anchorChunkZ);
+            }}
+        }}
+    }}
+
+    private int templateSearchRadius(StructureTemplateManager manager) {{
+        int cached = this.cachedTemplateSearchRadius;
+        if (cached >= 0) return cached;
+        synchronized (this) {{
+            if (this.cachedTemplateSearchRadius >= 0) return this.cachedTemplateSearchRadius;
+            int maxReach = Math.abs(this.chunkCenterOffset);
+            for (CellSpec cellSpec : this.pieces.values()) {{
+                for (List<PlacementSpec> alternative : cellSpec.alternatives()) {{
+                    for (PlacementSpec placement : alternative) {{
+                        int maxOffset = Math.max(placement.xOffsetMax(), placement.zOffsetMax());
+                        for (String templateName : placement.templates()) {{
+                            ResourceLocation templateId = ResourceLocation.tryParse(templateName);
+                            if (templateId == null) continue;
+                            Optional<StructureTemplate> template = manager.get(templateId);
+                            if (template.isEmpty()) continue;
+                            Vec3i size = template.get().getSize();
+                            int maxDimension = Math.max(size.getX(), size.getZ());
+                            int reach = Math.abs(this.chunkCenterOffset)
+                                + Math.max(0, maxOffset - 1)
+                                + Math.max(0, maxDimension - 1);
+                            maxReach = Math.max(maxReach, reach);
+                        }}
+                    }}
+                }}
+            }}
+            this.cachedTemplateSearchRadius = (maxReach + 15) / 16;
+            return this.cachedTemplateSearchRadius;
+        }}
+    }}
+
+    private void placeAnchorCell(WorldGenLevel level, StructureTemplateManager manager,
+            BoundingBox chunkBounds, int anchorChunkX, int anchorChunkZ) {{
+        String cell = this.cellAt(anchorChunkX, anchorChunkZ);
         if (cell == null || cell.isBlank()) return;
         String[] fields = cell.trim().split(":", -1);
         if (fields.length == 0) return;
@@ -698,13 +750,12 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         if (cellSpec == null || cellSpec.alternatives().isEmpty()) return;
 
         long seed = level.getLevel().getSeed()
-            ^ ((long)chunkPos.x * 341873128712L)
-            ^ ((long)chunkPos.z * 132897987541L);
+            ^ ((long)anchorChunkX * 341873128712L)
+            ^ ((long)anchorChunkZ * 132897987541L);
         RandomSource random = RandomSource.create(seed);
         int cellRotation = parseInt(fields, 1, 0);
         int cellYOffset = parseInt(fields, 2, 0);
         List<PlacementSpec> alternative = cellSpec.alternatives().get(random.nextInt(cellSpec.alternatives().size()));
-        StructureTemplateManager manager = level.getLevel().getStructureManager();
 
         for (PlacementSpec placement : alternative) {{
             if (placement.templates().isEmpty()) continue;
@@ -719,11 +770,16 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             Rotation rotation = rotationFromCode(rotationCode, random);
             int xOffset = placement.xOffsetMax() > 0 ? random.nextInt(placement.xOffsetMax()) : 0;
             int zOffset = placement.zOffsetMax() > 0 ? random.nextInt(placement.zOffsetMax()) : 0;
-            int x = chunkPos.getMinBlockX() + this.chunkCenterOffset + xOffset;
-            int z = chunkPos.getMinBlockZ() + this.chunkCenterOffset + zOffset;
+            int x = anchorChunkX * 16 + this.chunkCenterOffset + xOffset;
+            int z = anchorChunkZ * 16 + this.chunkCenterOffset + zOffset;
             int y = this.baseY + cellYOffset + placement.yOffset();
             BlockPos position = rotatedOrigin(new BlockPos(x, y, z), template.getSize(), rotation);
-            StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rotation);
+            StructurePlaceSettings settings = new StructurePlaceSettings()
+                .setRotation(rotation)
+                .setRotationPivot(position);
+            BoundingBox templateBounds = template.getBoundingBox(settings, position);
+            if (!templateBounds.intersects(chunkBounds)) continue;
+            settings.setBoundingBox(chunkBounds);
             template.placeInWorld(level, position, position, settings, random, 2);
         }}
     }}
@@ -1000,6 +1056,24 @@ mod tests {
         assert!(source.contains("getNodeAtLocation") == false);
         assert!(source.contains("341873128712L"));
     }
+    #[test]
+    fn emits_chunk_clipped_template_placement_for_neighboring_grid_cells() {
+        let source = generate_legacy_grid_generator_java("com.example", "example");
+        assert!(source.contains("private int templateSearchRadius(StructureTemplateManager manager)"));
+        assert!(source.contains("this.cellAt(anchorChunkX, anchorChunkZ)"));
+        assert!(source.contains("template.getBoundingBox(settings, position)"));
+        assert!(source.contains("templateBounds.intersects(chunkBounds)"));
+        assert!(source.contains("settings.setBoundingBox(chunkBounds)"));
+    }
+
+    #[test]
+    fn keeps_empty_csv_columns_and_original_grid_coordinates() {
+        let source = generate_legacy_grid_generator_java("com.example", "example");
+        assert!(source.contains("line.split(",", -1)"));
+        assert!(source.contains("grid.size() - 1 - chunkX + this.rowOffset"));
+        assert!(source.contains("chunkZ + this.columnOffset"));
+    }
+
     #[test]
     fn registers_the_custom_codec_under_the_target_modid() {
         let temp = tempfile::tempdir().unwrap();
