@@ -987,7 +987,8 @@ pub fn build_block_element(
     definition.insert("name".to_owned(),json!(block_display(registry)));
     definition.insert("creativeTabs".to_owned(),json!(["BUILDING_BLOCKS"]));
     let recovered = source_block_properties_with_registry_map(source, field_registry_map);
-    definition.insert("hardness".to_owned(), recovered.get("hardness").cloned().unwrap_or(json!(1.0)));
+    let mcreator_hardness = recovered.get("hardness").and_then(Value::as_f64).unwrap_or(1.0).max(0.0);
+    definition.insert("hardness".to_owned(), json!(mcreator_hardness));
     definition.insert("resistance".to_owned(), recovered.get("resistance").cloned().unwrap_or(json!(1.0)));
     let light = recovered.get("light_level").and_then(Value::as_f64).unwrap_or(0.0);
     definition.insert("luminance".to_owned(),json!({"fixedValue":light}));
@@ -1388,7 +1389,7 @@ mod tests{
             &BTreeMap::new(),
         );
         assert_eq!(element["definition"]["luminance"]["fixedValue"], 12.0);
-        assert_eq!(element["definition"]["hardness"], -1.0);
+        assert_eq!(element["definition"]["hardness"], 0.0);
     }
 
     #[test]
