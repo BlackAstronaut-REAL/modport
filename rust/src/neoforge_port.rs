@@ -511,6 +511,19 @@ pub fn port_to_neoforge(
         &source_mod_id,
         &target_mod_id,
     );
+    for block in &mut block_records {
+        if let Some(shape) = crate::block_model_bridge::source_blockstate_native_shape(
+            roots, &source_mod_id, &block.id
+        ) {
+            if block.shape != shape {
+                block.warnings.push(format!(
+                    "Recovered the '{}' native blockstate family from source blockstate/model JSON; generated the matching NeoForge block class.",
+                    shape
+                ));
+                block.shape = shape.to_owned();
+            }
+        }
+    }
     for item in &mut item_records {
         item.source_path = prepared.display_source_path(&item.source_path);
     }
@@ -900,9 +913,13 @@ pub fn port_to_neoforge(
             "native FallingBlock + BlockItem with vanilla falling physics".to_owned()
         } else {
             match block.shape.as_str() {
-                "cross" => "native non-colliding plant Block + cross model".to_owned(),
-                "slab" => "native SlabBlock + slab state variants and models".to_owned(),
-                "stairs" => "native StairBlock + stair state variants and models".to_owned(),
+                "cross" => "native non-colliding Block + cross model".to_owned(),
+                "crop" => "native CropBlock + AGE state and crop model variants".to_owned(),
+                "fence" => "native FenceBlock + directional connection and waterlogged states".to_owned(),
+                "wall" => "native WallBlock + wall height, post and waterlogged states".to_owned(),
+                "pillar" => "native RotatedPillarBlock + axis state and rotated model variants".to_owned(),
+                "slab" => "native SlabBlock + slab type and waterlogged states".to_owned(),
+                "stairs" => "native StairBlock + facing, half and shape states".to_owned(),
                 _ => "native Block + BlockItem with recovered properties and datapack loot/tags".to_owned(),
             }
         },
@@ -2336,14 +2353,40 @@ fn collect_native_tools(
 }
 
 fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'static str {
-    let combined = format!("{} {} {}", source.class_name, source.superclass, source.source_text).to_ascii_lowercase();
-    if plant_like { return "cross"; }
+    let combined = format!(
+        "{} {} {} {}",
+        source.class_name, source.superclass, source.registry_name, source.source_text
+    ).to_ascii_lowercase();
+
+    // CropBlock exposes the AGE state used by legacy crop blockstates. It must
+    // be selected before the broader plant-like/cross-model fallback.
+    if ["blockcrops", "cropblock", "blockstem", "stemblock"].iter()
+        .any(|token| combined.contains(token))
+    {
+        return "crop";
+    }
+    if ["blockwall", "wallblock"].iter().any(|token| combined.contains(token)) {
+        return "wall";
+    }
+    if ["blockfence", "fenceblock"].iter().any(|token| combined.contains(token))
+        && !combined.contains("fencegate")
+    {
+        return "fence";
+    }
+    if ["blocklog", "logblock", "rotatedpillarblock"].iter()
+        .any(|token| combined.contains(token))
+        || combined.contains("logs_")
+        || combined.contains("_log")
+    {
+        return "pillar";
+    }
     if ["blockslab", "slabblock", "blockhalf"].iter().any(|token| combined.contains(token)) {
         return "slab";
     }
     if ["blockstairs", "stairsblock"].iter().any(|token| combined.contains(token)) {
         return "stairs";
     }
+    if plant_like { return "cross"; }
     "cube"
 }
 
@@ -4632,9 +4675,13 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -4768,6 +4815,10 @@ public final class ModBlocks {{
             match block.shape.as_str() {
                 "slab" => "SlabBlock",
                 "stairs" => "StairBlock",
+                "pillar" => "RotatedPillarBlock",
+                "fence" => "FenceBlock",
+                "wall" => "WallBlock",
+                "crop" => "CropBlock",
                 _ => "Block",
             }
         };
@@ -4785,6 +4836,10 @@ public final class ModBlocks {{
             match block.shape.as_str() {
                 "slab" => format!("new SlabBlock({properties}){light_opacity_override}"),
                 "stairs" => format!("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(), {properties}){light_opacity_override}"),
+                "pillar" => format!("new RotatedPillarBlock({properties}){light_opacity_override}"),
+                "fence" => format!("new FenceBlock({properties}){light_opacity_override}"),
+                "wall" => format!("new WallBlock({properties}){light_opacity_override}"),
+                "crop" => format!("new CropBlock({properties}){light_opacity_override}"),
                 _ => format!("new Block({properties}){light_opacity_override}"),
             }
         };
@@ -7098,6 +7153,43 @@ mod tests {
         assert_eq!(java_field_name("ruby_beast", "ENTITY"), "ENTITY_RUBY_BEAST");
         assert_eq!(java_field_name("iron-ore", "BLOCK"), "BLOCK_IRON_ORE");
         assert_eq!(java_field_name("1st_item", "ITEM"), "ITEM_N_1ST_ITEM");
+    }
+
+    #[test]
+    fn generated_blocks_use_state_aware_native_classes_for_world_models() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like: matches!(shape, "cross" | "crop"),
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("wood_log", "pillar"),
+            make_block("oak_fence", "fence"),
+            make_block("stone_wall", "wall"),
+            make_block("wheat_crop", "crop"),
+            make_block("glass_slab", "slab"),
+            make_block("brick_stairs", "stairs"),
+        ];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        for (id, expected) in [
+            ("wood_log", "new RotatedPillarBlock("),
+            ("oak_fence", "new FenceBlock("),
+            ("stone_wall", "new WallBlock("),
+            ("wheat_crop", "new CropBlock("),
+            ("glass_slab", "new SlabBlock("),
+            ("brick_stairs", "new StairBlock("),
+        ] {
+            assert!(
+                generated.contains(&format!("BLOCKS.register(\"{id}\"")),
+                "missing block registration for {id}"
+            );
+            assert!(generated.contains(expected), "missing {expected} for {id}: {generated}");
+        }
     }
 
     #[test]
