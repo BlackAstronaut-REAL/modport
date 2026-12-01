@@ -552,6 +552,95 @@ fn parse_entity_source_metadata(path: &Path, registry: Option<&str>) -> Result<E
     parse_entity_source_metadata_from_text(&text, path, registry)
 }
 
+
+/// Recover the SoundEvent returned by the legacy/modern living-entity sound
+/// accessors from decompiled Java. Source takes precedence over bytecode during
+/// metadata discovery, so these getters must be scanned here as well.
+fn source_entity_sound_slots(text: &str) -> [Option<String>; 3] {
+    let source = strip_java_comments(text);
+    let method_re = cached_regex(
+        r"\b(func_70639_aQ|getLivingSound|func_184639_G|getAmbientSound|func_70621_aR|getHurtSound|func_184601_bQ|getHurtSound_|func_70673_aS|getDeathSound|func_184615_bR)\s*\([^)]*\)\s*\{"
+    ).expect("fixed entity sound getter regex");
+    let return_re = cached_regex(r"\breturn\s+([^;]+)\s*;")
+        .expect("fixed entity sound return regex");
+    let mut slots: [Option<String>; 3] = [None, None, None];
+
+    for found in method_re.captures_iter(&source) {
+        let Some(name) = found.get(1).map(|value| value.as_str()) else { continue };
+        let slot = match name {
+            "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+            "func_70621_aR" | "getHurtSound" | "func_184601_bQ" | "getHurtSound_" => 1,
+            "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
+            _ => continue,
+        };
+        if slots[slot].is_some() { continue; }
+        let Some(open) = found.get(0).map(|value| value.end().saturating_sub(1)) else { continue };
+        let Ok((body, _)) = extract_balanced(&source, open, '{', '}') else { continue };
+        let Some(expression) = return_re.captures(&body).and_then(|value| value.get(1)) else { continue };
+        slots[slot] = source_sound_return_value(expression.as_str());
+    }
+    slots
+}
+
+/// Normalize a Java getter return into either a legacy sound name or a
+/// deferred field reference that can be resolved against SoundEvent fields.
+fn source_sound_return_value(expression: &str) -> Option<String> {
+    let mut value = expression.trim();
+    while value.starts_with('(') && value.ends_with(')') && value.len() > 2 {
+        value = value[1..value.len() - 1].trim();
+    }
+    if value.starts_with('"') && value.ends_with('"') {
+        return Some(unquote_java_string(value));
+    }
+    value = value.strip_suffix(".get()").unwrap_or(value).trim();
+    value = value.strip_suffix(".value()").unwrap_or(value).trim();
+    let identifier_re = cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$")
+        .expect("fixed sound field reference regex");
+    if !identifier_re.is_match(value) { return None; }
+    let parts: Vec<&str> = value.split('.').collect();
+    if let Some(field) = parts.last() {
+        if parts.len() >= 2 {
+            let owner = simple_name(parts[parts.len() - 2]);
+            return Some(format!("@{owner}.{field}"));
+        }
+        return Some(format!("@{field}"));
+    }
+    None
+}
+
+/// Source-only counterpart to the compiled <clinit> SoundEvent field scan.
+/// Handles legacy SoundEvent fields and modern SoundEvent holders registered
+/// with a literal resource path.
+fn source_sound_event_fields(source_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
+    let field_re = cached_regex(
+        r"(?m)\b(?:(?:public|protected|private)\s+)?(?:(?:static|final|volatile|transient)\s+)*([\w$.]+(?:\s*<[^;={}]+>)?)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([^;]+);"
+    ).expect("fixed SoundEvent source field regex");
+    let literal_re = cached_regex(r#""(?:\\.|[^"\\])*""#)
+        .expect("fixed Java string literal regex");
+    let mut names = HashMap::new();
+
+    for (path, text) in source_texts {
+        let owner = simple_name(path.file_stem().and_then(|value| value.to_str()).unwrap_or(""));
+        let source = strip_java_comments(text);
+        for field in field_re.captures_iter(&source) {
+            let Some(field_type) = field.get(1).map(|value| value.as_str()) else { continue };
+            if !field_type.contains("SoundEvent") { continue; }
+            let Some(field_name) = field.get(2).map(|value| value.as_str()) else { continue };
+            let Some(initializer) = field.get(3).map(|value| value.as_str()) else { continue };
+            // For ResourceLocation(namespace, path), the final literal is the
+            // event path. For register("path", ...) it is the only literal.
+            let literals: Vec<String> = literal_re.find_iter(initializer)
+                .map(|value| unquote_java_string(value.as_str()))
+                .collect();
+            if let Some(sound_name) = literals.last() {
+                names.entry(format!("{owner}.{field_name}"))
+                    .or_insert_with(|| sound_name.clone());
+            }
+        }
+    }
+    names
+}
+
 fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Option<&str>) -> Result<EntityMetadata> {
     let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
         .expect("fixed entity class regex");
@@ -635,6 +724,11 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         .expect("entity AI constructor regex");
     metadata.ai_classes = ai.captures_iter(&text).map(|v| v[1].to_owned()).collect::<HashSet<_>>().into_iter().collect();
     metadata.ai_classes.sort();
+
+    let sound_slots = source_entity_sound_slots(&text);
+    metadata.behavior.living_sound = sound_slots[0].clone();
+    metadata.behavior.hurt_sound = sound_slots[1].clone();
+    metadata.behavior.death_sound = sound_slots[2].clone();
     Ok(metadata)
 }
 
@@ -810,9 +904,16 @@ fn compiled_registration_from_call(
 /// `SoundEvent` field is registered under (`ldc "name"; ...; putstatic FIELD`).
 fn resolve_sound_event_fields(
     compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    source_texts: &HashMap<PathBuf, String>,
     entities: &mut BTreeMap<String, EntityMetadata>,
 ) {
     let mut names: HashMap<String, String> = HashMap::new();
+    // Decompiled source can be the only available input, or can take metadata
+    // precedence over the compiled class. Recover SoundEvent holder names from
+    // source declarations too, then let compiled initializers fill any gaps.
+    for (field, name) in source_sound_event_fields(source_texts) {
+        names.entry(field).or_insert(name);
+    }
     // class -> (superclass, [ambient, hurt, death]) for inheriting mod base classes.
     let mut hierarchy: HashMap<String, (String, [Option<String>; 3])> = HashMap::new();
     for class in compiled.parsed_class_paths.values() {
@@ -836,6 +937,23 @@ fn resolve_sound_event_fields(
             simple_name(class.this_name().unwrap_or("")).to_owned(),
             (class.super_name().map(simple_name).unwrap_or("").to_owned(), slots),
         );
+    }
+    // Preserve inheritance when only decompiled .java files are available.
+    // If bytecode already supplied a hierarchy entry, source only fills slots
+    // that the compiled scan could not recover.
+    let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
+        .expect("fixed source class hierarchy regex");
+    for text in source_texts.values() {
+        let source = strip_java_comments(text);
+        let Some(class_match) = class_re.captures(&source) else { continue };
+        let Some(class_name) = class_match.get(1).map(|value| value.as_str()) else { continue };
+        let parent = class_match.get(2).map(|value| simple_name(value.as_str()).to_owned()).unwrap_or_default();
+        let source_slots = source_entity_sound_slots(&source);
+        let entry = hierarchy.entry(simple_name(class_name).to_owned())
+            .or_insert((parent, [None, None, None]));
+        for (target, found) in entry.1.iter_mut().zip(source_slots) {
+            if target.is_none() { *target = found; }
+        }
     }
     for class in compiled.parsed_class_paths.values() {
         let class = class.as_ref();
@@ -871,7 +989,15 @@ fn resolve_sound_event_fields(
         for (slot, inherit) in slots.into_iter().zip(inherited) {
             if slot.is_none() { *slot = inherit.map(|r| format!("@{r}")); }
             if let Some(reference) = slot.as_deref().and_then(|v| v.strip_prefix('@')) {
-                *slot = names.get(reference).cloned().or_else(|| {
+                let by_field = || {
+                    let field = reference.rsplit('.').next().unwrap_or(reference);
+                    let mut matches = names.iter()
+                        .filter(|(key, _)| key.rsplit('.').next() == Some(field))
+                        .map(|(_, value)| value.clone());
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                };
+                *slot = names.get(reference).cloned().or_else(by_field).or_else(|| {
                     crate::legacy_sounds::vanilla_sound_constant(&format!("@{reference}"))
                         .map(|constant| format!("vanilla:{constant}"))
                 });
@@ -1742,7 +1868,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         })
         .collect();
     let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
-    resolve_sound_event_fields(&compiled_content, &mut entities);
+    resolve_sound_event_fields(&compiled_content, &java_texts, &mut entities);
     for registration in &registrations {
         let Some(path) = class_files.get(&registration.renderer_class) else { continue };
         let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
@@ -1774,6 +1900,75 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::tempdir;
+
+    #[test]
+    fn recovers_mob_sound_getters_and_registered_sound_ids_from_source() {
+        let temp = tempdir().unwrap();
+        let base_path = temp.path().join("BaseLegacyMob.java");
+        let mob_path = temp.path().join("EntityCryonus.java");
+        let sounds_path = temp.path().join("SoundInit.java");
+        let base_source = r#"
+            public class BaseLegacyMob extends EntityMob {
+                protected SoundEvent func_184639_G() { return SoundInit.CRYONUS_AMBIENT; }
+                protected SoundEvent func_184601_bQ(DamageSource source) { return SoundInit.CRYONUS_HURT; }
+            }
+        "#;
+        let mob_source = r#"
+            public class EntityCryonus extends BaseLegacyMob {
+                protected SoundEvent func_184615_bR() { return SoundInit.CRYONUS_DEATH; }
+            }
+        "#;
+        let sounds_source = r#"
+            public class SoundInit {
+                public static final SoundEvent CRYONUS_AMBIENT = registerCustomSound("cryonus_ambient");
+                public static final SoundEvent CRYONUS_HURT = registerCustomSound("cryonus_hurt");
+                public static final SoundEvent CRYONUS_DEATH = registerCustomSound("cryonus_death");
+            }
+        "#;
+        let source_texts = HashMap::from([
+            (base_path, base_source.to_owned()),
+            (mob_path.clone(), mob_source.to_owned()),
+            (sounds_path, sounds_source.to_owned()),
+        ]);
+        let metadata = parse_entity_source_metadata_from_text(
+            mob_source, &mob_path, Some("cryonus")
+        ).unwrap();
+        assert_eq!(metadata.behavior.death_sound.as_deref(), Some("@SoundInit.CRYONUS_DEATH"));
+
+        let mut entities = BTreeMap::from([("EntityCryonus".to_owned(), metadata)]);
+        resolve_sound_event_fields(
+            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &source_texts,
+            &mut entities,
+        );
+        let behavior = &entities["EntityCryonus"].behavior;
+        assert_eq!(behavior.living_sound.as_deref(), Some("cryonus_ambient"));
+        assert_eq!(behavior.hurt_sound.as_deref(), Some("cryonus_hurt"));
+        assert_eq!(behavior.death_sound.as_deref(), Some("cryonus_death"));
+    }
+
+    #[test]
+    fn resolves_vanilla_sound_event_fields_from_source_getters() {
+        let path = PathBuf::from("EntityPiglin.java");
+        let source = r#"
+            public class EntityPiglin extends EntityMob {
+                protected SoundEvent func_184639_G() { return SoundEvents.field_187935_hi; }
+                protected SoundEvent func_184601_bQ(DamageSource source) { return SoundEvents.field_187938_hl; }
+                protected SoundEvent func_184615_bR() { return SoundEvents.field_187937_hk; }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(source, &path, Some("deviant_piglin")).unwrap();
+        let mut entities = BTreeMap::from([("EntityPiglin".to_owned(), metadata)]);
+        resolve_sound_event_fields(
+            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &HashMap::from([(path, source.to_owned())]),
+            &mut entities,
+        );
+        let behavior = &entities["EntityPiglin"].behavior;
+        assert_eq!(behavior.living_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_AMBIENT"));
+        assert_eq!(behavior.hurt_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_HURT"));
+        assert_eq!(behavior.death_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIE_PIG_DEATH"));
+    }
 
     #[test]
     fn recovers_compiled_legacy_registry_name_from_class_and_string_constants() {
