@@ -410,6 +410,70 @@ fn safe_model_reference(reference: &str, source_modid: &str) -> Option<PathBuf> 
     Some(path.with_extension("json"))
 }
 
+/// ResourceLocation strings without a namespace normally resolve to Minecraft.
+/// Legacy models sometimes used them for a same-mod parent anyway; when that
+/// exact model exists in the source namespace, make the intended target namespace
+/// explicit so the copied parent is actually used rather than a missing vanilla model.
+fn rewrite_unqualified_source_model_parent(
+    mut payload: Value,
+    models_root: &Path,
+    source_modid: &str,
+    target_modid: &str,
+) -> Value {
+    let Some(parent) = payload.get("parent").and_then(Value::as_str).map(str::to_owned) else {
+        return payload;
+    };
+    if parent.contains(':') {
+        return payload;
+    }
+    let Some(relative) = safe_model_reference(&parent, source_modid) else {
+        return payload;
+    };
+    if !models_root.join(&relative).is_file() {
+        return payload;
+    }
+    let model_id = relative.with_extension("").to_string_lossy().replace('\\', "/");
+    payload["parent"] = json!(format!("{target_modid}:{model_id}"));
+    payload
+}
+
+/// Apply the same source-model check to every model selected by a blockstate,
+/// including multipart apply arrays and property variants.
+fn rewrite_unqualified_source_model_refs(
+    mut payload: Value,
+    models_root: &Path,
+    source_modid: &str,
+    target_modid: &str,
+) -> Value {
+    fn visit(value: &mut Value, models_root: &Path, source_modid: &str, target_modid: &str) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(reference)) = map.get_mut("model") {
+                    if !reference.contains(':') {
+                        if let Some(relative) = safe_model_reference(reference, source_modid) {
+                            if models_root.join(&relative).is_file() {
+                                let model_id = relative.with_extension("").to_string_lossy().replace('\\', "/");
+                                *reference = format!("{target_modid}:{model_id}");
+                            }
+                        }
+                    }
+                }
+                for child in map.values_mut() {
+                    visit(child, models_root, source_modid, target_modid);
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    visit(child, models_root, source_modid, target_modid);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(&mut payload, models_root, source_modid, target_modid);
+    payload
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockModelRenderInfo {
     pub render_type: String,
@@ -428,41 +492,232 @@ fn render_info_for_type(value: &str) -> Option<BlockModelRenderInfo> {
     })
 }
 
+fn render_type_priority(value: &str) -> u8 {
+    match value.to_ascii_lowercase().as_str() {
+        "solid" | "minecraft:solid" => 0,
+        "cutout" | "minecraft:cutout" => 1,
+        "cutout_mipped" | "minecraft:cutout_mipped" => 2,
+        "translucent" | "minecraft:translucent" => 3,
+        "tripwire" | "minecraft:tripwire" => 4,
+        _ => 0,
+    }
+}
+
+fn merge_render_info(target: &mut Option<BlockModelRenderInfo>, incoming: BlockModelRenderInfo) {
+    match target {
+        Some(existing) => {
+            existing.no_occlusion |= incoming.no_occlusion;
+            existing.no_collision |= incoming.no_collision;
+            if render_type_priority(&incoming.render_type) > render_type_priority(&existing.render_type) {
+                existing.render_type = incoming.render_type;
+            }
+        }
+        None => *target = Some(incoming),
+    }
+}
+
 fn render_info_for_parent(parent: &str) -> Option<BlockModelRenderInfo> {
     let lower = parent.trim().to_ascii_lowercase();
     let leaf = lower.rsplit('/').next().unwrap_or(&lower);
     let render_type = match leaf {
-        "cross" | "crop" | "flower_pot_cross" | "torch" | "soul_torch" | "redstone_torch"
-        | "fire_floor0" | "fire_floor1" | "fire_side0" | "fire_side1" => "minecraft:cutout",
-        "leaves" => "minecraft:cutout_mipped",
-        "glass" | "glass_pane" | "tinted_glass" => "minecraft:translucent",
+        "cross" | "tinted_cross" | "crop" | "flower_pot_cross" | "torch" | "soul_torch" | "redstone_torch"
+        | "fire_floor0" | "fire_floor1" | "fire_side0" | "fire_side1"
+        | "rail" | "rail_flat" | "rail_curved" | "redstone_dust" => "minecraft:cutout",
+        "leaves" | "leaves2" => "minecraft:cutout_mipped",
+        "glass" | "glass_pane" | "tinted_glass" | "water" | "ice" | "slime_block" | "honey_block" => "minecraft:translucent",
         "tripwire" => "minecraft:tripwire",
         _ => return None,
     };
     let mut info = render_info_for_type(render_type)?;
-    if matches!(leaf, "cross" | "crop" | "flower_pot_cross") {
+    if matches!(leaf, "cross" | "tinted_cross" | "crop" | "flower_pot_cross") {
         info.no_collision = true;
     }
     Some(info)
+}
+
+fn source_texture_index(base: &Path) -> BTreeMap<String, PathBuf> {
+    let textures_root = base.join("textures");
+    let mut index = BTreeMap::new();
+    if !textures_root.is_dir() {
+        return index;
+    }
+    for entry in WalkDir::new(&textures_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !entry.file_type().is_file()
+            || !entry.path().extension().and_then(|value| value.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        let path = entry.into_path();
+        let Ok(relative) = path.strip_prefix(&textures_root) else { continue };
+        let key = relative.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        index.entry(key).or_insert(path);
+    }
+    index
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextureAlpha {
+    Opaque,
+    Cutout,
+    Translucent,
+}
+
+fn png_texture_alpha(path: &Path) -> Option<TextureAlpha> {
+    let file = fs::File::open(path).ok()?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    let pixels = &buffer[..frame.buffer_size()];
+    let (stride, alpha_offset) = match frame.color_type {
+        png::ColorType::Rgba => (4, 3),
+        png::ColorType::GrayscaleAlpha => (2, 1),
+        _ => return Some(TextureAlpha::Opaque),
+    };
+
+    let mut has_transparency = false;
+    for pixel in pixels.chunks_exact(stride) {
+        let alpha = pixel[alpha_offset];
+        if alpha != 255 {
+            has_transparency = true;
+            if alpha != 0 {
+                return Some(TextureAlpha::Translucent);
+            }
+        }
+    }
+    Some(if has_transparency { TextureAlpha::Cutout } else { TextureAlpha::Opaque })
+}
+
+fn source_texture_path(
+    reference: &str,
+    source_modid: &str,
+    texture_index: &BTreeMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    let reference = reference.trim().replace('\\', "/");
+    let (namespace, raw_path) = reference.split_once(':').unwrap_or((source_modid, reference.as_str()));
+    if !namespace.eq_ignore_ascii_case(source_modid) {
+        return None;
+    }
+    let mut path = raw_path.trim_start_matches('/').to_owned();
+    if path.to_ascii_lowercase().starts_with("textures/") {
+        path = path["textures/".len()..].to_owned();
+    }
+    if !path.to_ascii_lowercase().ends_with(".png") {
+        path.push_str(".png");
+    }
+    let relative = PathBuf::from(&path);
+    if relative.components().any(|component| !matches!(component, Component::Normal(_))) {
+        return None;
+    }
+    texture_index.get(&path.to_ascii_lowercase()).cloned()
+}
+
+fn resolve_texture_alias<'a>(
+    value: &'a str,
+    textures: &'a Map<String, Value>,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'a str> {
+    let Some(alias) = value.strip_prefix('#') else { return Some(value) };
+    if !visited.insert(alias.to_owned()) {
+        return None;
+    }
+    let next = textures.get(alias)?.as_str()?;
+    resolve_texture_alias(next, textures, visited)
+}
+
+fn alpha_render_info(
+    textures: &Map<String, Value>,
+    source_modid: &str,
+    texture_index: &BTreeMap<String, PathBuf>,
+) -> Option<BlockModelRenderInfo> {
+    let mut detected = TextureAlpha::Opaque;
+    let mut found_texture = false;
+    for reference in textures.values().filter_map(Value::as_str) {
+        let Some(reference) = resolve_texture_alias(reference, textures, &mut BTreeSet::new()) else {
+            continue;
+        };
+        let Some(path) = source_texture_path(reference, source_modid, texture_index) else {
+            continue;
+        };
+        let Some(alpha) = png_texture_alpha(&path) else { continue };
+        found_texture = true;
+        if alpha == TextureAlpha::Translucent {
+            detected = TextureAlpha::Translucent;
+            break;
+        }
+        if alpha == TextureAlpha::Cutout {
+            detected = TextureAlpha::Cutout;
+        }
+    }
+    if !found_texture || detected == TextureAlpha::Opaque {
+        return None;
+    }
+    render_info_for_type(match detected {
+        TextureAlpha::Opaque => "minecraft:solid",
+        TextureAlpha::Cutout => "minecraft:cutout",
+        TextureAlpha::Translucent => "minecraft:translucent",
+    })
+}
+
+fn collect_source_model_chain(
+    models_root: &Path,
+    reference: &str,
+    source_modid: &str,
+    visited: &mut BTreeSet<String>,
+    output: &mut Vec<Value>,
+) {
+    if !visited.insert(reference.to_ascii_lowercase()) || visited.len() > 32 {
+        return;
+    }
+    let Some(relative) = safe_model_reference(reference, source_modid) else { return };
+    let Some(payload) = read_json(&models_root.join(relative)) else { return };
+    let parent = payload.get("parent").and_then(Value::as_str).map(str::to_owned);
+    output.push(payload);
+    if let Some(parent) = parent {
+        collect_source_model_chain(models_root, &parent, source_modid, visited, output);
+    }
 }
 
 fn resolve_source_model_render_info(
     models_root: &Path,
     reference: &str,
     source_modid: &str,
-    visited: &mut BTreeSet<String>,
+    texture_index: &BTreeMap<String, PathBuf>,
 ) -> Option<BlockModelRenderInfo> {
-    if !visited.insert(reference.to_ascii_lowercase()) { return None; }
-    let relative = safe_model_reference(reference, source_modid)?;
-    let payload = read_json(&models_root.join(relative))?;
-    if let Some(render_type) = payload.get("render_type").and_then(Value::as_str) {
-        return render_info_for_type(render_type);
+    let mut chain = Vec::new();
+    collect_source_model_chain(models_root, reference, source_modid, &mut BTreeSet::new(), &mut chain);
+    if chain.is_empty() {
+        return None;
     }
-    let parent = payload.get("parent").and_then(Value::as_str)?;
-    if let Some(info) = render_info_for_parent(parent) {
+
+    // Explicit NeoForge model metadata wins over inferred texture transparency.
+    if let Some(info) = chain.iter().find_map(|model| {
+        model.get("render_type").and_then(Value::as_str).and_then(render_info_for_type)
+    }) {
         return Some(info);
     }
-    resolve_source_model_render_info(models_root, parent, source_modid, visited)
+
+    // Parent render layers (cross, leaves, glass, etc.) are more specific than
+    // guessing from image alpha and retain their vanilla semantics.
+    if let Some(info) = chain.iter().find_map(|model| {
+        model.get("parent").and_then(Value::as_str).and_then(render_info_for_parent)
+    }) {
+        return Some(info);
+    }
+
+    // Model texture variables are inherited from parents, with child values
+    // overriding parent values. Resolve aliases only after building that map.
+    let mut textures = Map::new();
+    for model in chain.iter().rev() {
+        if let Some(values) = model.get("textures").and_then(Value::as_object) {
+            for (key, value) in values {
+                textures.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    alpha_render_info(&textures, source_modid, texture_index)
 }
 
 pub fn source_block_model_render_info(
@@ -480,6 +735,7 @@ pub fn source_block_model_render_info(
         for base in bases {
             if !base.is_dir() { continue; }
             let models_root = base.join("models");
+            let texture_index = source_texture_index(&base);
             let mut references = Vec::new();
             let blockstate = base.join("blockstates").join(format!("{registry}.json"));
             if let Some(state) = read_json(&blockstate) {
@@ -490,20 +746,9 @@ pub fn source_block_model_render_info(
             references.dedup();
             for reference in references {
                 if let Some(info) = resolve_source_model_render_info(
-                    &models_root, &reference, source_modid, &mut BTreeSet::new()
+                    &models_root, &reference, source_modid, &texture_index
                 ) {
-                    match &mut combined {
-                        Some(existing) => {
-                            existing.no_occlusion |= info.no_occlusion;
-                            existing.no_collision |= info.no_collision;
-                            if info.render_type == "minecraft:translucent"
-                                || (info.render_type == "minecraft:cutout_mipped" && existing.render_type == "minecraft:cutout")
-                            {
-                                existing.render_type = info.render_type;
-                            }
-                        }
-                        None => combined = Some(info),
-                    }
+                    merge_render_info(&mut combined, info);
                 }
             }
         }
@@ -536,6 +781,8 @@ pub fn copy_source_block_model_resources(
             }
 
             let blockstate = base.join("blockstates").join(format!("{registry}.json"));
+            let models_root = base.join("models");
+            let texture_index = source_texture_index(&base);
             let mut pending_models = Vec::<String>::new();
             if let Some(payload) = read_json(&blockstate) {
                 // Legacy 1.12 blockstates commonly name models as
@@ -544,7 +791,10 @@ pub fn copy_source_block_model_resources(
                 // segment, so canonicalize before copying and namespace rewrite.
                 let payload = normalize_legacy_blockstate_model_paths(payload, source_modid);
                 pending_models.extend(collect_model_refs(&payload));
-                let rewritten = rewrite_model_namespace(payload, source_modid, target_modid);
+                let rewritten = rewrite_unqualified_source_model_refs(
+                    payload, &models_root, source_modid, target_modid
+                );
+                let rewritten = rewrite_model_namespace(rewritten, source_modid, target_modid);
                 let destination = output_assets.join("blockstates").join(format!("{registry}.json"));
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)?;
@@ -563,7 +813,6 @@ pub fn copy_source_block_model_resources(
             // its separate dropped-item model still renders.
             pending_models.push(format!("block/{registry}"));
             let mut processed_refs = BTreeSet::<String>::new();
-            let models_root = base.join("models");
             while let Some(reference) = pending_models.pop() {
                 if !processed_refs.insert(reference.to_ascii_lowercase()) {
                     continue;
@@ -582,9 +831,12 @@ pub fn copy_source_block_model_resources(
                 if let Some(parent) = payload.get("parent").and_then(Value::as_str) {
                     pending_models.push(parent.to_owned());
                 }
+                let payload = rewrite_unqualified_source_model_parent(
+                    payload, &models_root, source_modid, target_modid
+                );
                 if payload.get("render_type").is_none() {
                     if let Some(info) = resolve_source_model_render_info(
-                        &models_root, &reference, source_modid, &mut BTreeSet::new()
+                        &models_root, &reference, source_modid, &texture_index
                     ) {
                         payload["render_type"] = json!(info.render_type);
                     }
@@ -746,6 +998,74 @@ mod tests {
             output.join("src/main/resources/assets/converted/models/block/duct_parent.json")
         ).unwrap()).unwrap();
         assert_eq!(copied_parent["parent"], "minecraft:block/cube_all");
+    }
+
+    #[test]
+    fn unqualified_source_blockstate_and_parent_models_are_namespaced_after_copy() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("src");
+        let assets = source.join("assets/demo");
+        let state = assets.join("blockstates/widget.json");
+        let child = assets.join("models/block/widget.json");
+        let parent = assets.join("models/shared/widget_base.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::create_dir_all(child.parent().unwrap()).unwrap();
+        fs::create_dir_all(parent.parent().unwrap()).unwrap();
+
+        // Both references are unqualified in the source. The vanilla parent
+        // remains vanilla, while the source-owned parent must be remapped.
+        fs::write(&state, br#"{"variants":{"":{"model":"block/widget"}}}"#).unwrap();
+        fs::write(&child, br#"{"parent":"shared/widget_base","textures":{"all":"demo:block/widget"}}"#).unwrap();
+        fs::write(&parent, br#"{"parent":"block/orientable","textures":{"front":"demo:block/widget_front","side":"demo:block/widget_side","top":"demo:block/widget_top"}}"#).unwrap();
+
+        let output = temp.path().join("workspace");
+        copy_source_block_model_resources(&[source], "demo", "converted", "widget", &output).unwrap();
+        let target = output.join("src/main/resources/assets/converted");
+        let state: Value = serde_json::from_slice(&fs::read(target.join("blockstates/widget.json")).unwrap()).unwrap();
+        assert_eq!(state["variants"][""]["model"], "converted:block/widget");
+        let child: Value = serde_json::from_slice(&fs::read(target.join("models/block/widget.json")).unwrap()).unwrap();
+        assert_eq!(child["parent"], "converted:shared/widget_base");
+        let parent: Value = serde_json::from_slice(&fs::read(target.join("models/shared/widget_base.json")).unwrap()).unwrap();
+        assert_eq!(parent["parent"], "block/orientable");
+        assert_eq!(parent["textures"]["front"], "converted:block/widget_front");
+    }
+
+    fn write_rgba_png(path: &Path, pixels: &[u8]) {
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent).unwrap(); }
+        let file = fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, (pixels.len() / 4) as u32, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(pixels).unwrap();
+    }
+
+    #[test]
+    fn alpha_textures_select_cutout_or_translucent_render_layers() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("src");
+        let assets = source.join("assets/demo");
+        let models = assets.join("models/block");
+        let textures = assets.join("textures/block");
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&textures).unwrap();
+        fs::create_dir_all(assets.join("blockstates")).unwrap();
+
+        fs::write(models.join("foliage.json"), br#"{"parent":"block/cube_all","textures":{"all":"demo:block/foliage"}}"#).unwrap();
+        fs::write(models.join("crystal.json"), br#"{"parent":"block/cube_all","textures":{"all":"demo:block/crystal"}}"#).unwrap();
+        fs::write(assets.join("blockstates/foliage.json"), br#"{"variants":{"":{"model":"demo:block/foliage"}}}"#).unwrap();
+        fs::write(assets.join("blockstates/crystal.json"), br#"{"variants":{"":{"model":"demo:block/crystal"}}}"#).unwrap();
+
+        // Binary alpha belongs on the cutout layer; partial alpha requires blending.
+        write_rgba_png(&textures.join("foliage.png"), &[0, 255, 0, 0, 20, 180, 20, 255]);
+        write_rgba_png(&textures.join("crystal.png"), &[20, 80, 180, 128, 40, 100, 220, 255]);
+
+        let foliage = source_block_model_render_info(&[source.clone()], "demo", "foliage").unwrap();
+        assert_eq!(foliage.render_type, "minecraft:cutout");
+        assert!(foliage.no_occlusion);
+        let crystal = source_block_model_render_info(&[source], "demo", "crystal").unwrap();
+        assert_eq!(crystal.render_type, "minecraft:translucent");
+        assert!(crystal.no_occlusion);
     }
 
     #[test]
