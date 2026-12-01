@@ -1175,6 +1175,8 @@ pub fn copy_source_block_model_resources(
             let models_root = base.join("models");
             let texture_index = source_texture_index(&base);
             let mut pending_models = Vec::<String>::new();
+            let mut slab_double_source_model = None::<String>;
+            let mut needs_slab_double_model = false;
             if let Some(payload) = read_json(&blockstate) {
                 // Legacy 1.12 blockstates commonly name models as
                 // "modid:block_name", which resolved under models/block/.
@@ -1182,11 +1184,26 @@ pub fn copy_source_block_model_resources(
                 // segment, so canonicalize before copying and namespace rewrite.
                 let payload = normalize_legacy_blockstate_model_paths(payload, source_modid);
                 let payload = normalize_native_blockstate_properties(payload, native_shape);
-                pending_models.extend(collect_model_refs(&payload));
-                let rewritten = rewrite_unqualified_source_model_refs(
+                let model_refs = collect_model_refs(&payload);
+                if native_shape == Some("slab") {
+                    slab_double_source_model = model_refs.first().cloned();
+                }
+                pending_models.extend(model_refs);
+                let mut rewritten = rewrite_unqualified_source_model_refs(
                     payload, &models_root, source_modid, target_modid
                 );
-                let rewritten = rewrite_model_namespace(rewritten, source_modid, target_modid);
+                rewritten = rewrite_model_namespace(rewritten, source_modid, target_modid);
+                if native_shape == Some("slab") {
+                    if let Some(variants) = rewritten.get_mut("variants").and_then(Value::as_object_mut) {
+                        if !variants.contains_key("type=double") {
+                            variants.insert(
+                                "type=double".to_owned(),
+                                json!({"model": format!("{target_modid}:block/{registry}_double")}),
+                            );
+                            needs_slab_double_model = true;
+                        }
+                    }
+                }
                 let destination = output_assets.join("blockstates").join(format!("{registry}.json"));
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)?;
@@ -1257,6 +1274,62 @@ pub fn copy_source_block_model_resources(
                 }
                 fs::write(&destination, format!("{}\n", serde_json::to_string_pretty(&rewritten)?))
                     .with_context(|| format!("Writing copied block model {}", destination.display()))?;
+                let key = destination.to_string_lossy().to_ascii_lowercase();
+                if seen_outputs.insert(key) {
+                    outputs.push(destination);
+                }
+            }
+
+            if needs_slab_double_model {
+                let reference = slab_double_source_model
+                    .unwrap_or_else(|| format!("{source_modid}:block/{registry}"));
+                let mut chain = Vec::new();
+                collect_source_model_chain(
+                    &models_root,
+                    &reference,
+                    source_modid,
+                    &mut BTreeSet::new(),
+                    &mut chain,
+                );
+                let mut inherited_textures = Map::new();
+                for model in chain.iter().rev() {
+                    if let Some(textures) = model.get("textures").and_then(Value::as_object) {
+                        for (key, value) in textures {
+                            inherited_textures.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+                let texture = |keys: &[&str]| -> Option<String> {
+                    keys.iter().find_map(|key| {
+                        let raw = inherited_textures.get(*key)?.as_str()?;
+                        resolve_texture_alias(raw, &inherited_textures, &mut BTreeSet::new())
+                            .map(str::to_owned)
+                    })
+                };
+                let side = texture(&["side", "all", "top", "bottom"])
+                    .unwrap_or_else(|| "minecraft:block/stone".to_owned());
+                let top = texture(&["top", "all"]).unwrap_or_else(|| side.clone());
+                let bottom = texture(&["bottom", "all"]).unwrap_or_else(|| side.clone());
+                let double_model = rewrite_model_namespace(
+                    json!({
+                        "parent": "minecraft:block/cube_bottom_top",
+                        "textures": {
+                            "top": top,
+                            "bottom": bottom,
+                            "side": side
+                        }
+                    }),
+                    source_modid,
+                    target_modid,
+                );
+                let destination = output_assets.join("models/block").join(format!("{registry}_double.json"));
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(
+                    &destination,
+                    format!("{}\\n", serde_json::to_string_pretty(&double_model)?),
+                ).with_context(|| format!("Writing generated double-slab model {}", destination.display()))?;
                 let key = destination.to_string_lossy().to_ascii_lowercase();
                 if seen_outputs.insert(key) {
                     outputs.push(destination);
@@ -1358,7 +1431,10 @@ mod tests {
             states.join("slab.json"),
             br#"{ "variants": { "half=bottom": { "model": "demo:slab" }, "half=top": { "model": "demo:slab_top" } } }"#,
         ).unwrap();
-        fs::write(models.join("slab.json"), br#"{ "parent": "minecraft:block/slab" }"#).unwrap();
+        fs::write(
+            models.join("slab.json"),
+            br#"{ "parent": "minecraft:block/slab", "textures": { "side": "demo:blocks/stone_side", "top": "demo:blocks/stone_top", "bottom": "demo:blocks/stone_bottom" } }"#
+        ).unwrap();
         fs::write(models.join("slab_top.json"), br#"{ "parent": "minecraft:block/slab_top" }"#).unwrap();
 
         fs::write(
@@ -1380,6 +1456,16 @@ mod tests {
         assert!(slab["variants"].get("type=bottom").is_some());
         assert!(slab["variants"].get("type=top").is_some());
         assert!(slab["variants"].get("half=bottom").is_none());
+        assert!(slab["variants"].get("type=double").is_some());
+        assert_eq!(
+            slab["variants"]["type=double"]["model"],
+            "converted:block/slab_double"
+        );
+        let double_model: Value = serde_json::from_slice(
+            &fs::read(output.join("src/main/resources/assets/converted/models/block/slab_double.json")).unwrap()
+        ).unwrap();
+        assert_eq!(double_model["parent"], "minecraft:block/cube_bottom_top");
+        assert_eq!(double_model["textures"]["side"], "converted:blocks/stone_side");
 
         let wall: Value = serde_json::from_slice(&fs::read(target.join("wall.json")).unwrap()).unwrap();
         assert!(wall["variants"].get("north=low,east=none,south=low,west=none").is_some());
