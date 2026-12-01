@@ -4433,7 +4433,9 @@ import {package}.registry.ModEntities;
         body.push_str(&format!("import {package}.client.model.*;\n"));
     }
     body.push_str(r#"import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
+import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.resources.ResourceLocation;
@@ -4446,8 +4448,16 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 public final class ModEntityRenderers {
     private ModEntityRenderers() {}
 
+    // Legacy ModelBiped textures are 64x32; ModelLayers.PLAYER expects a 64x64 skin
+    // and would sample empty space for the left limbs. Fallback humanoids bake one
+    // of these layers, picked from the texture's real height.
+    public static final ModelLayerLocation LEGACY_BIPED_64X32 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x32"), "main");
+    public static final ModelLayerLocation LEGACY_BIPED_64X64 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x64"), "main");
+
     @SubscribeEvent
     public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
+        event.registerLayerDefinition(LEGACY_BIPED_64X32, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 32));
+        event.registerLayerDefinition(LEGACY_BIPED_64X64, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 64));
 "#);
     for model in models {
         body.push_str(&format!(
@@ -4459,10 +4469,20 @@ public final class ModEntityRenderers {
     for entity in entities {
         let field = java_field_name(&entity.registry_name, "ENTITY");
         let class_name = generated_entity_class(entity);
-        let texture = entity_texture_from_hint(resources_root, mod_id, entity)
-            .or_else(|| find_entity_texture(resources_root, mod_id, entity))
+        let texture_path = entity_texture_from_hint(resources_root, mod_id, entity)
+            .or_else(|| find_entity_texture(resources_root, mod_id, entity));
+        // Without a recovered texture, fall back to the vanilla zombie skin (a
+        // hostile-looking humanoid) rather than Steve.
+        let texture = texture_path.as_ref()
             .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
-            .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/steve.png\")".to_owned());
+            .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/zombie/zombie.png\")".to_owned());
+        let biped_layer = match texture_path.as_ref() {
+            None => "LEGACY_BIPED_64X64",
+            Some(path) => match png_dimensions(&resources_root.join("assets").join(mod_id).join(path)) {
+                Some((width, height)) if height >= width => "LEGACY_BIPED_64X64",
+                _ => "LEGACY_BIPED_64X32",
+            },
+        };
         if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
@@ -4477,7 +4497,7 @@ public final class ModEntityRenderers {
             ));
         } else {
             body.push_str(&format!(
-                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, HumanoidModel<{class_name}>>(context, new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER)), 0.5F) {{
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, HumanoidModel<{class_name}>>(context, new HumanoidModel<>(context.bakeLayer({biped_layer})), 0.5F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
                 return {texture};
@@ -4498,6 +4518,18 @@ public final class ModEntityRenderers {
     body
 }
 
+
+/// Width and height from a PNG's IHDR chunk.
+fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut header = [0u8; 24];
+    fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    if &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" { return None; }
+    Some((
+        u32::from_be_bytes([header[16], header[17], header[18], header[19]]),
+        u32::from_be_bytes([header[20], header[21], header[22], header[23]]),
+    ))
+}
 
 /// Texture named by the mod's own renderer, if that file was copied into assets.
 fn entity_texture_from_hint(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
@@ -7808,7 +7840,7 @@ mod tests {
         assert!(attributes.contains("Attributes.MAX_HEALTH, 42D"));
         let renderers = fs::read_to_string(java.join("client/ModEntityRenderers.java")).unwrap();
         assert!(renderers.contains("registerEntityRenderer"));
-        assert!(renderers.contains("ModelLayers.PLAYER"));
+        assert!(renderers.contains("context.bakeLayer(LEGACY_BIPED_64X") && !renderers.contains("ModelLayers.PLAYER"));
         let main = fs::read_to_string(java.join("NeoForgeMod.java")).unwrap();
         assert!(main.contains("ModEntityAttributes::createAttributes"));
     }
