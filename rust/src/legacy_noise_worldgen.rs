@@ -806,6 +806,56 @@ mod tests {
     }
 
     #[test]
+    fn recovers_real_lost_infinity_shadow_sea_generator_from_compiled_classes() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea");
+        let roots = vec![root];
+
+        let index = crate::compiled_registry::scan_compiled_registrations(&roots)
+            .expect("scan real Shadow Sea class files");
+        let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
+
+        let shadow_dimension = dimensions.iter()
+            .find(|dimension| dimension.provider_class == "WorldProviderShadowSea")
+            .expect("recover Shadow Sea dimension provider");
+        assert_eq!(shadow_dimension.chunk_generator.as_deref(), Some("ChunkGeneratorShadowSea"));
+        assert_eq!(shadow_dimension.biome_provider.as_deref(), Some("BiomeProviderShadowSea"));
+
+        let shadow_biome = biomes.iter()
+            .find(|biome| biome.class_name == "BiomeShadowSea")
+            .expect("recover Shadow Sea biome");
+        let molten_biome = biomes.iter()
+            .find(|biome| biome.class_name == "BiomeMoltenSea")
+            .expect("recover Molten Sea biome");
+        assert_eq!(
+            biome_fields.get("DimensionInit.biomeShadowSea"),
+            Some(&shadow_biome.slug)
+        );
+        assert_eq!(
+            biome_fields.get("DimensionInit.biomeMoltenSea"),
+            Some(&molten_biome.slug)
+        );
+
+        let plans = scan_legacy_noise_generators(
+            &roots, "lostinfinity", "lostinfinity", &index, &dimensions, &biomes, &biome_fields
+        );
+        assert_eq!(plans.len(), 1, "real Shadow Sea octave-noise source must be recognized");
+        let plan = &plans[0];
+        assert_eq!(plan.generator_class, "ChunkGeneratorShadowSea");
+        assert_eq!(plan.threshold_block_x, 1600);
+        assert_eq!(plan.west.biome_slug, shadow_biome.slug);
+        assert_eq!(plan.east.biome_slug, molten_biome.slug);
+        assert_eq!(plan.west.terrain_block, "lostinfinity:seastone");
+        assert_eq!(plan.west.top_block, "lostinfinity:seasand");
+        assert_eq!(plan.west.filler_block, "lostinfinity:sandy_seastone");
+        assert_eq!(plan.east.terrain_block, "lostinfinity:igneous_seastone");
+        assert_eq!(plan.east.top_block, "lostinfinity:heatsand");
+        assert_eq!(plan.east.filler_block, "lostinfinity:molten_seastone");
+    }
+
+    #[test]
     fn generated_native_generator_uses_world_seeded_noise_and_chunk_biome_split() {
         let source = generate_legacy_noise_generator_java("com.example.demo", "demo");
         assert!(source.contains("public static void register(IEventBus modEventBus)"));
