@@ -760,7 +760,7 @@ pub fn port_to_neoforge(
     match crate::legacy_biome::relocate_structure_templates(&resources_root) {
         Ok(files) if !files.is_empty() => {
             warnings.push(format!(
-                "{} legacy structure template(s) were moved to data/<mod>/structure; their placement code (world generators) was not translated.",
+                "{} legacy structure template(s) were moved to data/<mod>/structure; placement call sites still require recovery unless emitted by a source-backed worldgen feature.",
                 files.len()
             ));
             generated_resource_files.extend(files);
@@ -775,7 +775,7 @@ pub fn port_to_neoforge(
                 match crate::legacy_biome::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
                     Ok(files) => {
                         warnings.push(format!(
-                            "{} legacy biome(s) were emitted with their recovered climate values; their decoration/feature code was not translated.",
+                            "{} legacy biome(s) were emitted with recovered climate values; custom decorate hooks are translated separately when a matching source-backed generator/biome pair is recovered.",
                             files.len()
                         ));
                         generated_resource_files.extend(files);
