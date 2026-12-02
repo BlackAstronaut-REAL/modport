@@ -552,6 +552,16 @@ mod tests {
             sea_level: 0,
             min_y: 0,
             world_height: 256,
+            coordinate_scale: 684.412,
+            main_noise_scale_y: 350.0,
+            main_noise_scale_z: 30.0,
+            depth_noise_scale_x: 200.0,
+            depth_noise_scale_z: 200.0,
+            base_size: 8.5,
+            lower_limit_scale: 512.0,
+            upper_limit_scale: 512.0,
+            biome_base_height: 0.1,
+            biome_height_variation: 0.2,
         };
 
         let dimension = dimension_json_with_generator_plans(&dim, "test", None, Some(&plan));
@@ -559,6 +569,9 @@ mod tests {
         assert_eq!(dimension["generator"]["biome_x_threshold"], 1600);
         assert_eq!(dimension["generator"]["west"]["terrain_block"], "test:seastone");
         assert_eq!(dimension["generator"]["east"]["biome"], "test:moltensea");
+        assert_eq!(dimension["generator"]["profile"]["coordinate_scale"], 684.412);
+        assert_eq!(dimension["generator"]["profile"]["main_noise_scale_y"], 350.0);
+        assert_eq!(dimension["generator"]["profile"]["base_size"], 8.5);
 
         let dimension_type = dimension_type_json_with_noise_plan(&dim, Some(&plan));
         assert_eq!(dimension_type["min_y"], 0);
