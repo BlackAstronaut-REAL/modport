@@ -8822,6 +8822,23 @@ mod tests {
         assert!(!has(&v17, "WorldChunkManager", "getBiomeGenerator"));
         assert!(has(&v18, "WorldChunkManager", "getBiomeGenerator"));
         assert!(has(&v18, "WorldChunkManager", "getModdedBiomeGenerators"));
+        assert!(has(&v18, "BiomeManager", "addSpawnBiome"));
+        assert!(has(&v18, "IChunkProvider", "populate"));
+        assert!(has(&v18, "ChunkProviderGenerate", "populate"));
+        for (owner, method, target_owner, target_method) in [
+            ("BiomeManager", "addSpawnBiome", "BiomeModifier", "modify"),
+            ("IChunkProvider", "populate", "ChunkGenerator", "applyBiomeDecoration"),
+            ("ChunkProviderGenerate", "populate", "ChunkGenerator", "applyBiomeDecoration"),
+        ] {
+            let mapping = v18.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
+                .unwrap_or_else(|| panic!("missing pre-1.12 worldgen mapping {owner}#{method}"));
+            assert!(
+                mapping.target_api_methods.iter().any(|target|
+                    target.owner == target_owner && target.method == target_method
+                ),
+                "missing pre-1.12 target worldgen contract for {owner}#{method}"
+            );
+        }
         assert!(has(&v17, "GenLayer", "initializeAllBiomeGenerators"));
         assert!(has(&v18, "GenLayer", "initializeAllBiomeGenerators"));
         assert!(has(&v112, "BiomeProvider", "getBiomes"));
@@ -8883,6 +8900,17 @@ mod tests {
             ("MapGenStructure", "getStructureStart", "Structure", "generate"),
             ("WorldGenLiquids", "generate", "Feature", "place"),
             ("WorldGenDungeons", "generate", "Feature", "place"),
+            ("BiomeDecorator", "generateOres", "BiomeGenerationSettings", "features"),
+            ("ChunkGeneratorEvent.InitNoiseField", "getNoisefield", "ChunkGenerator", "fillFromNoise"),
+            ("ChunkGeneratorEvent.ReplaceBiomeBlocks", "getPrimer", "ChunkGenerator", "buildSurface"),
+            ("PopulateChunkEvent.Populate", "getType", "ChunkGenerator", "applyBiomeDecoration"),
+            ("OreGenEvent.GenerateMinable", "getGenerator", "Feature", "place"),
+            ("WorldEvent.PotentialSpawns", "getList", "MobSpawnSettings", "getMobs"),
+            ("ForgeEventFactory", "getPotentialSpawns", "MobSpawnSettings", "getMobs"),
+            ("EntityRegistry", "addSpawn", "BiomeModifier", "modify"),
+            ("StructureStart", "generateStructure", "StructureStart", "placeInChunk"),
+            ("StructureComponent", "addComponentParts", "StructurePiece", "postProcess"),
+            ("BiomeGenBase", "genTerrainBlocks", "ChunkGenerator", "buildSurface"),
             ("WorldChunkManager", "getBiomeGenAt", "LevelReader", "getBiome"),
             ("WorldChunkManager", "getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
             ("WorldChunkManager", "loadBlockGeneratorData", "BiomeSource", "getNoiseBiome"),
