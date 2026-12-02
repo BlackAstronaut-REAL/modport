@@ -8839,6 +8839,15 @@ mod tests {
             ("BiomeGenBase", "genTerrainBlocks", "ChunkGenerator", "buildSurface"),
             ("BiomeGenBase", "generateBiomeTerrain", "ChunkGenerator", "buildSurface"),
             ("GenLayer", "getInts", "BiomeSource", "getNoiseBiome"),
+            ("WorldProvider", "createChunkGenerator", "LevelStem", "generator"),
+            ("WorldProvider", "getHeight", "DimensionType", "height"),
+            ("WorldProvider", "getActualHeight", "DimensionType", "height"),
+            ("WorldProvider", "getMovementFactor", "DimensionType", "coordinateScale"),
+            ("WorldProvider", "doesWaterVaporize", "DimensionType", "ultraWarm"),
+            ("WorldProvider", "isSurfaceWorld", "DimensionType", "natural"),
+            ("WorldProvider", "generateLightBrightnessTable", "DimensionType", "ambientLight"),
+            ("WorldProvider", "getSkyRenderer", "DimensionType", "effectsLocation"),
+            ("WorldProvider", "getCloudRenderer", "DimensionType", "effectsLocation"),
         ] {
             let mapping = v18.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
                 .unwrap_or_else(|| panic!("missing pre-1.12 worldgen mapping {owner}#{method}"));
@@ -8934,6 +8943,10 @@ mod tests {
             ("EntityRegistry", "addSpawn", "BiomeModifier", "modify"),
             ("StructureStart", "generateStructure", "StructureStart", "placeInChunk"),
             ("StructureComponent", "addComponentParts", "StructurePiece", "postProcess"),
+            ("WorldProvider", "createChunkGenerator", "LevelStem", "generator"),
+            ("WorldProvider", "getDimensionType", "LevelStem", "type"),
+            ("WorldProvider", "hasSkyLight", "DimensionType", "hasSkyLight"),
+            ("WorldProvider", "canSleepAt", "DimensionType", "bedWorks"),
 
 
 
