@@ -662,6 +662,13 @@ const DEFINITIONS: &[Definition] = &[
     t!("WorldCarver", "configured", "ConfiguredWorldCarver<C> configured(C)", "worldgen", "Pair a carver implementation with its typed configuration before adding it to biome carving settings.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenBase#generate; MapGenBase#func_151539_a"),
     t!("WorldCarver", "configuredCodec", "MapCodec<ConfiguredWorldCarver<C>> configuredCodec()", "worldgen", "Expose the configured-carver codec used when registering and decoding carver data.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", ""),
     t!("WorldCarver", "getRange", "int getRange()", "worldgen", "Return the chunk reach required by this carver; generation must respect neighboring-chunk availability.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenBase#generate"),
+    t!("WorldCarver", "carveBlock", "boolean carveBlock(CarvingContext, C, ChunkAccess, Function<BlockPos, Holder<Biome>>, CarvingMask, BlockPos.MutableBlockPos, BlockPos.MutableBlockPos, Aquifer, MutableBoolean)", "worldgen", "Override only when the source customizes individual cave block writes. Preserve carving-mask coordinates, top/filler restoration and the source-specific replacement predicate; calling the vanilla implementation would silently replace the target state with aquifer output.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenCaves#digBlock; MapGenCaves#func_175793_a; MapGenRavine#digBlock"),
+    t!("WorldCarver", "canReplaceBlock", "boolean canReplaceBlock(C, BlockState)", "worldgen", "Translate the legacy state and block-above predicate into the configured carver's target-state filter. Keep custom top/filler checks separate when the source's digBlock bypasses the normal predicate.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenCaves#canReplaceBlock; MapGenCaves#func_175793_a; MapGenRavine#canReplaceBlock"),
+    t!("CaveWorldCarver", "carve", "boolean carve(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, RandomSource, Aquifer, ChunkPos, CarvingMask)", "worldgen", "The vanilla cave path sampler runs for one source chunk and clips into the target chunk. Match legacy source-chunk chance and seed separately; custom carveBlock overrides affect block replacement, not path geometry.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#recursiveGenerate"),
+    t!("CaveWorldCarver", "createRoom", "void createRoom(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, Aquifer, double, double, double, float, double, CarvingMask, WorldCarver.CarveSkipChecker)", "worldgen", "Preserve room origin, radius, vertical ratio, source-chunk ownership and clipping when adapting a legacy cave room.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#addRoom"),
+    t!("CaveWorldCarver", "createTunnel", "void createTunnel(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, long, Aquifer, double, double, double, double, double, float, float, float, int, int, double, CarvingMask, WorldCarver.CarveSkipChecker)", "worldgen", "Keep the per-tunnel seed, yaw/pitch recurrence, branch point, length, vertical/horizontal scale and mask clipping distinct from surface replacement.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#addTunnel"),
+    t!("CarvingMask", "set", "void set(int, int, int)", "worldgen", "Mark chunk-local X/Z and absolute Y after a block has actually been carved; avoid passing world X/Z directly.", "net/minecraft/world/level/chunk/CarvingMask.html", "MapGenCaves#digBlock; MapGenRavine#digBlock"),
+    t!("CarvingMask", "get", "boolean get(int, int, int)", "worldgen", "Check the existing chunk-local carving bit before attempting a second write at the same position.", "net/minecraft/world/level/chunk/CarvingMask.html", "MapGenBase#generate; MapGenCaves#addTunnel"),
     t!("ConfiguredWorldCarver", "carve", "boolean carve(CarvingContext, ChunkAccess, Function<BlockPos, Holder<Biome>>, RandomSource, Aquifer, ChunkPos, CarvingMask)", "worldgen", "Execute one configured carver with biome lookup, aquifer and carving mask; preserve per-chunk start and cave-fluid rules.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate; MapGenBase#func_151539_a; MapGenCaves#recursiveGenerate; MapGenRavine#recursiveGenerate"),
     t!("ConfiguredWorldCarver", "isStartChunk", "boolean isStartChunk(RandomSource)", "worldgen", "Decide whether this chunk begins a carver path using the supplied random source and configuration.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate"),
     t!("Structure", "generate", "StructureStart generate(RegistryAccess, ChunkGenerator, BiomeSource, RandomState, StructureTemplateManager, long, ChunkPos, int, LevelHeightAccessor, Predicate<Holder<Biome>>)", "worldgen", "Create a structure start from registry settings, seed, biome validity and chunk placement; preserve spacing/separation and reference count.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generate; MapGenStructure#generateStructure; MapGenStructure#getStructureStart; StructureStart#generateStructure"),
@@ -1354,6 +1361,24 @@ pub fn find_target_api_methods_by_legacy_alias(alias: &str) -> Vec<TargetApiMeth
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_carver_dictionary_covers_custom_cave_translation_contracts() {
+        let entries = target_api_dictionary();
+        let has = |owner: &str, method: &str| entries.iter()
+            .any(|entry| entry.owner == owner && entry.method == method);
+        for (owner, method) in [
+            ("WorldCarver", "carveBlock"),
+            ("WorldCarver", "canReplaceBlock"),
+            ("CaveWorldCarver", "carve"),
+            ("CaveWorldCarver", "createRoom"),
+            ("CaveWorldCarver", "createTunnel"),
+            ("CarvingMask", "set"),
+            ("CarvingMask", "get"),
+        ] {
+            assert!(has(owner, method), "missing target cave API contract {owner}#{method}");
+        }
+    }
+
     #[test]
     fn target_worldgen_dictionary_keeps_heightmap_and_position_temperature_contracts() {
         let entries = target_api_dictionary();
