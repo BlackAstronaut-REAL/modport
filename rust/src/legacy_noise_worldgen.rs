@@ -711,6 +711,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                 double randomValue = chunkRandom.nextDouble();
                 double noiseValue = surface[localZ + localX * 16];
                 BlockState[] column = this.legacyColumnStates(heightMap, localX, localZ,
+                    chunkPos.getMinBlockX() + localX, chunkPos.getMinBlockZ() + localZ,
                     noiseValue, randomValue, minBuildY, maxBuildY, terrain, top, filler);
                 int worldX = chunkPos.getMinBlockX() + localX;
                 int worldZ = chunkPos.getMinBlockZ() + localZ;
@@ -724,8 +725,9 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     }
 
     private BlockState[] legacyColumnStates(double[] heightMap, int localX, int localZ,
-            double surfaceNoise, double randomValue, int minBuildY, int maxBuildY,
-            BlockState terrain, BlockState biomeTop, BlockState biomeFiller) {
+            int worldX, int worldZ, double surfaceNoise, double randomValue,
+            int minBuildY, int maxBuildY, BlockState terrain, BlockState biomeTop,
+            BlockState biomeFiller) {
         BlockState[] states = new BlockState[maxBuildY - minBuildY];
         Arrays.fill(states, Blocks.AIR.defaultBlockState());
         int maxTerrainY = Math.min(this.minY + this.worldHeight, maxBuildY);
@@ -759,12 +761,17 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                         filler = biomeFiller;
                     }
                     if (y < this.seaLevel && top.isAir()) {
-                        top = this.west.biome().value().getBaseTemperature() < 0.15F
+                        BlockPos.MutableBlockPos temperaturePos =
+                            new BlockPos.MutableBlockPos(worldX, y, worldZ);
+                        top = this.west.biome().value().coldEnoughToSnow(temperaturePos)
                             ? Blocks.ICE.defaultBlockState() : terrain;
                     }
                     remaining = depth;
                     if (y >= this.seaLevel - 1) {
-                        states[index] = top;
+                        // Legacy generateBiomeTerrain writes the biome's top block
+                        // here even when the local topBlock variable was cleared
+                        // because surface noise produced a depth <= 0.
+                        states[index] = biomeTop;
                     } else if (y < this.seaLevel - 7 - depth) {
                         top = Blocks.AIR.defaultBlockState();
                         filler = biomeFiller;
@@ -921,7 +928,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         NoiseColumn column = this.getBaseColumn(x, z, height, random);
         int min = height.getMinBuildHeight();
         for (int y = height.getMaxBuildHeight() - 1; y >= min; y--) {
-            if (!column.getBlock(y).isAir()) return y + 1;
+            if (type.isOpaque().test(column.getBlock(y))) return y + 1;
         }
         return min;
     }
@@ -947,7 +954,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         double randomValue = chunkRandom.nextDouble();
         TerrainBand band = x < this.biomeThresholdX ? this.west : this.east;
         BlockState[] column = this.legacyColumnStates(heightMap, localX, localZ,
-            surface[localZ + localX * 16], randomValue, min, max,
+            x, z, surface[localZ + localX * 16], randomValue, min, max,
             band.terrainState(), band.topState(), band.fillerState());
         return new NoiseColumn(min, column);
     }
@@ -1380,6 +1387,8 @@ mod tests {
         assert!(source.contains("depthNoiseScaleX"));
         assert!(source.contains("LegacySimplexPerlin"));
         assert!(source.contains("legacyColumnStates"));
+        assert!(source.contains("coldEnoughToSnow"));
+        assert!(source.contains("type.isOpaque().test"));
         assert!(source.contains("chunk.fillBiomesFromNoise"));
         assert!(source.contains("CompletableFuture<ChunkAccess> createBiomes"));
         assert!(source.contains("chunk.setBlockState(position, terrain, false)"));
