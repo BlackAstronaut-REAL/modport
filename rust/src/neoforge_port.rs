@@ -4910,7 +4910,7 @@ public final class ModBlocks {{
             body.push_str("    }\n");
         } else if is_facing_block {
             body.push_str(&format!(
-                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", {facing_class}::new);\n",
+                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> new {facing_class}({properties}));\n",
                 id = block.id,
                 facing_class = facing_class
             ));
@@ -7382,7 +7382,7 @@ mod tests {
         assert!(generated.contains("createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder)"));
         assert!(generated.contains("context.getHorizontalDirection().getOpposite()"));
         assert!(generated.contains("context.getClickedFace()"));
-        assert!(generated.contains("FacingBlockSpawner::new"));
+        assert!(generated.contains("() -> new FacingBlockSpawner("));
     }
 
     #[test]
