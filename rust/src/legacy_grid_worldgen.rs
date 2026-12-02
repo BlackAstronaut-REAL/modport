@@ -749,7 +749,10 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         String[] fields = cell.trim().split(":", -1);
         if (fields.length == 0) return;
         CellSpec cellSpec = this.pieces.get(fields[0].trim());
-        if (cellSpec == null || cellSpec.alternatives().isEmpty()) return;
+        if (cellSpec == null || cellSpec.alternatives().isEmpty()) {{
+            this.warnOnce("piece:" + fields[0].trim(), "No recovered piece for grid cell '" + cell.trim() + "' at chunk " + anchorChunkX + "," + anchorChunkZ);
+            return;
+        }}
 
         long seed = level.getLevel().getSeed()
             ^ ((long)anchorChunkX * 341873128712L)
@@ -763,9 +766,15 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             if (placement.templates().isEmpty()) continue;
             String templateName = placement.templates().get(random.nextInt(placement.templates().size()));
             ResourceLocation templateId = ResourceLocation.tryParse(templateName);
-            if (templateId == null) continue;
+            if (templateId == null) {{
+                this.warnOnce("id:" + templateName, "Invalid structure template id '" + templateName + "' for grid cell '" + cell.trim() + "'");
+                continue;
+            }}
             Optional<StructureTemplate> templateOptional = manager.get(templateId);
-            if (templateOptional.isEmpty()) continue;
+            if (templateOptional.isEmpty()) {{
+                this.warnOnce("tpl:" + templateName, "Structure template '" + templateName + "' failed to load (missing file or datafixer error) for grid cell '" + cell.trim() + "' at chunk " + anchorChunkX + "," + anchorChunkZ);
+                continue;
+            }}
             StructureTemplate template = templateOptional.get();
 
             int rotationCode = placement.rotation() == -99 ? cellRotation : placement.rotation();
@@ -785,6 +794,12 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             settings.setBoundingBox(chunkBounds);
             template.placeInWorld(level, position, position, settings, placementRandom, 2);
         }}
+    }}
+
+    private final java.util.Set<String> warned = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private void warnOnce(String key, String message) {{
+        if (this.warned.add(key)) System.err.println("[Modport] " + message);
     }}
 
     private static int parseInt(String[] fields, int index, int fallback) {{
