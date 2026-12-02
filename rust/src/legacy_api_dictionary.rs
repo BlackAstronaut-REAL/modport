@@ -8825,6 +8825,30 @@ mod tests {
         assert!(has(&v18, "BiomeManager", "addSpawnBiome"));
         assert!(has(&v18, "IChunkProvider", "populate"));
         assert!(has(&v18, "ChunkProviderGenerate", "populate"));
+        assert!(has(&v18, "BiomeGenBase", "genTerrainBlocks"));
+        assert!(has(&v18, "BiomeGenBase", "generateBiomeTerrain"));
+        for (owner, method, target_owner, target_method) in [
+            ("WorldChunkManager", "getBiomeGenAt", "LevelReader", "getBiome"),
+            ("WorldChunkManager", "getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
+            ("WorldChunkManager", "loadBlockGeneratorData", "BiomeSource", "getNoiseBiome"),
+            ("WorldChunkManager", "areBiomesViable", "BiomeSource", "getBiomesWithin"),
+            ("WorldChunkManager", "findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
+            ("WorldChunkManager", "getBiomesToSpawnIn", "BiomeSource", "possibleBiomes"),
+            ("WorldChunkManager", "getRainfall", "Biome.ClimateSettings", "downfall"),
+            ("WorldChunkManager", "getTemperatureAtHeight", "Biome.ClimateSettings", "temperature"),
+            ("BiomeGenBase", "genTerrainBlocks", "ChunkGenerator", "buildSurface"),
+            ("BiomeGenBase", "generateBiomeTerrain", "ChunkGenerator", "buildSurface"),
+            ("GenLayer", "getInts", "BiomeSource", "getNoiseBiome"),
+        ] {
+            let mapping = v18.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
+                .unwrap_or_else(|| panic!("missing pre-1.12 worldgen mapping {owner}#{method}"));
+            assert!(
+                mapping.target_api_methods.iter().any(|target|
+                    target.owner == target_owner && target.method == target_method
+                ),
+                "missing pre-1.12 target worldgen contract for {owner}#{method}"
+            );
+        }
         for (owner, method, target_owner, target_method) in [
             ("BiomeManager", "addSpawnBiome", "BiomeModifier", "modify"),
             ("IChunkProvider", "populate", "ChunkGenerator", "applyBiomeDecoration"),
@@ -8910,15 +8934,15 @@ mod tests {
             ("EntityRegistry", "addSpawn", "BiomeModifier", "modify"),
             ("StructureStart", "generateStructure", "StructureStart", "placeInChunk"),
             ("StructureComponent", "addComponentParts", "StructurePiece", "postProcess"),
-            ("BiomeGenBase", "genTerrainBlocks", "ChunkGenerator", "buildSurface"),
-            ("WorldChunkManager", "getBiomeGenAt", "LevelReader", "getBiome"),
-            ("WorldChunkManager", "getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
-            ("WorldChunkManager", "loadBlockGeneratorData", "BiomeSource", "getNoiseBiome"),
-            ("WorldChunkManager", "areBiomesViable", "BiomeSource", "getBiomesWithin"),
-            ("WorldChunkManager", "findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
-            ("WorldChunkManager", "getBiomesToSpawnIn", "BiomeSource", "possibleBiomes"),
-            ("WorldChunkManager", "getRainfall", "Biome.ClimateSettings", "downfall"),
-            ("WorldChunkManager", "getTemperatureAtHeight", "Biome.ClimateSettings", "temperature"),
+
+
+
+
+
+
+
+
+
         ] {
             let mapping = v112.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
                 .unwrap_or_else(|| panic!("missing worldgen mapping {owner}#{method}"));
