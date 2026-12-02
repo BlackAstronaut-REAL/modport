@@ -684,6 +684,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovers_shadow_sea_and_molten_sea_decoration_from_compiled_biomes() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea");
+        let compiled = fixture.join("compiled");
+        let roots = vec![compiled.clone(), fixture.join("decompiled")];
+        let index = crate::compiled_registry::scan_compiled_registrations(&[compiled]).unwrap();
+        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let west = biomes.iter().find(|biome| biome.class_name == "BiomeShadowSea").unwrap();
+        let east = biomes.iter().find(|biome| biome.class_name == "BiomeMoltenSea").unwrap();
+        let band = |biome: &LegacyBiome| crate::legacy_noise_worldgen::LegacyNoiseBand {
+            biome_slug: biome.slug.clone(),
+            biome_id: format!("lostinfinity:{}", biome.slug),
+            terrain_block: "lostinfinity:seastone".to_owned(),
+            top_block: "lostinfinity:seasand".to_owned(),
+            filler_block: "lostinfinity:sandy_seastone".to_owned(),
+        };
+        let noise = LegacyNoisePlan {
+            generator_class: "ChunkGeneratorShadowSea".to_owned(),
+            west: band(west),
+            east: band(east),
+            threshold_block_x: 1600,
+            base_height: 68,
+            height_amplitude: 30.0,
+            noise_scale: 80,
+            sea_level: 0,
+            min_y: 0,
+            world_height: 256,
+            coordinate_scale: 684.412,
+            main_noise_scale_y: 350.0,
+            main_noise_scale_z: 30.0,
+            depth_noise_scale_x: 200.0,
+            depth_noise_scale_z: 200.0,
+            base_size: 8.5,
+            lower_limit_scale: 512.0,
+            upper_limit_scale: 512.0,
+            biome_base_height: 0.1,
+            biome_height_variation: 0.2,
+        };
+        let plans = scan_legacy_biome_decorations(
+            &roots, &index, &[noise], &biomes, "lostinfinity"
+        );
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].west_blocks.contains_key("seastone"));
+        assert!(plans[0].east_blocks.contains_key("igneousSeastone"));
+    }
+
+    #[test]
     fn source_registry_name_fallback_is_normalized() {
         assert_eq!(field_to_registry_name("denseKelp"), "dense_kelp");
         assert_eq!(field_to_registry_name("igneousPearlOre"), "igneous_pearl_ore");
