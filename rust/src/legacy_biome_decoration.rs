@@ -343,7 +343,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             if (random.nextInt(280) == 45) {
                 int x = chunkX + random.nextInt(8) + 8;
                 int z = chunkZ + random.nextInt(8) + 8;
-                generateRadionTower(level, new BlockPos(x, surfaceY(level, x, z), z));
+                generateRadionTower(level, random, new BlockPos(x, surfaceY(level, x, z), z));
             }
         }
         return true;
@@ -530,36 +530,46 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         }
     }
 
-    private static void generateRadionTower(WorldGenLevel level, BlockPos pos) {
-        for (int y = 0; y < 30; y++) {
-            for (int x = -2; x <= 2; x++) {
-                for (int z = -2; z <= 2; z++) {
-                    if (Math.abs(x) == 2 && Math.abs(z) == 2) continue;
-                    set(level, pos.offset(x, y, z), state("shadow_seastone"));
-                }
-            }
-        }
+    private static void generateRadionTower(WorldGenLevel level, RandomSource random, BlockPos pos) {
+        int towerHeight = 30;
         int radius = 7;
-        for (int x = -radius; x <= radius; x++) {
-            for (int z = -radius; z <= radius; z++) {
-                int d = x * x + z * z;
-                if (d > radius * radius) continue;
-                if (d >= (radius - 1) * (radius - 1)) {
-                    for (int y = 1; y <= 7; y++) set(level, pos.offset(x, 30 + y, z), state("shadow_seastone"));
-                } else if (d >= (radius - 2) * (radius - 2)) {
-                    for (int y = 1; y <= 7; y++) {
-                        BlockState block = Math.floorMod(x * 31 + z * 17 + y * 13, 6) == 0
-                            ? state("shadow_radion_ore") : state("shadow_seastone");
-                        set(level, pos.offset(x, 30 + y, z), block);
+        int wallHeight = 7;
+        int pillarHeight = 7;
+        for (int j = 0; j < towerHeight; j++) {
+            for (int i = -2; i <= 2; i++) {
+                for (int k = -2; k <= 2; k++) {
+                    if (Math.abs(i) != 2 || Math.abs(k) != 2) {
+                        if (Math.abs(i) != 2 && Math.abs(k) != 2) {
+                            set(level, pos.offset(i, j, k), state("shadow_seastone"));
+                        } else if (random.nextInt(6) == 0) {
+                            set(level, pos.offset(i, j, k), state("shadow_seastone"));
+                        }
                     }
-                } else if (x == 0 && z == 0) {
-                    for (int y = 1; y <= 7; y++) set(level, pos.offset(x, 30 + y, z), state("shadow_radion_pillar"));
                 }
-                set(level, pos.offset(x, 30, z), state("shadow_seastone"));
             }
         }
-    }
-}
+        for (int i = -radius; i <= radius; i++) {
+            for (int k = -radius; k <= radius; k++) {
+                int distance = i * i + k * k;
+                if (distance > radius * radius) continue;
+                if (distance >= (radius - 1) * (radius - 1)) {
+                    for (int j = 1; j <= wallHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k), state("shadow_seastone"));
+                    }
+                } else if (distance >= (radius - 2) * (radius - 2)) {
+                    for (int j = 1; j <= wallHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k),
+                            random.nextInt(4) == 0 ? state("shadow_radion_ore") : state("shadow_seastone"));
+                    }
+                } else if (i == 0 && k == 0) {
+                    for (int j = 1; j <= pillarHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k), state("shadow_radion_pillar"));
+                    }
+                }
+                set(level, pos.offset(i, towerHeight, k), state("shadow_seastone"));
+            }
+        }
+    }}
 "#;
     template
         .replace("@PACKAGE@", package)
