@@ -844,6 +844,33 @@ pub fn port_to_neoforge(
                     }
                 }
 
+                let detected_decoration_plans = crate::legacy_biome_decoration::scan_legacy_biome_decorations(
+                    roots, &index, &active_noise_plans, &biomes, &target_mod_id
+                );
+                if !detected_decoration_plans.is_empty() {
+                    match crate::legacy_biome_decoration::write_legacy_biome_decoration(
+                        output_root, &resources_root, &target_package, &target_mod_id,
+                        &detected_decoration_plans
+                    ) {
+                        Ok(files) => {
+                            for file in files {
+                                if file.ends_with(".java") {
+                                    generated_java_files.push(file);
+                                } else {
+                                    generated_resource_files.push(file);
+                                }
+                            }
+                            warnings.push(format!(
+                                "{} custom legacy biome decoration feature(s) were emitted at VEGETAL_DECORATION; source block references were remapped into the target namespace. Coral family geometry currently uses the bounded procedural compatibility generator.",
+                                detected_decoration_plans.len()
+                            ));
+                        }
+                        Err(error) => warnings.push(format!(
+                            "Could not emit custom legacy biome decoration feature; native terrain remains active but biome decoration was not translated: {error:#}"
+                        )),
+                    }
+                }
+
                 match crate::legacy_dimension::write_legacy_dimensions_with_generator_plans(
                     &resources_root, &target_mod_id, &dimensions, &active_grid_plans, &active_noise_plans
                 ) {
@@ -873,7 +900,7 @@ pub fn port_to_neoforge(
                             format!("block X={}", plan.threshold_block_x)
                         };
                         warnings.push(format!(
-                            "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain and biome selection were emitted; legacy cave carving and biome decoration remain untranslated.",
+                            "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain, biome selection, and recovered biome decoration were emitted; custom legacy cave carving remains untranslated.",
                             dim.slug, plan.generator_class, plan.base_height, plan.height_amplitude,
                             plan.noise_scale, boundary
                         ));
