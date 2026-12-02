@@ -203,7 +203,7 @@ fn block_map_java(plan: &LegacyBiomeDecorationPlan) -> String {
         for (field, id) in values {
             entries.push(format!(
                 "        Map.entry({}, {}),",
-                java_string(&format!("{side}_{field}")),
+                java_string(&format!("{side}_{}", field_to_registry_name(field))),
                 java_string(id)
             ));
         }
