@@ -4795,8 +4795,8 @@ public final class ModFluids {{
                 .descriptionId("fluid.{mod_id}.{fluid_id}")
                 .canConvertToSource(true)
         ));
-        {source_field} = FLUIDS.register("{fluid_id}", () -> new BaseFlowingFluid.Source({properties_field}));
-        {flowing_field} = FLUIDS.register("{flowing_id}", () -> new BaseFlowingFluid.Flowing({properties_field}));
+        {source_field} = FLUIDS.register("{fluid_id}", ModFluids::{source_factory});
+        {flowing_field} = FLUIDS.register("{flowing_id}", ModFluids::{flowing_factory});
         {block_field} = BLOCKS.register("{block_id}", () -> new LiquidBlock(
             ModFluids.{source_field}.get(),
             BlockBehaviour.Properties.of()
@@ -4818,8 +4818,18 @@ public final class ModFluids {{
         ).block(() -> ModFluids.{block_field}.get())
          .bucket(() -> ModFluids.{bucket_field}.get());
     }}
+
+    private static BaseFlowingFluid.Source {source_factory}() {{
+        return new BaseFlowingFluid.Source({properties_field});
+    }}
+
+    private static BaseFlowingFluid.Flowing {flowing_factory}() {{
+        return new BaseFlowingFluid.Flowing({properties_field});
+    }}
 "#,
             properties_field = format!("{}_PROPERTIES", java_field_name(&fluid.registry_name, "FLUID")),
+            source_factory = format!("createSource_{}", java_field_name(&fluid.registry_name, "FLUID")),
+            flowing_factory = format!("createFlowing_{}", java_field_name(&fluid.registry_name, "FLUID")),
             fluid_id = fluid.registry_name,
             block_id = fluid.block_registry_name,
             bucket_id = fluid.bucket_registry_name,
@@ -6988,6 +6998,18 @@ mod tests {
         ));
         assert!(!generated.contains(
             "new LiquidBlock(\n            () -> ModFluids.FLUID_ACID.get(),"
+        ));
+        assert!(generated.contains(
+            "FLUIDS.register(\"acid\", ModFluids::createSource_FLUID_ACID)"
+        ));
+        assert!(generated.contains(
+            "FLUIDS.register(\"flowing_acid\", ModFluids::createFlowing_FLUID_ACID)"
+        ));
+        assert!(generated.contains(
+            "private static BaseFlowingFluid.Source createSource_FLUID_ACID()"
+        ));
+        assert!(generated.contains(
+            "private static BaseFlowingFluid.Flowing createFlowing_FLUID_ACID()"
         ));
     }
 
