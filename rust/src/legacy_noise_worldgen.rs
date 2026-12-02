@@ -475,7 +475,7 @@ pub fn scan_legacy_noise_generators(
 }
 
 fn block_init_owner(source: &str) -> Option<String> {
-    let captures = Regex::new(r"(?m)^\\s*import\\s+([A-Za-z0-9_$.]+)\\.BlockInit\\s*;")
+    let captures = Regex::new(r"(?m)^\s*import\s+([A-Za-z0-9_$.]+)\.BlockInit\s*;")
         .ok()?.captures(source)?;
     Some(captures.get(1)?.as_str().replace('.', "/") + "/BlockInit")
 }
