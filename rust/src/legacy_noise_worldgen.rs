@@ -53,6 +53,7 @@ struct NoiseSourceHeader {
     height_amplitude: f64,
     noise_scale: i32,
     sea_level: i32,
+    min_y: i32,
     world_height: i32,
 }
 
@@ -764,6 +765,7 @@ mod tests {
         assert_eq!(header.height_amplitude, 30.0);
         assert_eq!(header.noise_scale, 80);
         assert_eq!(header.sea_level, 0);
+        assert_eq!(header.min_y, 0);
         assert_eq!(header.world_height, 256);
     }
 
