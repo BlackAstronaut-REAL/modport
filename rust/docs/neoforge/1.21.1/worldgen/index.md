@@ -28,6 +28,12 @@ Do not translate an entire legacy `populate` method into one arbitrary callback.
 | `BiomeGenBase.getSpawnableList`, `IChunkGenerator.getPossibleCreatures`, `EntityRegistry.addSpawn` | `MobSpawnSettings`, `ChunkGenerator.getMobsAt`, and `BiomeModifier` |
 | `WorldProvider.registerWorldChunkManager` | A dimension-specific `BiomeSource.getNoiseBiome` and its `possibleBiomes` set |
 | `NoiseGeneratorOctaves`, `NoiseGeneratorPerlin` | `RandomState`, `NormalNoise`, and, where the source is density-router based, `NoiseRouter` |
+| `NoiseGeneratorImproved.populateNoiseArray` | `NormalNoise` / density functions, preserving the full seeded 3D interpolation and array layout |
+| `GenLayer`, `BiomeProvider` | A custom `BiomeSource`; preserve layer chains, seed recurrence, quart sampling and allowed-biome queries |
+| `MapGenCaves`, `MapGenRavine` | `ConfiguredWorldCarver` / `WorldCarver` in the CARVERS stage, never a placed feature |
+| `WorldGenLiquids`, `WorldGenDungeons` | A configured/placed feature or custom feature; dungeons may need structure-piece treatment for block entities and loot |
+
+The legacy dictionary now includes the 1.12.2 octave and improved-noise internals, Perlin region sampling, GenLayer seed/sample methods, BiomeProvider queries, cave/ravine tunnel carving hooks, and liquid/dungeon generator entry points. These are all marked as adapters or manual reconstructions where their old array, ID, random-stream or carving-mask contracts do not match a direct modern method rename.
 
 The alias catalogue is intentionally explicit: a source method may contribute to more than one target stage. A legacy block-array/primer algorithm cannot be considered ported merely because the class name maps to `ChunkGenerator`.
 
