@@ -594,8 +594,40 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         }
     }
 
+    private static final class LegacySplitBiomeSource extends BiomeSource {
+        private static final MapCodec<LegacySplitBiomeSource> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+            Biome.CODEC.fieldOf("west").forGetter(source -> source.west),
+            Biome.CODEC.fieldOf("east").forGetter(source -> source.east),
+            Codec.INT.fieldOf("threshold_quart").forGetter(source -> source.thresholdQuart)
+        ).apply(instance, LegacySplitBiomeSource::new));
+
+        private final Holder<Biome> west;
+        private final Holder<Biome> east;
+        private final int thresholdQuart;
+
+        LegacySplitBiomeSource(Holder<Biome> west, Holder<Biome> east, int thresholdQuart) {
+            this.west = west;
+            this.east = east;
+            this.thresholdQuart = thresholdQuart;
+        }
+
+        @Override
+        protected MapCodec<? extends BiomeSource> codec() {
+            return CODEC;
+        }
+
+        @Override
+        protected Stream<Holder<Biome>> collectPossibleBiomes() {
+            return Stream.of(this.west, this.east).distinct();
+        }
+
+        @Override
+        public Holder<Biome> getNoiseBiome(int quartX, int quartY, int quartZ, Climate.Sampler sampler) {
+            return quartX < this.thresholdQuart ? this.west : this.east;
+        }
+    }
+
     public static final MapCodec<LegacyNoiseChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
-        BiomeSource.CODEC.fieldOf("biome_source").forGetter(LegacyNoiseChunkGenerator::getBiomeSource),
         TerrainBand.CODEC.fieldOf("west").forGetter(generator -> generator.west),
         TerrainBand.CODEC.fieldOf("east").forGetter(generator -> generator.east),
         Codec.INT.optionalFieldOf("biome_x_threshold", 2147483647).forGetter(generator -> generator.biomeThresholdX),
@@ -620,10 +652,11 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     private final LegacyNoiseProfile profile;
     private volatile LegacyNoiseData cachedNoise;
 
-    public LegacyNoiseChunkGenerator(BiomeSource biomeSource, TerrainBand west, TerrainBand east,
+    public LegacyNoiseChunkGenerator(TerrainBand west, TerrainBand east,
             int biomeThresholdX, int baseHeight, double heightAmplitude, int noiseScale,
             int seaLevel, int minY, int worldHeight, LegacyNoiseProfile profile) {
-        super(biomeSource, biome -> biome.value().getGenerationSettings());
+        super(new LegacySplitBiomeSource(west.biome(), east.biome(),
+            Math.floorDiv(biomeThresholdX, 4)), biome -> biome.value().getGenerationSettings());
         this.west = west;
         this.east = east;
         this.biomeThresholdX = biomeThresholdX;
@@ -653,12 +686,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> createBiomes(RandomState randomState, Blender blender,
             StructureManager structureManager, ChunkAccess chunk) {
-        int thresholdQuart = Math.floorDiv(this.biomeThresholdX, 4);
-        chunk.fillBiomesFromNoise(
-            (quartX, quartY, quartZ, sampler) ->
-                quartX < thresholdQuart ? this.west.biome() : this.east.biome(),
-            randomState.sampler()
-        );
+        chunk.fillBiomesFromNoise(this.getBiomeSource()::getNoiseBiome, randomState.sampler());
         return CompletableFuture.completedFuture(chunk);
     }
 
@@ -1389,6 +1417,10 @@ mod tests {
         assert!(source.contains("legacyColumnStates"));
         assert!(source.contains("coldEnoughToSnow"));
         assert!(source.contains("type.isOpaque().test"));
+        assert!(source.contains("LegacySplitBiomeSource"));
+        assert!(source.contains("collectPossibleBiomes"));
+        assert!(source.contains("getNoiseBiome(int quartX, int quartY, int quartZ"));
+        assert!(source.contains("Math.floorDiv(biomeThresholdX, 4)"));
         assert!(source.contains("chunk.fillBiomesFromNoise"));
         assert!(source.contains("CompletableFuture<ChunkAccess> createBiomes"));
         assert!(source.contains("chunk.setBlockState(position, terrain, false)"));
