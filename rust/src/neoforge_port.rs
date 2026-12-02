@@ -3537,9 +3537,11 @@ fn generate_projectile_launcher_java(
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
+import {package}.entity.{projectile_class};
 import {package}.registry.ModEntities;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -8237,6 +8239,12 @@ mod tests {
         let projectile_launcher = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/item/ProjectileLauncherRubyOrb.java")).unwrap();
         assert!(projectile_launcher.contains("InteractionResultHolder.sidedSuccess"));
         assert!(projectile_launcher.contains("shootFromRotation"));
+        assert!(projectile_launcher.contains(
+            "import com.modport.oldmod.entity.ConvertedProjectileRubyOrbProjectile;"
+        ), "launcher must import its generated projectile entity from the sibling package");
+        assert!(projectile_launcher.contains(
+            "import net.minecraft.world.InteractionHand;"
+        ), "launcher must import the NeoForge/Minecraft hand enum used by Item#use");
         let items_with_projectile = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java")).unwrap();
         assert!(items_with_projectile.contains("new com.modport.oldmod.item.ProjectileLauncherRubyOrb"));
         assert!(output.join("src/main/resources/assets/oldmod/blockstates/ruby_ore.json").is_file());
