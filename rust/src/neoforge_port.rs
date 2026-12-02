@@ -480,7 +480,9 @@ pub fn port_to_neoforge(
         Err(error) => warnings.push(format!("Could not normalize copied model texture references: {error:#}")),
     }
 
-    let (mut native_fluids, fluid_discovery_warnings) = discover_native_fluids(roots, &block_sources)?;
+    let resource_fallbacks = discover_blockstate_fallbacks(roots, &source_mod_id, &mut warnings);
+    let fluid_candidates: Vec<BlockSource> = block_sources.iter().chain(resource_fallbacks.iter()).cloned().collect();
+    let (mut native_fluids, fluid_discovery_warnings) = discover_native_fluids(roots, &fluid_candidates)?;
     warnings.extend(fluid_discovery_warnings);
     let (fluid_texture_files, fluid_texture_warnings) =
         normalize_fluid_textures(&resources_root, &target_mod_id, &mut native_fluids)?;
@@ -518,7 +520,6 @@ pub fn port_to_neoforge(
     let registered_block_ids: BTreeSet<String> = all_block_sources.iter()
         .map(|source| normalized_block_id(&source.registry_name))
         .collect();
-    let resource_fallbacks = discover_blockstate_fallbacks(roots, &source_mod_id, &mut warnings);
     all_block_sources.extend(resource_fallbacks.into_iter().filter(|source| {
         !registered_block_ids.contains(&normalized_block_id(&source.registry_name))
     }));

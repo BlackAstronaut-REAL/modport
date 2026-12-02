@@ -177,6 +177,23 @@ fn block_constructor_fluid_id(
     fluid_fields.values().find(|id| id.as_str() == block_id.as_str()).cloned()
 }
 
+/// 1.12 `forge:fluid` blockstates (`"custom": {"fluid": "<id>"}`) name their Fluid directly, which
+/// is the only link available when the mod ships compiled and no Java source can be searched.
+fn blockstate_fluid_id(block: &BlockSource) -> Option<String> {
+    if !block.source_path.to_ascii_lowercase().ends_with(".json") { return None; }
+    let text = std::fs::read_to_string(&block.source_path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let variants = value.get("variants")?.as_object()?;
+    for variant in variants.values() {
+        let variant = if let Some(array) = variant.as_array() { array.first()? } else { variant };
+        if variant.get("model").and_then(|m| m.as_str()) != Some("forge:fluid") { continue; }
+        let id = variant.get("custom")?.get("fluid")?.as_str()?;
+        let id = normalize_id(id);
+        if !id.is_empty() { return Some(id); }
+    }
+    None
+}
+
 /// Find registered legacy fluid blocks and link them to the Fluid field passed
 /// to their constructor. This intentionally requires a recoverable fluid
 /// registration and a fluid-block superclass; ordinary liquid-looking blocks
@@ -190,8 +207,9 @@ pub fn discover_native_fluids(
     let mut fluids = Vec::new();
     let mut warnings = Vec::new();
 
-    for block in blocks.iter().filter(|block| is_legacy_fluid_block(block)) {
-        let Some(fluid_id) = block_constructor_fluid_id(block, &sources, &fluid_fields) else {
+    for block in blocks.iter().filter(|block| is_legacy_fluid_block(block) || blockstate_fluid_id(block).is_some()) {
+        let Some(fluid_id) = block_constructor_fluid_id(block, &sources, &fluid_fields)
+            .or_else(|| blockstate_fluid_id(block)) else {
             warnings.push(format!(
                 "Fluid block '{}' ({}) was detected but its Fluid registry field could not be linked; it was left on the ordinary block path.",
                 block.registry_name, block.class_name

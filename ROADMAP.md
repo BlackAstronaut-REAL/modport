@@ -273,9 +273,16 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 - [ ] Nonexistence dimension: blank tiles remain in the grid. Grandmaster Outpost's incomplete structures are likely the same cause (partial template placement). Next step is a game log with the `[Modport]` skipped-tile lines.
 - [ ] `holodeckpiece` template (49 Grandmaster placements) does not exist.
 - [ ] Cartographer realms (top/mid/bot): random labyrinth generation is not ported; the dimensions are empty void.
-- [ ] Block textures missing when placed: mushweed, champion heat trap, concentrated acid (fluid), and likely more.
-- [ ] Block properties do not all port, especially light emission.
+- [x] Active-state block textures (mushweed, champion heat trap). [ ] concentrated acid (fluid) still untextured.
+- [x] Block properties (light, hardness, sounds) recovered from bytecode.
 - [ ] Some stair/slab/log-model blocks are still broken (others now work).
 - [ ] Transparent full blocks should render with mipmaps.
 - [ ] Item lore colors are still not all discovered.
 - [x] Mob sounds, laser field transparency, armor head rotation.
+
+## 10. OreSpawn (1.7.10) port follow-ups
+- [ ] Many broken textures.
+- [ ] No animation logic; premade head/part logic is also broken.
+- [ ] Armor issues.
+- [ ] Block issues.
+- [ ] Mob issues.
