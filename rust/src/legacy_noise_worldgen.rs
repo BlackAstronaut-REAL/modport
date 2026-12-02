@@ -496,6 +496,21 @@ fn cave_registry_id(class_name: &str) -> String {
     out.trim_matches('_').to_owned()
 }
 
+fn fallback_block_field_id(field: &str) -> String {
+    let mut value = String::new();
+    for (index, ch) in field.chars().enumerate() {
+        if ch.is_ascii_uppercase() && index > 0 {
+            value.push('_');
+        }
+        if ch.is_ascii_alphanumeric() {
+            value.push(ch.to_ascii_lowercase());
+        } else if !value.ends_with('_') {
+            value.push('_');
+        }
+    }
+    value.trim_matches('_').to_owned()
+}
+
 /// Recover a custom MapGenCaves subclass that is declared beside a recovered
 /// octave-noise generator. This is source-driven: class names are only used to
 /// locate the companion file; the replacement/floor behavior comes from the
@@ -561,8 +576,10 @@ pub fn scan_legacy_cave_generators(
                 let (Some(allowed_field), Some((floor_y, floor_field))) =
                     (allowed_field, floor_field_and_y) else { continue };
 
-                let Some(allowed_block) = static_block_registry_id(index, roots, &owner, &allowed_field) else { continue };
-                let Some(below_floor_block) = static_block_registry_id(index, roots, &owner, &floor_field) else { continue };
+                let allowed_block = static_block_registry_id(index, roots, &owner, &allowed_field)
+                    .unwrap_or_else(|| fallback_block_field_id(&allowed_field));
+                let below_floor_block = static_block_registry_id(index, roots, &owner, &floor_field)
+                    .unwrap_or_else(|| fallback_block_field_id(&floor_field));
                 if allowed_block.is_empty() || below_floor_block.is_empty() {
                     continue;
                 }
