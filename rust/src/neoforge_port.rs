@@ -2479,6 +2479,10 @@ fn discover_blockstate_fallbacks(
     let mut output = Vec::new();
     let mut seen = BTreeSet::new();
     let excluded_namespaces = ["minecraft", "forge", "neoforge", "fabric", "quilt", "c", "builtin"];
+    // Hardness, light and sounds live in the registration code, not in blockstate JSON.
+    let instance_fragments = crate::compiled_registry::scan_compiled_registrations(roots)
+        .map(|index| crate::compiled_block_properties::scan_block_instance_fragments(&index))
+        .unwrap_or_default();
 
     for root in roots {
         if !root.is_dir() { continue; }
@@ -2550,12 +2554,13 @@ fn discover_blockstate_fallbacks(
                     let Some(id) = path.file_stem().and_then(|value| value.to_str()).map(str::to_owned) else { continue };
                     let key = format!("{}:{}", namespace.to_ascii_lowercase(), id.to_ascii_lowercase());
                     if !seen.insert(key) { continue; }
+                    let recovered_text = instance_fragments.get(&id.to_ascii_lowercase()).cloned().unwrap_or_default();
                     output.push(BlockSource {
                         class_name: "ResourceBlockstateFallback".to_owned(),
                         superclass: "Block".to_owned(),
                         registry_name: id,
                         source_path: path.to_string_lossy().replace('\\', "/"),
-                        source_text: String::new(),
+                        source_text: recovered_text,
                     });
                 }
             }

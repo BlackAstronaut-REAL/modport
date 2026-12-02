@@ -130,6 +130,22 @@ fn class_for_name<'a>(index: &'a CompiledRegistryIndex, internal_name: &str) -> 
 }
 
 fn sound_type(value: &str) -> Option<&'static str> {
+    // 1.12 SoundType constants as they appear in obfuscated bytecode.
+    match value.rsplit('.').next().unwrap_or(value) {
+        "field_185848_a" => return Some("WOOD"),
+        "field_185849_b" => return Some("GRAVEL"),
+        "field_185850_c" => return Some("GRASS"),
+        "field_185851_d" => return Some("STONE"),
+        "field_185852_e" => return Some("METAL"),
+        "field_185853_f" => return Some("GLASS"),
+        "field_185854_g" => return Some("WOOL"),
+        "field_185855_h" => return Some("SAND"),
+        "field_185856_i" => return Some("SNOW"),
+        "field_185857_j" => return Some("LADDER"),
+        "field_185858_k" => return Some("ANVIL"),
+        "field_185859_l" => return Some("SLIME"),
+        _ => {}
+    }
     let lower = value.to_ascii_lowercase();
     if lower.contains("wood") { Some("WOOD") }
     else if lower.contains("gravel") { Some("GRAVEL") }
@@ -198,7 +214,13 @@ fn record_call(
             }
             properties.insert("requires_correct_tool".into(), json!(true));
         }
-        "setTickRandomly" | "func_149663_c" => {
+        "setRegistryName" => {
+            if let Some(text) = as_text(first) {
+                let name = text.rsplit(':').next().unwrap_or(&text).to_owned();
+                properties.insert("registry_name".into(), json!(name));
+            }
+        }
+        "setTickRandomly" | "func_149675_a" => {
             if let Some(value) = as_bool(first) {
                 properties.insert("random_ticks".into(), json!(value));
             }
@@ -374,7 +396,10 @@ fn number_text(value: &Value) -> Option<String> {
 }
 
 pub fn source_fragment(index: &CompiledRegistryIndex, class_name: &str) -> String {
-    let properties = extract_block_properties(index, class_name);
+    fragment_from_properties(&extract_block_properties(index, class_name))
+}
+
+fn fragment_from_properties(properties: &Map<String, Value>) -> String {
     if properties.is_empty() { return String::new(); }
     let mut output = String::from("\n/* Recovered from compiled block constructor bytecode. */\n");
     let hardness = properties.get("hardness").and_then(number_text);
@@ -532,5 +557,153 @@ mod tests {
         assert_eq!(normalized["random_ticks"], true);
         assert_eq!(normalized["harvest_level"], 2);
         assert_eq!(normalized["destroy_tool"], "Pickaxe");
+    }
+}
+
+#[derive(Clone)]
+enum Item {
+    Val(ValueOnStack),
+    Inst(usize),
+}
+
+struct Instance {
+    properties: Map<String, Value>,
+    name: Option<String>,
+}
+
+fn extends_block(index: &CompiledRegistryIndex, internal_name: &str) -> bool {
+    let mut current = internal_name.to_owned();
+    for _ in 0..16 {
+        if current == "net/minecraft/block/Block" { return true; }
+        let Some(class) = class_for_name(index, &current) else {
+            // The chain left the mod's own classes at a vanilla block type (BlockBush, BlockPane...).
+            return current.starts_with("net/minecraft/block/");
+        };
+        let Some(parent) = class.super_name() else { return false };
+        current = parent.to_owned();
+    }
+    false
+}
+
+fn values(items: Vec<Item>) -> Vec<ValueOnStack> {
+    items.into_iter().map(|item| match item { Item::Val(v) => v, Item::Inst(_) => ValueOnStack::Unknown }).collect()
+}
+
+/// Recovers per-block properties from registration code such as
+/// `FIELD = new BlockBasic("name").setLightLevel(0.5F)` stored with `putstatic`. Legacy mods
+/// build hundreds of blocks from a few shared classes, so the class alone cannot say which
+/// block glows or how hard it is. Keys are lower-case registry names without a namespace.
+pub fn scan_block_instance_fragments(index: &CompiledRegistryIndex) -> std::collections::BTreeMap<String, String> {
+    let mut output = std::collections::BTreeMap::new();
+    for class in index.parsed_classes.values() {
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            if !instructions.iter().any(|i| i.opcode == 0xb3) { continue; }
+            let mut instances: Vec<Instance> = Vec::new();
+            let mut stack: Vec<Item> = Vec::new();
+            let mut locals = vec![Item::Val(ValueOnStack::Unknown); code.max_locals as usize + 1];
+            let mut active = BTreeSet::new();
+            let pop_item = |stack: &mut Vec<Item>| stack.pop().unwrap_or(Item::Val(ValueOnStack::Unknown));
+            for instruction in &instructions {
+                if let Some(value) = literal(class, instruction) { stack.push(Item::Val(value)); continue; }
+                if let Some(local) = load_local(instruction) {
+                    stack.push(locals.get(local).cloned().unwrap_or(Item::Val(ValueOnStack::Unknown)));
+                    continue;
+                }
+                if let Some(local) = store_local(instruction) {
+                    let item = pop_item(&mut stack);
+                    if let Some(target) = locals.get_mut(local) { *target = item; }
+                    continue;
+                }
+                match instruction.opcode {
+                    0x01 => stack.push(Item::Val(ValueOnStack::Unknown)),
+                    0x57 => { pop_item(&mut stack); }
+                    0x58 => { pop_item(&mut stack); pop_item(&mut stack); }
+                    0x59 => { let top = stack.last().cloned().unwrap_or(Item::Val(ValueOnStack::Unknown)); stack.push(top); }
+                    0xbb => {
+                        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        match class.class_name(cp) {
+                            Some(name) if extends_block(index, name) => {
+                                instances.push(Instance { properties: Map::new(), name: None });
+                                stack.push(Item::Inst(instances.len() - 1));
+                            }
+                            _ => stack.push(Item::Val(ValueOnStack::Unknown)),
+                        }
+                    }
+                    0xb2 => {
+                        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        stack.push(Item::Val(match class.member_reference(cp) {
+                            Some((owner, field, _)) => ValueOnStack::Enum(format!("{}.{field}", owner.rsplit('/').next().unwrap_or(&owner))),
+                            None => ValueOnStack::Unknown,
+                        }));
+                    }
+                    0xb3 => {
+                        if let Item::Inst(id) = pop_item(&mut stack) {
+                            let instance = &instances[id];
+                            let name = instance.properties.get("registry_name").and_then(Value::as_str)
+                                .map(str::to_owned).or_else(|| instance.name.clone());
+                            if let Some(name) = name {
+                                let fragment = fragment_from_properties(&instance.properties);
+                                if !fragment.is_empty() { output.insert(name.to_ascii_lowercase(), fragment); }
+                            }
+                        }
+                    }
+                    0xb4 => { pop_item(&mut stack); stack.push(Item::Val(ValueOnStack::Unknown)); }
+                    0xb5 => { pop_item(&mut stack); pop_item(&mut stack); }
+                    0xb6..=0xb9 => {
+                        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let Some((owner, name, descriptor)) = class.member_reference(cp) else { continue };
+                        let Some(parsed) = parse_method_descriptor(&descriptor).ok() else { continue };
+                        let count = parsed.argument_value_count();
+                        let split = stack.len().saturating_sub(count);
+                        let mut raw = stack.split_off(split);
+                        while raw.len() < count { raw.insert(0, Item::Val(ValueOnStack::Unknown)); }
+                        let args = values(raw);
+                        let receiver = if instruction.opcode == 0xb8 { Item::Val(ValueOnStack::Unknown) } else { pop_item(&mut stack) };
+                        match receiver {
+                            Item::Inst(id) if name == "<init>" => {
+                                if let Some(owner_class) = class_for_name(index, &owner) {
+                                    if let Some(constructor) = owner_class.methods.iter()
+                                        .find(|candidate| candidate.name == "<init>" && candidate.descriptor == descriptor)
+                                    {
+                                        execute_constructor(index, owner_class, constructor, &args, &mut instances[id].properties, &mut active, 0);
+                                    }
+                                }
+                                instances[id].name = args.iter().find_map(|value| as_text(Some(value)));
+                            }
+                            Item::Inst(id) => {
+                                record_call(&name, &args, &mut instances[id].properties);
+                                if !matches!(parsed.return_type, JvmType::Void) {
+                                    stack.push(if parsed.return_type.is_reference() { Item::Inst(id) } else { Item::Val(ValueOnStack::Unknown) });
+                                }
+                            }
+                            _ => {
+                                if !matches!(parsed.return_type, JvmType::Void) { stack.push(Item::Val(ValueOnStack::Unknown)); }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    output
+}
+
+#[cfg(test)]
+mod debug_probe {
+    #[test]
+    #[ignore]
+    fn probe_real_mod() {
+        let Ok(root) = std::env::var("MODPORT_PROBE_ROOT") else { return };
+        let index = crate::compiled_registry::scan_compiled_registrations(&[std::path::PathBuf::from(root)]).unwrap();
+        let fragments = super::scan_block_instance_fragments(&index);
+        println!("INSTANCES {} light={} ", fragments.len(), fragments.values().filter(|f| f.contains("lightLevel")).count());
+        for key in ["champion_heat_trap", "mushweed", "concentrated_acid"] { println!("FRAG {key}: {:?}", fragments.get(key)); }
+        for class in ["BlockBasic", "BlockCappedPlant", "BlockBasicBoolState", "BlockBasicGlass"] {
+            let props = super::extract_block_properties(&index, class);
+            println!("{class}: {props:?} | fragment: {:?}", super::source_fragment(&index, class));
+        }
     }
 }
