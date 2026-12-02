@@ -244,6 +244,48 @@ pub fn relocate_structure_templates(resources_root: &Path) -> Result<Vec<String>
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn diagnostic_dump_shadow_sea_biome_worldgen_calls() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea/compiled");
+        let roots = vec![root];
+        let index = crate::compiled_registry::scan_compiled_registrations(&roots).unwrap();
+        let mut dump = Vec::<String>::new();
+        for simple in ["BiomeShadowSea", "BiomeMoltenSea", "BiomeProviderShadowSea", "WorldProviderShadowSea"] {
+            let Some(class) = index.parsed_classes.values().find(|c| c.this_name()
+                .is_some_and(|name| name.rsplit('/').next() == Some(simple))) else { continue };
+            dump.push(format!("CLASS {} extends {:?}", simple, class.super_name()));
+            for method in class.methods.iter().filter(|m| m.code.is_some()) {
+                let Some(code) = method.code.as_ref() else { continue };
+                let Ok(instructions) = decode_instructions(&code.code) else { continue };
+                let mut calls = Vec::new();
+                for instruction in instructions {
+                    if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9 | 0xbb) && instruction.operands.len() >= 2 {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if instruction.opcode == 0xbb {
+                            if let Some(name) = class.class_name(index) { calls.push(format!("{} NEW {}", instruction.offset, name)); }
+                        } else if let Some((owner, name, desc)) = class.member_reference(index) {
+                            calls.push(format!("{} {}.{}{}", instruction.offset, owner, name, desc));
+                        }
+                    } else if matches!(instruction.opcode, 0x12 | 0x13 | 0x14) {
+                        let index = if instruction.opcode == 0x12 {
+                            instruction.operands.first().copied().map(u16::from)
+                        } else { instruction.operands.get(..2).map(|b| u16::from_be_bytes([b[0],b[1]])) };
+                        if let Some(value) = index.and_then(|idx| class.constant(idx)) {
+                            if matches!(value, crate::bytecode::ConstantValue::String(_) | crate::bytecode::ConstantValue::Integer(_) | crate::bytecode::ConstantValue::Float(_)) {
+                                calls.push(format!("{} CONST {:?}", instruction.offset, value));
+                            }
+                        }
+                    }
+                }
+                if !calls.is_empty() { dump.push(format!("METHOD {}{}: {}", method.name, method.descriptor, calls.join(" | "))); }
+            }
+        }
+        panic!("SHADOW_SEA_BYTECODE_DUMP\n{}", dump.join("\n"));
+    }
+
     use super::*;
 
     #[test]
