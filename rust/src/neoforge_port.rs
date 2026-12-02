@@ -27,6 +27,7 @@ use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeRecipeReport};
 use crate::native_block_entity::discover_block_entities;
+use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
@@ -193,6 +194,7 @@ pub struct NeoForgePortReport {
     pub detected_legacy_api_methods: Vec<LegacyApiMethodMapping>,
     pub target_api_knowledge: Vec<TargetApiMethod>,
     pub blocks: Vec<NativeBlockPlan>,
+    pub fluids: Vec<NativeFluidSource>,
     pub block_entities: Vec<NativeBlockEntityPlan>,
     pub custom_guis: Vec<NativeGuiPlan>,
     pub entities: Vec<NativeEntityPlan>,
@@ -478,6 +480,22 @@ pub fn port_to_neoforge(
         Err(error) => warnings.push(format!("Could not normalize copied model texture references: {error:#}")),
     }
 
+    let (mut native_fluids, fluid_discovery_warnings) = discover_native_fluids(roots, &block_sources)?;
+    warnings.extend(fluid_discovery_warnings);
+    let (fluid_texture_files, fluid_texture_warnings) =
+        normalize_fluid_textures(&resources_root, &target_mod_id, &mut native_fluids)?;
+    warnings.extend(fluid_texture_warnings);
+    for fluid in &mut native_fluids {
+        fluid.source_path = prepared.display_source_path(&fluid.source_path);
+    }
+    warnings.extend(native_fluids.iter().flat_map(|fluid| fluid.warnings.iter().cloned()));
+    if !native_fluids.is_empty() {
+        warnings.push(format!(
+            "Reconstructed {} legacy fluid(s) as native NeoForge source/flowing fluids, liquid blocks, buckets and client texture extensions.",
+            native_fluids.len()
+        ));
+    }
+
     let native_recipes = export_native_recipes(roots, &resources_root, &source_mod_id, &target_mod_id)?;
     warnings.extend(native_recipes.warnings.iter().cloned());
     if !native_recipes.generated.is_empty() {
@@ -532,6 +550,9 @@ pub fn port_to_neoforge(
     }
     deduplicate_items(&mut item_records, &mut warnings);
     deduplicate_blocks(&mut block_records, &mut warnings);
+    let converted_fluid_block_ids: BTreeSet<String> = native_fluids.iter()
+        .map(|fluid| fluid.block_registry_name.clone()).collect();
+    block_records.retain(|block| !converted_fluid_block_ids.contains(&block.id));
     for block in &mut block_records {
         if let Some(render_info) = crate::block_model_bridge::source_block_model_render_info(
             roots, &source_mod_id, &block.id
@@ -624,6 +645,20 @@ pub fn port_to_neoforge(
         &resources_root,
         &target_mod_id,
     )?;
+    let mut occupied_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
+    occupied_item_ids.extend(tool_records.iter().map(|tool| tool.id.clone()));
+    occupied_item_ids.extend(native_armors.iter().flat_map(|armor| armor.pieces.iter().map(|piece| piece.id.clone())));
+    for fluid in &mut native_fluids {
+        let base = format!("{}_bucket", fluid.registry_name);
+        let mut candidate = base.clone();
+        let mut suffix = 2usize;
+        while occupied_item_ids.contains(&candidate) {
+            candidate = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        fluid.bucket_registry_name = candidate.clone();
+        occupied_item_ids.insert(candidate);
+    }
     let native_armor_models = collect_native_armor_models(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
@@ -706,6 +741,7 @@ pub fn port_to_neoforge(
         &item_records,
         &tool_records,
         &block_records,
+        &native_fluids,
         &native_armors,
         &native_entities,
         &native_block_entities,
@@ -716,10 +752,10 @@ pub fn port_to_neoforge(
         &native_armor_models,
         &legacy_item_actions,
     )?;
-    let generated_resource_files = write_native_resources(
-        &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors
+    let mut generated_resource_files = write_native_resources(
+        &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
-    let mut generated_resource_files = generated_resource_files;
+    generated_resource_files.extend(fluid_texture_files);
     match crate::legacy_biome::relocate_structure_templates(&resources_root) {
         Ok(files) if !files.is_empty() => {
             warnings.push(format!(
@@ -1013,7 +1049,7 @@ pub fn port_to_neoforge(
             detected_item_methods.len()
         ));
     }
-    if items.is_empty() && blocks.is_empty() {
+    if items.is_empty() && blocks.is_empty() && native_fluids.is_empty() {
         warnings.push("No registered Java/bytecode item or block subclasses were recovered. The project contains copied resources and source analysis only.".to_owned());
     }
     if !entities.is_empty() {
@@ -1059,6 +1095,7 @@ pub fn port_to_neoforge(
         detected_legacy_api_methods,
         target_api_knowledge,
         blocks,
+        fluids: native_fluids.clone(),
         block_entities: native_block_entities,
         custom_guis: native_guis,
         entities,
@@ -1113,6 +1150,7 @@ pub fn port_to_neoforge(
             "items": report.items.iter().filter(|item| !["Sword", "Axe", "Pickaxe", "Shovel", "Hoe", "Bow", "Fishing Rod", "Shears"].contains(&item.kind.as_str())).count(),
             "tools_and_weapons": report.items.iter().filter(|item| ["Sword", "Axe", "Pickaxe", "Shovel", "Hoe", "Bow", "Fishing Rod", "Shears"].contains(&item.kind.as_str())).count(),
             "blocks": report.blocks.len(),
+            "fluids": report.fluids.len(),
             "block_entity_placeholders": report.block_entities.iter().filter(|entity| !entity.associated_blocks.is_empty()).count(),
             "armor_sets": report.armor_sets.len(),
             "armor_pieces": report.armor_sets.iter().map(|armor| armor.registry_names.len()).sum::<usize>(),
@@ -2670,6 +2708,7 @@ fn native_creative_tab_assignments(
 fn generate_creative_tabs_java(
     package: &str,
     assignments: &BTreeMap<String, BTreeSet<String>>,
+    fluids: &[NativeFluidSource],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -2692,6 +2731,14 @@ public final class ModCreativeTabs {{
         ));
         for field in fields {
             body.push_str(&format!("            event.accept(ModItems.{field}.get());\n"));
+        }
+        body.push_str("        }\n");
+    }
+    if !fluids.is_empty() {
+        body.push_str("        if (event.getTabKey().equals(CreativeModeTabs.INGREDIENTS)) {\n");
+        for fluid in fluids {
+            let bucket_field = java_field_name(&fluid.registry_name, "FLUID_BUCKET");
+            body.push_str(&format!("            event.accept(ModFluids.{bucket_field}.get());\n"));
         }
         body.push_str("        }\n");
     }
@@ -2847,6 +2894,7 @@ fn write_native_registries(
     items: &[ItemRecord],
     tools: &[ToolRecord],
     blocks: &[BlockRecord],
+    fluids: &[NativeFluidSource],
     armors: &[ArmorSetRecord],
     entities: &[EntityMetadata],
     block_entities: &[NativeBlockEntityPlan],
@@ -2870,11 +2918,19 @@ fn write_native_registries(
         format!("src/main/java/{}/registry/ModBlocks.java", package.replace('.', "/")),
         format!("src/main/java/{}/registry/ModItems.java", package.replace('.', "/")),
     ];
+    if !fluids.is_empty() {
+        fs::write(registry_root.join("ModFluids.java"), generate_mod_fluids_java(package, mod_id, fluids))?;
+        generated.push(format!("src/main/java/{}/registry/ModFluids.java", package.replace('.', "/")));
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&client_root)?;
+        fs::write(client_root.join("ModFluidClient.java"), generate_mod_fluid_client_java(package, fluids))?;
+        generated.push(format!("src/main/java/{}/client/ModFluidClient.java", package.replace('.', "/")));
+    }
 
-    if !creative_tabs.is_empty() {
+    if !creative_tabs.is_empty() || !fluids.is_empty() {
         fs::write(
             registry_root.join("ModCreativeTabs.java"),
-            generate_creative_tabs_java(package, creative_tabs),
+            generate_creative_tabs_java(package, creative_tabs, fluids),
         )?;
         generated.push(format!(
             "src/main/java/{}/registry/ModCreativeTabs.java",
@@ -3022,9 +3078,16 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() {
+    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
-            package, mod_id, !armors.is_empty(), !entities.is_empty(), !guis.is_empty()
+            package,
+            mod_id,
+            !armors.is_empty(),
+            !entities.is_empty(),
+            !entities.is_empty() || !projectiles.is_empty(),
+            !active_block_entities.is_empty(),
+            !guis.is_empty(),
+            !fluids.is_empty(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -4611,16 +4674,29 @@ fn find_entity_texture(resources_root: &Path, mod_id: &str, entity: &EntityMetad
     Some(path.strip_prefix(&namespace_root).ok()?.to_string_lossy().replace('\\', "/"))
 }
 
-fn generate_mod_entrypoint(package: &str, mod_id: &str, has_armors: bool, has_entities: bool, has_guis: bool) -> String {
+fn generate_mod_entrypoint(
+    package: &str,
+    mod_id: &str,
+    has_armors: bool,
+    has_entities: bool,
+    has_entity_registry: bool,
+    has_block_entities: bool,
+    has_guis: bool,
+    has_fluids: bool,
+) -> String {
     let mut body = format!(r#"package {package};
 
-import {package}.registry.ModBlockEntities;
 import {package}.registry.ModBlocks;
-import {package}.registry.ModEntities;
 import {package}.registry.ModItems;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 "#);
+    if has_entity_registry {
+        body.push_str(&format!("import {package}.registry.ModEntities;\n"));
+    }
+    if has_block_entities {
+        body.push_str(&format!("import {package}.registry.ModBlockEntities;\n"));
+    }
     if has_armors {
         body.push_str(&format!("import {package}.registry.ModArmorMaterials;\n"));
     }
@@ -4630,6 +4706,9 @@ import net.neoforged.fml.common.Mod;
     if has_guis {
         body.push_str(&format!("import {package}.registry.ModMenus;\n"));
     }
+    if has_fluids {
+        body.push_str(&format!("import {package}.registry.ModFluids;\n"));
+    }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
 public final class NeoForgeMod {{
@@ -4638,13 +4717,19 @@ public final class NeoForgeMod {{
     public NeoForgeMod(IEventBus modEventBus) {{
         ModBlocks.register(modEventBus);
 "#));
+    if has_fluids {
+        body.push_str("        ModFluids.register(modEventBus);\n");
+    }
     if has_armors {
         body.push_str("        ModArmorMaterials.register(modEventBus);\n");
     }
-    body.push_str(r#"        ModItems.register(modEventBus);
-        ModEntities.register(modEventBus);
-        ModBlockEntities.register(modEventBus);
-"#);
+    body.push_str("        ModItems.register(modEventBus);\n");
+    if has_entity_registry {
+        body.push_str("        ModEntities.register(modEventBus);\n");
+    }
+    if has_block_entities {
+        body.push_str("        ModBlockEntities.register(modEventBus);\n");
+    }
     if has_entities {
         body.push_str("        modEventBus.addListener(ModEntityAttributes::createAttributes);\n");
     }
@@ -4652,6 +4737,157 @@ public final class NeoForgeMod {{
         body.push_str("        ModMenus.register(modEventBus);\n");
     }
     body.push_str("    }\n}\n");
+    body
+}
+
+
+fn generate_mod_fluids_java(package: &str, mod_id: &str, fluids: &[NativeFluidSource]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.fluids.BaseFlowingFluid;
+import net.neoforged.neoforge.fluids.FluidType;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+import {package}.NeoForgeMod;
+
+public final class ModFluids {{
+    public static final DeferredRegister<FluidType> FLUID_TYPES =
+        DeferredRegister.create(NeoForgeRegistries.FLUID_TYPES, NeoForgeMod.MOD_ID);
+    public static final DeferredRegister<Fluid> FLUIDS =
+        DeferredRegister.create(Registries.FLUID, NeoForgeMod.MOD_ID);
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(NeoForgeMod.MOD_ID);
+"#);
+    for fluid in fluids {
+        let type_field = java_field_name(&fluid.registry_name, "FLUID_TYPE");
+        let source_field = java_field_name(&fluid.registry_name, "FLUID");
+        let flowing_field = java_field_name(&fluid.registry_name, "FLOWING_FLUID");
+        let block_field = java_field_name(&fluid.block_registry_name, "FLUID_BLOCK");
+        let bucket_field = java_field_name(&fluid.registry_name, "FLUID_BUCKET");
+        let flowing_id = format!("flowing_{}", fluid.registry_name);
+        body.push_str(&format!(r#"
+    public static final DeferredHolder<FluidType, FluidType> {type_field};
+    public static final DeferredHolder<Fluid, BaseFlowingFluid.Source> {source_field};
+    public static final DeferredHolder<Fluid, BaseFlowingFluid.Flowing> {flowing_field};
+    public static final DeferredBlock<LiquidBlock> {block_field};
+    public static final DeferredItem<BucketItem> {bucket_field};
+    public static final BaseFlowingFluid.Properties {properties_field};
+
+    static {{
+        {type_field} = FLUID_TYPES.register("{fluid_id}", () -> new FluidType(
+            FluidType.Properties.create()
+                .descriptionId("fluid.{mod_id}.{fluid_id}")
+                .canConvertToSource(true)
+        ));
+        {source_field} = FLUIDS.register("{fluid_id}", () -> new BaseFlowingFluid.Source({properties_field}));
+        {flowing_field} = FLUIDS.register("{flowing_id}", () -> new BaseFlowingFluid.Flowing({properties_field}));
+        {block_field} = BLOCKS.register("{block_id}", () -> new LiquidBlock(
+            () -> ModFluids.{source_field}.get(),
+            BlockBehaviour.Properties.of()
+                .mapColor(MapColor.WATER)
+                .replaceable()
+                .noCollission()
+                .strength(100.0F)
+                .pushReaction(PushReaction.DESTROY)
+                .noLootTable()
+        ));
+        {bucket_field} = ITEMS.register("{bucket_id}", () -> new BucketItem(
+            ModFluids.{source_field}.get(),
+            new Item.Properties().stacksTo(1).craftRemainder(Items.BUCKET)
+        ));
+        {properties_field} = new BaseFlowingFluid.Properties(
+            ModFluids.{type_field},
+            () -> ModFluids.{source_field}.get(),
+            () -> ModFluids.{flowing_field}.get()
+        ).block(() -> ModFluids.{block_field}.get())
+         .bucket(() -> ModFluids.{bucket_field}.get());
+    }}
+"#,
+            properties_field = format!("{}_PROPERTIES", java_field_name(&fluid.registry_name, "FLUID")),
+            fluid_id = fluid.registry_name,
+            block_id = fluid.block_registry_name,
+            bucket_id = fluid.bucket_registry_name,
+        ));
+    }
+    body.push_str(r#"
+    private ModFluids() {}
+
+    public static void register(IEventBus modEventBus) {
+        FLUID_TYPES.register(modEventBus);
+        FLUIDS.register(modEventBus);
+        BLOCKS.register(modEventBus);
+        ITEMS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+fn generate_mod_fluid_client_java(package: &str, fluids: &[NativeFluidSource]) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModFluids;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModFluidClient {{
+    private ModFluidClient() {{}}
+
+    @SubscribeEvent
+    public static void registerFluidExtensions(RegisterClientExtensionsEvent event) {{
+"#);
+    for fluid in fluids {
+        let type_field = java_field_name(&fluid.registry_name, "FLUID_TYPE");
+        body.push_str(&format!(r#"
+        event.registerFluidType(new IClientFluidTypeExtensions() {{
+            @Override
+            public ResourceLocation getStillTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{still}");
+            }}
+
+            @Override
+            public ResourceLocation getFlowingTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{flowing}");
+            }}
+"#,
+            still = fluid.still_texture,
+            flowing = fluid.flowing_texture
+        ));
+        if let Some(overlay) = fluid.overlay_texture.as_deref() {
+            body.push_str(&format!(r#"
+            @Override
+            public ResourceLocation getOverlayTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{overlay}");
+            }}
+"#, overlay = overlay));
+        }
+        body.push_str(&format!(r#"
+        }}, ModFluids.{type_field});
+"#));
+    }
+    body.push_str(r#"    }
+}
+"#);
     body
 }
 
@@ -5438,6 +5674,7 @@ fn write_native_resources(
     tools: &[ToolRecord],
     blocks: &[BlockRecord],
     armors: &[ArmorSetRecord],
+    fluids: &[NativeFluidSource],
 ) -> Result<Vec<String>> {
     let namespace_root = resources_root.join("assets").join(mod_id);
     let textures_root = namespace_root.join("textures");
@@ -5738,6 +5975,25 @@ fn write_native_resources(
                 written.push(relative_to(resources_root, &path));
             }
         }
+    }
+
+    for fluid in fluids {
+        let display = display_name_from_id(&fluid.registry_name);
+        localization.insert(
+            format!("fluid.{mod_id}.{}", fluid.registry_name),
+            json!(display),
+        );
+        localization.insert(
+            format!("item.{mod_id}.{}", fluid.bucket_registry_name),
+            json!(format!("{display} Bucket")),
+        );
+        let model_path = namespace_root.join(format!("models/item/{}.json", fluid.bucket_registry_name));
+        write_json_file(&model_path, &json!({
+            "loader": "neoforge:fluid_container",
+            "parent": "neoforge:item/bucket",
+            "fluid": format!("{mod_id}:{}", fluid.registry_name)
+        }))?;
+        written.push(relative_to(resources_root, &model_path));
     }
 
     let wolf_food_items: BTreeSet<String> = items.iter()

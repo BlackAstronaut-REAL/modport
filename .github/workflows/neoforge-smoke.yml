@@ -53,6 +53,9 @@ jobs:
           $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p3sAAAAASUVORK5CYII=")
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Items/Ruby_Gem.PNG"), $png)
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/Ruby_Ore.PNG"), $png)
+          [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_still.png"), $png)
+          [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_flow.png"), $png)
+          '{"animation":{"frametime":3}}' | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_flow.png.mcmeta")
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/gui/ruby_machine.png"), $png)
 
           Set-Content -Encoding utf8 -Path (Join-Path $source "mcmod.info") -Value '{"modid":"smoke_mod","name":"Modport Smoke Test","version":"1.0","mcversion":"1.12.2"}'
@@ -116,14 +119,27 @@ jobs:
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModItems.java")
 
           @'
+          public class FluidInit {
+              public static Fluid acid = registerFluid("acid");
+              private static Fluid registerFluid(String name) {
+                  return new FluidLiquid(name,
+                      new ResourceLocation("smoke_mod", "blocks/" + name + "_still"),
+                      new ResourceLocation("smoke_mod", "blocks/" + name + "_flow"));
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/FluidInit.java")
+
+          @'
           public class ModBlocks {
               public static final Block RUBY_ORE = new RubyOre();
               public static final Block RUBY_MACHINE = new BlockRubyMachine();
               public static final Block FALLING_SAND = new FallingSand();
+              public static final Block ACID = new AcidFluidBlock("acid", FluidInit.acid, Material.water);
               public static void register() {
                   GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
                   GameRegistry.registerBlock(RUBY_MACHINE, "ruby_machine");
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
+                  GameRegistry.registerBlock(ACID, "acid");
               }
           }
           class RubyOre extends Block {
@@ -139,6 +155,17 @@ jobs:
           }
           class FallingSand extends BlockFalling {
               public FallingSand() { setHardness(0.5F); }
+          }
+          class Fluid {}
+          class FluidLiquid extends Fluid {
+              FluidLiquid(String name, ResourceLocation still, ResourceLocation flowing) {}
+          }
+          class BlockFluidClassic extends Block {}
+          class BlockFluidBase extends BlockFluidClassic {
+              BlockFluidBase(String name, Fluid fluid, Material material) { super(); }
+          }
+          class AcidFluidBlock extends BlockFluidBase {
+              AcidFluidBlock(String name, Fluid fluid, Material material) { super(name, fluid, material); }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModBlocks.java")
 
@@ -233,6 +260,7 @@ jobs:
           $status = Get-Content -Raw $statusPath | ConvertFrom-Json
           if ($status.converted.items -lt 1) { throw "Smoke port did not register its sample item." }
           if ($status.converted.blocks -lt 3) { throw "Smoke port did not register its sample blocks, GUI block, and falling block." }
+          if ($status.converted.fluids -lt 1) { throw "Smoke port did not recover the registered legacy acid fluid." }
           $nativeBlocksPath = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java"
           $nativeBlocksJava = Get-Content -Raw $nativeBlocksPath
           if ($nativeBlocksJava -notmatch 'new ColoredFallingBlock\(new ColorRGBA\(0xFFFFFFFF\),') { throw "Legacy BlockFalling was not generated as a concrete native FallingBlock implementation." }
@@ -259,8 +287,38 @@ jobs:
           $menusFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModMenus.java"
           $screensFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/ModScreens.java"
           $generatedBlockFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java"
+          $generatedFluidsFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModFluids.java"
+          $generatedFluidClientFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/ModFluidClient.java"
+          $generatedCreativeTabsFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModCreativeTabs.java"
+          $fluidBucketModelFile = Join-Path $output "src/main/resources/assets/smoke_mod/models/item/acid_bucket.json"
           $generatedModelFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/model/ConvertedEntityRubyBeastModel.java"
           if (!(Test-Path $menusFile) -or !(Test-Path $screensFile)) { throw "Smoke port did not generate a linked native menu and screen." }
+          if (!(Test-Path $generatedFluidsFile) -or !(Test-Path $generatedFluidClientFile) -or !(Test-Path $fluidBucketModelFile) -or !(Test-Path $generatedCreativeTabsFile)) {
+              throw "Smoke port did not generate its source/flowing fluid, client texture extension, dynamic bucket model and creative tab assignment."
+          }
+          $generatedFluids = Get-Content -Raw $generatedFluidsFile
+          $generatedFluidClient = Get-Content -Raw $generatedFluidClientFile
+          $fluidBucketModel = Get-Content -Raw $fluidBucketModelFile | ConvertFrom-Json
+          if ($generatedFluids -notmatch 'BaseFlowingFluid\.Source' -or $generatedFluids -notmatch 'BaseFlowingFluid\.Flowing' -or $generatedFluids -notmatch 'new BucketItem' -or $generatedFluids -notmatch 'canConvertToSource\(true\)') {
+              throw "Generated native fluid is missing source/flowing variants, source creation behavior or its bucket item."
+          }
+          if ((Get-Content -Raw $generatedCreativeTabsFile) -notmatch 'ModFluids\.FLUID_BUCKET_ACID') {
+              throw "Generated fluid bucket is missing from the Ingredients creative tab."
+          }
+          if ($generatedFluidClient -notmatch 'RegisterClientExtensionsEvent' -or $generatedFluidClient -notmatch 'acid_still' -or $generatedFluidClient -notmatch 'acid_flow') {
+              throw "Fluid textures were not attached to the NeoForge client fluid type extensions."
+          }
+          if ($fluidBucketModel.loader -ne 'neoforge:fluid_container' -or $fluidBucketModel.fluid -ne 'smoke_mod:acid') {
+              throw "Fluid bucket was not given the native dynamic fluid-container item model."
+          }
+          $atlasAcidStill = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_still.png"
+          $atlasAcidFlow = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_flow.png"
+          $atlasAcidFlowMeta = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_flow.png.mcmeta"
+          if (!(Test-Path $atlasAcidStill) -or !(Test-Path $atlasAcidFlow) -or !(Test-Path $atlasAcidFlowMeta)) {
+              throw "Fluid textures or their animation metadata were not migrated into the target block atlas."
+          }
+          $generatedBlocks = Get-Content -Raw $generatedBlockFile
+          if ($generatedBlocks -match 'ACID') { throw "Fluid block was also emitted as an ordinary solid block." }
           if (!(Get-Content -Raw $generatedBlockFile).Contains("serverPlayer.openMenu(provider)")) { throw "Generated machine block is not wired to its recovered GUI." }
           if (!(Test-Path $generatedModelFile)) { throw "Smoke port did not generate the mob model class." }
           $entityClass = Join-Path $output "src/main/java/com/modport/smoke_mod/entity/ConvertedEntityRubyBeast.java"
