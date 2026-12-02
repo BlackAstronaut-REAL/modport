@@ -13,6 +13,7 @@ pub mod bytecode;
 pub mod compiled_registry;
 pub mod compiled_block_properties;
 pub mod legacy_biome;
+pub mod legacy_biome_decoration;
 pub mod legacy_dimension;
 pub mod legacy_item_actions;
 pub mod legacy_fixed_placements;
