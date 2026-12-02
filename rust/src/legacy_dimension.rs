@@ -367,7 +367,21 @@ pub fn dimension_json_with_generator_plans(
             "noise_scale": plan.noise_scale,
             "sea_level": plan.sea_level,
             "min_y": plan.min_y,
-            "world_height": plan.world_height
+            "world_height": plan.world_height,
+            "profile": {
+                "coordinate_scale": plan.coordinate_scale,
+                "main_noise_scale_x": plan.noise_scale as f64,
+                "main_noise_scale_y": plan.main_noise_scale_y,
+                "main_noise_scale_z": plan.main_noise_scale_z,
+                "depth_noise_scale_x": plan.depth_noise_scale_x,
+                "depth_noise_scale_z": plan.depth_noise_scale_z,
+                "base_size": plan.base_size,
+                "height_stretch": plan.height_amplitude,
+                "lower_limit_scale": plan.lower_limit_scale,
+                "upper_limit_scale": plan.upper_limit_scale,
+                "biome_base_height": plan.biome_base_height,
+                "biome_height_variation": plan.biome_height_variation
+            }
         })
     } else {
         let mut generator = generator_for_mod(dim, Some(mod_id)).0;
