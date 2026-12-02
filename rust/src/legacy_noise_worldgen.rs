@@ -611,7 +611,11 @@ fn java_literal(value: &str) -> String {
 
 fn cave_methods_java(plan: Option<&LegacyCavePlan>) -> String {
     let Some(plan) = plan else {
-        return String::new();
+        return r#"    @Override
+    public void applyCarvers(WorldGenRegion level, long seed, RandomState random,
+            net.minecraft.world.level.biome.BiomeManager biomeManager,
+            StructureManager structureManager, ChunkAccess chunk, GenerationStep.Carving step) {}
+"#.to_owned();
     };
     format!(r#"    private static final int CAVE_THRESHOLD_X = {threshold};
     private static final int CAVE_FLOOR_Y = {floor};
