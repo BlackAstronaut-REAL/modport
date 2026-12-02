@@ -7266,7 +7266,7 @@ mod tests {
             warnings: Vec::new(),
         }];
 
-        write_native_resources(resources.path(), "lostinfinity", &items, &[], &blocks, &[]).unwrap();
+        write_native_resources(resources.path(), "lostinfinity", &items, &[], &blocks, &[], &[]).unwrap();
 
         let item_model: Value = serde_json::from_slice(&fs::read(
             resources.path().join("assets/lostinfinity/models/item/abyssal_curse.json")
@@ -7384,7 +7384,7 @@ mod tests {
             },
         ];
 
-        write_native_resources(temp.path(), "targetmod", &items, &[], &blocks, &[]).unwrap();
+        write_native_resources(temp.path(), "targetmod", &items, &[], &blocks, &[], &[]).unwrap();
 
         for (id, expected) in [
             ("registered_item", "targetmod:items/custom_item_icon"),
@@ -7585,7 +7585,7 @@ mod tests {
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
 
-        let generated = generate_creative_tabs_java("com.example", &assignments);
+        let generated = generate_creative_tabs_java("com.example", &assignments, &[]);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
         assert!(generated.contains("CreativeModeTabs.COMBAT"));
         assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
@@ -7767,7 +7767,7 @@ mod tests {
             make_block("machine", "horizontal_directional", false),
             make_block("six_way", "directional", false),
         ];
-        write_native_resources(&resources, "shapes", &[], &[], &blocks, &[]).unwrap();
+        write_native_resources(&resources, "shapes", &[], &[], &blocks, &[], &[]).unwrap();
         let root = resources.join("assets/shapes/blockstates");
         let log: Value = serde_json::from_slice(&fs::read(root.join("axis_log.json")).unwrap()).unwrap();
         assert!(log["variants"].get("axis=x").is_some());
@@ -7963,7 +7963,7 @@ mod tests {
             make_block("ruby_slab", "RubySlab", "slab"),
             make_block("ruby_stairs", "RubyStairs", "stairs"),
         ];
-        let generated = write_native_resources(&resources, "shapes", &[], &[], &blocks, &[]).unwrap();
+        let generated = write_native_resources(&resources, "shapes", &[], &[], &blocks, &[], &[]).unwrap();
         let block_java = generate_blocks_java("com.example.shapes", "shapes", &blocks, &[]);
         assert!(block_java.contains("new SlabBlock("));
         assert!(block_java.contains("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(),"));
