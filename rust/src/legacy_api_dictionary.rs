@@ -3201,7 +3201,9 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("NoiseGeneratorPerlin", "getValue", V_ALL, "perlin_noise_point", "NormalNoise#getValue", "worldgen", "adapter_required", "Preserve two-dimensional coordinate scale and the configured octave sum.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
     d!("NoiseGeneratorImproved", "populateNoiseArray", V_ALL, "improved_noise_volume", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve seeded permutation table, three-dimensional lattice interpolation, octave amplitude and exact output-array indexing; this is a core building block of legacy chunk density.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
     d!("NoiseGeneratorImproved", "lerp", V_ALL, "improved_noise_interpolation", "DensityFunction interpolation", "worldgen", "adapter_required", "Preserve interpolation operand order and numeric precision; only retain as a helper when the original noise pipeline uses it.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
-    d!("MapGenCaves", "recursiveGenerate", V_112, "cave_carver_recursive_start", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve source-chunk search radius, per-start random seed, biome exclusions, cave branch order and target-chunk clipping.", "net/minecraft/world/gen/MapGenCaves.html"),
+    d!("MapGenBase", "generate", V_112, "legacy_carver_region_dispatch", "ChunkGenerator.applyCarvers / WorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve the 8-chunk source radius, shared level-seed multipliers, source-chunk iteration order and per-source-chunk random seed. Do not run the source generator once for the target chunk only.", "net/minecraft/world/gen/MapGenBase.html"),
+    d!("MapGenCaves", "func_175793_a", V_112, "legacy_cave_replace_predicate_srg", "WorldCarver#canReplaceBlock / WorldCarver#carveBlock", "worldgen", "adapter_required", "1.12.2 SRG alias for the overridable block replacement predicate; inspect whether the override tests current state alone or uses the block above, and preserve material/fluid exclusions.", "net/minecraft/world/gen/MapGenCaves.html"),
+    d!("MapGenCaves", "recursiveGenerate", V_112, "cave_carver_recursive_start", "CaveWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve source-chunk search radius, per-start random seed, biome exclusions, cave branch order and target-chunk clipping.", "net/minecraft/world/gen/MapGenCaves.html"),
     d!("MapGenCaves", "addRoom", V_112, "cave_carver_room", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve room seed, origin, radius and entry into tunnel generation; this is not a placed feature.", "net/minecraft/world/gen/MapGenCaves.html"),
     d!("MapGenCaves", "addTunnel", V_112, "cave_carver_tunnel", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve tunnel seed, yaw/pitch evolution, branch counters, radius profile, vertical bounds and block replacement rules.", "net/minecraft/world/gen/MapGenCaves.html"),
     d!("MapGenCaves", "canReplaceBlock", V_112, "cave_carver_replace_predicate", "ConfiguredWorldCarver replaceable block predicate", "worldgen", "adapter_required", "Retain both current and above states; preserve biome-specific and fluid-sensitive replacement exclusions.", "net/minecraft/world/gen/MapGenCaves.html"),
@@ -8888,6 +8890,23 @@ mod tests {
         assert!(has(&v18, "GenLayer", "initializeAllBiomeGenerators"));
         assert!(has(&v112, "BiomeProvider", "getBiomes"));
         assert!(!has(&v112, "WorldChunkManager", "getBiomeGenAt"));
+    }
+
+    #[test]
+    fn legacy_custom_cave_dictionary_covers_mapgen_predicates_and_writes() {
+        let version = legacy_api_dictionary_for_version("1.12.2");
+        let has = |owner: &str, method: &str| version.iter()
+            .any(|entry| entry.source_owner == owner && entry.source_method == method);
+        for (owner, method) in [
+            ("MapGenBase", "generate"),
+            ("MapGenCaves", "func_175793_a"),
+            ("MapGenCaves", "recursiveGenerate"),
+            ("MapGenCaves", "addRoom"),
+            ("MapGenCaves", "addTunnel"),
+            ("MapGenCaves", "digBlock"),
+        ] {
+            assert!(has(owner, method), "missing legacy cave mapping {owner}#{method}");
+        }
     }
 
     #[test]
