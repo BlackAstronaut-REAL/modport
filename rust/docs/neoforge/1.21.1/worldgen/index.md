@@ -1,0 +1,57 @@
+# World Generation Porting Reference
+
+This guide documents the target model used by ModPort for legacy world generation. The API catalogue in `target_api_dictionary.rs` is the machine-readable cross-reference; this page records the stage boundaries and semantic rules that a method-name mapping alone cannot express.
+
+## Translate the pipeline, not just the method names
+
+NeoForge 1.21.1 generates a chunk in ordered stages:
+
+1. `STRUCTURE_STARTS`: the chunk generator chooses structure starts. No neighboring chunk terrain is available.
+2. `STRUCTURE_REFERENCES`: structure starts in the surrounding region are referenced by intersecting chunks.
+3. `BIOMES`: the biome source fills the chunk's quart-resolution biome grid.
+4. `NOISE`: `ChunkGenerator.fillFromNoise` writes base terrain and fluids.
+5. `SURFACE`: `ChunkGenerator.buildSurface` applies top/filler and surface rules.
+6. `CARVERS`: `ChunkGenerator.applyCarvers` runs the biome's configured carvers.
+7. `FEATURES`: `ChunkGenerator.applyBiomeDecoration` places structure pieces and then placed features in decoration-step order.
+8. `SPAWN`: `ChunkGenerator.spawnOriginalMobs` performs initial mob spawning.
+
+Do not translate an entire legacy `populate` method into one arbitrary callback. Split its work across the matching stage or biome data. The stage's chunk visibility and write radius matter: features can affect a 3x3 chunk area, while noise, surface and carvers are confined to the current chunk.
+
+## Legacy-to-target mapping
+
+| Legacy API / behavior | NeoForge 1.21.1 target |
+| --- | --- |
+| `IChunkGenerator.generateChunk` | `ChunkGenerator.fillFromNoise`, with biome assignment in `createBiomes` and surface replacement in `buildSurface` |
+| `IChunkGenerator.populate`, `IWorldGenerator.generate`, `BiomeGenBase.decorate` | Ordered `BiomeGenerationSettings.features()`, `PlacedFeature`, custom `Feature`, and biome modifiers |
+| `MapGenBase`, cave/ravine generation | `ChunkGenerator.applyCarvers`, `ConfiguredWorldCarver`, and `WorldCarver` |
+| `IChunkGenerator.recreateStructures`, `MapGenStructure`, `StructureComponent` | `ChunkGenerator.createStructures/createReferences`, `StructureStart`, and `StructurePiece.postProcess` |
+| `BiomeGenBase.getSpawnableList`, `IChunkGenerator.getPossibleCreatures`, `EntityRegistry.addSpawn` | `MobSpawnSettings`, `ChunkGenerator.getMobsAt`, and `BiomeModifier` |
+| `WorldProvider.registerWorldChunkManager` | A dimension-specific `BiomeSource.getNoiseBiome` and its `possibleBiomes` set |
+| `NoiseGeneratorOctaves`, `NoiseGeneratorPerlin` | `RandomState`, `NormalNoise`, and, where the source is density-router based, `NoiseRouter` |
+
+The alias catalogue is intentionally explicit: a source method may contribute to more than one target stage. A legacy block-array/primer algorithm cannot be considered ported merely because the class name maps to `ChunkGenerator`.
+
+## Feature and biome data
+
+A legacy `WorldGenerator` should be classified by what it actually does. Static placement rules become a configured feature plus ordered placement modifiers and a placed feature. Algorithms that mutate a chunk or use custom predicates become a custom `Feature` with a typed configuration. Register the placed feature into the biome at the original decoration step using a `BiomeModifier` or biome data. Preserve the exact step, counts, rarity, height range, replacement rules, biome filters and random consumption.
+
+Biome modifiers are data-driven and apply during datapack loading. Keep feature additions, feature removals, spawn additions/removals, and climate/effect changes separate. Feature ordering is significant; duplicate or inconsistent feature ordering can create a feature-cycle failure. Prefer one modifier per custom placed feature and do not add the same vanilla feature through both biome JSON and a modifier.
+
+## Structures and carvers
+
+A structure is not just a template file. Port its placement policy (spacing, separation, salt, biome predicate and generation step), its start creation, its pieces, bounding boxes, chunk clipping, child-piece rules, block placement and any post-placement loot/metadata. Structure starts are referenced across chunks before their pieces are placed.
+
+A carver is distinct from a feature. Preserve the carver's start-chunk chance, range, configured parameters, random stream, biome lookup, aquifer/fluid behavior, carving mask and per-stage ordering. Do not replace cave/ravine carving with a surface feature.
+
+## Determinism and noise
+
+Use the supplied `RandomState` and its positional random factories / noise registry keys. Replacing a seeded stream with a new `Random`, using a different seed salt, changing the order of random calls, or changing octave scales changes terrain and placement across the entire dimension. Keep block and biome coordinates explicit: biome APIs use quart coordinates, while features and block placement use block coordinates.
+
+A custom noise generator should preserve the original density interpolation, octave parameters, biome blending, sea-level/fluid fill, surface replacement and heightmap queries. `getBaseColumn` and `getBaseHeight` must agree with generated chunks; otherwise structure placement, feature heights and spawn logic can diverge from the visible terrain.
+
+## Shadow Sea parity checklist
+
+The recovered Shadow Sea source identifies two terrain bands and a biome boundary at block X = 1600: Shadow Sea west of the boundary and Molten Sea east of it. The two bands use distinct terrain/top/filler palettes recovered from their biome classes. The dimension also has a custom octave-noise generator and a separate biome-provider implementation.
+
+The current native generator hook carries those two biome bands and their X boundary into the target generator. Full behavioral parity still requires the legacy 3D octave/density algorithm, surface-noise replacement, sea-level fluid behavior, custom carver behavior (when its implementation is present in the source/class inputs), and matching base-column/heightmap calculations. Do not present a simplified interpolated-noise surface as an exact port. If a structure or custom world generator is found, it must also be recovered through the feature/structure mapping above rather than ignored.
+
