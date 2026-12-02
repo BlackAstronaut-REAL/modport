@@ -475,8 +475,8 @@ pub fn scan_legacy_noise_generators(
 }
 
 fn block_init_owner(source: &str) -> Option<String> {
-    let captures = Regex::new(r"(?m)^\\s*import\\s+([A-Za-z0-9_$.]+)\\.BlockInit\\s*;")?
-        .captures(source)?;
+    let captures = Regex::new(r"(?m)^\\s*import\\s+([A-Za-z0-9_$.]+)\\.BlockInit\\s*;")
+        .ok()?.captures(source)?;
     Some(captures.get(1)?.as_str().replace('.', "/") + "/BlockInit")
 }
 
@@ -545,13 +545,13 @@ pub fn scan_legacy_cave_generators(
                 let Some(dig_body) = java_method_body(&source, "digBlock") else { continue };
                 let Some(owner) = block_init_owner(&source) else { continue };
 
-                let allowed_field = Regex::new(r"BlockInit\\.([A-Za-z_$][A-Za-z0-9_$]*)")
+                let allowed_field = Regex::new(r"BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
                     .ok()
                     .and_then(|regex| regex.captures(predicate))
                     .and_then(|captures| captures.get(1))
                     .map(|capture| capture.as_str().to_owned());
                 let floor_field_and_y = Regex::new(
-                    r"(?s)if\\s*\\(\\s*y\\s*<\\s*(-?\\d+)\\s*\\)\\s*\\{.*?BlockInit\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+                    r"(?s)if\s*\(\s*y\s*<\s*(-?\d+)\s*\)\s*\{.*?BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
                 ).ok().and_then(|regex| regex.captures(dig_body))
                     .and_then(|captures| Some((
                         captures.get(1)?.as_str().parse::<i32>().ok()?,
