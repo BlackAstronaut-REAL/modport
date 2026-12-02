@@ -1085,22 +1085,18 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                             xB = this.permutation[a + 1] + latticeZ;
                             xC = this.permutation[b] + latticeZ;
                             xD = this.permutation[b + 1] + latticeZ;
-                            xE = this.permutation[xA];
-                            xF = this.permutation[xC];
-                            int xG = this.permutation[xB];
-                            int xH = this.permutation[xD];
                             n00 = lerp(fadeX,
-                                grad(this.permutation[xE + 0], x, y, z),
-                                grad(this.permutation[xF + 0], x - 1.0D, y, z));
+                                grad(this.permutation[xA], x, y, z),
+                                grad(this.permutation[xC], x - 1.0D, y, z));
                             n01 = lerp(fadeX,
-                                grad(this.permutation[xG + 0], x, y - 1.0D, z),
-                                grad(this.permutation[xH + 0], x - 1.0D, y - 1.0D, z));
+                                grad(this.permutation[xB], x, y - 1.0D, z),
+                                grad(this.permutation[xD], x - 1.0D, y - 1.0D, z));
                             n10 = lerp(fadeX,
-                                grad(this.permutation[xE + 1], x, y, z - 1.0D),
-                                grad(this.permutation[xF + 1], x - 1.0D, y, z - 1.0D));
+                                grad(this.permutation[xA + 1], x, y, z - 1.0D),
+                                grad(this.permutation[xC + 1], x - 1.0D, y, z - 1.0D));
                             n11 = lerp(fadeX,
-                                grad(this.permutation[xG + 1], x, y - 1.0D, z - 1.0D),
-                                grad(this.permutation[xH + 1], x - 1.0D, y - 1.0D, z - 1.0D));
+                                grad(this.permutation[xB + 1], x, y - 1.0D, z - 1.0D),
+                                grad(this.permutation[xD + 1], x - 1.0D, y - 1.0D, z - 1.0D));
                         }
                         double lower = lerp(fadeY, n00, n01);
                         double upper = lerp(fadeY, n10, n11);
@@ -1134,9 +1130,9 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                 default -> 0.0D;
             };
             double gz = switch (h) {
-                case 4, 5, 6, 7, 8, 10, 12 -> 0.0D;
-                case 9, 11, 13, 15 -> -1.0D;
-                default -> 1.0D;
+                case 4, 5, 8, 9, 13 -> 1.0D;
+                case 6, 7, 10, 11, 15 -> -1.0D;
+                default -> 0.0D;
             };
             return gx * x + gz * z;
         }
