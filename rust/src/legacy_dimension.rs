@@ -296,7 +296,17 @@ pub fn dimension_json_with_grid_plan(
     mod_id: &str,
     plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
 ) -> Value {
-    let generator = if let Some(plan) = plan {
+    dimension_json_with_generator_plans(dim, mod_id, plan, None)
+}
+
+/// Emits a recovered source-backed terrain generator alongside legacy grid generators.
+pub fn dimension_json_with_generator_plans(
+    dim: &LegacyDimension,
+    mod_id: &str,
+    grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
+    noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
+) -> Value {
+    let generator = if let Some(plan) = grid_plan {
         let mut pieces = serde_json::Map::new();
         for (piece_id, cell) in &plan.pieces {
             let alternatives = cell.alternatives.iter().map(|placements| {
@@ -332,6 +342,33 @@ pub fn dimension_json_with_grid_plan(
             "chunk_center_offset": plan.chunk_center_offset,
             "pieces": pieces
         })
+    } else if let Some(plan) = noise_plan {
+        json!({
+            "type": format!("{mod_id}:legacy_noise"),
+            "biome_source": {
+                "type": "minecraft:fixed",
+                "biome": plan.west.biome_id
+            },
+            "west": {
+                "biome": plan.west.biome_id,
+                "terrain_block": plan.west.terrain_block,
+                "top_block": plan.west.top_block,
+                "filler_block": plan.west.filler_block
+            },
+            "east": {
+                "biome": plan.east.biome_id,
+                "terrain_block": plan.east.terrain_block,
+                "top_block": plan.east.top_block,
+                "filler_block": plan.east.filler_block
+            },
+            "biome_x_threshold": plan.threshold_block_x,
+            "base_height": plan.base_height,
+            "height_amplitude": plan.height_amplitude,
+            "noise_scale": plan.noise_scale,
+            "sea_level": plan.sea_level,
+            "min_y": plan.min_y,
+            "world_height": plan.world_height
+        })
     } else {
         let mut generator = generator_for_mod(dim, Some(mod_id)).0;
         if generator["type"] == "legacy_grid" {
@@ -352,6 +389,19 @@ pub fn dimension_json_with_grid_plan(
     })
 }
 
+fn dimension_type_json_with_noise_plan(
+    dim: &LegacyDimension,
+    plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
+) -> Value {
+    let mut value = dimension_type_json(dim);
+    if let Some(plan) = plan {
+        value["min_y"] = json!(plan.min_y);
+        value["height"] = json!(plan.world_height);
+        value["logical_height"] = json!(plan.world_height);
+    }
+    value
+}
+
 /// Writes native dimensions, selecting a recovered custom grid codec for a
 /// dimension only when its original generator class was positively identified.
 pub fn write_legacy_dimensions_with_grid_plans(
@@ -360,20 +410,40 @@ pub fn write_legacy_dimensions_with_grid_plans(
     dims: &[LegacyDimension],
     plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
 ) -> Result<Vec<String>> {
+    write_legacy_dimensions_with_generator_plans(resources_root, mod_id, dims, plans, &[])
+}
+
+/// Writes recovered grid and source-backed terrain generators for each dimension.
+pub fn write_legacy_dimensions_with_generator_plans(
+    resources_root: &Path,
+    mod_id: &str,
+    dims: &[LegacyDimension],
+    grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
+    noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
+) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for dim in dims {
-        let plan = plans.iter().find(|plan| {
+        let grid_plan = grid_plans.iter().find(|plan| {
             dim.chunk_generator.as_deref().is_some_and(|class_name| {
                 class_name.eq_ignore_ascii_case(&plan.generator_class)
             })
         });
+        let noise_plan = if grid_plan.is_none() {
+            noise_plans.iter().find(|plan| {
+                dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                    class_name.eq_ignore_ascii_case(&plan.generator_class)
+                })
+            })
+        } else {
+            None
+        };
         for (folder, value) in [
-            ("dimension_type", dimension_type_json(dim)),
-            ("dimension", dimension_json_with_grid_plan(dim, mod_id, plan)),
+            ("dimension_type", dimension_type_json_with_noise_plan(dim, noise_plan)),
+            ("dimension", dimension_json_with_generator_plans(dim, mod_id, grid_plan, noise_plan)),
         ] {
             let relative = format!("data/{mod_id}/{folder}/{}.json", dim.slug);
             let path = resources_root.join(&relative);
-            if path.exists() { continue; } // resource-authored dimensions win
+            if path.exists() { continue; }
             if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
             fs::write(&path, serde_json::to_string_pretty(&value)?)?;
             written.push(relative);
@@ -430,6 +500,56 @@ mod tests {
         assert_eq!(value["generator"]["pieces"]["0entry"]["alternatives"][0][0]["templates"][0],
             "ported:rooms/entry");
         assert_eq!(value["generator"]["pieces"]["0entry"]["alternatives"][0][0]["rotation"], -99);
+    }
+
+    #[test]
+    fn emits_source_backed_noise_generator_and_legacy_height_range() {
+        let dim = LegacyDimension {
+            slug: "shadow_sea".into(),
+            provider_class: "WorldProviderShadowSea".into(),
+            display_name: "Shadow Sea".into(),
+            has_skylight: true,
+            has_ceiling: false,
+            natural: true,
+            fixed_time: None,
+            chunk_generator: Some("ChunkGeneratorShadowSea".into()),
+            biome_provider: Some("BiomeProviderShadowSea".into()),
+            biome_slug: Some("shadowsea".into()),
+            void_terrain: false,
+            fixed_placements: Vec::new(),
+        };
+        let band = |biome: &str, terrain: &str, top: &str, filler: &str| {
+            crate::legacy_noise_worldgen::LegacyNoiseBand {
+                biome_slug: biome.into(),
+                biome_id: format!("test:{biome}"),
+                terrain_block: format!("test:{terrain}"),
+                top_block: format!("test:{top}"),
+                filler_block: format!("test:{filler}"),
+            }
+        };
+        let plan = crate::legacy_noise_worldgen::LegacyNoisePlan {
+            generator_class: "ChunkGeneratorShadowSea".into(),
+            west: band("shadowsea", "seastone", "seasand", "sandy_seastone"),
+            east: band("moltensea", "igneous_seastone", "heatsand", "molten_seastone"),
+            threshold_block_x: 1600,
+            base_height: 68,
+            height_amplitude: 30.0,
+            noise_scale: 80,
+            sea_level: 0,
+            min_y: 0,
+            world_height: 256,
+        };
+
+        let dimension = dimension_json_with_generator_plans(&dim, "test", None, Some(&plan));
+        assert_eq!(dimension["generator"]["type"], "test:legacy_noise");
+        assert_eq!(dimension["generator"]["biome_x_threshold"], 1600);
+        assert_eq!(dimension["generator"]["west"]["terrain_block"], "test:seastone");
+        assert_eq!(dimension["generator"]["east"]["biome"], "test:moltensea");
+
+        let dimension_type = dimension_type_json_with_noise_plan(&dim, Some(&plan));
+        assert_eq!(dimension_type["min_y"], 0);
+        assert_eq!(dimension_type["height"], 256);
+        assert_eq!(dimension_type["logical_height"], 256);
     }
 
     #[test]

@@ -824,8 +824,27 @@ pub fn port_to_neoforge(
                         )),
                     }
                 }
-                match crate::legacy_dimension::write_legacy_dimensions_with_grid_plans(
-                    &resources_root, &target_mod_id, &dimensions, &active_grid_plans
+
+                let detected_noise_plans = crate::legacy_noise_worldgen::scan_legacy_noise_generators(
+                    roots, &source_mod_id, &target_mod_id, &index, &dimensions, &biomes, &biome_fields
+                );
+                let mut active_noise_plans = Vec::new();
+                if !detected_noise_plans.is_empty() {
+                    match crate::legacy_noise_worldgen::write_legacy_noise_generator_java(
+                        output_root, &target_package, &target_mod_id
+                    ) {
+                        Ok(files) => {
+                            generated_java_files.extend(files);
+                            active_noise_plans = detected_noise_plans.clone();
+                        }
+                        Err(error) => warnings.push(format!(
+                            "Could not emit native legacy octave-noise chunk generator; affected dimensions retain the conservative fallback: {error:#}"
+                        )),
+                    }
+                }
+
+                match crate::legacy_dimension::write_legacy_dimensions_with_generator_plans(
+                    &resources_root, &target_mod_id, &dimensions, &active_grid_plans, &active_noise_plans
                 ) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
@@ -842,9 +861,24 @@ pub fn port_to_neoforge(
                             plan.grid_resource,
                             plan.pieces.values().map(|piece| piece.alternatives.len()).sum::<usize>(),
                         ));
+                    } else if let Some(plan) = active_noise_plans.iter().find(|plan| {
+                        dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                            class_name.eq_ignore_ascii_case(&plan.generator_class)
+                        })
+                    }) {
+                        let boundary = if plan.threshold_block_x == i32::MAX {
+                            "none".to_owned()
+                        } else {
+                            format!("block X={}", plan.threshold_block_x)
+                        };
+                        warnings.push(format!(
+                            "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain and biome selection were emitted; legacy cave carving and biome decoration remain untranslated.",
+                            dim.slug, plan.generator_class, plan.base_height, plan.height_amplitude,
+                            plan.noise_scale, boundary
+                        ));
                     } else {
                         warnings.push(format!(
-                            "Dimension '{}' (from {}) was emitted as data-driven JSON using a vanilla noise generator; its {} terrain generator and {} biome provider were not translated. A custom grid generator requires recoverable decompiled/source method bodies.",
+                            "Dimension '{}' (from {}) was emitted as data-driven JSON using a vanilla noise generator; its {} terrain generator and {} biome provider were not translated. No supported source-backed or bytecode-backed custom generator profile was recovered.",
                             dim.slug, dim.provider_class,
                             dim.chunk_generator.as_deref().unwrap_or("custom"),
                             dim.biome_provider.as_deref().unwrap_or("custom"),
