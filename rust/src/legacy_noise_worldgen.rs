@@ -29,6 +29,19 @@ pub struct LegacyNoiseBand {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LegacyCavePlan {
+    pub generator_class: String,
+    pub cave_class: String,
+    pub carver_id: String,
+    pub threshold_block_x: i32,
+    pub floor_y: i32,
+    pub replaceable_block: String,
+    pub below_floor_block: String,
+    pub west: LegacyNoiseBand,
+    pub east: LegacyNoiseBand,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LegacyNoisePlan {
     pub generator_class: String,
     pub west: LegacyNoiseBand,
@@ -459,6 +472,119 @@ pub fn scan_legacy_noise_generators(
     }
     plans.sort_by(|left, right| left.generator_class.cmp(&right.generator_class));
     plans
+}
+
+fn block_init_owner(source: &str) -> Option<String> {
+    let captures = Regex::new(r"(?m)^\\s*import\\s+([A-Za-z0-9_$.]+)\\.BlockInit\\s*;")?
+        .captures(source)?;
+    Some(captures.get(1)?.as_str().replace('.', "/") + "/BlockInit")
+}
+
+fn cave_registry_id(class_name: &str) -> String {
+    let simple = simple_name(class_name).trim_start_matches("CaveGenerator");
+    let mut out = String::from("legacy_");
+    for (index, ch) in simple.chars().enumerate() {
+        if ch.is_ascii_uppercase() && index > 0 {
+            out.push('_');
+        }
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+/// Recover a custom MapGenCaves subclass that is declared beside a recovered
+/// octave-noise generator. This is source-driven: class names are only used to
+/// locate the companion file; the replacement/floor behavior comes from the
+/// method bodies and block-holder constructor arguments.
+pub fn scan_legacy_cave_generators(
+    roots: &[PathBuf],
+    noise_plans: &[LegacyNoisePlan],
+    target_modid: &str,
+) -> Vec<LegacyCavePlan> {
+    let mut plans = BTreeMap::<String, LegacyCavePlan>::new();
+    for noise_plan in noise_plans {
+        let mut generator_sources = Vec::<PathBuf>::new();
+        for root in roots {
+            for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+                if !entry.file_type().is_file()
+                    || !entry.path().extension().and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("java"))
+                    || !entry.path().file_stem().and_then(|name| name.to_str())
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&noise_plan.generator_class))
+                {
+                    continue;
+                }
+                generator_sources.push(entry.into_path());
+            }
+        }
+        generator_sources.sort();
+
+        for generator_path in generator_sources {
+            let Some(parent) = generator_path.parent() else { continue };
+            let Ok(entries) = fs::read_dir(parent) else { continue };
+            let mut companions = entries.filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file()
+                    && path.extension().and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("java")))
+                .collect::<Vec<_>>();
+            companions.sort();
+
+            for path in companions {
+                let Ok(source) = fs::read_to_string(&path) else { continue };
+                if !source.contains("extends MapGenCaves") {
+                    continue;
+                }
+                let Some(predicate) = java_method_body(&source, "func_175793_a")
+                    .or_else(|| java_method_body(&source, "canReplaceBlock"))
+                else { continue };
+                let Some(dig_body) = java_method_body(&source, "digBlock") else { continue };
+                let Some(owner) = block_init_owner(&source) else { continue };
+
+                let allowed_field = Regex::new(r"BlockInit\\.([A-Za-z_$][A-Za-z0-9_$]*)")
+                    .ok()
+                    .and_then(|regex| regex.captures(predicate))
+                    .and_then(|captures| captures.get(1))
+                    .map(|capture| capture.as_str().to_owned());
+                let floor_field_and_y = Regex::new(
+                    r"(?s)if\\s*\\(\\s*y\\s*<\\s*(-?\\d+)\\s*\\)\\s*\\{.*?BlockInit\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+                ).ok().and_then(|regex| regex.captures(dig_body))
+                    .and_then(|captures| Some((
+                        captures.get(1)?.as_str().parse::<i32>().ok()?,
+                        captures.get(2)?.as_str().to_owned(),
+                    )));
+                let (Some(allowed_field), Some((floor_y, floor_field))) =
+                    (allowed_field, floor_field_and_y) else { continue };
+
+                let Some(allowed_block) = source_static_block_registry_id(roots, &owner, &allowed_field) else { continue };
+                let Some(below_floor_block) = source_static_block_registry_id(roots, &owner, &floor_field) else { continue };
+                if allowed_block.is_empty() || below_floor_block.is_empty() {
+                    continue;
+                }
+
+                let class_name = path.file_stem().and_then(|name| name.to_str())
+                    .unwrap_or("LegacyCaveGenerator").to_owned();
+                let cave_plan = LegacyCavePlan {
+                    generator_class: noise_plan.generator_class.clone(),
+                    cave_class: class_name.clone(),
+                    carver_id: cave_registry_id(&class_name),
+                    threshold_block_x: noise_plan.threshold_block_x,
+                    floor_y,
+                    replaceable_block: format!("{target_modid}:{allowed_block}"),
+                    below_floor_block: format!("{target_modid}:{below_floor_block}"),
+                    west: noise_plan.west.clone(),
+                    east: noise_plan.east.clone(),
+                };
+                plans.entry(noise_plan.generator_class.clone()).or_insert(cave_plan);
+                break;
+            }
+        }
+    }
+    plans.into_values().collect()
 }
 
 pub fn write_legacy_noise_generator_java(
