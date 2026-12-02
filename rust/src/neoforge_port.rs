@@ -4695,6 +4695,7 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredBlock;
@@ -4822,7 +4823,7 @@ public final class ModBlocks {{
 
         let entity = block_entities.iter()
             .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
-        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional");
+        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional" | "active");
         let facing_class = if entity.is_some() {
             generated_entity_block_class(&block.id)
         } else {
@@ -5198,6 +5199,16 @@ fn generated_facing_block_class(block_id: &str) -> String {
 }
 
 fn facing_block_members(shape: &str) -> String {
+    if shape == "active" {
+        return r#"
+        private static final BooleanProperty ACTIVE = BooleanProperty.create("active");
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            builder.add(ACTIVE);
+        }
+"#.to_owned();
+    }
     let property = if shape == "directional" {
         "BlockStateProperties.FACING"
     } else {
@@ -5224,6 +5235,12 @@ fn facing_block_members(shape: &str) -> String {
 }
 
 fn facing_block_constructor(class_name: &str, shape: &str) -> String {
+    if shape == "active" {
+        return format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue(ACTIVE, false));
+        }}"#);
+    }
     let default_direction = if shape == "directional" { "Direction.UP" } else { "Direction.NORTH" };
     format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
             super(properties);

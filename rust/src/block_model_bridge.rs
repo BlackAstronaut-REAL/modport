@@ -978,6 +978,8 @@ pub fn source_blockstate_native_shape(
                 Some("pillar")
             } else if keys.contains("facing") && keys.contains("half") && keys.contains("shape") {
                 Some("stairs")
+            } else if keys.len() == 1 && keys.contains("active") {
+                Some("active")
             } else if keys.contains("age") {
                 Some("crop")
             } else if ["type", "half"].iter().any(|property| {
