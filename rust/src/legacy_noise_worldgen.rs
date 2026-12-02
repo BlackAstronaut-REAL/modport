@@ -536,10 +536,35 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
+    private record LegacyNoiseProfile(double coordinateScale, double mainNoiseScaleX,
+            double mainNoiseScaleY, double mainNoiseScaleZ, double depthNoiseScaleX,
+            double depthNoiseScaleZ, double baseSize, double heightStretch,
+            double lowerLimitScale, double upperLimitScale, double biomeBaseHeight,
+            double biomeHeightVariation) {
+        static final LegacyNoiseProfile DEFAULT = new LegacyNoiseProfile(
+            684.412D, 80.0D, 350.0D, 30.0D, 200.0D, 200.0D,
+            8.5D, 30.0D, 512.0D, 512.0D, 0.1D, 0.2D);
+        static final Codec<LegacyNoiseProfile> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.DOUBLE.optionalFieldOf("coordinate_scale", 684.412D).forGetter(LegacyNoiseProfile::coordinateScale),
+            Codec.DOUBLE.optionalFieldOf("main_noise_scale_x", 80.0D).forGetter(LegacyNoiseProfile::mainNoiseScaleX),
+            Codec.DOUBLE.optionalFieldOf("main_noise_scale_y", 350.0D).forGetter(LegacyNoiseProfile::mainNoiseScaleY),
+            Codec.DOUBLE.optionalFieldOf("main_noise_scale_z", 30.0D).forGetter(LegacyNoiseProfile::mainNoiseScaleZ),
+            Codec.DOUBLE.optionalFieldOf("depth_noise_scale_x", 200.0D).forGetter(LegacyNoiseProfile::depthNoiseScaleX),
+            Codec.DOUBLE.optionalFieldOf("depth_noise_scale_z", 200.0D).forGetter(LegacyNoiseProfile::depthNoiseScaleZ),
+            Codec.DOUBLE.optionalFieldOf("base_size", 8.5D).forGetter(LegacyNoiseProfile::baseSize),
+            Codec.DOUBLE.optionalFieldOf("height_stretch", 30.0D).forGetter(LegacyNoiseProfile::heightStretch),
+            Codec.DOUBLE.optionalFieldOf("lower_limit_scale", 512.0D).forGetter(LegacyNoiseProfile::lowerLimitScale),
+            Codec.DOUBLE.optionalFieldOf("upper_limit_scale", 512.0D).forGetter(LegacyNoiseProfile::upperLimitScale),
+            Codec.DOUBLE.optionalFieldOf("biome_base_height", 0.1D).forGetter(LegacyNoiseProfile::biomeBaseHeight),
+            Codec.DOUBLE.optionalFieldOf("biome_height_variation", 0.2D).forGetter(LegacyNoiseProfile::biomeHeightVariation)
+        ).apply(instance, LegacyNoiseProfile::new));
+    }
+
     public record TerrainBand(Holder<Biome> biome, String terrainBlock, String topBlock, String fillerBlock) {
         static final Codec<TerrainBand> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Biome.CODEC.fieldOf("biome").forGetter(TerrainBand::biome),
@@ -579,7 +604,8 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         Codec.INT.optionalFieldOf("noise_scale", 80).forGetter(generator -> generator.noiseScale),
         Codec.INT.optionalFieldOf("sea_level", 0).forGetter(generator -> generator.seaLevel),
         Codec.INT.optionalFieldOf("min_y", 0).forGetter(generator -> generator.minY),
-        Codec.INT.optionalFieldOf("world_height", 256).forGetter(generator -> generator.worldHeight)
+        Codec.INT.optionalFieldOf("world_height", 256).forGetter(generator -> generator.worldHeight),
+        LegacyNoiseProfile.CODEC.optionalFieldOf("profile", LegacyNoiseProfile.DEFAULT).forGetter(generator -> generator.profile)
     ).apply(instance, LegacyNoiseChunkGenerator::new));
 
     private final TerrainBand west;
@@ -591,10 +617,12 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     private final int seaLevel;
     private final int minY;
     private final int worldHeight;
+    private final LegacyNoiseProfile profile;
+    private volatile LegacyNoiseData cachedNoise;
 
     public LegacyNoiseChunkGenerator(BiomeSource biomeSource, TerrainBand west, TerrainBand east,
             int biomeThresholdX, int baseHeight, double heightAmplitude, int noiseScale,
-            int seaLevel, int minY, int worldHeight) {
+            int seaLevel, int minY, int worldHeight, LegacyNoiseProfile profile) {
         super(biomeSource, biome -> biome.value().getGenerationSettings());
         this.west = west;
         this.east = east;
@@ -605,6 +633,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         this.seaLevel = seaLevel;
         this.minY = minY;
         this.worldHeight = Math.max(64, Math.min(1024, worldHeight));
+        this.profile = profile == null ? LegacyNoiseProfile.DEFAULT : profile;
     }
 
     public static void register(IEventBus modEventBus) {
@@ -636,84 +665,232 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState,
             StructureManager structureManager, ChunkAccess chunk) {
-        PositionalRandomFactory randomFactory = randomState.getOrCreateRandomFactory(
-            ResourceLocation.fromNamespaceAndPath("@MOD_ID@", "legacy_noise")
-        );
+        LegacyNoiseData noise = this.noiseData(randomState);
         ChunkPos chunkPos = chunk.getPos();
-        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+        double[] heightMap = this.generateHeightMap(noise, chunkPos.x, chunkPos.z);
         int minBuildY = Math.max(this.minY, chunk.getMinBuildHeight());
         int maxBuildY = Math.min(this.minY + this.worldHeight, chunk.getMaxBuildHeight());
+        BlockState terrain = (chunkPos.getMinBlockX() < this.biomeThresholdX
+            ? this.west : this.east).terrainState();
+        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
         for (int localX = 0; localX < 16; localX++) {
             int worldX = chunkPos.getMinBlockX() + localX;
-            TerrainBand band = worldX < this.biomeThresholdX ? this.west : this.east;
-            BlockState terrain = band.terrainState();
-            BlockState top = band.topState();
-            BlockState filler = band.fillerState();
             for (int localZ = 0; localZ < 16; localZ++) {
                 int worldZ = chunkPos.getMinBlockZ() + localZ;
-                int surfaceY = this.surfaceHeight(randomFactory, worldX, worldZ);
-                RandomSource surfaceRandom = randomFactory.at(worldX, 91, worldZ);
-                int surfaceDepth = 3 + surfaceRandom.nextInt(4);
-                for (int y = minBuildY; y <= surfaceY && y < maxBuildY; y++) {
-                    position.set(worldX, y, worldZ);
-                    BlockState state;
-                    if (y == minBuildY) {
-                        state = Blocks.BEDROCK.defaultBlockState();
-                    } else if (y == surfaceY) {
-                        state = top;
-                    } else if (y >= surfaceY - surfaceDepth) {
-                        state = filler;
-                    } else {
-                        state = terrain;
+                for (int y = minBuildY; y < maxBuildY; y++) {
+                    if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D
+                            || y < this.seaLevel) {
+                        position.set(worldX, y, worldZ);
+                        chunk.setBlockState(position, terrain, false);
                     }
-                    chunk.setBlockState(position, state, false);
                 }
             }
         }
         return CompletableFuture.completedFuture(chunk);
     }
 
-    private int surfaceHeight(PositionalRandomFactory randomFactory, int x, int z) {
-        double noise = 0.0D;
-        double weight = 0.0D;
-        double amplitude = 1.0D;
-        for (int octave = 0; octave < 5; octave++) {
-            int scale = Math.max(8, this.noiseScale >> octave);
-            noise += valueNoise(randomFactory, x, z, scale, octave) * amplitude;
-            weight += amplitude;
-            amplitude *= 0.5D;
-        }
-        double normalized = noise / weight;
-        return Math.max(this.minY + 1, Math.min(this.minY + this.worldHeight - 2,
-            this.baseHeight + (int)Math.round(normalized * this.heightAmplitude)));
-    }
-
-    private static double valueNoise(PositionalRandomFactory factory, int x, int z,
-            int scale, int octave) {
-        int cellX = Math.floorDiv(x, scale);
-        int cellZ = Math.floorDiv(z, scale);
-        double fractionX = smooth((double)Math.floorMod(x, scale) / (double)scale);
-        double fractionZ = smooth((double)Math.floorMod(z, scale) / (double)scale);
-        double a = lattice(factory, cellX, cellZ, octave);
-        double b = lattice(factory, cellX + 1, cellZ, octave);
-        double c = lattice(factory, cellX, cellZ + 1, octave);
-        double d = lattice(factory, cellX + 1, cellZ + 1, octave);
-        double north = a + (b - a) * fractionX;
-        double south = c + (d - c) * fractionX;
-        return north + (south - north) * fractionZ;
-    }
-
-    private static double lattice(PositionalRandomFactory factory, int x, int z, int octave) {
-        return factory.at(x, octave, z).nextDouble() * 2.0D - 1.0D;
-    }
-
-    private static double smooth(double value) {
-        return value * value * (3.0D - 2.0D * value);
-    }
-
     @Override
     public void buildSurface(WorldGenRegion level, StructureManager structureManager,
-            RandomState random, ChunkAccess chunk) {}
+            RandomState randomState, ChunkAccess chunk) {
+        LegacyNoiseData noise = this.noiseData(randomState);
+        ChunkPos chunkPos = chunk.getPos();
+        double[] heightMap = this.generateHeightMap(noise, chunkPos.x, chunkPos.z);
+        double[] surface = noise.surface.region(chunkPos.getMinBlockX(), chunkPos.getMinBlockZ(),
+            16, 16, 0.0625D, 0.0625D, 1.0D);
+        Random chunkRandom = new Random((long)chunkPos.x * 341873128712L
+            + (long)chunkPos.z * 132897987541L);
+        int minBuildY = chunk.getMinBuildHeight();
+        int maxBuildY = chunk.getMaxBuildHeight();
+        TerrainBand band = chunkPos.getMinBlockX() < this.biomeThresholdX ? this.west : this.east;
+        BlockState terrain = band.terrainState();
+        BlockState top = band.topState();
+        BlockState filler = band.fillerState();
+        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+        for (int localX = 0; localX < 16; localX++) {
+            for (int localZ = 0; localZ < 16; localZ++) {
+                double randomValue = chunkRandom.nextDouble();
+                double noiseValue = surface[localZ + localX * 16];
+                BlockState[] column = this.legacyColumnStates(heightMap, localX, localZ,
+                    noiseValue, randomValue, minBuildY, maxBuildY, terrain, top, filler);
+                int worldX = chunkPos.getMinBlockX() + localX;
+                int worldZ = chunkPos.getMinBlockZ() + localZ;
+                for (int y = minBuildY; y < maxBuildY; y++) {
+                    BlockState state = column[y - minBuildY];
+                    position.set(worldX, y, worldZ);
+                    chunk.setBlockState(position, state, false);
+                }
+            }
+        }
+    }
+
+    private BlockState[] legacyColumnStates(double[] heightMap, int localX, int localZ,
+            double surfaceNoise, double randomValue, int minBuildY, int maxBuildY,
+            BlockState terrain, BlockState biomeTop, BlockState biomeFiller) {
+        BlockState[] states = new BlockState[maxBuildY - minBuildY];
+        Arrays.fill(states, Blocks.AIR.defaultBlockState());
+        int maxTerrainY = Math.min(this.minY + this.worldHeight, maxBuildY);
+        for (int y = Math.max(this.minY, minBuildY); y < maxTerrainY; y++) {
+            if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D
+                    || y < this.seaLevel) {
+                states[y - minBuildY] = terrain;
+            }
+        }
+
+        int remaining = -1;
+        int depth = (int)(surfaceNoise / 3.0D + 3.0D + randomValue * 0.25D);
+        BlockState top = biomeTop;
+        BlockState filler = biomeFiller;
+        for (int y = maxBuildY - 1; y >= minBuildY; y--) {
+            int index = y - minBuildY;
+            if (y <= 0) {
+                states[index] = Blocks.BEDROCK.defaultBlockState();
+                continue;
+            }
+            BlockState state = states[index];
+            if (state.isAir()) {
+                remaining = -1;
+            } else if (state.equals(terrain)) {
+                if (remaining == -1) {
+                    if (depth <= 0) {
+                        top = Blocks.AIR.defaultBlockState();
+                        filler = biomeFiller;
+                    } else if (y >= this.seaLevel - 4 && y <= this.seaLevel + 1) {
+                        top = biomeTop;
+                        filler = biomeFiller;
+                    }
+                    if (y < this.seaLevel && top.isAir()) {
+                        top = this.west.biome().value().getBaseTemperature() < 0.15F
+                            ? Blocks.ICE.defaultBlockState() : terrain;
+                    }
+                    remaining = depth;
+                    if (y >= this.seaLevel - 1) {
+                        states[index] = top;
+                    } else if (y < this.seaLevel - 7 - depth) {
+                        top = Blocks.AIR.defaultBlockState();
+                        filler = biomeFiller;
+                        states[index] = filler;
+                    } else {
+                        states[index] = filler;
+                    }
+                } else if (remaining > 0) {
+                    remaining--;
+                    states[index] = filler;
+                }
+            }
+        }
+        return states;
+    }
+
+    private double densityAt(double[] heightMap, int localX, int y, int localZ) {
+        if (y < 0 || y >= this.worldHeight) return -1.0D;
+        int gridX = Math.min(3, localX >> 2);
+        int gridZ = Math.min(3, localZ >> 2);
+        int inX = localX & 3;
+        int inZ = localZ & 3;
+        int gridY = Math.min(31, y >> 3);
+        int inY = y & 7;
+        int a = (gridX * 5 + gridZ) * 33 + gridY;
+        int b = (gridX * 5 + gridZ + 1) * 33 + gridY;
+        int c = ((gridX + 1) * 5 + gridZ) * 33 + gridY;
+        int d = ((gridX + 1) * 5 + gridZ + 1) * 33 + gridY;
+        double h00 = lerp((double)inY / 8.0D, heightMap[a], heightMap[a + 1]);
+        double h01 = lerp((double)inY / 8.0D, heightMap[b], heightMap[b + 1]);
+        double h10 = lerp((double)inY / 8.0D, heightMap[c], heightMap[c + 1]);
+        double h11 = lerp((double)inY / 8.0D, heightMap[d], heightMap[d + 1]);
+        double x0 = lerp((double)inX / 4.0D, h00, h10);
+        double x1 = lerp((double)inX / 4.0D, h01, h11);
+        return lerp((double)inZ / 4.0D, x0, x1);
+    }
+
+    private double[] generateHeightMap(LegacyNoiseData noise, int chunkX, int chunkZ) {
+        int offsetX = chunkX * 4;
+        int offsetZ = chunkZ * 4;
+        double[] depth = noise.depth.generate(offsetX, 10, offsetZ, 5, 1, 5,
+            this.profile.depthNoiseScaleX, 1.0D, this.profile.depthNoiseScaleZ);
+        double mainX = this.profile.coordinateScale / this.profile.mainNoiseScaleX;
+        double mainY = this.profile.coordinateScale / this.profile.mainNoiseScaleY;
+        double mainZ = this.profile.coordinateScale / this.profile.mainNoiseScaleZ;
+        double[] main = noise.main.generate(offsetX, 0, offsetZ, 5, 33, 5, mainX, mainY, mainZ);
+        double[] min = noise.minLimit.generate(offsetX, 0, offsetZ, 5, 33, 5,
+            this.profile.coordinateScale, this.profile.coordinateScale, this.profile.coordinateScale);
+        double[] max = noise.maxLimit.generate(offsetX, 0, offsetZ, 5, 33, 5,
+            this.profile.coordinateScale, this.profile.coordinateScale, this.profile.coordinateScale);
+
+        double[] result = new double[825];
+        int index = 0;
+        int depthIndex = 0;
+        float baseHeight = (float)this.profile.biomeBaseHeight;
+        float biomeVariation = (float)this.profile.biomeHeightVariation;
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 5; z++) {
+                float accumulatedVariation = 0.0F;
+                float accumulatedHeight = 0.0F;
+                float accumulatedWeight = 0.0F;
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        float heightVariation = 1.0F + biomeVariation * 20.0F;
+                        float weight = 10.0F / (float)Math.sqrt((double)(dx * dx + dz * dz) + 0.2D);
+                        weight /= baseHeight + 2.0F;
+                        accumulatedVariation += heightVariation * weight;
+                        accumulatedHeight += baseHeight * weight;
+                        accumulatedWeight += weight;
+                    }
+                }
+                accumulatedVariation = accumulatedVariation / accumulatedWeight * 0.9F + 0.1F;
+                accumulatedHeight = (accumulatedHeight / accumulatedWeight * 4.0F - 1.0F) / 8.0F;
+                double depthValue = depth[depthIndex++] / 8000.0D;
+                if (depthValue < 0.0D) depthValue = -depthValue * 0.3D;
+                depthValue = depthValue * 3.0D - 2.0D;
+                if (depthValue < 0.0D) {
+                    depthValue /= 2.0D;
+                    if (depthValue < -1.0D) depthValue = -1.0D;
+                    depthValue /= 2.8D;
+                } else {
+                    if (depthValue > 1.0D) depthValue = 1.0D;
+                    depthValue /= 8.0D;
+                }
+                double heightAverage = this.profile.baseSize
+                    + (accumulatedHeight + depthValue * 0.2D)
+                        * this.profile.baseSize / 8.0D * 4.0D;
+                for (int y = 0; y < 33; y++) {
+                    double densityOffset = ((double)y - heightAverage)
+                        * this.profile.heightStretch * 128.0D / 256.0D / accumulatedVariation;
+                    if (densityOffset < 0.0D) densityOffset *= 4.0D;
+                    double lower = min[index] / this.profile.lowerLimitScale;
+                    double upper = max[index] / this.profile.upperLimitScale;
+                    double blend = (main[index] / 10.0D + 1.0D) / 2.0D;
+                    double density = lerp(blend, lower, upper) - densityOffset;
+                    if (y > 29) {
+                        double fade = (double)(y - 29) / 3.0D;
+                        density = density * (1.0D - fade) + -10.0D * fade;
+                    }
+                    result[index++] = density;
+                }
+            }
+        }
+        return result;
+    }
+
+    private static double lerp(double amount, double start, double end) {
+        return start + amount * (end - start);
+    }
+
+    private LegacyNoiseData noiseData(RandomState randomState) {
+        LegacyNoiseData result = this.cachedNoise;
+        if (result != null) return result;
+        synchronized (this) {
+            result = this.cachedNoise;
+            if (result == null) {
+                RandomSource worldSeeded = randomState.getOrCreateRandomFactory(
+                    ResourceLocation.fromNamespaceAndPath("@MOD_ID@", "legacy_noise_seed")
+                ).at(0, 0, 0);
+                this.cachedNoise = result = new LegacyNoiseData(worldSeeded.nextLong());
+            }
+        }
+        return result;
+    }
+
+
 
     @Override
     public void applyCarvers(WorldGenRegion level, long seed, RandomState random,
@@ -741,36 +918,324 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type,
             LevelHeightAccessor height, RandomState random) {
-        return this.surfaceHeight(
-            random.getOrCreateRandomFactory(ResourceLocation.fromNamespaceAndPath("@MOD_ID@", "legacy_noise")),
-            x, z
-        ) + 1;
+        NoiseColumn column = this.getBaseColumn(x, z, height, random);
+        int min = height.getMinBuildHeight();
+        for (int y = height.getMaxBuildHeight() - 1; y >= min; y--) {
+            if (!column.getBlock(y).isAir()) return y + 1;
+        }
+        return min;
     }
 
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
-        int min = Math.max(this.minY, height.getMinBuildHeight());
-        int max = Math.min(this.minY + this.worldHeight, height.getMaxBuildHeight());
+        int min = height.getMinBuildHeight();
+        int max = height.getMaxBuildHeight();
         BlockState[] states = new BlockState[max - min];
         Arrays.fill(states, Blocks.AIR.defaultBlockState());
+        int chunkX = Math.floorDiv(x, 16);
+        int chunkZ = Math.floorDiv(z, 16);
+        int localX = Math.floorMod(x, 16);
+        int localZ = Math.floorMod(z, 16);
+        LegacyNoiseData noise = this.noiseData(random);
+        double[] heightMap = this.generateHeightMap(noise, chunkX, chunkZ);
+        double[] surface = noise.surface.region(chunkX * 16, chunkZ * 16, 16, 16,
+            0.0625D, 0.0625D, 1.0D);
+        Random chunkRandom = new Random((long)chunkX * 341873128712L
+            + (long)chunkZ * 132897987541L);
+        int targetDraw = localX * 16 + localZ;
+        for (int i = 0; i < targetDraw; i++) chunkRandom.nextDouble();
+        double randomValue = chunkRandom.nextDouble();
         TerrainBand band = x < this.biomeThresholdX ? this.west : this.east;
-        BlockState terrain = band.terrainState();
-        BlockState top = band.topState();
-        BlockState filler = band.fillerState();
-        int surface = this.surfaceHeight(
-            random.getOrCreateRandomFactory(ResourceLocation.fromNamespaceAndPath("@MOD_ID@", "legacy_noise")),
-            x, z
-        );
-        int depth = 3 + random.getOrCreateRandomFactory(
-            ResourceLocation.fromNamespaceAndPath("@MOD_ID@", "legacy_noise")
-        ).at(x, 91, z).nextInt(4);
-        for (int y = min; y <= surface && y < max; y++) {
-            states[y - min] = y == min ? Blocks.BEDROCK.defaultBlockState()
-                : y == surface ? top
-                : y >= surface - depth ? filler
-                : terrain;
+        BlockState[] column = this.legacyColumnStates(heightMap, localX, localZ,
+            surface[localZ + localX * 16], randomValue, min, max,
+            band.terrainState(), band.topState(), band.fillerState());
+        return new NoiseColumn(min, column);
+    }
+
+
+    private static final class LegacyNoiseData {
+        final LegacyOctaves minLimit;
+        final LegacyOctaves maxLimit;
+        final LegacyOctaves main;
+        final LegacySimplexPerlin surface;
+        final LegacyOctaves scale;
+        final LegacyOctaves depth;
+
+        LegacyNoiseData(long seed) {
+            Random random = new Random(seed);
+            this.minLimit = new LegacyOctaves(random, 16);
+            this.maxLimit = new LegacyOctaves(random, 16);
+            this.main = new LegacyOctaves(random, 8);
+            this.surface = new LegacySimplexPerlin(random, 4);
+            this.scale = new LegacyOctaves(random, 10);
+            this.depth = new LegacyOctaves(random, 16);
         }
-        return new NoiseColumn(min, states);
+    }
+
+    private static final class LegacyOctaves {
+        private final LegacyImprovedNoise[] levels;
+
+        LegacyOctaves(Random random, int count) {
+            this.levels = new LegacyImprovedNoise[count];
+            for (int i = 0; i < count; i++) this.levels[i] = new LegacyImprovedNoise(random);
+        }
+
+        double[] generate(int xOffset, int yOffset, int zOffset, int xSize, int ySize, int zSize,
+                double xScale, double yScale, double zScale) {
+            double[] values = new double[xSize * ySize * zSize];
+            double frequency = 1.0D;
+            for (LegacyImprovedNoise level : this.levels) {
+                double x = (double)xOffset * frequency * xScale;
+                double y = (double)yOffset * frequency * yScale;
+                double z = (double)zOffset * frequency * zScale;
+                long floorX = (long)Math.floor(x);
+                long floorZ = (long)Math.floor(z);
+                x = x - (double)floorX;
+                z = z - (double)floorZ;
+                floorX %= 16777216L;
+                floorZ %= 16777216L;
+                x += (double)floorX;
+                z += (double)floorZ;
+                level.add(values, x, y, z, xSize, ySize, zSize,
+                    xScale * frequency, yScale * frequency, zScale * frequency, frequency);
+                frequency /= 2.0D;
+            }
+            return values;
+        }
+    }
+
+    private static final class LegacyImprovedNoise {
+        private final int[] permutation = new int[512];
+        private final double xOffset;
+        private final double yOffset;
+        private final double zOffset;
+
+        LegacyImprovedNoise(Random random) {
+            this.xOffset = random.nextDouble() * 256.0D;
+            this.yOffset = random.nextDouble() * 256.0D;
+            this.zOffset = random.nextDouble() * 256.0D;
+            for (int i = 0; i < 256; i++) this.permutation[i] = i;
+            for (int i = 0; i < 256; i++) {
+                int selected = random.nextInt(256 - i) + i;
+                int value = this.permutation[i];
+                this.permutation[i] = this.permutation[selected];
+                this.permutation[selected] = value;
+                this.permutation[i + 256] = this.permutation[i];
+            }
+        }
+
+        void add(double[] output, double xBase, double yBase, double zBase,
+                int xSize, int ySize, int zSize, double xScale, double yScale,
+                double zScale, double noiseScale) {
+            int index = 0;
+            double amplitude = 1.0D / noiseScale;
+            if (ySize == 1) {
+                for (int xIndex = 0; xIndex < xSize; xIndex++) {
+                    double x = xBase + (double)xIndex * xScale + this.xOffset;
+                    int floorX = fastFloor(x);
+                    int latticeX = floorX & 255;
+                    x -= floorX;
+                    double fadeX = fade(x);
+                    for (int zIndex = 0; zIndex < zSize; zIndex++) {
+                        double z = zBase + (double)zIndex * zScale + this.zOffset;
+                        int floorZ = fastFloor(z);
+                        int latticeZ = floorZ & 255;
+                        z -= floorZ;
+                        double fadeZ = fade(z);
+                        int a = this.permutation[latticeX] + latticeZ;
+                        int b = this.permutation[latticeX + 1] + latticeZ;
+                        double lower = lerp(fadeX,
+                            grad2(this.permutation[a], x, z),
+                            grad(this.permutation[b], x - 1.0D, 0.0D, z));
+                        double upper = lerp(fadeX,
+                            grad(this.permutation[a + 1], x, 0.0D, z - 1.0D),
+                            grad(this.permutation[b + 1], x - 1.0D, 0.0D, z - 1.0D));
+                        output[index++] += lerp(fadeZ, lower, upper) * amplitude;
+                    }
+                }
+                return;
+            }
+
+            int cachedY = -1;
+            int xA = 0, xB = 0, xC = 0, xD = 0, xE = 0, xF = 0;
+            double n00 = 0.0D, n01 = 0.0D, n10 = 0.0D, n11 = 0.0D;
+            for (int xIndex = 0; xIndex < xSize; xIndex++) {
+                double x = xBase + (double)xIndex * xScale + this.xOffset;
+                int floorX = fastFloor(x);
+                int latticeX = floorX & 255;
+                x -= floorX;
+                double fadeX = fade(x);
+                for (int zIndex = 0; zIndex < zSize; zIndex++) {
+                    double z = zBase + (double)zIndex * zScale + this.zOffset;
+                    int floorZ = fastFloor(z);
+                    int latticeZ = floorZ & 255;
+                    z -= floorZ;
+                    double fadeZ = fade(z);
+                    for (int yIndex = 0; yIndex < ySize; yIndex++) {
+                        double y = yBase + (double)yIndex * yScale + this.yOffset;
+                        int floorY = fastFloor(y);
+                        int latticeY = floorY & 255;
+                        y -= floorY;
+                        double fadeY = fade(y);
+                        if (yIndex == 0 || latticeY != cachedY) {
+                            cachedY = latticeY;
+                            int a = this.permutation[latticeX] + latticeY;
+                            int b = this.permutation[latticeX + 1] + latticeY;
+                            xA = this.permutation[a] + latticeZ;
+                            xB = this.permutation[a + 1] + latticeZ;
+                            xC = this.permutation[b] + latticeZ;
+                            xD = this.permutation[b + 1] + latticeZ;
+                            xE = this.permutation[xA];
+                            xF = this.permutation[xC];
+                            int xG = this.permutation[xB];
+                            int xH = this.permutation[xD];
+                            n00 = lerp(fadeX,
+                                grad(this.permutation[xE + 0], x, y, z),
+                                grad(this.permutation[xF + 0], x - 1.0D, y, z));
+                            n01 = lerp(fadeX,
+                                grad(this.permutation[xG + 0], x, y - 1.0D, z),
+                                grad(this.permutation[xH + 0], x - 1.0D, y - 1.0D, z));
+                            n10 = lerp(fadeX,
+                                grad(this.permutation[xE + 1], x, y, z - 1.0D),
+                                grad(this.permutation[xF + 1], x - 1.0D, y, z - 1.0D));
+                            n11 = lerp(fadeX,
+                                grad(this.permutation[xG + 1], x, y - 1.0D, z - 1.0D),
+                                grad(this.permutation[xH + 1], x - 1.0D, y - 1.0D, z - 1.0D));
+                        }
+                        double lower = lerp(fadeY, n00, n01);
+                        double upper = lerp(fadeY, n10, n11);
+                        output[index++] += lerp(fadeZ, lower, upper) * amplitude;
+                    }
+                }
+            }
+        }
+
+        private static int fastFloor(double value) {
+            int integer = (int)value;
+            return value < (double)integer ? integer - 1 : integer;
+        }
+
+        private static double fade(double value) {
+            return value * value * value * (value * (value * 6.0D - 15.0D) + 10.0D);
+        }
+
+        private static double grad(int hash, double x, double y, double z) {
+            int h = hash & 15;
+            double u = h < 8 ? x : y;
+            double v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
+            return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+        }
+
+        private static double grad2(int hash, double x, double z) {
+            int h = hash & 15;
+            double gx = switch (h) {
+                case 0, 2, 4, 6, 12 -> 1.0D;
+                case 1, 3, 5, 7, 14 -> -1.0D;
+                default -> 0.0D;
+            };
+            double gz = switch (h) {
+                case 4, 5, 6, 7, 8, 10, 12 -> 0.0D;
+                case 9, 11, 13, 15 -> -1.0D;
+                default -> 1.0D;
+            };
+            return gx * x + gz * z;
+        }
+    }
+
+    private static final class LegacySimplexPerlin {
+        private final LegacySimplexNoise[] levels;
+
+        LegacySimplexPerlin(Random random, int count) {
+            this.levels = new LegacySimplexNoise[count];
+            for (int i = 0; i < count; i++) this.levels[i] = new LegacySimplexNoise(random);
+        }
+
+        double[] region(double x, double z, int xSize, int zSize,
+                double xScale, double zScale, double scaleMultiplier) {
+            double[] values = new double[xSize * zSize];
+            double frequency = 1.0D;
+            double octaveScale = 1.0D;
+            for (LegacySimplexNoise level : this.levels) {
+                level.add(values, x, z, xSize, zSize,
+                    xScale * octaveScale * frequency,
+                    zScale * octaveScale * frequency, 0.55D / frequency);
+                octaveScale *= scaleMultiplier;
+                frequency *= 0.5D;
+            }
+            return values;
+        }
+    }
+
+    private static final class LegacySimplexNoise {
+        private static final int[][] GRADIENTS = {
+            {1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0},
+            {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
+            {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}
+        };
+        private static final double SQRT_3 = Math.sqrt(3.0D);
+        private static final double F2 = 0.5D * (SQRT_3 - 1.0D);
+        private static final double G2 = (3.0D - SQRT_3) / 6.0D;
+        private final int[] permutation = new int[512];
+        private final double xOffset;
+        private final double yOffset;
+
+        LegacySimplexNoise(Random random) {
+            this.xOffset = random.nextDouble() * 256.0D;
+            this.yOffset = random.nextDouble() * 256.0D;
+            random.nextDouble(); // Legacy SimplexNoise consumes the third offset for z.
+            for (int i = 0; i < 256; i++) this.permutation[i] = i;
+            for (int i = 0; i < 256; i++) {
+                int selected = random.nextInt(256 - i) + i;
+                int value = this.permutation[i];
+                this.permutation[i] = this.permutation[selected];
+                this.permutation[selected] = value;
+                this.permutation[i + 256] = this.permutation[i];
+            }
+        }
+
+        void add(double[] output, double xOffset, double zOffset,
+                int xSize, int zSize, double xScale, double zScale, double amplitude) {
+            int index = 0;
+            for (int zIndex = 0; zIndex < zSize; zIndex++) {
+                double y = (zOffset + (double)zIndex) * zScale + this.yOffset;
+                for (int xIndex = 0; xIndex < xSize; xIndex++) {
+                    double x = (xOffset + (double)xIndex) * xScale + this.xOffset;
+                    double skew = (x + y) * F2;
+                    int cellX = fastFloor(x + skew);
+                    int cellY = fastFloor(y + skew);
+                    double unskew = (double)(cellX + cellY) * G2;
+                    double x0 = x - ((double)cellX - unskew);
+                    double y0 = y - ((double)cellY - unskew);
+                    int offsetX = x0 > y0 ? 1 : 0;
+                    int offsetY = x0 > y0 ? 0 : 1;
+                    double x1 = x0 - (double)offsetX + G2;
+                    double y1 = y0 - (double)offsetY + G2;
+                    double x2 = x0 - 1.0D + 2.0D * G2;
+                    double y2 = y0 - 1.0D + 2.0D * G2;
+                    int ix = cellX & 255;
+                    int iy = cellY & 255;
+                    int g0 = this.permutation[ix + this.permutation[iy]] % 12;
+                    int g1 = this.permutation[ix + offsetX + this.permutation[iy + offsetY]] % 12;
+                    int g2 = this.permutation[ix + 1 + this.permutation[iy + 1]] % 12;
+                    double n0 = contribution(g0, x0, y0);
+                    double n1 = contribution(g1, x1, y1);
+                    double n2 = contribution(g2, x2, y2);
+                    output[index++] += 70.0D * (n0 + n1 + n2) * amplitude;
+                }
+            }
+        }
+
+        private static double contribution(int gradient, double x, double y) {
+            double attenuation = 0.5D - x * x - y * y;
+            if (attenuation < 0.0D) return 0.0D;
+            attenuation *= attenuation;
+            int[] g = GRADIENTS[gradient];
+            return attenuation * attenuation * ((double)g[0] * x + (double)g[1] * y);
+        }
+
+        private static int fastFloor(double value) {
+            return value > 0.0D ? (int)value : (int)value - 1;
+        }
     }
 
     @Override
@@ -914,9 +1379,14 @@ mod tests {
         let source = generate_legacy_noise_generator_java("com.example.demo", "demo");
         assert!(source.contains("public static void register(IEventBus modEventBus)"));
         assert!(source.contains("randomState.getOrCreateRandomFactory"));
+        assert!(source.contains("LegacyOctaves"));
+        assert!(source.contains("generateHeightMap"));
+        assert!(source.contains("depthNoiseScaleX"));
+        assert!(source.contains("LegacySimplexPerlin"));
+        assert!(source.contains("legacyColumnStates"));
         assert!(source.contains("chunk.fillBiomesFromNoise"));
         assert!(source.contains("CompletableFuture<ChunkAccess> createBiomes"));
-        assert!(source.contains("chunk.setBlockState(position, state, false)"));
+        assert!(source.contains("chunk.setBlockState(position, terrain, false)"));
         assert!(source.contains("import net.minecraft.server.level.WorldGenRegion;"));
         assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo\", \"legacy_noise\")"));
     }
