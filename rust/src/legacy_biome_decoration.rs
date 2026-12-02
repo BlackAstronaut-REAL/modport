@@ -406,7 +406,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         String top = molten ? "molten_emberkelp" : "shadow_dense_kelp";
         for (int i = 0; i <= height; i++) {
             BlockState plant = (float)i < (float)height * 0.75F
-                ? state(base) : metadataState(top, molten ? 1 : 0);
+                ? state(base) : (molten ? metadataState(top, 1) : state(top));
             set(level, pos.offset(0, i, 0), plant);
         }
     }
@@ -656,7 +656,6 @@ pub fn write_legacy_biome_decoration(
         "feature": feature_id,
         "placement": [
             { "type": "minecraft:count", "count": 1 },
-            { "type": "minecraft:in_square" },
             { "type": "minecraft:biome" }
         ]
     });
