@@ -84,8 +84,10 @@ fn resource_path_expression(expression: &str, fluid_id: &str) -> Option<String> 
 }
 
 fn fluid_field_ids(sources: &[(PathBuf, String)]) -> BTreeMap<String, String> {
+    // Match both the base type (Fluid) and namespaced/subclass variants
+    // (net.minecraftforge.fluids.Fluid, FluidStack, BlockFluidClassic, etc.).
     let declaration = Regex::new(
-        r"(?i)\b([A-Za-z_$][A-Za-z0-9_$.]*fluid[A-Za-z0-9_$]*)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*|new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*)\("
+        r"(?i)\b((?:[A-Za-z_$][A-Za-z0-9_$.]*)?fluid[A-Za-z0-9_$]*)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*|new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*)\("
     ).expect("static fluid declaration regex");
     let mut fields = BTreeMap::new();
     for (_, source) in sources {
