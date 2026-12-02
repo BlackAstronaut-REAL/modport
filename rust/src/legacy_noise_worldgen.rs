@@ -42,6 +42,16 @@ pub struct LegacyNoisePlan {
     pub sea_level: i32,
     pub min_y: i32,
     pub world_height: i32,
+    pub coordinate_scale: f64,
+    pub main_noise_scale_y: f64,
+    pub main_noise_scale_z: f64,
+    pub depth_noise_scale_x: f64,
+    pub depth_noise_scale_z: f64,
+    pub base_size: f64,
+    pub lower_limit_scale: f64,
+    pub upper_limit_scale: f64,
+    pub biome_base_height: f64,
+    pub biome_height_variation: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +65,16 @@ struct NoiseSourceHeader {
     sea_level: i32,
     min_y: i32,
     world_height: i32,
+    coordinate_scale: f64,
+    main_noise_scale_y: f64,
+    main_noise_scale_z: f64,
+    depth_noise_scale_x: f64,
+    depth_noise_scale_z: f64,
+    base_size: f64,
+    lower_limit_scale: f64,
+    upper_limit_scale: f64,
+    biome_base_height: f64,
+    biome_height_variation: f64,
 }
 
 fn simple_name(value: &str) -> &str {
@@ -159,6 +179,19 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     let noise_scale = numeric_field(source, "mainNoiseScaleX").unwrap_or(80.0)
         .round()
         .clamp(8.0, 512.0) as i32;
+    let coordinate_scale = numeric_field(source, "coordScale")
+        .or_else(|| numeric_field(source, "heightScale")).unwrap_or(684.412);
+    let main_noise_scale_y = numeric_field(source, "mainNoiseScaleY").unwrap_or(350.0);
+    let main_noise_scale_z = numeric_field(source, "mainNoiseScaleZ").unwrap_or(30.0);
+    let depth_noise_scale_x = numeric_field(source, "depthNoiseScaleX").unwrap_or(200.0);
+    let depth_noise_scale_z = numeric_field(source, "depthNoiseScaleZ").unwrap_or(200.0);
+    let base_size = base_size.clamp(1.0, 32.0);
+    let lower_limit_scale = numeric_field(source, "lowerLimitScale").unwrap_or(512.0).max(1.0);
+    let upper_limit_scale = numeric_field(source, "upperLimitScale").unwrap_or(512.0).max(1.0);
+    // BiomeGenBase defaults are inherited by legacy biome subclasses unless
+    // their constructors explicitly mutate the protected terrain fields.
+    let biome_base_height = numeric_field(source, "biomeBaseHeight").unwrap_or(0.1);
+    let biome_height_variation = numeric_field(source, "biomeHeightVariation").unwrap_or(0.2);
     let sea_level = Regex::new(r"func_181544_b\s*\(\s*(-?\d+)\s*\)")
         .ok()
         .and_then(|re| re.captures(source))
@@ -184,6 +217,16 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
         sea_level,
         min_y: 0,
         world_height: old_max_y.saturating_add(1).clamp(64, 1024),
+        coordinate_scale,
+        main_noise_scale_y,
+        main_noise_scale_z,
+        depth_noise_scale_x,
+        depth_noise_scale_z,
+        base_size,
+        lower_limit_scale,
+        upper_limit_scale,
+        biome_base_height,
+        biome_height_variation,
     })
 }
 
@@ -354,6 +397,16 @@ fn plan_from_source(
         sea_level: header.sea_level,
         min_y: header.min_y,
         world_height: header.world_height,
+        coordinate_scale: header.coordinate_scale,
+        main_noise_scale_y: header.main_noise_scale_y,
+        main_noise_scale_z: header.main_noise_scale_z,
+        depth_noise_scale_x: header.depth_noise_scale_x,
+        depth_noise_scale_z: header.depth_noise_scale_z,
+        base_size: header.base_size,
+        lower_limit_scale: header.lower_limit_scale,
+        upper_limit_scale: header.upper_limit_scale,
+        biome_base_height: header.biome_base_height,
+        biome_height_variation: header.biome_height_variation,
     })
 }
 
