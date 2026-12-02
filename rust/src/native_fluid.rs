@@ -199,10 +199,11 @@ pub fn discover_native_fluids(
         let (still, flowing, overlay) = fluid_texture_templates(&sources, &fluid_id);
         let still_texture = still.unwrap_or_else(|| format!("blocks/{fluid_id}_still"));
         let flowing_texture = flowing.unwrap_or_else(|| format!("blocks/{fluid_id}_flow"));
+        let bucket_registry_name = format!("{fluid_id}_bucket");
         fluids.push(NativeFluidSource {
             registry_name: fluid_id,
             block_registry_name: normalize_id(&block.registry_name),
-            bucket_registry_name: format!("{fluid_id}_bucket"),
+            bucket_registry_name,
             source_class: block.class_name.clone(),
             source_path: block.source_path.clone(),
             still_texture,
