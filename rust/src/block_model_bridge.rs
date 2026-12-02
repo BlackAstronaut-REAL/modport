@@ -721,6 +721,7 @@ fn alpha_render_info(
     textures: &Map<String, Value>,
     source_modid: &str,
     texture_index: &BTreeMap<String, PathBuf>,
+    full_block: bool,
 ) -> Option<BlockModelRenderInfo> {
     let mut detected = TextureAlpha::Opaque;
     let mut found_texture = false;
@@ -746,6 +747,9 @@ fn alpha_render_info(
     }
     render_info_for_type(match detected {
         TextureAlpha::Opaque => "minecraft:solid",
+        // Full cubes with cutout holes (leaf-like blocks) need mipmapped cutout so distant
+        // faces do not shimmer or turn into solid-looking blobs.
+        TextureAlpha::Cutout if full_block => "minecraft:cutout_mipped",
         TextureAlpha::Cutout => "minecraft:cutout",
         TextureAlpha::Translucent => "minecraft:translucent",
     })
@@ -807,7 +811,14 @@ fn resolve_source_model_render_info(
             }
         }
     }
-    alpha_render_info(&textures, source_modid, texture_index)
+    let full_block = chain.iter().any(|model| {
+        model.get("parent").and_then(Value::as_str).is_some_and(|parent| {
+            let lower = parent.to_ascii_lowercase();
+            let leaf = lower.rsplit('/').next().unwrap_or(&lower);
+            leaf.starts_with("cube") || matches!(leaf, "block" | "orientable" | "orientable_with_bottom" | "leaves")
+        })
+    });
+    alpha_render_info(&textures, source_modid, texture_index, full_block)
 }
 
 pub fn source_block_model_render_info(
@@ -1763,7 +1774,8 @@ mod tests {
         write_rgba_png(&textures.join("crystal.png"), &[20, 80, 180, 128, 40, 100, 220, 255]);
 
         let foliage = source_block_model_render_info(&[source.clone()], "demo", "foliage").unwrap();
-        assert_eq!(foliage.render_type, "minecraft:cutout");
+        // Full cubes use mipmapped cutout.
+        assert_eq!(foliage.render_type, "minecraft:cutout_mipped");
         assert!(foliage.no_occlusion);
         let crystal = source_block_model_render_info(&[source], "demo", "crystal").unwrap();
         assert_eq!(crystal.render_type, "minecraft:translucent");
