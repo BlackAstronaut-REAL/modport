@@ -698,9 +698,10 @@ fn cave_methods_java(plan: Option<&LegacyCavePlan>) -> String {
                         double dz = ((double)worldZ + 0.5D - z) / radius;
                         if (dx * dx + dz * dz >= 1.0D) continue;
                         boolean foundTop = false;
-                        boolean west = worldX < CAVE_THRESHOLD_X;
-                        String topId = west ? CAVE_WEST_TOP : CAVE_EAST_TOP;
-                        String fillerId = west ? CAVE_WEST_FILLER : CAVE_EAST_FILLER;
+                        // The legacy CaveGenerator's biome provider is a fixed-biome
+                        // BiomeProviderSingle, independent of the chunk generator's X split.
+                        String topId = CAVE_WEST_TOP;
+                        String fillerId = CAVE_WEST_FILLER;
                         for (int worldY = maxY; worldY >= minY; worldY--) {{
                             double dy = ((double)worldY + 0.5D - y) / verticalRadius;
                             if (dx * dx + dz * dz + dy * dy >= 1.0D) continue;
