@@ -38,7 +38,7 @@ fn class_for_biome<'a>(
 ) -> Option<&'a ClassFile> {
     index.parsed_classes.values().find(|class| {
         class.this_name().is_some_and(|name| simple(name) == biome.class_name)
-    })
+    }).map(|class| class.as_ref())
 }
 
 fn block_fields_from_class(class: &ClassFile) -> BTreeSet<String> {
