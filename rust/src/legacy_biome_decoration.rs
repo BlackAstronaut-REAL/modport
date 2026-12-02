@@ -376,7 +376,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static void generateKelp(WorldGenLevel level, RandomSource random, BlockPos pos, boolean molten) {
         int height = 15 + random.nextInt(20);
         String base = molten ? "molten_emberkelp" : "shadow_kelp";
-        String top = molten ? "molten_emberkelp" : "shadow_densekelp";
+        String top = molten ? "molten_emberkelp" : "shadow_dense_kelp";
         for (int i = 0; i <= height; i++) {
             BlockState plant = (float)i < (float)height * 0.75F
                 ? state(base) : metadataState(top, molten ? 1 : 0);
@@ -482,8 +482,8 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static void generateCoralShape(WorldGenLevel level, RandomSource random,
             BlockPos origin, boolean molten, int kind) {
         String side = molten ? "molten_" : "shadow_";
-        String outerKey = side + (molten ? "roughcoral" : "darkroughcoral");
-        String innerKey = side + (molten ? "superroughcoral" : "roughcoral");
+        String outerKey = side + (molten ? "rough_coral" : "dark_rough_coral");
+        String innerKey = side + (molten ? "super_rough_coral" : "rough_coral");
         int color = molten ? 6 + random.nextInt(4) : random.nextInt(16);
         BlockState outer = metadataState(outerKey, color);
         BlockState inner = metadataState(innerKey, color);
@@ -549,11 +549,11 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
                 } else if (d >= (radius - 2) * (radius - 2)) {
                     for (int y = 1; y <= 7; y++) {
                         BlockState block = Math.floorMod(x * 31 + z * 17 + y * 13, 6) == 0
-                            ? state("shadow_radionore") : state("shadow_seastone");
+                            ? state("shadow_radion_ore") : state("shadow_seastone");
                         set(level, pos.offset(x, 30 + y, z), block);
                     }
                 } else if (x == 0 && z == 0) {
-                    for (int y = 1; y <= 7; y++) set(level, pos.offset(x, 30 + y, z), state("shadow_radionpillar"));
+                    for (int y = 1; y <= 7; y++) set(level, pos.offset(x, 30 + y, z), state("shadow_radion_pillar"));
                 }
                 set(level, pos.offset(x, 30, z), state("shadow_seastone"));
             }
