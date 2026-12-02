@@ -3197,6 +3197,7 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("MapGenStructure", "getClosestStrongholdPos", V_189, "structure_closest_location", "ChunkGenerator#findNearestMapStructure", "structures", "adapter_required", "Preserve origin coordinates, structure type and maximum search behavior.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getCoordList", V_17_18, "structure_legacy_coordinate_list", "StructureManager structure start index", "structures", "adapter_required", "Preserve structure origin ordering and coordinate list mutation semantics.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getStructureName", V_18, "structure_name", "StructureType registry key / structure name", "structures", "automatic_rename_candidate", "Preserve stable structure identifier independent from localized display name.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
+    d!("MapGenStructure", "findNearestStructurePosBySpacing", V_112, "structure_region_candidate_lookup", "RandomSpreadStructurePlacement#getPotentialStructureChunk", "structures", "adapter_required", "Preserve world seed, origin position, spacing, separation, salt, unexplored flag and the candidate-region traversal order.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "canSpawnStructureAtCoords", V_ALL, "structure_spawn_chunk_predicate", "StructurePlacement#isStructureChunk / ChunkGeneratorStructureState", "structures", "adapter_required", "Present across 1.7.10, 1.8.9 and 1.12.2; preserve region coordinates, world seed, spacing, separation, salt, biome validation and the selected spread algorithm.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
 
     d!("StructureStart", "generateStructure", V_ALL, "structure_start_generate", "StructureStart#placeInChunk / structure placement", "structures", "adapter_required", "Preserve component iteration order, clipping box, random seed and placement side effects.", "net/minecraft/world/gen/structure/StructureStart.html"),
@@ -8829,6 +8830,7 @@ mod tests {
             ("MapGenCaves", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
             ("MapGenRavine", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
             ("MapGenStructure", "canSpawnStructureAtCoords", "StructurePlacement", "isStructureChunk"),
+            ("MapGenStructure", "findNearestStructurePosBySpacing", "RandomSpreadStructurePlacement", "getPotentialStructureChunk"),
             ("MapGenStructure", "getStructureStart", "Structure", "generate"),
             ("WorldGenLiquids", "generate", "Feature", "place"),
             ("WorldGenDungeons", "generate", "Feature", "place"),
