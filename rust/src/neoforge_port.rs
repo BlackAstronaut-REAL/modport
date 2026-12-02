@@ -829,10 +829,14 @@ pub fn port_to_neoforge(
                 let detected_noise_plans = crate::legacy_noise_worldgen::scan_legacy_noise_generators(
                     roots, &source_mod_id, &target_mod_id, &index, &dimensions, &biomes, &biome_fields
                 );
+                let detected_cave_plans = crate::legacy_noise_worldgen::scan_legacy_cave_generators(
+                    roots, &index, &detected_noise_plans, &target_mod_id
+                );
+                let cave_plan = detected_cave_plans.first();
                 let mut active_noise_plans = Vec::new();
                 if !detected_noise_plans.is_empty() {
                     match crate::legacy_noise_worldgen::write_legacy_noise_generator_java(
-                        output_root, &target_package, &target_mod_id
+                        output_root, &target_package, &target_mod_id, cave_plan
                     ) {
                         Ok(files) => {
                             generated_java_files.extend(files);
@@ -900,7 +904,7 @@ pub fn port_to_neoforge(
                             format!("block X={}", plan.threshold_block_x)
                         };
                         warnings.push(format!(
-                            "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain, biome selection, and recovered biome decoration were emitted; custom legacy cave carving remains untranslated.",
+                            "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain, biome selection, and recovered biome decoration were emitted; source-backed custom cave carving was emitted where the companion MapGenCaves override could be recovered.",
                             dim.slug, plan.generator_class, plan.base_height, plan.height_amplitude,
                             plan.noise_scale, boundary
                         ));
