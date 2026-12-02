@@ -3197,7 +3197,7 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("MapGenStructure", "getClosestStrongholdPos", V_189, "structure_closest_location", "ChunkGenerator#findNearestMapStructure", "structures", "adapter_required", "Preserve origin coordinates, structure type and maximum search behavior.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getCoordList", V_17_18, "structure_legacy_coordinate_list", "StructureManager structure start index", "structures", "adapter_required", "Preserve structure origin ordering and coordinate list mutation semantics.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
     d!("MapGenStructure", "getStructureName", V_18, "structure_name", "StructureType registry key / structure name", "structures", "automatic_rename_candidate", "Preserve stable structure identifier independent from localized display name.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
-    d!("MapGenStructure", "canSpawnStructureAtCoords", V_17_18, "structure_spawn_chunk_predicate", "Structure placement predicate / ChunkGenerator", "structures", "adapter_required", "Preserve chunk coordinates, world seed and spacing/separation algorithm.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
+    d!("MapGenStructure", "canSpawnStructureAtCoords", V_ALL, "structure_spawn_chunk_predicate", "StructurePlacement#isStructureChunk / ChunkGeneratorStructureState", "structures", "adapter_required", "Present across 1.7.10, 1.8.9 and 1.12.2; preserve region coordinates, world seed, spacing, separation, salt, biome validation and the selected spread algorithm.", "net/minecraft/world/gen/structure/MapGenStructure.html"),
 
     d!("StructureStart", "generateStructure", V_ALL, "structure_start_generate", "StructureStart#placeInChunk / structure placement", "structures", "adapter_required", "Preserve component iteration order, clipping box, random seed and placement side effects.", "net/minecraft/world/gen/structure/StructureStart.html"),
     d!("StructureStart", "isSizeableStructure", V_ALL, "structure_start_size_predicate", "StructureStart validity / structure size validation", "structures", "automatic_rename_candidate", "Preserve minimum component/size validation before a structure is indexed.", "net/minecraft/world/gen/structure/StructureStart.html"),
@@ -8769,7 +8769,7 @@ mod tests {
         assert!(has(&v112,"WorldGenAbstractTree","setDirtAt"));
         assert!(has(&v17,"MapGenStructure","canSpawnStructureAtCoords"));
         assert!(has(&v18,"MapGenStructure","canSpawnStructureAtCoords"));
-        assert!(!has(&v112,"MapGenStructure","canSpawnStructureAtCoords"));
+        assert!(has(&v112,"MapGenStructure","canSpawnStructureAtCoords"));
         assert!(has(&v112,"MapGenStructure","getStructureAt"));
         assert!(has(&v112,"MapGenStructure","isPositionInStructure"));
         assert!(has(&v17,"MapGenStructure","getStructureStart"));
@@ -8828,6 +8828,8 @@ mod tests {
             ("BiomeProvider", "findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
             ("MapGenCaves", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
             ("MapGenRavine", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("MapGenStructure", "canSpawnStructureAtCoords", "StructurePlacement", "isStructureChunk"),
+            ("MapGenStructure", "getStructureStart", "Structure", "generate"),
             ("WorldGenLiquids", "generate", "Feature", "place"),
             ("WorldGenDungeons", "generate", "Feature", "place"),
         ] {
