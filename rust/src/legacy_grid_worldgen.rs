@@ -747,8 +747,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         }};
         BlockPos position = rotatedOrigin(new BlockPos(spec.x(), spec.y(), spec.z()), template.getSize(), rotation);
         StructurePlaceSettings settings = new StructurePlaceSettings()
-            .setRotation(rotation)
-            .setRotationPivot(position);
+            .setRotation(rotation); // pivot stays at the template-local origin, like 1.12's Template
         if (!template.getBoundingBox(settings, position).intersects(chunkBounds)) return;
         settings.setBoundingBox(chunkBounds);
         RandomSource random = RandomSource.create(level.getSeed() ^ ((long) spec.x() * 341873128712L) ^ ((long) spec.z() * 132897987541L));
@@ -828,8 +827,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             int y = this.baseY + cellYOffset + placement.yOffset();
             BlockPos position = rotatedOrigin(new BlockPos(x, y, z), template.getSize(), rotation);
             StructurePlaceSettings settings = new StructurePlaceSettings()
-                .setRotation(rotation)
-                .setRotationPivot(position);
+                .setRotation(rotation); // pivot stays at the template-local origin, like 1.12's Template
             RandomSource placementRandom = RandomSource.create(random.nextLong());
             BoundingBox templateBounds = template.getBoundingBox(settings, position);
             if (!templateBounds.intersects(chunkBounds)) continue;
@@ -1125,6 +1123,7 @@ mod tests {
         assert!(source.contains("cachedTemplateSearchRadiusForward"));
         assert!(source.contains("this.cellAt(anchorChunkX, anchorChunkZ)"));
         assert!(source.contains("template.getBoundingBox(settings, position)"));
+        assert!(!source.contains("setRotationPivot"), "a world-space pivot displaces rotated templates");
         assert!(source.contains("templateBounds.intersects(chunkBounds)"));
         assert!(source.contains("settings.setBoundingBox(chunkBounds)"));
         assert!(source.contains("RandomSource placementRandom = RandomSource.create(random.nextLong())"));
