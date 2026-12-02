@@ -1718,7 +1718,7 @@ mod tests {
 
     #[test]
     fn generated_native_generator_uses_world_seeded_noise_and_chunk_biome_split() {
-        let source = generate_legacy_noise_generator_java("com.example.demo", "demo");
+        let source = generate_legacy_noise_generator_java("com.example.demo", "demo", None);
         assert!(source.contains("public static void register(IEventBus modEventBus)"));
         assert!(source.contains("randomState.getOrCreateRandomFactory"));
         assert!(source.contains("LegacyOctaves"));
