@@ -598,6 +598,12 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
     }
     export.source = export.source.replacen(reset_all, &reset_calls, 1);
 
+    // Worn armor is posed by the wearer's humanoid model (head look, limb swing). The generic
+    // mob motion would add those rotations a second time, exaggerating the head and limbs.
+    export.source = export.source.lines()
+        .filter(|line| !line.contains("Generic legacy motion") && !(line.contains("getAnyDescendantWithName(") && line.contains("ifPresent(")))
+        .collect::<Vec<_>>().join("\n") + "\n";
+
     // Preserve source-driven procedural root rotations on the custom bone.
     let mut runtime_rotations = String::new();
     for runtime in &model.render_runtime_rotations {
