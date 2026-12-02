@@ -569,7 +569,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     }
 
     @Override
-    public void createBiomes(RandomState randomState, Blender blender,
+    public CompletableFuture<ChunkAccess> createBiomes(RandomState randomState, Blender blender,
             StructureManager structureManager, ChunkAccess chunk) {
         int thresholdQuart = Math.floorDiv(this.biomeThresholdX, 4);
         chunk.fillBiomesFromNoise(
@@ -577,6 +577,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                 quartX < thresholdQuart ? this.west.biome() : this.east.biome(),
             randomState.sampler()
         );
+        return CompletableFuture.completedFuture(chunk);
     }
 
     @Override
@@ -861,6 +862,7 @@ mod tests {
         assert!(source.contains("public static void register(IEventBus modEventBus)"));
         assert!(source.contains("randomState.getOrCreateRandomFactory"));
         assert!(source.contains("chunk.fillBiomesFromNoise"));
+        assert!(source.contains("CompletableFuture<ChunkAccess> createBiomes"));
         assert!(source.contains("chunk.setBlockState(position, state, false)"));
         assert!(source.contains("import net.minecraft.server.level.WorldGenRegion;"));
         assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo\", \"legacy_noise\")"));
