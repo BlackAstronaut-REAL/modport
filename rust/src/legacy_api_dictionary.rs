@@ -953,6 +953,9 @@ d!("BiomeGenBase", "func_76733_a", V_17, "legacy_biome_srg_func_76733_a", "Biome
 
 
     // Dimension/world generation, model animation and renderer extension points.
+    d!("BiomeGenBase", "func_185355_j", V_112, "biome_base_height", "Custom chunk generator biome-height profile", "biomes_worldgen", "adapter_required", "1.12.2 SRG getter for base biome height/depth; preserve it separately from height variation when constructing a legacy density interpolator.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "func_185360_m", V_112, "biome_height_variation", "Custom chunk generator biome-height profile", "biomes_worldgen", "adapter_required", "1.12.2 SRG getter for biome height variation/scale; do not swap it with base height or use it as a world build-height value.", "net/minecraft/world/biome/BiomeGenBase.html"),
+    d!("BiomeGenBase", "func_180626_a", V_17_18, "biome_position_temperature", "Biome#getTemperature(BlockPos) / biome snow predicate", "biomes_weather", "adapter_required", "Preserve the position-sensitive temperature calculation, including altitude adjustment. Base biome temperature alone is not equivalent for cold surface replacement.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getSpawningChance", V_17_18, "biome_spawn_chance", "Biome spawn settings / MobSpawnSettings", "worldgen", "adapter_required", "Preserve biome-specific spawn probability and category rules.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "getRandomWorldGenForTrees", V_17_18, "biome_tree_feature", "BiomeGenerationSettings / placed tree feature", "worldgen", "manual_adapter_required", "Recover selected tree feature, random selection and biome placement constraints.", "net/minecraft/world/biome/BiomeGenBase.html"),
     d!("BiomeGenBase", "decorate", V_17_18, "biome_decoration", "BiomeGenerationSettings / placed features", "worldgen", "manual_adapter_required", "Recover decoration stage, feature ordering, count/chance and biome/dimension predicates.", "net/minecraft/world/biome/BiomeGenBase.html"),
@@ -3185,7 +3188,15 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("WorldChunkManager", "getBiomeGenerator", V_189, "legacy_biome_manager_generator_lookup", "LevelReader#getBiome / BiomeSource#getNoiseBiome", "biomes_worldgen", "adapter_required", "1.8.9 BlockPos-based biome generator lookup; keep its overload with an explicit fallback biome distinct.", "net/minecraft/world/biome/WorldChunkManager.html"),
     d!("WorldChunkManager", "getModdedBiomeGenerators", V_189, "legacy_biome_manager_layer_event", "BiomeSource custom construction / biome modifiers", "biomes_worldgen", "manual_adapter_required", "1.8.9 Forge hook modifies the original GenLayer chain; preserve the full returned layer order rather than replacing this with biome modifiers.", "net/minecraft/world/biome/WorldChunkManager.html"),
 
+    d!("NoiseGeneratorOctaves", "<init>", V_ALL, "octave_noise_constructor", "Seeded octave sampler stack / NormalNoise registry parameters", "worldgen", "manual_adapter_required", "Construct every octave from the same shared Random in source order. The constructor consumes the random stream, so changing count or construction ordering changes every later noise field.", "net/minecraft/world/gen/NoiseGeneratorOctaves.html"),
     d!("NoiseGeneratorOctaves", "generateNoiseOctaves", V_ALL, "octave_noise_array", "NormalNoise#getValue / NoiseRouter density functions", "worldgen", "manual_adapter_required", "Both 2D and 3D overloads exist. Preserve octave count, seeded permutation state, X/Y/Z scales, array axis order, interpolation and random-consumption order when reconstructing terrain density.", "net/minecraft/world/gen/NoiseGeneratorOctaves.html"),
+    d!("NoiseGeneratorImproved", "<init>", V_ALL, "improved_noise_constructor", "NormalNoise / custom seeded lattice sampler", "worldgen", "manual_adapter_required", "Preserve the three random offsets, Fisher-Yates permutation table, duplicated permutation range and shared Random consumption before constructing later octave samplers.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
+    d!("NoiseGeneratorImproved", "grad", V_ALL, "improved_noise_gradient_3d", "NormalNoise# getValue / custom gradient sampler", "worldgen", "adapter_required", "Keep the exact 16-entry GRAD_X/GRAD_Y/GRAD_Z tables and hash masking; replacing them with a generic gradient changes the legacy density field.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
+    d!("NoiseGeneratorImproved", "grad2", V_ALL, "improved_noise_gradient_2d", "Custom two-dimensional simplex/perlin sampler", "worldgen", "adapter_required", "Keep the distinct GRAD_2X/GRAD_2Z tables; do not reuse the 3D gradient function for the one-layer surface-noise overload.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
+    d!("NoiseGeneratorPerlin", "<init>", V_ALL, "perlin_noise_constructor", "Custom simplex octave surface sampler", "worldgen", "manual_adapter_required", "Create all simplex levels from one shared Random and preserve their position before any later octave generators are initialized.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
+    d!("NoiseGeneratorSimplex", "<init>", V_ALL, "simplex_noise_constructor", "Custom seeded 2D simplex sampler", "worldgen", "manual_adapter_required", "Preserve X/Y/Z random offsets and the 256-entry shuffle; the otherwise-unused Z offset still consumes one value from the shared Random.", "net/minecraft/world/gen/NoiseGeneratorSimplex.html"),
+    d!("NoiseGeneratorSimplex", "getValue", V_ALL, "simplex_noise_point", "Custom seeded 2D simplex sampler", "worldgen", "adapter_required", "Retain skew/unskew constants, gradient table, fast-floor behavior at negative coordinates and 70x attenuation scaling.", "net/minecraft/world/gen/NoiseGeneratorSimplex.html"),
+    d!("NoiseGeneratorSimplex", "add", V_ALL, "simplex_noise_region", "Custom seeded 2D simplex region sampler", "worldgen", "manual_adapter_required", "Preserve X/Z region traversal, output-array indexing, scale per octave and 0.55/frequency amplitude. Region generation is not equivalent to independently sampling points.", "net/minecraft/world/gen/NoiseGeneratorSimplex.html"),
     d!("NoiseGeneratorPerlin", "getRegion", V_ALL, "perlin_noise_region", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve the two region overloads, dimensions, scale factors, octave count, array layout and seeded simplex levels; a point sample is not equivalent to a region fill.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
     d!("NoiseGeneratorPerlin", "getValue", V_ALL, "perlin_noise_point", "NormalNoise#getValue", "worldgen", "adapter_required", "Preserve two-dimensional coordinate scale and the configured octave sum.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
     d!("NoiseGeneratorImproved", "populateNoiseArray", V_ALL, "improved_noise_volume", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve seeded permutation table, three-dimensional lattice interpolation, octave amplitude and exact output-array indexing; this is a core building block of legacy chunk density.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
@@ -8877,6 +8888,29 @@ mod tests {
         assert!(has(&v18, "GenLayer", "initializeAllBiomeGenerators"));
         assert!(has(&v112, "BiomeProvider", "getBiomes"));
         assert!(!has(&v112, "WorldChunkManager", "getBiomeGenAt"));
+    }
+
+    #[test]
+    fn legacy_noise_primitive_dictionary_covers_seeded_surface_and_density_samplers() {
+        let versions = legacy_api_dictionary_for_version("1.12.2");
+        let has = |owner: &str, method: &str| versions.iter()
+            .any(|entry| entry.source_owner == owner && entry.source_method == method);
+        for (owner, method) in [
+            ("NoiseGeneratorOctaves", "<init>"),
+            ("NoiseGeneratorImproved", "<init>"),
+            ("NoiseGeneratorImproved", "grad"),
+            ("NoiseGeneratorImproved", "grad2"),
+            ("NoiseGeneratorPerlin", "<init>"),
+            ("NoiseGeneratorPerlin", "getRegion"),
+            ("NoiseGeneratorSimplex", "<init>"),
+            ("NoiseGeneratorSimplex", "getValue"),
+            ("NoiseGeneratorSimplex", "add"),
+            ("BiomeGenBase", "func_185355_j"),
+            ("BiomeGenBase", "func_185360_m"),
+            ("BiomeGenBase", "func_180626_a"),
+        ] {
+            assert!(has(owner, method), "missing legacy noise/biome contract {owner}#{method}");
+        }
     }
 
     #[test]
