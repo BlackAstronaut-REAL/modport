@@ -813,6 +813,6 @@ mod tests {
         assert!(source.contains("chunk.fillBiomesFromNoise"));
         assert!(source.contains("chunk.setBlockState(position, state, false)"));
         assert!(source.contains("import net.minecraft.server.level.WorldGenRegion;"));
-        assert!(source.contains("demo:legacy_noise"));
+        assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo\", \"legacy_noise\")"));
     }
 }
