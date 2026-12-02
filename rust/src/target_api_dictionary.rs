@@ -609,8 +609,8 @@ const DEFINITIONS: &[Definition] = &[
 
     // Dimension composition is registered as a LevelStem (dimension type + generator).
     t!("LevelStem", "type", "Holder<DimensionType> type()", "worldgen", "Return the registered dimension type for this dimension stem; keep it distinct from the generator codec and numeric legacy dimension ID.", "net/minecraft/world/level/dimension/LevelStem.html", "WorldProvider#getDimensionType; WorldProvider#getDimensionId; WorldProvider#getDimensionName"),
-    t!("LevelStem", "generator", "ChunkGenerator generator()", "worldgen", "Return the dimension's configured chunk generator; preserve its codec/configuration and do not replace custom providers with the overworld generator.", "net/minecraft/world/level/dimension/LevelStem.html", "WorldProvider#createChunkGenerator"),
-    t!("DimensionType", "minY", "int minY()", "worldgen", "Preserve the world's minimum build Y independently from generator sea level and terrain height.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight; WorldProvider#getActualHeight"),
+    t!("LevelStem", "generator", "ChunkGenerator generator()", "worldgen", "Return the dimension's configured chunk generator; preserve its codec/configuration and do not replace custom providers with the overworld generator.", "net/minecraft/world/level/dimension/LevelStem.html", "WorldProvider#createChunkGenerator; WorldProvider#registerWorld"),
+    t!("DimensionType", "minY", "int minY()", "worldgen", "Preserve the world's minimum build Y independently from generator sea level and terrain height.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight; WorldProvider#getActualHeight; WorldProvider#getAverageGroundLevel"),
     t!("DimensionType", "height", "int height()", "worldgen", "Preserve the full build-height span used for chunk sections and worldgen bounds.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight; WorldProvider#getActualHeight"),
     t!("DimensionType", "logicalHeight", "int logicalHeight()", "worldgen", "Preserve the logical height used by beds/respawn anchors and dimension mechanics separately from physical build height.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight"),
     t!("DimensionType", "coordinateScale", "double coordinateScale()", "worldgen", "Preserve cross-dimension coordinate scaling for portals and travel; do not conflate with biome or chunk coordinate scales.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getMovementFactor"),
@@ -624,7 +624,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("DimensionType", "piglinSafe", "boolean piglinSafe()", "worldgen", "Preserve dimension piglin-safe behavior for entities that inspect dimension attributes.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isNether"),
     t!("DimensionType", "hasRaids", "boolean hasRaids()", "worldgen", "Preserve whether raids can occur in this dimension.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isSurfaceWorld"),
     t!("DimensionType", "infiniburn", "TagKey<Block> infiniburn()", "worldgen", "Preserve the dimension's fire/infiniburn block tag; this changes how fire spreads and persists across terrain.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isNether"),
-    t!("DimensionType", "effectsLocation", "ResourceLocation effectsLocation()", "worldgen", "Preserve the dimension effects key used to resolve its client-side sky/fog/cloud renderer.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getSkyRenderer; WorldProvider#getCloudRenderer; WorldProvider#getWeatherRenderer"),
+    t!("DimensionType", "effectsLocation", "ResourceLocation effectsLocation()", "worldgen", "Preserve the dimension effects key used to resolve its client-side sky/fog/cloud renderer.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getSkyRenderer; WorldProvider#getCloudRenderer; WorldProvider#getWeatherRenderer; WorldProvider#getFogColor; WorldProvider#getCloudColor; WorldProvider#calcSunriseSunsetColors"),
     t!("DimensionType", "fixedTime", "OptionalLong fixedTime()", "worldgen", "Preserve a fixed celestial time for dimensions whose WorldProvider overrides day/night angle or world time.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#calculateCelestialAngle; WorldProvider#getWorldTime"),
 
     t!("BiomeSource", "getNoiseBiome", "Holder<Biome> getNoiseBiome(int, int, int, Climate.Sampler)", "worldgen", "Resolve a biome at quart coordinates, including vertical coordinate and climate sampler; convert block/chunk coordinates deliberately.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldProvider#getWorldChunkManager; WorldProvider#registerWorldChunkManager; BiomeProvider#getBiomesForGeneration; WorldChunkManager#getBiomeGenAt; WorldChunkManager#getBiomesForGeneration; WorldChunkManager#loadBlockGeneratorData; GenLayer#getInts"),
@@ -1436,6 +1436,9 @@ mod tests {
             ("DimensionType", "hasSkyLight"),
             ("DimensionType", "ultraWarm"),
             ("DimensionType", "effectsLocation"),
+            ("DimensionType", "bedWorks"),
+            ("DimensionType", "respawnAnchorWorks"),
+            ("DimensionType", "logicalHeight"),
         ] {
             assert!(
                 find_target_api_methods(owner, method).iter().any(|entry| entry.category == "worldgen"),
