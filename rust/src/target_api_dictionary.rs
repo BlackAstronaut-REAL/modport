@@ -1338,6 +1338,21 @@ mod tests {
             ("WorldGenerator#generate", "Feature", "place"),
             ("WorldGenMinable#generate", "Feature", "place"),
             ("StructureComponent#addComponentParts", "StructurePiece", "postProcess"),
+            ("NoiseGeneratorOctaves#generateNoiseOctaves", "NormalNoise", "getValue"),
+            ("NoiseGeneratorPerlin#getRegion", "NormalNoise", "getValue"),
+            ("NoiseGeneratorPerlin#getValue", "NormalNoise", "getValue"),
+            ("NoiseGeneratorImproved#populateNoiseArray", "NormalNoise", "getValue"),
+            ("BiomeProvider#getBiome", "LevelReader", "getBiome"),
+            ("BiomeProvider#getBiomes", "BiomeSource", "getBiomesWithin"),
+            ("BiomeProvider#getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
+            ("BiomeProvider#findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
+            ("BiomeProvider#areBiomesViable", "BiomeSource", "getBiomesWithin"),
+            ("BiomeProvider#getBiomesToSpawnIn", "BiomeSource", "possibleBiomes"),
+            ("GenLayer#getInts", "BiomeSource", "getNoiseBiome"),
+            ("MapGenCaves#recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("MapGenRavine#recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("WorldGenLiquids#generate", "Feature", "place"),
+            ("WorldGenDungeons#generate", "Feature", "place"),
         ] {
             let matches = find_target_api_methods_by_legacy_alias(alias);
             assert!(
