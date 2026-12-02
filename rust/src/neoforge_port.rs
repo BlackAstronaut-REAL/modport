@@ -6984,10 +6984,10 @@ mod tests {
 
         let generated = generate_mod_fluids_java("com.example", "example", &[fluid]);
         assert!(generated.contains(
-            "new LiquidBlock(\\n            ModFluids.FLUID_ACID.get(),"
+            "new LiquidBlock(\n            ModFluids.FLUID_ACID.get(),"
         ));
         assert!(!generated.contains(
-            "new LiquidBlock(\\n            () -> ModFluids.FLUID_ACID.get(),"
+            "new LiquidBlock(\n            () -> ModFluids.FLUID_ACID.get(),"
         ));
     }
 
