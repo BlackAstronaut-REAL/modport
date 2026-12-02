@@ -611,8 +611,7 @@ fn java_literal(value: &str) -> String {
 
 fn cave_methods_java(plan: Option<&LegacyCavePlan>) -> String {
     let Some(plan) = plan else {
-        return r#"@CAVE_METHODS@
-"#.to_owned();
+        return String::new();
     };
     format!(r#"    private static final int CAVE_THRESHOLD_X = {threshold};
     private static final int CAVE_FLOOR_Y = {floor};
