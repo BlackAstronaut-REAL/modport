@@ -199,7 +199,7 @@ fn source_static_block_registry_id(
     let owner_simple = simple_name(owner);
     let pattern = format!(
         r#"(?m)\b{}\s*=\s*\(?\s*new\s+[A-Za-z0-9_.$]+\s*\(\s*"([^"]+)""#,
-        Regex::escape(field)
+        regex::escape(field)
     );
     let re = Regex::new(&pattern).ok()?;
     let mut candidates = Vec::new();
