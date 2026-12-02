@@ -265,3 +265,14 @@ Do not switch the default product path simply because the Rust executable builds
 4. Create the desktop Cargo package around the existing CLI/library without moving conversion logic out of the core.
 
 The key constraint is simple: **one engine, multiple front ends.** The viewer and desktop app should expose the capabilities of the Rust core, not fork or duplicate them.
+
+---
+
+## 9. Lost Infinity port follow-ups (next up)
+
+- [ ] Nonexistence dimension: blank tiles remain in the grid. Next step is a game log with the `[Modport]` skipped-tile lines.
+- [ ] Grandmaster Outpost: some oddities; `holodeckpiece` template (49 placements) does not exist.
+- [ ] Cartographer realms (top/mid/bot): random labyrinth generation is not ported; the dimensions are empty void.
+- [ ] Block textures missing when placed: mushweed, champion heat trap, concentrated acid (fluid), and likely more.
+- [ ] Block properties do not all port, especially light emission.
+- [ ] Lost Infinity mobs without sounds; item lore colors; stair/slab/log-model blocks showing the checker texture; laser field transparency.
