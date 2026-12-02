@@ -113,10 +113,37 @@ fn compiled_block_id(index: &CompiledRegistryIndex, owner: &str, field: &str) ->
 }
 
 fn find_block_init_owner(index: &CompiledRegistryIndex) -> Option<String> {
-    index.field_classes.keys().find_map(|key| {
+    if let Some(owner) = index.field_classes.keys().find_map(|key| {
         let (owner, field) = key.rsplit_once('#')?;
         (simple(owner) == "BlockInit" && !field.is_empty()).then(|| owner.to_owned())
-    })
+    }) {
+        return Some(owner);
+    }
+
+    // A compiled input may contain callers of BlockInit without including the
+    // holder class itself in the selected fixture/source root. Recover its
+    // owner from actual constant-pool member references in those callers.
+    let mut owners = BTreeSet::new();
+    for class in index.parsed_classes.values() {
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            for instruction in instructions {
+                if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5)
+                    || instruction.operands.len() < 2
+                {
+                    continue;
+                }
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((owner, _, _)) = class.member_reference(index) {
+                    if simple(&owner) == "BlockInit" {
+                        owners.insert(owner);
+                    }
+                }
+            }
+        }
+    }
+    owners.into_iter().next()
 }
 
 fn blocks_for_biome(
