@@ -186,15 +186,65 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     })
 }
 
-fn static_block_registry_id(
-    index: &CompiledRegistryIndex,
+/// Recover the registry name from the static content-holder initializer.
+/// Legacy blocks often share one implementation class (for example every
+/// BlockBasic instance), so a class-to-registry map alone cannot distinguish
+/// the individual fields. The holder's constructor argument is field-specific.
+fn source_static_block_registry_id(
+    roots: &[PathBuf],
     owner: &str,
     field: &str,
 ) -> Option<String> {
+    let owner_simple = simple_name(owner);
+    let pattern = format!(
+        r#"(?m)\b{}\s*=\s*\(?\s*new\s+[A-Za-z0-9_.$]+\s*\(\s*"([^"]+)""#,
+        Regex::escape(field)
+    );
+    let re = Regex::new(&pattern).ok()?;
+    let mut candidates = Vec::new();
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("java"))
+                || !entry.path().file_stem().and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(owner_simple))
+            {
+                continue;
+            }
+            candidates.push(entry.into_path());
+        }
+    }
+    candidates.sort();
+    for path in candidates {
+        let Ok(source) = fs::read_to_string(path) else { continue };
+        if let Some(captures) = re.captures(&source) {
+            let id = captures.get(1)?.as_str().trim();
+            if !id.is_empty() {
+                return Some(id.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+fn static_block_registry_id(
+    index: &CompiledRegistryIndex,
+    roots: &[PathBuf],
+    owner: &str,
+    field: &str,
+) -> Option<String> {
+    if let Some(id) = source_static_block_registry_id(roots, owner, field) {
+        return Some(id);
+    }
     let class_name = index.field_classes.get(&format!("{owner}#{field}"))?;
     let names = index.registries.get(class_name)?;
-    let name = names.iter().next()?;
-    Some(name.clone())
+    // A shared concrete class can own many registry entries. Only use the
+    // bytecode class mapping when it identifies one unambiguous registry name.
+    if names.len() == 1 {
+        return names.iter().next().cloned();
+    }
+    None
 }
 
 fn block_role(field: &str) -> Option<&'static str> {
@@ -208,6 +258,7 @@ fn block_role(field: &str) -> Option<&'static str> {
 
 fn biome_block_palette(
     index: &CompiledRegistryIndex,
+    roots: &[PathBuf],
     biome: &LegacyBiome,
     target_modid: &str,
 ) -> Option<(String, String, String)> {
@@ -235,7 +286,7 @@ fn biome_block_palette(
                 let role = block_role(&destination_field);
                 let static_source = last_static_field.take();
                 if let (Some(role), Some((owner, source_field))) = (role, static_source) {
-                    if let Some(registry_id) = static_block_registry_id(index, &owner, &source_field) {
+                    if let Some(registry_id) = static_block_registry_id(index, roots, &owner, &source_field) {
                         fields.insert(role, format!("{target_modid}:{registry_id}"));
                     }
                 }
@@ -251,13 +302,14 @@ fn biome_block_palette(
 
 fn make_band(
     index: &CompiledRegistryIndex,
+    roots: &[PathBuf],
     biomes: &[LegacyBiome],
     slug: &str,
     target_modid: &str,
 ) -> Option<LegacyNoiseBand> {
     let biome = biomes.iter().find(|biome| biome.slug == slug)?;
     let (terrain_block, top_block, filler_block) =
-        biome_block_palette(index, biome, target_modid)?;
+        biome_block_palette(index, roots, biome, target_modid)?;
     Some(LegacyNoiseBand {
         biome_slug: slug.to_owned(),
         biome_id: format!("{target_modid}:{slug}"),
@@ -270,6 +322,7 @@ fn make_band(
 fn plan_from_source(
     source: &str,
     generator_class: &str,
+    roots: &[PathBuf],
     dim: &LegacyDimension,
     index: &CompiledRegistryIndex,
     biomes: &[LegacyBiome],
@@ -285,9 +338,9 @@ fn plan_from_source(
     };
 
     let west_slug = resolve_slug(header.west_field.as_ref())?;
-    let west = make_band(index, biomes, &west_slug, target_modid)?;
+    let west = make_band(index, roots, biomes, &west_slug, target_modid)?;
     let east_slug = resolve_slug(header.east_field.as_ref()).unwrap_or_else(|| west_slug.clone());
-    let east = make_band(index, biomes, &east_slug, target_modid).unwrap_or_else(|| west.clone());
+    let east = make_band(index, roots, biomes, &east_slug, target_modid).unwrap_or_else(|| west.clone());
 
     Some(LegacyNoisePlan {
         generator_class: generator_class.to_owned(),
@@ -343,7 +396,7 @@ pub fn scan_legacy_noise_generators(
         for path in sources {
             let Ok(source) = fs::read_to_string(&path) else { continue };
             if let Some(plan) = plan_from_source(
-                &source, &class_name, dim, index, biomes, biome_fields, target_modid
+                &source, &class_name, roots, dim, index, biomes, biome_fields, target_modid
             ) {
                 plans.push(plan);
                 break;
@@ -721,6 +774,33 @@ mod tests {
             public void generateChunk() {}
         "#;
         assert!(parse_source_header(source).is_none());
+    }
+
+    #[test]
+    fn resolves_legacy_block_holder_registry_names_from_constructor_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("BlockInit.java"),
+            r#"
+                public class BlockInit {
+                    public static Block seastone;
+                    public static Block sandySeastone;
+                    static {
+                        seastone = new BlockBasic("seastone");
+                        sandySeastone = new BlockBasic("sandy_seastone");
+                    }
+                }
+            "#,
+        ).unwrap();
+        let roots = vec![temp.path().to_path_buf()];
+        assert_eq!(
+            source_static_block_registry_id(&roots, "xol/lostinfinity/init/BlockInit", "seastone").as_deref(),
+            Some("seastone")
+        );
+        assert_eq!(
+            source_static_block_registry_id(&roots, "xol/lostinfinity/init/BlockInit", "sandySeastone").as_deref(),
+            Some("sandy_seastone")
+        );
     }
 
     #[test]
