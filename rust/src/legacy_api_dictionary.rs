@@ -8821,6 +8821,25 @@ mod tests {
                 "missing versioned 1.12.2 JavaDoc link for {owner}#{method}"
             );
         }
+
+        for (owner, method, target_owner, target_method) in [
+            ("NoiseGeneratorOctaves", "generateNoiseOctaves", "NormalNoise", "getValue"),
+            ("BiomeProvider", "getBiome", "LevelReader", "getBiome"),
+            ("BiomeProvider", "findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
+            ("MapGenCaves", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("MapGenRavine", "recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("WorldGenLiquids", "generate", "Feature", "place"),
+            ("WorldGenDungeons", "generate", "Feature", "place"),
+        ] {
+            let mapping = v112.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
+                .unwrap_or_else(|| panic!("missing worldgen mapping {owner}#{method}"));
+            assert!(
+                mapping.target_api_methods.iter().any(|target|
+                    target.owner == target_owner && target.method == target_method
+                ),
+                "missing target worldgen contract for {owner}#{method} -> {target_owner}#{target_method}"
+            );
+        }
     }
 
     #[test]
