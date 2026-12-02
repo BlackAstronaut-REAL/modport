@@ -502,6 +502,7 @@ fn cave_registry_id(class_name: &str) -> String {
 /// method bodies and block-holder constructor arguments.
 pub fn scan_legacy_cave_generators(
     roots: &[PathBuf],
+    index: &CompiledRegistryIndex,
     noise_plans: &[LegacyNoisePlan],
     target_modid: &str,
 ) -> Vec<LegacyCavePlan> {
@@ -560,8 +561,8 @@ pub fn scan_legacy_cave_generators(
                 let (Some(allowed_field), Some((floor_y, floor_field))) =
                     (allowed_field, floor_field_and_y) else { continue };
 
-                let Some(allowed_block) = source_static_block_registry_id(roots, &owner, &allowed_field) else { continue };
-                let Some(below_floor_block) = source_static_block_registry_id(roots, &owner, &floor_field) else { continue };
+                let Some(allowed_block) = static_block_registry_id(index, roots, &owner, &allowed_field) else { continue };
+                let Some(below_floor_block) = static_block_registry_id(index, roots, &owner, &floor_field) else { continue };
                 if allowed_block.is_empty() || below_floor_block.is_empty() {
                     continue;
                 }
