@@ -3168,11 +3168,33 @@ d!("AttributeModifier", "getID", V_ALL, "attribute_modifier_uuid", "AttributeMod
     d!("GenLayer", "initWorldGenSeed", V_112, "biome_layer_world_seed", "BiomeSource deterministic seed initialization", "biomes_worldgen", "manual_adapter_required", "Preserve the exact world-seed recurrence for every layer and parent chain; a changed salt/order changes the entire biome map.", "net/minecraft/world/gen/layer/GenLayer.html"),
     d!("GenLayer", "initChunkSeed", V_112, "biome_layer_chunk_seed", "BiomeSource positional random sampling", "biomes_worldgen", "manual_adapter_required", "Preserve the source X/Z order, seed recurrence and number/order of nextInt calls for each output cell.", "net/minecraft/world/gen/layer/GenLayer.html"),
     d!("GenLayer", "initializeAllBiomeGenerators", V_112, "biome_layer_pipeline_factory", "BiomeSource construction / biome registry", "biomes_worldgen", "manual_adapter_required", "Rebuild every generation and index layer with source world type, seed, options and Forge-modified layer pipeline; do not substitute a list of possible biomes.", "net/minecraft/world/gen/layer/GenLayer.html"),
-    d!("NoiseGeneratorOctaves", "generateNoiseOctaves", V_112, "octave_noise_array", "NormalNoise#getValue / NoiseRouter density functions", "worldgen", "manual_adapter_required", "Both 2D and 3D overloads exist. Preserve octave count, seeded permutation state, X/Y/Z scales, array axis order, interpolation and random-consumption order when reconstructing terrain density.", "net/minecraft/world/gen/NoiseGeneratorOctaves.html"),
-    d!("NoiseGeneratorPerlin", "getRegion", V_112, "perlin_noise_region", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve the two region overloads, dimensions, scale factors, octave count, array layout and seeded simplex levels; a point sample is not equivalent to a region fill.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
-    d!("NoiseGeneratorPerlin", "getValue", V_112, "perlin_noise_point", "NormalNoise#getValue", "worldgen", "adapter_required", "Preserve two-dimensional coordinate scale and the configured octave sum.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
-    d!("NoiseGeneratorImproved", "populateNoiseArray", V_112, "improved_noise_volume", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve seeded permutation table, three-dimensional lattice interpolation, octave amplitude and exact output-array indexing; this is a core building block of legacy chunk density.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
-    d!("NoiseGeneratorImproved", "lerp", V_112, "improved_noise_interpolation", "DensityFunction interpolation", "worldgen", "adapter_required", "Preserve interpolation operand order and numeric precision; only retain as a helper when the original noise pipeline uses it.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
+
+    d!("GenLayer", "getInts", V_ALL, "biome_layer_sample", "BiomeSource#getNoiseBiome", "biomes_worldgen", "manual_adapter_required", "Port the integer biome-ID transform as a deterministic quart-resolution BiomeSource; preserve parent sampling bounds, array indexing and layer order.", "net/minecraft/world/gen/layer/GenLayer.html"),
+    d!("GenLayer", "initWorldGenSeed", V_ALL, "biome_layer_world_seed", "BiomeSource deterministic seed initialization", "biomes_worldgen", "manual_adapter_required", "Preserve the exact world-seed recurrence for every layer and parent chain; a changed salt/order changes the entire biome map.", "net/minecraft/world/gen/layer/GenLayer.html"),
+    d!("GenLayer", "initChunkSeed", V_ALL, "biome_layer_chunk_seed", "BiomeSource positional random sampling", "biomes_worldgen", "manual_adapter_required", "Preserve source X/Z order, seed recurrence and number/order of nextInt calls for each output cell.", "net/minecraft/world/gen/layer/GenLayer.html"),
+    d!("GenLayer", "initializeAllBiomeGenerators", V_17, "biome_layer_pipeline_factory_1710", "BiomeSource construction / biome registry", "biomes_worldgen", "manual_adapter_required", "1.7.10 factory overload accepts world seed and WorldType; reconstruct its full generation/index layer chain.", "net/minecraft/world/gen/layer/GenLayer.html"),
+    d!("GenLayer", "initializeAllBiomeGenerators", V_189, "biome_layer_pipeline_factory_189", "BiomeSource construction / biome registry", "biomes_worldgen", "manual_adapter_required", "1.8.9 and 1.12.2 factory overload also accepts generator options; preserve WorldType, seed, options and Forge-modified layer pipeline.", "net/minecraft/world/gen/layer/GenLayer.html"),
+    d!("GenLayer", "getModdedBiomeSize", V_189, "biome_layer_modded_size", "BiomeSource generation scale", "biomes_worldgen", "adapter_required", "Preserve Forge's world-type-sensitive generation scale before constructing the biome layer chain.", "net/minecraft/world/gen/layer/GenLayer.html"),
+
+    // The 1.7/1.8 generation-facing manager predates the 1.12 BiomeProvider class.
+    d!("WorldChunkManager", "areBiomesViable", V_17_18, "legacy_biome_manager_viability", "BiomeSource#getBiomesWithin", "biomes_worldgen", "adapter_required", "Preserve block-coordinate origin, radius and allowed BiomeGenBase list; do not treat possibleBiomes as a substitute for spatial checks.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "cleanupCache", V_17_18, "legacy_biome_manager_cache_cleanup", "BiomeSource cache lifecycle", "biomes_worldgen", "manual_adapter_required", "Preserve cache eviction timing and avoid clearing shared biome data while asynchronous generation still uses it.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "findBiomePosition", V_17_18, "legacy_biome_manager_random_search", "BiomeSource#findBiomeHorizontal", "biomes_worldgen", "signature_adapter_required", "Preserve X/Z origin, range, allowed biomes and Random call order; the modern predicate uses holders and quart sampling.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getBiomeGenAt", V_17_18, "legacy_biome_manager_position_lookup", "LevelReader#getBiome / BiomeSource#getNoiseBiome", "biomes_worldgen", "adapter_required", "Preserve the single-position lookup and coordinate convention; 1.7/1.8 arguments are block X/Z, not quart coordinates.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getBiomesForGeneration", V_17_18, "legacy_biome_manager_generation_grid", "BiomeSource#getNoiseBiome", "biomes_worldgen", "manual_adapter_required", "Preserve the coarse generation-grid dimensions, X/Z array layout and layer sampling scale before producing quart-resolution holders.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getBiomesToSpawnIn", V_17_18, "legacy_biome_manager_spawn_biomes", "BiomeSource#possibleBiomes / biome spawn settings", "biomes_worldgen", "adapter_required", "Preserve the allowed spawn-biome pool separately from the full set of biomes a source can sample.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getRainfall", V_17_18, "legacy_biome_manager_rainfall_grid", "Biome#downfall / climate data", "biomes_worldgen", "adapter_required", "Preserve grid origin, width/length, reusable array and biome-specific rainfall values.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getTemperatureAtHeight", V_17_18, "legacy_biome_manager_height_temperature", "Biome#getTemperature", "biomes_worldgen", "adapter_required", "Preserve altitude adjustment and the legacy floating-temperature input/output rather than using base temperature alone.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "loadBlockGeneratorData", V_17_18, "legacy_biome_manager_block_grid", "BiomeSource#getNoiseBiome", "biomes_worldgen", "manual_adapter_required", "Preserve cached biome array, block-grid origin/width/depth and the associated temperature/rainfall cache population.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getBiomeGenAt", V_17_18, "legacy_biome_manager_biome_grid", "BiomeSource#getNoiseBiome", "biomes_worldgen", "manual_adapter_required", "Preserve cached and uncached overloads, array reuse, block-coordinate sampling and row-major X/Z array layout.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getBiomeGenerator", V_189, "legacy_biome_manager_generator_lookup", "LevelReader#getBiome / BiomeSource#getNoiseBiome", "biomes_worldgen", "adapter_required", "1.8.9 BlockPos-based biome generator lookup; keep its overload with an explicit fallback biome distinct.", "net/minecraft/world/biome/WorldChunkManager.html"),
+    d!("WorldChunkManager", "getModdedBiomeGenerators", V_189, "legacy_biome_manager_layer_event", "BiomeSource custom construction / biome modifiers", "biomes_worldgen", "manual_adapter_required", "1.8.9 Forge hook modifies the original GenLayer chain; preserve the full returned layer order rather than replacing this with biome modifiers.", "net/minecraft/world/biome/WorldChunkManager.html"),
+
+    d!("NoiseGeneratorOctaves", "generateNoiseOctaves", V_ALL, "octave_noise_array", "NormalNoise#getValue / NoiseRouter density functions", "worldgen", "manual_adapter_required", "Both 2D and 3D overloads exist. Preserve octave count, seeded permutation state, X/Y/Z scales, array axis order, interpolation and random-consumption order when reconstructing terrain density.", "net/minecraft/world/gen/NoiseGeneratorOctaves.html"),
+    d!("NoiseGeneratorPerlin", "getRegion", V_ALL, "perlin_noise_region", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve the two region overloads, dimensions, scale factors, octave count, array layout and seeded simplex levels; a point sample is not equivalent to a region fill.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
+    d!("NoiseGeneratorPerlin", "getValue", V_ALL, "perlin_noise_point", "NormalNoise#getValue", "worldgen", "adapter_required", "Preserve two-dimensional coordinate scale and the configured octave sum.", "net/minecraft/world/gen/NoiseGeneratorPerlin.html"),
+    d!("NoiseGeneratorImproved", "populateNoiseArray", V_ALL, "improved_noise_volume", "NormalNoise#getValue / DensityFunction", "worldgen", "manual_adapter_required", "Preserve seeded permutation table, three-dimensional lattice interpolation, octave amplitude and exact output-array indexing; this is a core building block of legacy chunk density.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
+    d!("NoiseGeneratorImproved", "lerp", V_ALL, "improved_noise_interpolation", "DensityFunction interpolation", "worldgen", "adapter_required", "Preserve interpolation operand order and numeric precision; only retain as a helper when the original noise pipeline uses it.", "net/minecraft/world/gen/NoiseGeneratorImproved.html"),
     d!("MapGenCaves", "recursiveGenerate", V_112, "cave_carver_recursive_start", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve source-chunk search radius, per-start random seed, biome exclusions, cave branch order and target-chunk clipping.", "net/minecraft/world/gen/MapGenCaves.html"),
     d!("MapGenCaves", "addRoom", V_112, "cave_carver_room", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve room seed, origin, radius and entry into tunnel generation; this is not a placed feature.", "net/minecraft/world/gen/MapGenCaves.html"),
     d!("MapGenCaves", "addTunnel", V_112, "cave_carver_tunnel", "ConfiguredWorldCarver#carve", "worldgen", "manual_adapter_required", "Preserve tunnel seed, yaw/pitch evolution, branch counters, radius profile, vertical bounds and block replacement rules.", "net/minecraft/world/gen/MapGenCaves.html"),
@@ -8778,6 +8800,39 @@ mod tests {
         assert!(has(&v112,"WorldGenMinable","getOreBlock"));
     }
 
+
+    #[test]
+    fn pre_112_world_chunk_manager_and_biome_layer_apis_are_versioned() {
+        let v17 = legacy_api_dictionary_for_version("1.7.10");
+        let v18 = legacy_api_dictionary_for_version("1.8.9");
+        let v112 = legacy_api_dictionary_for_version("1.12.2");
+        let has = |entries: &[LegacyApiMethodMapping], owner: &str, method: &str|
+            entries.iter().any(|entry| entry.source_owner == owner && entry.source_method == method);
+
+        for version in [&v17, &v18] {
+            for method in [
+                "areBiomesViable", "cleanupCache", "findBiomePosition", "getBiomeGenAt",
+                "getBiomesForGeneration", "getBiomesToSpawnIn", "getRainfall",
+                "getTemperatureAtHeight", "loadBlockGeneratorData",
+            ] {
+                assert!(has(version, "WorldChunkManager", method), "missing WorldChunkManager#{method}");
+            }
+            for method in ["getInts", "initWorldGenSeed", "initChunkSeed"] {
+                assert!(has(version, "GenLayer", method), "missing GenLayer#{method}");
+            }
+            for method in ["generateNoiseOctaves"] {
+                assert!(has(version, "NoiseGeneratorOctaves", method));
+            }
+            assert!(has(version, "NoiseGeneratorImproved", "populateNoiseArray"));
+        }
+        assert!(!has(&v17, "WorldChunkManager", "getBiomeGenerator"));
+        assert!(has(&v18, "WorldChunkManager", "getBiomeGenerator"));
+        assert!(has(&v18, "WorldChunkManager", "getModdedBiomeGenerators"));
+        assert!(has(&v17, "GenLayer", "initializeAllBiomeGenerators"));
+        assert!(has(&v18, "GenLayer", "initializeAllBiomeGenerators"));
+        assert!(has(&v112, "BiomeProvider", "getBiomes"));
+        assert!(!has(&v112, "WorldChunkManager", "getBiomeGenAt"));
+    }
 
     #[test]
     fn noise_biome_provider_and_carver_dictionaries_cover_shadow_sea_generation_inputs() {
