@@ -4798,7 +4798,7 @@ public final class ModFluids {{
         {source_field} = FLUIDS.register("{fluid_id}", () -> new BaseFlowingFluid.Source({properties_field}));
         {flowing_field} = FLUIDS.register("{flowing_id}", () -> new BaseFlowingFluid.Flowing({properties_field}));
         {block_field} = BLOCKS.register("{block_id}", () -> new LiquidBlock(
-            () -> ModFluids.{source_field}.get(),
+            ModFluids.{source_field}.get(),
             BlockBehaviour.Properties.of()
                 .mapColor(MapColor.WATER)
                 .replaceable()
@@ -6967,6 +6967,29 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_fluid_block_receives_a_flowing_fluid_instance() {
+        let fluid = NativeFluidSource {
+            registry_name: "acid".into(),
+            block_registry_name: "acid".into(),
+            bucket_registry_name: "acid_bucket".into(),
+            source_class: "AcidFluidBlock".into(),
+            source_path: "src/AcidFluidBlock.java".into(),
+            still_texture: "block/acid_still".into(),
+            flowing_texture: "block/acid_flow".into(),
+            overlay_texture: None,
+            warnings: Vec::new(),
+        };
+
+        let generated = generate_mod_fluids_java("com.example", "example", &[fluid]);
+        assert!(generated.contains(
+            "new LiquidBlock(\\n            ModFluids.FLUID_ACID.get(),"
+        ));
+        assert!(!generated.contains(
+            "new LiquidBlock(\\n            () -> ModFluids.FLUID_ACID.get(),"
+        ));
+    }
 
     #[test]
     fn generated_dimension_toggle_uses_the_player_starting_dimension() {
