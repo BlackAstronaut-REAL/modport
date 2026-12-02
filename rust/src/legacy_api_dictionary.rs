@@ -8883,6 +8883,14 @@ mod tests {
             ("MapGenStructure", "getStructureStart", "Structure", "generate"),
             ("WorldGenLiquids", "generate", "Feature", "place"),
             ("WorldGenDungeons", "generate", "Feature", "place"),
+            ("WorldChunkManager", "getBiomeGenAt", "LevelReader", "getBiome"),
+            ("WorldChunkManager", "getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
+            ("WorldChunkManager", "loadBlockGeneratorData", "BiomeSource", "getNoiseBiome"),
+            ("WorldChunkManager", "areBiomesViable", "BiomeSource", "getBiomesWithin"),
+            ("WorldChunkManager", "findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
+            ("WorldChunkManager", "getBiomesToSpawnIn", "BiomeSource", "possibleBiomes"),
+            ("WorldChunkManager", "getRainfall", "Biome.ClimateSettings", "downfall"),
+            ("WorldChunkManager", "getTemperatureAtHeight", "Biome.ClimateSettings", "temperature"),
         ] {
             let mapping = v112.iter().find(|entry| entry.source_owner == owner && entry.source_method == method)
                 .unwrap_or_else(|| panic!("missing worldgen mapping {owner}#{method}"));
