@@ -270,9 +270,12 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 
 ## 9. Lost Infinity port follow-ups (next up)
 
-- [ ] Nonexistence dimension: blank tiles remain in the grid. Next step is a game log with the `[Modport]` skipped-tile lines.
-- [ ] Grandmaster Outpost: some oddities; `holodeckpiece` template (49 placements) does not exist.
+- [ ] Nonexistence dimension: blank tiles remain in the grid. Grandmaster Outpost's incomplete structures are likely the same cause (partial template placement). Next step is a game log with the `[Modport]` skipped-tile lines.
+- [ ] `holodeckpiece` template (49 Grandmaster placements) does not exist.
 - [ ] Cartographer realms (top/mid/bot): random labyrinth generation is not ported; the dimensions are empty void.
 - [ ] Block textures missing when placed: mushweed, champion heat trap, concentrated acid (fluid), and likely more.
 - [ ] Block properties do not all port, especially light emission.
-- [ ] Lost Infinity mobs without sounds; item lore colors; stair/slab/log-model blocks showing the checker texture; laser field transparency.
+- [ ] Some stair/slab/log-model blocks are still broken (others now work).
+- [ ] Transparent full blocks should render with mipmaps.
+- [ ] Item lore colors are still not all discovered.
+- [x] Mob sounds, laser field transparency, armor head rotation.
