@@ -345,10 +345,6 @@ pub fn dimension_json_with_generator_plans(
     } else if let Some(plan) = noise_plan {
         json!({
             "type": format!("{mod_id}:legacy_noise"),
-            "biome_source": {
-                "type": "minecraft:fixed",
-                "biome": plan.west.biome_id
-            },
             "west": {
                 "biome": plan.west.biome_id,
                 "terrain_block": plan.west.terrain_block,
@@ -572,6 +568,8 @@ mod tests {
         assert_eq!(dimension["generator"]["profile"]["coordinate_scale"], 684.412);
         assert_eq!(dimension["generator"]["profile"]["main_noise_scale_y"], 350.0);
         assert_eq!(dimension["generator"]["profile"]["base_size"], 8.5);
+        assert!(dimension["generator"].get("biome_source").is_none(),
+            "the native generator now owns a real split BiomeSource");
 
         let dimension_type = dimension_type_json_with_noise_plan(&dim, Some(&plan));
         assert_eq!(dimension_type["min_y"], 0);
