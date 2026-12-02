@@ -229,14 +229,14 @@ fn block_map_java(plan: &LegacyBiomeDecorationPlan) -> String {
     for (side, values) in [("shadow", &plan.west_blocks), ("molten", &plan.east_blocks)] {
         for (field, id) in values {
             entries.push(format!(
-                "        Map.entry({}, {}),",
+                "        BLOCKS.put({}, {});",
                 java_string(&format!("{side}_{}", field_to_registry_name(field))),
                 java_string(id)
             ));
         }
     }
     if entries.is_empty() {
-        return "        Map.entry(\"missing\", \"minecraft:air\"),".to_owned();
+        return "        BLOCKS.put(\"missing\", \"minecraft:air\");".to_owned();
     }
     entries.join("\n")
 }
@@ -270,6 +270,7 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.Random;
 
 public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfiguration> {
@@ -277,9 +278,10 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static final int BIOME_SPLIT_X = @SPLIT_X@;
     private static final String SHADOW_BIOME = @SHADOW_BIOME@;
     private static final String MOLTEN_BIOME = @MOLTEN_BIOME@;
-    private static final Map<String, String> BLOCKS = Map.ofEntries(
+    private static final Map<String, String> BLOCKS = new HashMap<>();
+    static {
 @BLOCK_MAP@
-    );
+    }
 
     public LegacyBiomeDecorationFeature() {
         super(NoneFeatureConfiguration.CODEC);
