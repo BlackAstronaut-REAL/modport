@@ -30,6 +30,8 @@ pub struct LegacyDimension {
     pub biome_slug: Option<String>,
     /// The provider's own chunk generator never writes blocks (void world; structures are placed later).
     pub void_terrain: bool,
+    /// Structure templates the provider's generator drops at fixed coordinates.
+    pub fixed_placements: Vec<crate::legacy_fixed_placements::FixedPlacement>,
 }
 
 fn simple(name: &str) -> &str {
@@ -174,6 +176,7 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
             biome_provider: first_new(class, &["func_76572_b", "registerWorldChunkManager"]),
             biome_slug: None,
             void_terrain: false,
+            fixed_placements: Vec::new(),
         });
     }
     for dim in &mut dims {
@@ -184,6 +187,13 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
                         && !class_places_blocks(class)
                 })
         });
+    }
+    for dim in &mut dims {
+        if dim.void_terrain {
+            if let Some(generator) = dim.chunk_generator.as_deref() {
+                dim.fixed_placements = crate::legacy_fixed_placements::recover_fixed_placements(index, generator);
+            }
+        }
     }
     dims.sort_by(|a, b| a.slug.cmp(&b.slug));
     dims
@@ -209,6 +219,17 @@ fn generator_for_mod(dim: &LegacyDimension, mod_id: Option<&str>) -> (Value, &'s
         (Some(slug), Some(mod_id)) => Some(format!("{mod_id}:{slug}")),
         _ => None,
     };
+    if dim.void_terrain && !dim.fixed_placements.is_empty() {
+        let biome = custom_biome.clone().unwrap_or_else(|| "minecraft:the_void".to_owned());
+        let placements: Vec<Value> = dim.fixed_placements.iter().map(|p| json!({
+            "template": p.template, "x": p.x, "y": p.y, "z": p.z, "rotation": p.rotation
+        })).collect();
+        let effects = if dim.has_ceiling { "minecraft:the_nether" } else if !dim.has_skylight && !dim.natural { "minecraft:the_end" } else { "minecraft:overworld" };
+        return (json!({
+            "type": "legacy_grid", "biome_source": {"type": "minecraft:fixed", "biome": biome},
+            "placements": placements,
+        }), effects);
+    }
     if dim.void_terrain {
         let biome = custom_biome.unwrap_or_else(|| "minecraft:the_void".to_owned());
         let effects = if dim.has_ceiling { "minecraft:the_nether" } else if !dim.has_skylight && !dim.natural { "minecraft:the_end" } else { "minecraft:overworld" };
@@ -312,7 +333,18 @@ pub fn dimension_json_with_grid_plan(
             "pieces": pieces
         })
     } else {
-        generator_for_mod(dim, Some(mod_id)).0
+        let mut generator = generator_for_mod(dim, Some(mod_id)).0;
+        if generator["type"] == "legacy_grid" {
+            generator["type"] = json!(format!("{mod_id}:legacy_grid"));
+            if let Some(list) = generator["placements"].as_array_mut() {
+                for entry in list {
+                    if let Some(template) = entry["template"].as_str().map(str::to_owned) {
+                        if !template.contains(':') { entry["template"] = json!(format!("{mod_id}:{template}")); }
+                    }
+                }
+            }
+        }
+        generator
     };
     json!({
         "type": format!("{mod_id}:{}", dim.slug),
@@ -371,6 +403,7 @@ mod tests {
         use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
         let dim = LegacyDimension {
             void_terrain: false,
+            fixed_placements: Vec::new(),
             slug: "custom_void".into(), provider_class: "WorldProviderCustom".into(),
             display_name: "Custom Void".into(), has_skylight: false, has_ceiling: false,
             natural: false, fixed_time: None,
@@ -404,7 +437,7 @@ mod tests {
         let dim = LegacyDimension {
             slug: "void".into(), provider_class: "WorldProviderVoid".into(), display_name: "Void".into(),
             has_skylight: false, has_ceiling: false, natural: false, fixed_time: Some(18000),
-            chunk_generator: None, biome_provider: None, biome_slug: None, void_terrain: false,
+            chunk_generator: None, biome_provider: None, biome_slug: None, void_terrain: false, fixed_placements: Vec::new(),
         };
         let ty = dimension_type_json(&dim);
         assert_eq!(ty["effects"], "minecraft:the_end");
@@ -412,5 +445,26 @@ mod tests {
         let d = dimension_json(&dim, "mod");
         assert_eq!(d["type"], "mod:void");
         assert_eq!(d["generator"]["settings"], "minecraft:end");
+    }
+
+    #[test]
+    fn void_dimension_with_fixed_placements_uses_the_namespaced_structure_generator() {
+        let mut dim = LegacyDimension {
+            slug: "arena".into(), provider_class: "WorldProviderArena".into(), display_name: "Arena".into(),
+            has_skylight: true, has_ceiling: false, natural: true, fixed_time: None,
+            chunk_generator: Some("ChunkGeneratorArena".into()), biome_provider: None, biome_slug: Some("arena".into()),
+            void_terrain: true,
+            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+                template: "arena/hall".into(), x: 16, y: 30, z: -8, rotation: -1,
+            }],
+        };
+        let json = dimension_json_with_grid_plan(&dim, "demo", None);
+        let generator = &json["generator"];
+        assert_eq!(generator["type"], "demo:legacy_grid");
+        assert_eq!(generator["biome_source"]["biome"], "demo:arena");
+        assert_eq!(generator["placements"][0]["template"], "demo:arena/hall");
+        assert_eq!(generator["placements"][0]["rotation"], -1);
+        dim.fixed_placements.clear();
+        assert_eq!(dimension_json_with_grid_plan(&dim, "demo", None)["generator"]["type"], "minecraft:flat");
     }
 }

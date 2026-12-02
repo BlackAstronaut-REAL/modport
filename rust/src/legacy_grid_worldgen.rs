@@ -600,14 +600,25 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         ).apply(instance, CellSpec::new));
     }}
 
+    public record FixedSpec(String template, int x, int y, int z, int rotation) {{
+        static final Codec<FixedSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.fieldOf("template").forGetter(FixedSpec::template),
+            Codec.INT.fieldOf("x").forGetter(FixedSpec::x),
+            Codec.INT.fieldOf("y").forGetter(FixedSpec::y),
+            Codec.INT.fieldOf("z").forGetter(FixedSpec::z),
+            Codec.INT.optionalFieldOf("rotation", 0).forGetter(FixedSpec::rotation)
+        ).apply(instance, FixedSpec::new));
+    }}
+
     public static final MapCodec<LegacyGridChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         BiomeSource.CODEC.fieldOf("biome_source").forGetter(LegacyGridChunkGenerator::getBiomeSource),
-        Codec.STRING.fieldOf("grid").forGetter(generator -> generator.gridResource),
-        Codec.INT.fieldOf("row_offset").forGetter(generator -> generator.rowOffset),
-        Codec.INT.fieldOf("column_offset").forGetter(generator -> generator.columnOffset),
-        Codec.INT.fieldOf("base_y").forGetter(generator -> generator.baseY),
-        Codec.INT.fieldOf("chunk_center_offset").forGetter(generator -> generator.chunkCenterOffset),
-        Codec.unboundedMap(Codec.STRING, CellSpec.CODEC).fieldOf("pieces").forGetter(generator -> generator.pieces)
+        Codec.STRING.optionalFieldOf("grid", "").forGetter(generator -> generator.gridResource),
+        Codec.INT.optionalFieldOf("row_offset", 0).forGetter(generator -> generator.rowOffset),
+        Codec.INT.optionalFieldOf("column_offset", 0).forGetter(generator -> generator.columnOffset),
+        Codec.INT.optionalFieldOf("base_y", 0).forGetter(generator -> generator.baseY),
+        Codec.INT.optionalFieldOf("chunk_center_offset", 8).forGetter(generator -> generator.chunkCenterOffset),
+        Codec.unboundedMap(Codec.STRING, CellSpec.CODEC).optionalFieldOf("pieces", Map.of()).forGetter(generator -> generator.pieces),
+        FixedSpec.CODEC.listOf().optionalFieldOf("placements", List.of()).forGetter(generator -> generator.fixedPlacements)
     ).apply(instance, LegacyGridChunkGenerator::new));
 
     private final String gridResource;
@@ -616,12 +627,14 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     private final int baseY;
     private final int chunkCenterOffset;
     private final Map<String, CellSpec> pieces;
+    private final List<FixedSpec> fixedPlacements;
     private volatile List<String[]> cachedGrid;
     private volatile int cachedTemplateSearchRadiusBackward = -1;
     private volatile int cachedTemplateSearchRadiusForward = -1;
 
     public LegacyGridChunkGenerator(BiomeSource biomeSource, String gridResource, int rowOffset,
-            int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces) {{
+            int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces,
+            List<FixedSpec> fixedPlacements) {{
         super(biomeSource, biome -> BiomeGenerationSettings.EMPTY);
         this.gridResource = gridResource;
         this.rowOffset = rowOffset;
@@ -629,6 +642,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         this.baseY = baseY;
         this.chunkCenterOffset = chunkCenterOffset;
         this.pieces = Map.copyOf(pieces);
+        this.fixedPlacements = List.copyOf(fixedPlacements);
     }}
 
     public static void register(IEventBus modEventBus) {{
@@ -711,6 +725,34 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
                 this.placeAnchorCell(level, manager, chunkBounds, anchorChunkX, anchorChunkZ);
             }}
         }}
+        for (FixedSpec spec : this.fixedPlacements) {{
+            this.placeFixed(level, manager, chunkBounds, spec);
+        }}
+    }}
+
+    private void placeFixed(WorldGenLevel level, StructureTemplateManager manager, BoundingBox chunkBounds, FixedSpec spec) {{
+        ResourceLocation templateId = ResourceLocation.tryParse(spec.template());
+        if (templateId == null) return;
+        Optional<StructureTemplate> templateOptional = manager.get(templateId);
+        if (templateOptional.isEmpty()) {{
+            this.warnOnce("fixed:" + spec.template(), "Structure template '" + spec.template() + "' failed to load (missing file or datafixer error)");
+            return;
+        }}
+        StructureTemplate template = templateOptional.get();
+        Rotation rotation = switch (spec.rotation()) {{
+            case -1 -> Rotation.COUNTERCLOCKWISE_90;
+            case 1 -> Rotation.CLOCKWISE_90;
+            case 2 -> Rotation.CLOCKWISE_180;
+            default -> Rotation.NONE;
+        }};
+        BlockPos position = rotatedOrigin(new BlockPos(spec.x(), spec.y(), spec.z()), template.getSize(), rotation);
+        StructurePlaceSettings settings = new StructurePlaceSettings()
+            .setRotation(rotation)
+            .setRotationPivot(position);
+        if (!template.getBoundingBox(settings, position).intersects(chunkBounds)) return;
+        settings.setBoundingBox(chunkBounds);
+        RandomSource random = RandomSource.create(level.getSeed() ^ ((long) spec.x() * 341873128712L) ^ ((long) spec.z() * 132897987541L));
+        template.placeInWorld(level, position, position, settings, random, 2);
     }}
 
     private void cacheTemplateSearchRadii(StructureTemplateManager manager) {{
@@ -835,6 +877,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     }}
 
     private String cellAt(int chunkX, int chunkZ) {{
+        if (this.gridResource.isEmpty()) return null;
         List<String[]> grid = this.loadGrid();
         int row = grid.size() - 1 - chunkX + this.rowOffset;
         int column = chunkZ + this.columnOffset;

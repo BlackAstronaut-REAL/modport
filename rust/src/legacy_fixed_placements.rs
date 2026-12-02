@@ -1,0 +1,492 @@
+//! Recovers structures a legacy chunk generator places at fixed coordinates.
+//!
+//! Void dimensions such as Lost Infinity's Celestial Void and Grandmaster Outpost produce no
+//! terrain and instead drop `WorldGenStructure` templates from `populate(chunkX, chunkZ)` when
+//! the chunk matches a hard-coded location. A small concrete bytecode interpreter runs
+//! `populate` for every chunk in a bounded window and records each template placement, so the
+//! result does not depend on recognising any particular source pattern.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction, MemberInfo};
+use crate::compiled_registry::CompiledRegistryIndex;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FixedPlacement {
+    /// Template path relative to the structure folder, e.g. `grandarena/celestialarenap1`.
+    pub template: String,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    /// 0 none, 1 clockwise 90, 2 clockwise 180, -1 counterclockwise 90.
+    pub rotation: i32,
+}
+
+const SCAN_RADIUS: i32 = 128;
+const MAX_PLACEMENTS: usize = 256;
+const STEP_LIMIT: usize = 40_000;
+const DEPTH_LIMIT: usize = 24;
+
+#[derive(Clone)]
+enum V {
+    I(i32),
+    L(i64),
+    F(f32),
+    D(f64),
+    Null,
+    Unk,
+    Obj(Rc<RefCell<Obj>>),
+}
+
+struct Obj {
+    class: String,
+    fields: HashMap<String, V>,
+    text: Option<String>,
+}
+
+struct Abort;
+type Res<T> = Result<T, Abort>;
+
+impl V {
+    fn int(&self) -> Res<i32> {
+        match self {
+            V::I(v) => Ok(*v),
+            V::D(v) => Ok(v.floor() as i32),
+            V::F(v) => Ok(v.floor() as i32),
+            _ => Err(Abort),
+        }
+    }
+    fn long(&self) -> Res<i64> {
+        match self { V::L(v) => Ok(*v), V::I(v) => Ok(*v as i64), _ => Err(Abort) }
+    }
+    fn wide(&self) -> bool { matches!(self, V::L(_) | V::D(_)) }
+}
+
+struct Decoded {
+    instructions: Vec<Instruction>,
+    by_offset: HashMap<usize, usize>,
+}
+
+struct Machine<'a> {
+    classes: HashMap<&'a str, &'a ClassFile>,
+    cache: HashMap<String, Rc<Decoded>>,
+    found: BTreeSet<FixedPlacement>,
+    steps: usize,
+}
+
+fn operand_u16(i: &Instruction) -> Res<u16> {
+    Ok(u16::from_be_bytes([*i.operands.first().ok_or(Abort)?, *i.operands.get(1).ok_or(Abort)?]))
+}
+
+fn argument_count(descriptor: &str) -> usize {
+    let bytes = descriptor.as_bytes();
+    let (mut count, mut i) = (0, 1);
+    while i < bytes.len() && bytes[i] != b')' {
+        while bytes[i] == b'[' { i += 1; }
+        if bytes[i] == b'L' { while bytes[i] != b';' { i += 1; } }
+        i += 1;
+        count += 1;
+    }
+    count
+}
+
+fn returns_value(descriptor: &str) -> bool { !descriptor.ends_with(")V") }
+
+fn new_obj(class: &str) -> V {
+    V::Obj(Rc::new(RefCell::new(Obj { class: class.to_owned(), fields: HashMap::new(), text: None })))
+}
+
+fn block_pos(x: i32, y: i32, z: i32) -> V {
+    let pos = new_obj("net/minecraft/util/math/BlockPos");
+    if let V::Obj(o) = &pos {
+        let mut o = o.borrow_mut();
+        o.fields.insert("x".into(), V::I(x));
+        o.fields.insert("y".into(), V::I(y));
+        o.fields.insert("z".into(), V::I(z));
+    }
+    pos
+}
+
+fn pos_coords(value: &V) -> Option<(i32, i32, i32)> {
+    let V::Obj(o) = value else { return None };
+    let o = o.borrow();
+    let get = |k: &str| match o.fields.get(k) { Some(V::I(v)) => Some(*v), _ => None };
+    Some((get("x")?, get("y")?, get("z")?))
+}
+
+fn rotation_code(value: &V) -> i32 {
+    let V::Obj(o) = value else { return 0 };
+    match o.borrow().text.as_deref() {
+        Some("CLOCKWISE_90") => 1,
+        Some("CLOCKWISE_180") => 2,
+        Some("COUNTERCLOCKWISE_90") => -1,
+        _ => 0,
+    }
+}
+
+impl<'a> Machine<'a> {
+    fn decoded(&mut self, class: &ClassFile, method: &MemberInfo) -> Option<Rc<Decoded>> {
+        let key = format!("{}.{}{}", class.this_name()?, method.name, method.descriptor);
+        if let Some(found) = self.cache.get(&key) { return Some(found.clone()); }
+        let code = method.code.as_ref()?;
+        let instructions = decode_instructions(&code.code).ok()?;
+        let by_offset = instructions.iter().enumerate().map(|(n, i)| (i.offset, n)).collect();
+        let decoded = Rc::new(Decoded { instructions, by_offset });
+        self.cache.insert(key, decoded.clone());
+        Some(decoded)
+    }
+
+    fn find_method(&self, class: &str, name: &str, descriptor: &str) -> Option<(&'a ClassFile, &'a MemberInfo)> {
+        let mut current = *self.classes.get(class)?;
+        for _ in 0..16 {
+            if let Some(method) = current.methods.iter().find(|m| m.name == name && m.descriptor == descriptor && m.code.is_some()) {
+                return Some((current, method));
+            }
+            current = *self.classes.get(current.super_name()?)?;
+        }
+        None
+    }
+
+    fn record(&mut self, structure: &V, pos: &V, rotation: i32) {
+        let V::Obj(s) = structure else { return };
+        let Some(template) = s.borrow().text.clone() else { return };
+        let Some((x, y, z)) = pos_coords(pos) else { return };
+        self.found.insert(FixedPlacement { template, x, y, z, rotation });
+    }
+
+    fn invoke(&mut self, owner: &str, name: &str, descriptor: &str, receiver: Option<V>, args: Vec<V>, depth: usize) -> Res<Option<V>> {
+        let simple = owner.rsplit('/').next().unwrap_or(owner);
+        match (simple, name) {
+            ("WorldGenStructure", "<init>") => {
+                if let (Some(V::Obj(o)), Some(V::Obj(text))) = (&receiver, args.first()) {
+                    o.borrow_mut().text = text.borrow().text.clone();
+                }
+                return Ok(None);
+            }
+            ("WorldGenStructure", "func_180709_b") => {
+                if let (Some(r), Some(pos)) = (&receiver, args.get(2)) { self.record(r, pos, 0); }
+                return Ok(Some(V::I(1)));
+            }
+            ("WorldGenStructure", "generateWithRotation") => {
+                if let (Some(r), Some(pos), Some(rot)) = (&receiver, args.get(2), args.get(3)) { self.record(r, pos, rotation_code(rot)); }
+                return Ok(None);
+            }
+            ("WorldGenStructure", "generateStructure") => {
+                if let (Some(r), Some(pos), Some(rot)) = (&receiver, args.get(1), args.get(2)) { self.record(r, pos, rotation_code(rot)); }
+                return Ok(None);
+            }
+            ("BlockPos", "<init>") if args.len() == 3 => {
+                if let Some(V::Obj(o)) = &receiver {
+                    let mut o = o.borrow_mut();
+                    for (key, value) in ["x", "y", "z"].iter().zip(&args) {
+                        if let Ok(v) = value.int() { o.fields.insert((*key).to_owned(), V::I(v)); }
+                    }
+                }
+                return Ok(None);
+            }
+            ("BlockPos", "func_177982_a") if args.len() == 3 => {
+                let Some((x, y, z)) = receiver.as_ref().and_then(pos_coords) else { return Ok(Some(V::Unk)) };
+                return Ok(Some(block_pos(x + args[0].int()?, y + args[1].int()?, z + args[2].int()?)));
+            }
+            ("BlockPos", "func_177958_n" | "func_177956_o" | "func_177952_p") => {
+                let key = match name { "func_177958_n" => "x", "func_177956_o" => "y", _ => "z" };
+                return Ok(Some(match receiver.as_ref().and_then(pos_coords) {
+                    Some((x, y, z)) => V::I(match key { "x" => x, "y" => y, _ => z }),
+                    None => V::Unk,
+                }));
+            }
+            _ => {}
+        }
+        let runtime = match &receiver {
+            Some(V::Obj(o)) if self.classes.contains_key(o.borrow().class.as_str()) => o.borrow().class.clone(),
+            _ => owner.to_owned(),
+        };
+        if depth < DEPTH_LIMIT {
+            if let Some((class, method)) = self.find_method(&runtime, name, descriptor) {
+                let mut all = Vec::with_capacity(args.len() + 1);
+                if let Some(r) = receiver { all.push(r); }
+                all.extend(args);
+                return self.call(class, method, all, depth + 1);
+            }
+        }
+        Ok(if returns_value(descriptor) && name != "<init>" { Some(V::Unk) } else { None })
+    }
+
+    fn call(&mut self, class: &'a ClassFile, method: &'a MemberInfo, args: Vec<V>, depth: usize) -> Res<Option<V>> {
+        let decoded = self.decoded(class, method).ok_or(Abort)?;
+        let code = method.code.as_ref().ok_or(Abort)?;
+        let mut locals = vec![V::Unk; code.max_locals as usize + 2];
+        let mut slot = 0;
+        for arg in args {
+            let wide = arg.wide();
+            if slot < locals.len() { locals[slot] = arg; }
+            slot += if wide { 2 } else { 1 };
+        }
+        let mut stack: Vec<V> = Vec::new();
+        let mut pc = 0usize;
+        macro_rules! pop { () => { stack.pop().ok_or(Abort)? }; }
+        macro_rules! jump { ($i:expr) => {{
+            let delta = operand_u16($i)? as i16 as i64;
+            let target = ($i.offset as i64 + delta) as usize;
+            pc = *decoded.by_offset.get(&target).ok_or(Abort)?;
+            continue;
+        }}; }
+        while pc < decoded.instructions.len() {
+            self.steps += 1;
+            if self.steps > STEP_LIMIT { return Err(Abort); }
+            let i = &decoded.instructions[pc];
+            pc += 1;
+            let op = i.opcode;
+            match op {
+                0x00 => {}
+                0x01 => stack.push(V::Null),
+                0x02..=0x08 => stack.push(V::I(op as i32 - 3)),
+                0x09 | 0x0a => stack.push(V::L((op - 0x09) as i64)),
+                0x0b..=0x0d => stack.push(V::F((op - 0x0b) as f32)),
+                0x0e | 0x0f => stack.push(V::D((op - 0x0e) as f64)),
+                0x10 => stack.push(V::I(*i.operands.first().ok_or(Abort)? as i8 as i32)),
+                0x11 => stack.push(V::I(operand_u16(i)? as i16 as i32)),
+                0x12 | 0x13 | 0x14 => {
+                    let index = if op == 0x12 { *i.operands.first().ok_or(Abort)? as u16 } else { operand_u16(i)? };
+                    stack.push(match class.constant(index).ok_or(Abort)? {
+                        ConstantValue::Integer(v) => V::I(v),
+                        ConstantValue::Float(v) => V::F(v),
+                        ConstantValue::Long(v) => V::L(v),
+                        ConstantValue::Double(v) => V::D(v),
+                        ConstantValue::String(text) => {
+                            let s = new_obj("java/lang/String");
+                            if let V::Obj(o) = &s { o.borrow_mut().text = Some(text); }
+                            s
+                        }
+                        ConstantValue::Class(_) => V::Unk,
+                    });
+                }
+                0x15..=0x19 => stack.push(locals.get(*i.operands.first().ok_or(Abort)? as usize).cloned().ok_or(Abort)?),
+                0x1a..=0x2d => stack.push(locals.get(((op - 0x1a) % 4) as usize).cloned().ok_or(Abort)?),
+                0x2e..=0x35 => { pop!(); pop!(); stack.push(V::Unk); }
+                0x36..=0x3a => { let v = pop!(); let n = *i.operands.first().ok_or(Abort)? as usize; if n < locals.len() { locals[n] = v; } }
+                0x3b..=0x4e => { let v = pop!(); let n = ((op - 0x3b) % 4) as usize; if n < locals.len() { locals[n] = v; } }
+                0x4f..=0x56 => { pop!(); pop!(); pop!(); }
+                0x57 => { pop!(); }
+                0x58 => { let v = pop!(); if !v.wide() { pop!(); } }
+                0x59 => { let v = stack.last().cloned().ok_or(Abort)?; stack.push(v); }
+                0x5a => { let a = pop!(); let b = pop!(); stack.push(a.clone()); stack.push(b); stack.push(a); }
+                0x5b => { let a = pop!(); let b = pop!(); if b.wide() { stack.push(a.clone()); stack.push(b); stack.push(a); } else { let c = pop!(); stack.push(a.clone()); stack.push(c); stack.push(b); stack.push(a); } }
+                0x5c => {
+                    let a = pop!();
+                    if a.wide() { stack.push(a.clone()); stack.push(a); }
+                    else { let b = pop!(); stack.push(b.clone()); stack.push(a.clone()); stack.push(b); stack.push(a); }
+                }
+                0x5f => { let a = pop!(); let b = pop!(); stack.push(a); stack.push(b); }
+                0x60..=0x6f | 0x70..=0x73 | 0x78..=0x83 => {
+                    let b = pop!();
+                    let a = pop!();
+                    stack.push(arith(op, &a, &b));
+                }
+                0x74 => { let a = pop!(); stack.push(a.int().map(|v| V::I(v.wrapping_neg())).unwrap_or(V::Unk)); }
+                0x75 => { let a = pop!(); stack.push(a.long().map(|v| V::L(v.wrapping_neg())).unwrap_or(V::Unk)); }
+                0x76 | 0x77 => { let a = pop!(); stack.push(match a { V::F(v) => V::F(-v), V::D(v) => V::D(-v), _ => V::Unk }); }
+                0x84 => {
+                    let n = *i.operands.first().ok_or(Abort)? as usize;
+                    let delta = *i.operands.get(1).ok_or(Abort)? as i8 as i32;
+                    if let Some(V::I(v)) = locals.get(n).cloned() { locals[n] = V::I(v.wrapping_add(delta)); } else if n < locals.len() { locals[n] = V::Unk; }
+                }
+                0x85..=0x93 => { let a = pop!(); stack.push(convert(op, &a)); }
+                0x94 => { let b = pop!(); let a = pop!(); stack.push(match (a.long(), b.long()) { (Ok(x), Ok(y)) => V::I((x > y) as i32 - (x < y) as i32), _ => V::Unk }); }
+                0x95..=0x98 => { pop!(); pop!(); stack.push(V::Unk); }
+                0x99..=0x9e => {
+                    let v = pop!().int()?;
+                    let take = match op { 0x99 => v == 0, 0x9a => v != 0, 0x9b => v < 0, 0x9c => v >= 0, 0x9d => v > 0, _ => v <= 0 };
+                    if take { jump!(i); }
+                }
+                0x9f..=0xa4 => {
+                    let b = pop!().int()?;
+                    let a = pop!().int()?;
+                    let take = match op { 0x9f => a == b, 0xa0 => a != b, 0xa1 => a < b, 0xa2 => a >= b, 0xa3 => a > b, _ => a <= b };
+                    if take { jump!(i); }
+                }
+                0xa5 | 0xa6 => {
+                    let b = pop!();
+                    let a = pop!();
+                    let same = match (&a, &b) {
+                        (V::Obj(x), V::Obj(y)) => Rc::ptr_eq(x, y),
+                        (V::Null, V::Null) => true,
+                        (V::Null, V::Obj(_)) | (V::Obj(_), V::Null) => false,
+                        _ => return Err(Abort),
+                    };
+                    if same == (op == 0xa5) { jump!(i); }
+                }
+                0xa7 => jump!(i),
+                0xac..=0xb0 => return Ok(Some(pop!())),
+                0xb1 => return Ok(None),
+                0xb2 => {
+                    let (owner, field, _) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
+                    stack.push(if owner.ends_with("/Rotation") {
+                        let r = new_obj("net/minecraft/util/Rotation");
+                        if let V::Obj(o) = &r { o.borrow_mut().text = Some(field); }
+                        r
+                    } else if owner.ends_with("/BlockPos") && field == "field_177992_a" {
+                        block_pos(0, 0, 0)
+                    } else { V::Unk });
+                }
+                0xb3 => { pop!(); }
+                0xb4 => {
+                    let (_, field, descriptor) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
+                    let receiver = pop!();
+                    let value = match &receiver {
+                        V::Obj(o) => {
+                            let o = o.borrow();
+                            match o.fields.get(&field) {
+                                Some(v) => v.clone(),
+                                None if self.classes.contains_key(o.class.as_str()) => match descriptor.as_bytes().first() {
+                                    Some(b'I' | b'Z' | b'B' | b'S' | b'C') => V::I(0),
+                                    Some(b'J') => V::L(0),
+                                    _ => V::Unk,
+                                },
+                                None => V::Unk,
+                            }
+                        }
+                        _ => V::Unk,
+                    };
+                    stack.push(value);
+                }
+                0xb5 => {
+                    let (_, field, _) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
+                    let value = pop!();
+                    if let V::Obj(o) = pop!() { o.borrow_mut().fields.insert(field, value); }
+                }
+                0xb6..=0xb9 => {
+                    let (owner, name, descriptor) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
+                    let mut args = Vec::new();
+                    for _ in 0..argument_count(&descriptor) { args.push(pop!()); }
+                    args.reverse();
+                    let receiver = if op == 0xb8 { None } else { Some(pop!()) };
+                    if let Some(result) = self.invoke(&owner, &name, &descriptor, receiver, args, depth)? { stack.push(result); }
+                }
+                0xbb => {
+                    let name = class.class_name(operand_u16(i)?).ok_or(Abort)?.to_owned();
+                    stack.push(new_obj(&name));
+                }
+                0xbc | 0xbd => { pop!(); stack.push(V::Unk); }
+                0xbe => { pop!(); stack.push(V::Unk); }
+                0xc0 => {}
+                0xc1 => { pop!(); stack.push(V::Unk); }
+                0xc6 | 0xc7 => {
+                    let v = pop!();
+                    let null = match v { V::Null => true, V::Obj(_) => false, _ => return Err(Abort) };
+                    if null == (op == 0xc6) { jump!(i); }
+                }
+                _ => return Err(Abort),
+            }
+        }
+        Err(Abort)
+    }
+}
+
+fn arith(op: u8, a: &V, b: &V) -> V {
+    let r: Option<V> = (|| Some(match op {
+        0x60 => V::I(a.int().ok()?.wrapping_add(b.int().ok()?)),
+        0x61 => V::L(a.long().ok()?.wrapping_add(b.long().ok()?)),
+        0x64 => V::I(a.int().ok()?.wrapping_sub(b.int().ok()?)),
+        0x65 => V::L(a.long().ok()?.wrapping_sub(b.long().ok()?)),
+        0x68 => V::I(a.int().ok()?.wrapping_mul(b.int().ok()?)),
+        0x69 => V::L(a.long().ok()?.wrapping_mul(b.long().ok()?)),
+        0x6c => { let d = b.int().ok()?; if d == 0 { return None; } V::I(a.int().ok()?.wrapping_div(d)) }
+        0x6d => { let d = b.long().ok()?; if d == 0 { return None; } V::L(a.long().ok()?.wrapping_div(d)) }
+        0x70 => { let d = b.int().ok()?; if d == 0 { return None; } V::I(a.int().ok()?.wrapping_rem(d)) }
+        0x71 => { let d = b.long().ok()?; if d == 0 { return None; } V::L(a.long().ok()?.wrapping_rem(d)) }
+        0x78 => V::I(a.int().ok()?.wrapping_shl(b.int().ok()? as u32 & 31)),
+        0x79 => V::L(a.long().ok()?.wrapping_shl(b.int().ok()? as u32 & 63)),
+        0x7a => V::I(a.int().ok()?.wrapping_shr(b.int().ok()? as u32 & 31)),
+        0x7b => V::L(a.long().ok()?.wrapping_shr(b.int().ok()? as u32 & 63)),
+        0x7c => V::I(((a.int().ok()? as u32) >> (b.int().ok()? as u32 & 31)) as i32),
+        0x7d => V::L(((a.long().ok()? as u64) >> (b.int().ok()? as u32 & 63)) as i64),
+        0x7e => V::I(a.int().ok()? & b.int().ok()?),
+        0x7f => V::L(a.long().ok()? & b.long().ok()?),
+        0x80 => V::I(a.int().ok()? | b.int().ok()?),
+        0x81 => V::L(a.long().ok()? | b.long().ok()?),
+        0x82 => V::I(a.int().ok()? ^ b.int().ok()?),
+        0x83 => V::L(a.long().ok()? ^ b.long().ok()?),
+        // Float and double arithmetic only feeds coordinates through explicit conversions.
+        0x62 | 0x66 | 0x6a | 0x6e | 0x72 => match (a, b) {
+            (V::F(x), V::F(y)) => V::F(match op { 0x62 => x + y, 0x66 => x - y, 0x6a => x * y, 0x6e => x / y, _ => x % y }),
+            _ => return None,
+        },
+        0x63 | 0x67 | 0x6b | 0x6f | 0x73 => match (a, b) {
+            (V::D(x), V::D(y)) => V::D(match op { 0x63 => x + y, 0x67 => x - y, 0x6b => x * y, 0x6f => x / y, _ => x % y }),
+            _ => return None,
+        },
+        _ => return None,
+    }))();
+    r.unwrap_or(V::Unk)
+}
+
+fn convert(op: u8, a: &V) -> V {
+    let as_f64 = |v: &V| match v { V::I(x) => Some(*x as f64), V::L(x) => Some(*x as f64), V::F(x) => Some(*x as f64), V::D(x) => Some(*x), _ => None };
+    match (op, a) {
+        (0x85, V::I(v)) => V::L(*v as i64),
+        (0x86, V::I(v)) => V::F(*v as f32),
+        (0x87, V::I(v)) => V::D(*v as f64),
+        (0x88, V::L(v)) => V::I(*v as i32),
+        (0x89, V::L(v)) => V::F(*v as f32),
+        (0x8a, V::L(v)) => V::D(*v as f64),
+        (0x8b | 0x8e, v) => as_f64(v).map(|x| V::I(x as i32)).unwrap_or(V::Unk),
+        (0x8c | 0x8f, v) => as_f64(v).map(|x| V::L(x as i64)).unwrap_or(V::Unk),
+        (0x8d, V::F(v)) => V::D(*v as f64),
+        (0x90, V::D(v)) => V::F(*v as f32),
+        (0x91, V::I(v)) => V::I(*v as i8 as i32),
+        (0x92, V::I(v)) => V::I(*v as u16 as i32),
+        (0x93, V::I(v)) => V::I(*v as i16 as i32),
+        _ => V::Unk,
+    }
+}
+
+/// Runs the generator's `populate(II)V` over a window of chunks and returns every structure
+/// template it places at a coordinate that does not depend on an unknown (world/random) value.
+pub fn recover_fixed_placements(index: &CompiledRegistryIndex, generator_class: &str) -> Vec<FixedPlacement> {
+    let classes: HashMap<&str, &ClassFile> = index.parsed_classes.values()
+        .filter_map(|c| c.this_name().map(|n| (n, &**c))).collect();
+    let Some(generator) = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(generator_class))) else {
+        return Vec::new();
+    };
+    let Some(populate) = generator.methods.iter().find(|m| (m.name == "func_185931_b" || m.name == "populate") && m.descriptor == "(II)V" && m.code.is_some()) else {
+        return Vec::new();
+    };
+    let generator_name = generator.this_name().unwrap_or_default().to_owned();
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0 };
+    for chunk_x in -SCAN_RADIUS..=SCAN_RADIUS {
+        for chunk_z in -SCAN_RADIUS..=SCAN_RADIUS {
+            machine.steps = 0;
+            let receiver = new_obj(&generator_name);
+            let _ = machine.call(generator, populate, vec![receiver, V::I(chunk_x), V::I(chunk_z)], 0);
+            if machine.found.len() > MAX_PLACEMENTS {
+                // Placements follow every chunk rather than fixed locations; a grid cannot model that.
+                return Vec::new();
+            }
+        }
+    }
+    machine.found.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_codes_follow_enum_names() {
+        let r = new_obj("net/minecraft/util/Rotation");
+        if let V::Obj(o) = &r { o.borrow_mut().text = Some("COUNTERCLOCKWISE_90".into()); }
+        assert_eq!(rotation_code(&r), -1);
+        assert_eq!(rotation_code(&V::Unk), 0);
+    }
+
+    #[test]
+    fn arithmetic_propagates_unknowns_instead_of_guessing() {
+        assert!(matches!(arith(0x60, &V::I(2), &V::I(3)), V::I(5)));
+        assert!(matches!(arith(0x60, &V::I(2), &V::Unk), V::Unk));
+        assert!(matches!(arith(0x6c, &V::I(2), &V::I(0)), V::Unk));
+        assert!(matches!(arith(0x79, &V::L(1), &V::I(40)), V::L(v) if v == 1 << 40));
+    }
+}
