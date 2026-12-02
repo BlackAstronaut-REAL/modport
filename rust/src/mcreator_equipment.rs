@@ -940,6 +940,38 @@ fn collect_source_registries(texts: &[String]) -> BTreeMap<String, BTreeSet<Stri
     class_registries
 }
 
+/// Resolve constructor tooltip strings against each source instance's registry
+/// name, so shared base classes can expose distinct lore per item.
+fn collect_source_instance_lore(texts: &[String]) -> BTreeMap<(String, String), Vec<String>> {
+    use crate::source::java::split_top_level;
+
+    let mut result = BTreeMap::<(String, String), Vec<String>>::new();
+    for text in texts {
+        for (_field, class, raw_arguments) in source_constructor_assignments(text) {
+            let Some(registry) = registry_from_constructor_args(&raw_arguments) else { continue };
+            let arguments = split_top_level(&raw_arguments, ',');
+            if arguments.len() < 2 { continue; }
+            let lore = crate::native_lore::extract_legacy_constructor_lore(&class, &arguments[1..]);
+            let entry = result.entry((class, registry)).or_default();
+            for line in lore {
+                if !entry.contains(&line) { entry.push(line); }
+            }
+        }
+    }
+    result
+}
+
+fn append_instance_lore_source(source_text: &mut String, lore: &[String]) {
+    if lore.is_empty() { return; }
+    source_text.push_str("\n// Tooltip recovered from this registered item instance.\n");
+    source_text.push_str("void modportRecoveredInstanceTooltip(java.util.List<String> tooltip) {\n");
+    for line in lore {
+        let literal = serde_json::to_string(line).unwrap_or_else(|_| "\"\"".to_owned());
+        source_text.push_str(&format!("    tooltip.add({literal});\n"));
+    }
+    source_text.push_str("}\n");
+}
+
 fn superclass_is_item(superclass: &str, class_parents: &BTreeMap<String, String>, depth: usize) -> bool {
     if depth > 12 {
         return false;
@@ -1455,8 +1487,22 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
     }
 
     let mut registry_map = collect_source_registries(&texts);
+    let mut instance_lore = collect_source_instance_lore(&texts);
     for (class, registries) in &compiled.registries {
         registry_map.entry(class.clone()).or_default().extend(registries.iter().cloned());
+    }
+    // Static ItemInit holders often initialize several instances of a shared
+    // ItemBasicDescription class. Recover per-field registry IDs and lore from
+    // their constructors, then feed those records into ordinary item discovery.
+    for instance in crate::native_lore::extract_compiled_item_instances(&compiled) {
+        let class = simple_java_name(&instance.class_name);
+        let registry = normalize_registry(&instance.registry_name);
+        if !valid_registry(&registry) { continue; }
+        registry_map.entry(class.clone()).or_default().insert(registry.clone());
+        let entry = instance_lore.entry((class, registry)).or_default();
+        for line in instance.lore {
+            if !entry.contains(&line) { entry.push(line); }
+        }
     }
     let mut output = Vec::new();
     let mut seen = BTreeSet::<(String, String)>::new();
@@ -1508,6 +1554,9 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
                 // Legacy icons are usually built as "<modid>:" + unlocalizedName, so the
                 // per-registration name (not the shared class) identifies the sprite.
                 source_text.push_str(&format!("\n// @icon:{unloc}\n"));
+            }
+            if let Some(lore) = instance_lore.get(&(class.clone(), registry.clone())) {
+                append_instance_lore_source(&mut source_text, lore);
             }
             output.push(EquipmentSource {
                 class_name: class.clone(),
@@ -2627,4 +2676,32 @@ mod tests {
         assert_eq!(element["definition"]["enchantability"], 10);
         assert_eq!(warnings.len(), 3);
     }
+
+    #[test]
+    fn discovers_shared_description_items_from_instance_constructor_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ItemBasic.java"), r#"
+            public class ItemBasic extends Item { }
+        "#).unwrap();
+        std::fs::write(root.join("ItemBasicDescription.java"), r#"
+            public class ItemBasicDescription extends ItemBasic { }
+        "#).unwrap();
+        std::fs::write(root.join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final ItemBasicDescription SMOLDERING =
+                    new ItemBasicDescription("smoldering_ghasttear", TabsInit.TAB,
+                        TextFmt.format("&cUse a Water Bucket on a fully enraged Ghast"));
+            }
+        "#).unwrap();
+
+        let discovered = discover_equipment_sources(&[root]).unwrap();
+        let item = discovered.iter().find(|item| item.registry_name == "smoldering_ghasttear")
+            .expect("shared description instances should become registered items");
+        assert_eq!(item.class_name, "ItemBasicDescription");
+        assert!(crate::native_lore::extract_legacy_lore(&item.source_text)
+            .iter().any(|line| line == "&cUse a Water Bucket on a fully enraged Ghast"));
+    }
+
 }
