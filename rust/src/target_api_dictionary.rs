@@ -631,6 +631,8 @@ const DEFINITIONS: &[Definition] = &[
     t!("BiomeSource", "possibleBiomes", "Set<Holder<Biome>> possibleBiomes()", "worldgen", "Declare every biome the source can return so structure placement, climate searches and registry validation see the complete biome set.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldProvider#getWorldChunkManager; BiomeProvider#getBiomesToSpawnIn; WorldChunkManager#getBiomesToSpawnIn"),
     t!("BiomeSource", "getBiomesWithin", "Set<Holder<Biome>> getBiomesWithin(int, int, int, int, Climate.Sampler)", "worldgen", "Find all source biomes within the requested search radius while retaining quart-coordinate and climate-sampler semantics.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldChunkManager#getBiomesToSpawnIn; BiomeProvider#areBiomesViable; BiomeProvider#getBiomes; WorldChunkManager#areBiomesViable"),
     t!("BiomeSource", "findBiomeHorizontal", "Pair<BlockPos, Holder<Biome>> findBiomeHorizontal(int, int, int, int, Predicate<Holder<Biome>>, RandomSource, Climate.Sampler)", "worldgen", "Preserve the search origin, radius, candidate predicate and random selection; do not replace with a global registry lookup.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldChunkManager#findBiomePosition; BiomeProvider#findBiomePosition"),
+    t!("Heightmap.Types", "isOpaque", "Predicate<BlockState> isOpaque()", "worldgen", "Use the selected heightmap predicate when implementing getBaseHeight; WORLD_SURFACE, OCEAN_FLOOR and motion-blocking heightmaps intentionally disagree for the same generated column.", "net/minecraft/world/level/levelgen/Heightmap.Types.html", "ChunkGenerator#getBaseHeight; IChunkGenerator#getHeight"),
+    t!("Biome", "coldEnoughToSnow", "boolean coldEnoughToSnow(BlockPos)", "worldgen", "Evaluate the biome's altitude-adjusted cold threshold at the actual block position; do not replace position-aware legacy temperature checks with getBaseTemperature().", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#func_180626_a; BiomeGenBase#genTerrainBlocks"),
     t!("Biome", "getGenerationSettings", "BiomeGenerationSettings getGenerationSettings()", "worldgen", "Read the biome's ordered configured carvers and placed-feature lists after biome modifiers have been applied.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#createBiomeDecorator; BiomeGenBase#decorate"),
     t!("Biome", "getMobSettings", "MobSpawnSettings getMobSettings()", "worldgen", "Read weighted biome spawners and entity spawn costs after biome modifiers; keep this distinct from structure-specific spawn overrides.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#getSpawnableList; BiomeGenBase#getSpawningChance"),
     t!("Biome", "getBaseTemperature", "float getBaseTemperature()", "worldgen", "Return the biome base temperature; position-adjusted temperature is a separate calculation used for snow and precipitation.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#getFloatTemperature; BiomeGenBase#getFloatRainfall"),
@@ -691,6 +693,8 @@ const DEFINITIONS: &[Definition] = &[
     t!("StructureSet", "placement", "StructurePlacement placement()", "worldgen", "Bind the set to its exact placement strategy; the same structure type with a different spacing/salt is a different world-generation contract.", "net/minecraft/world/level/levelgen/structure/StructureSet.html", "MapGenStructure#canSpawnStructureAtCoords"),
 
     t!("RandomState", "getOrCreateNoise", "NormalNoise getOrCreateNoise(ResourceKey<NormalNoise.NoiseParameters>)", "worldgen", "Resolve a seeded noise instance from the world's noise registry; preserve parameter key, octave layout and seed.", "net/minecraft/world/level/levelgen/RandomState.html", "NoiseGeneratorOctaves#generateNoiseOctaves; NoiseGeneratorPerlin#func_151599_a"),
+    t!("PositionalRandomFactory", "at", "RandomSource at(int, int, int)", "worldgen", "Create a deterministic random stream for one position from a world-seed-backed factory; preserve the namespace/key salt and coordinates.", "net/minecraft/world/level/levelgen/PositionalRandomFactory.html", "Chunk#getRandomWithSeed"),
+    t!("RandomSource", "nextLong", "long nextLong()", "worldgen", "Consume the next deterministic value from the supplied stream; do not create a fresh java.util.Random at each sample or skip calls.", "net/minecraft/util/RandomSource.html", "NoiseGeneratorOctaves#<init>; NoiseGeneratorImproved#<init>; NoiseGeneratorSimplex#<init>"),
     t!("RandomState", "getOrCreateRandomFactory", "PositionalRandomFactory getOrCreateRandomFactory(ResourceLocation)", "worldgen", "Create deterministic positional random streams keyed by a stable ResourceLocation; do not substitute an unseeded Random.", "net/minecraft/world/level/levelgen/RandomState.html", "Chunk#getRandomWithSeed"),
     t!("RandomState", "router", "NoiseRouter router()", "worldgen", "Expose the density-function router defining terrain, aquifers, climate and ore veins for this world's noise settings.", "net/minecraft/world/level/levelgen/RandomState.html", ""),
     t!("RandomState", "sampler", "Climate.Sampler sampler()", "worldgen", "Expose the sampler used by biome sources to resolve climate at quart coordinates.", "net/minecraft/world/level/levelgen/RandomState.html", "WorldProvider#getWorldChunkManager"),
@@ -1350,6 +1354,22 @@ pub fn find_target_api_methods_by_legacy_alias(alias: &str) -> Vec<TargetApiMeth
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_worldgen_dictionary_keeps_heightmap_and_position_temperature_contracts() {
+        let entries = target_api_dictionary();
+        let has = |owner: &str, method: &str| entries.iter()
+            .any(|entry| entry.owner == owner && entry.method == method);
+        for (owner, method) in [
+            ("Heightmap.Types", "isOpaque"),
+            ("Biome", "coldEnoughToSnow"),
+            ("PositionalRandomFactory", "at"),
+            ("RandomSource", "nextLong"),
+        ] {
+            assert!(has(owner, method), "missing target worldgen contract {owner}#{method}");
+        }
+    }
+
+
     use super::*;
 
     #[test]
