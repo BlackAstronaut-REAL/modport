@@ -27,6 +27,9 @@ Do not translate an entire legacy `populate` method into one arbitrary callback.
 | `IChunkGenerator.recreateStructures`, `MapGenStructure`, `StructureComponent` | `ChunkGenerator.createStructures/createReferences`, `StructureStart`, and `StructurePiece.postProcess` |
 | `BiomeGenBase.getSpawnableList`, `IChunkGenerator.getPossibleCreatures`, `EntityRegistry.addSpawn` | `MobSpawnSettings`, `ChunkGenerator.getMobsAt`, and `BiomeModifier` |
 | `WorldProvider.registerWorldChunkManager` | A dimension-specific `BiomeSource.getNoiseBiome` and its `possibleBiomes` set |
+| 1.7.10/1.8.9 `WorldChunkManager` | A custom `BiomeSource`, using the legacy manager's cached block-coordinate queries and spawn-biome pool |
+| 1.7.10/1.8.9 `GenLayer` | A deterministic `BiomeSource` preserving every layer's parent chain, world-seed recurrence, chunk seed and generation scale |
+| 1.12.2 `BiomeProvider` | A `BiomeSource` with equivalent position/area queries, fixed-biome behavior and spawn-biome set |
 | `NoiseGeneratorOctaves`, `NoiseGeneratorPerlin` | `RandomState`, `NormalNoise`, and, where the source is density-router based, `NoiseRouter` |
 | `NoiseGeneratorImproved.populateNoiseArray` | `NormalNoise` / density functions, preserving the full seeded 3D interpolation and array layout |
 | `GenLayer`, `BiomeProvider` | A custom `BiomeSource`; preserve layer chains, seed recurrence, quart sampling and allowed-biome queries |
@@ -36,6 +39,16 @@ Do not translate an entire legacy `populate` method into one arbitrary callback.
 The legacy dictionary now includes the 1.12.2 octave and improved-noise internals, Perlin region sampling, GenLayer seed/sample methods, BiomeProvider queries, cave/ravine tunnel carving hooks, and liquid/dungeon generator entry points. These are all marked as adapters or manual reconstructions where their old array, ID, random-stream or carving-mask contracts do not match a direct modern method rename.
 
 The alias catalogue is intentionally explicit: a source method may contribute to more than one target stage. A legacy block-array/primer algorithm cannot be considered ported merely because the class name maps to `ChunkGenerator`.
+
+
+## Version-specific biome generation
+
+Forge 1.7.10 and 1.8.9 use `WorldChunkManager` plus `GenLayer`. The manager exposes both coarse generation-grid and block-resolution biome queries, caches rainfall/temperature arrays, answers biome-viability and random-biome searches, and owns a distinct spawn-biome allow-list. Forge 1.8.9 also exposes a hook to replace the original layer chain. Port the returned layer chain in order; `BiomeModifier` changes to a completed biome do not reproduce a spatial biome-ID transform.
+
+Forge 1.12.2 replaces the manager entry point with `BiomeProvider`, while retaining `GenLayer` as the underlying legacy biome pipeline. Keep the provider's cached/uncached area-query overloads and fixed-biome state distinct. In all three versions, layer sampling is deterministic: preserve the world seed, each layer's base-seed recurrence, chunk X/Z seed and random-call order. A biome source should sample block coordinates through explicit block-to-quart conversion and declare every biome it may return.
+
+Legacy climate arrays should be migrated from the modern `Biome.ClimateSettings` data (`temperature`, `downfall`, precipitation flag and temperature modifier). Do not treat rainfall/downfall as a boolean weather flag, and do not substitute base temperature where the original calls height-adjusted temperature.
+
 
 ## Feature and biome data
 
