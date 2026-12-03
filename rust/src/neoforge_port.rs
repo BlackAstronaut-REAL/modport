@@ -4892,14 +4892,14 @@ public final class {class_name} extends PathfinderMob {{
     }}
 
     @Override
-    protected void addAdditionalSaveData(CompoundTag tag) {{
+    public void addAdditionalSaveData(CompoundTag tag) {{
         super.addAdditionalSaveData(tag);
         tag.putString("RawCubeItem", this.getRawCubeItemId());
         tag.putInt("RawCubeCount", this.getRawCubeCount());
     }}
 
     @Override
-    protected void readAdditionalSaveData(CompoundTag tag) {{
+    public void readAdditionalSaveData(CompoundTag tag) {{
         super.readAdditionalSaveData(tag);
         if (tag.contains("RawCubeItem")) this.setRawCubeItemId(tag.getString("RawCubeItem"));
         if (tag.contains("RawCubeCount")) this.setRawCubeCount(tag.getInt("RawCubeCount"));
@@ -6309,7 +6309,11 @@ public final class ModScreens {{
             height = gui.image_height,
             sequence_buttons = if crate::native_gui::has_selection_sequence_buttons(gui) {
                 let mut controls = String::new();
+                let mut emitted_button_ids = BTreeSet::new();
                 for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
+                    if !emitted_button_ids.insert(button.id) {
+                        continue;
+                    }
                     controls.push_str(&format!(
                         r#"            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();
             sequenceButton{index}.setAlpha(0.0F);
@@ -9981,6 +9985,10 @@ mod tests {
         assert!(entity_java.contains("player.getInventory().add(stack)"));
         assert!(entity_java.contains("case \"cube_duality\""));
         assert!(entity_java.contains("case \"cube_aspiration\""));
+        assert!(entity_java.contains("public void addAdditionalSaveData(CompoundTag tag)"));
+        assert!(entity_java.contains("public void readAdditionalSaveData(CompoundTag tag)"));
+        assert!(!entity_java.contains("protected void addAdditionalSaveData(CompoundTag tag)"));
+        assert!(!entity_java.contains("protected void readAdditionalSaveData(CompoundTag tag)"));
         assert!(entity_java.contains("tag.putString(\"RawCubeItem\""));
 
         let items_java = generate_items_java(
@@ -10061,10 +10069,20 @@ mod sequence_gui_tests {
         assert!(menu.find("this.addSlot(new Slot(playerInventory").unwrap() < button_method);
         assert!(button_method < menu_class_end);
         assert!(menu.contains("target.resetSequence()"));
-        let screen = generate_screens_java("com.example", "example", &[gui]);
+        let screen = generate_screens_java("com.example", "example", &[gui.clone()]);
         assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 0)"));
         assert!(screen.contains("this.leftPos + 43"));
         assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 9)"));
+
+        let mut duplicate_button_gui = gui;
+        duplicate_button_gui.buttons.push(NativeGuiButton {
+            id: 0, x: 43, y: 11, width: 14, height: 17,
+            packet_class: "PacketChemistryTable".into(),
+        });
+        let deduplicated_screen = generate_screens_java("com.example", "example", &[duplicate_button_gui]);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton0 =").count(), 1);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton1 =").count(), 1);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton2 =").count(), 1);
     }
 }
 
