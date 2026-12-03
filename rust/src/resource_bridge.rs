@@ -1071,7 +1071,7 @@ mod tests {
     fn remaps_namespace_in_original_lost_infinity_pearl_house_template() {
         fn count_namespace(value: &fastnbt::Value, prefix: &str) -> usize {
             match value {
-                fastnbt::Value::String(value) => usize::from(value.starts_with(prefix)),
+                fastnbt::Value::String(value) => value.starts_with(prefix) as usize,
                 fastnbt::Value::List(values) => values.iter()
                     .map(|value| count_namespace(value, prefix)).sum(),
                 fastnbt::Value::Compound(values) => values.values()
