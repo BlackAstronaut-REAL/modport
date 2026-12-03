@@ -605,7 +605,7 @@ fn migrate_legacy_structure_resources(
         let suffix = &parts[assets_index + 3..];
         let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("");
         let destination_relative = if extension.eq_ignore_ascii_case("nbt") {
-            let mut relative = PathBuf::from("data").join(target_modid).join("structure");
+            let mut relative = PathBuf::from("data").join(target_modid).join("structures");
             for part in suffix { relative.push(part); }
             relative
         } else if extension.eq_ignore_ascii_case("csv") {
@@ -991,7 +991,7 @@ mod tests {
 
         let copied = copy_source_resources(&source, &output, Some("oldmod"), Some("ported")).unwrap();
         assert!(copied >= 4, "expected both original and migrated structure resources to be counted");
-        assert_eq!(fs::read(output.join("data/ported/structure/rooms/entry.nbt")).unwrap(), b"nbt-template");
+        assert_eq!(fs::read(output.join("data/ported/structures/rooms/entry.nbt")).unwrap(), b"nbt-template");
         assert_eq!(fs::read_to_string(output.join("data/ported/legacy_grid/predefined/layout.csv")).unwrap(),
             "0entry:0:0\n");
         // Original assets are still preserved for any code that expects them.
