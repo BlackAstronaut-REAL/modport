@@ -539,6 +539,14 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             generatePlateCoral(level, random, origin, molten ? 6 : 0, molten ? 9 : 15);
             return;
         }
+        if (kind == 5) {
+            generatePoleCoral(level, random, origin, molten);
+            return;
+        }
+        if (molten && kind == 1) {
+            generateFlatTopCoral(level, random, origin);
+            return;
+        }
         String side = molten ? "molten_" : "shadow_";
         String outerKey = side + (molten ? "rough_coral" : "dark_rough_coral");
         String innerKey = side + (molten ? "super_rough_coral" : "rough_coral");
@@ -654,6 +662,76 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         if (depth < 16 && random.nextBoolean()) {
             BlockPos child = origin.offset(random.nextInt(5) - 2, 2, random.nextInt(5) - 2);
             generatePlateCoralWithStates(level, random, child, plate, inner, depth + 1);
+        }
+    }
+
+    private static void generatePoleCoral(WorldGenLevel level, RandomSource random,
+            BlockPos origin, boolean molten) {
+        int variant = molten ? 6 + random.nextInt(4) : random.nextInt(16);
+        int topVariant = molten ? variant : Math.floorMod(variant - 1 + random.nextInt(3), 16);
+        BlockState pole = metadataState(molten ? "molten_super_rough_coral" : "shadow_super_rough_coral", variant);
+        BlockState top = metadataState(molten ? "molten_rough_coral" : "shadow_rough_coral", topVariant);
+        RandomSource shapeRandom = RandomSource.create();
+        int height = 3 + shapeRandom.nextInt(13);
+        int radius = 4 + shapeRandom.nextInt(5);
+        List<BlockPos> starts = new ArrayList<>();
+        starts.add(origin);
+        for (int y = 0; y < height; y++) set(level, origin.above(y), y == height - 1 ? top : pole);
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                BlockPos candidate = origin.offset(x, 0, z);
+                if (!level.getBlockState(candidate.below()).equals(state(molten ? "molten_heatsand" : "shadow_seasand"))) continue;
+                boolean tooClose = false;
+                for (BlockPos start : starts) {
+                    double dx = (double)candidate.getX() - (double)start.getX();
+                    double dy = (double)candidate.getY() - (double)start.getY();
+                    double dz = (double)candidate.getZ() - (double)start.getZ();
+                    if (dx * dx + dy * dy + dz * dz < 4.0D) { tooClose = true; break; }
+                }
+                if (tooClose || shapeRandom.nextInt(4) != 0) continue;
+                starts.add(candidate);
+                int branchHeight = 3 + shapeRandom.nextInt(13);
+                for (int y = 0; y < branchHeight; y++) {
+                    set(level, candidate.above(y), y == branchHeight - 1 ? top : pole);
+                }
+            }
+        }
+    }
+
+    private static void generateFlatTopCoral(WorldGenLevel level, RandomSource random, BlockPos origin) {
+        if (!validSeaFloor(level, origin, true)) return;
+        int variant = 6 + random.nextInt(4);
+        BlockState stem = metadataState("molten_dark_rough_coral", variant);
+        BlockState cap = metadataState("molten_rough_coral", variant);
+        RandomSource shapeRandom = RandomSource.create();
+        int stemRadius = 2;
+        int stemHeight = 4;
+        for (int x = -stemRadius - 1; x <= stemRadius + 1; x++) {
+            for (int y = 0; y < stemHeight; y++) {
+                for (int z = -stemRadius - 1; z <= stemRadius + 1; z++) {
+                    int distance = x * x + z * z;
+                    if ((y != 0 && y != stemHeight - 1 && distance <= stemRadius * stemRadius)
+                            || ((y == 0 || y == stemHeight - 1)
+                                && distance <= (stemRadius + 1) * (stemRadius + 1))) {
+                        set(level, origin.offset(x, y, z), stem);
+                    }
+                }
+            }
+        }
+        int radius = 8 + shapeRandom.nextInt(8);
+        for (int x = -15; x <= 15; x++) {
+            for (int z = -15; z <= 15; z++) {
+                int distance = x * x + z * z;
+                int yOffset = distance > radius * radius / 3 ? 2
+                    : distance > radius * radius / 8 ? 1 : 0;
+                int edge = radius * radius - radius - 2;
+                if (distance < edge) {
+                    set(level, origin.offset(x, stemHeight + yOffset, z), stem);
+                } else if (distance <= radius * radius && distance >= edge
+                        && shapeRandom.nextBoolean()) {
+                    set(level, origin.offset(x, stemHeight + yOffset, z), cap);
+                }
+            }
         }
     }
 
@@ -851,6 +929,9 @@ mod tests {
         assert!(source.contains("private static void generateFunnelCoral"));
         assert!(source.contains("private static void generateBrainCoral"));
         assert!(source.contains("private static void generatePlateCoralWithStates"));
+        assert!(source.contains("private static void generatePoleCoral"));
+        assert!(source.contains("private static void generateFlatTopCoral"));
+        assert!(source.contains("int radius = 8 + shapeRandom.nextInt(8);"));
         assert!(source.contains("distance <= (double)radius * 0.85D ? inner : plate"));
         assert!(source.contains("int height = 10 + random.nextInt(16);"));
         assert!(source.contains("int distance = x * x + Math.round((float)(y * y) * 2.25F) + z * z - radius * radius;"));
