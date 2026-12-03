@@ -4768,18 +4768,62 @@ fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
 }
 
 /// Texture named by the mod's own renderer, if that file was copied into assets.
+/// Legacy mods often keep mob skins loose in `assets/<modid>/` with mixed-case names, which
+/// 1.21 cannot load (paths must be lowercase and normally live under `textures/`). Copy such a
+/// skin to `textures/entity/<lowercase>.png` and return the new resource path.
+fn stage_loose_entity_texture(namespace_root: &Path, source: &Path) -> Option<String> {
+    let file_name = source.file_name()?.to_str()?.to_ascii_lowercase().replace(' ', "_");
+    let relative = format!("textures/entity/{file_name}");
+    let destination = namespace_root.join(&relative);
+    if !destination.is_file() {
+        fs::create_dir_all(destination.parent()?).ok()?;
+        fs::copy(source, &destination).ok()?;
+    }
+    Some(relative)
+}
+
+fn find_case_insensitive_file(directory: &Path, wanted_name: &str) -> Option<PathBuf> {
+    let wanted = wanted_name.to_ascii_lowercase();
+    fs::read_dir(directory).ok()?.filter_map(|entry| entry.ok()).map(|entry| entry.path())
+        .find(|path| path.is_file() && path.file_name().and_then(|n| n.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase() == wanted))
+}
+
 fn entity_texture_from_hint(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
     let hint = entity.behavior.texture_hint.as_deref()?.replace('\\', "/");
-    let path = hint.split_once(':').map(|(_, rest)| rest).unwrap_or(&hint).to_ascii_lowercase();
+    let raw = hint.split_once(':').map(|(_, rest)| rest).unwrap_or(&hint).to_owned();
+    let path = raw.to_ascii_lowercase();
     let root = resources_root.join("assets").join(mod_id);
-    root.join(&path).is_file().then_some(path)
+    if root.join(&path).is_file() && path.starts_with("textures/") { return Some(path); }
+    // Loose or mixed-case skin: look beside the namespace root and in legacy texture folders.
+    let trimmed = raw.trim_start_matches("textures/");
+    let (directory, name) = match trimmed.rsplit_once('/') {
+        Some((dir, name)) => (root.join(dir), name),
+        None => (root.clone(), trimmed),
+    };
+    let source = find_case_insensitive_file(&directory, name)
+        .or_else(|| find_case_insensitive_file(&root.join("textures"), name))?;
+    stage_loose_entity_texture(&root, &source)
 }
 
 fn find_entity_texture(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
     let namespace_root = resources_root.join("assets").join(mod_id);
     let texture_root = namespace_root.join("textures/entity");
-    if !texture_root.is_dir() { return None; }
     let wanted = BTreeSet::from([compact(&entity.registry_name), compact(&entity.class_name)]);
+    let loose_wanted: BTreeSet<String> = wanted.iter()
+        .flat_map(|stem| [stem.clone(), format!("{stem}texture"), format!("{stem}1")]).collect();
+    let loose = fs::read_dir(&namespace_root).ok().and_then(|entries| {
+        let mut files: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path())
+            .filter(|path| path.is_file() && path.extension().and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("png")))
+            .filter(|path| loose_wanted.contains(&compact(path.file_stem().and_then(|v| v.to_str()).unwrap_or(""))))
+            .collect();
+        files.sort();
+        files.into_iter().next()
+    });
+    if !texture_root.is_dir() {
+        return loose.and_then(|path| stage_loose_entity_texture(&namespace_root, &path));
+    }
     let mut paths: Vec<PathBuf> = WalkDir::new(&texture_root).follow_links(false).into_iter()
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_file())
@@ -4787,7 +4831,9 @@ fn find_entity_texture(resources_root: &Path, mod_id: &str, entity: &EntityMetad
         .filter(|entry| wanted.contains(&compact(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""))))
         .map(|entry| entry.into_path()).collect();
     paths.sort();
-    let path = paths.first()?;
+    let Some(path) = paths.first() else {
+        return loose.and_then(|path| stage_loose_entity_texture(&namespace_root, &path));
+    };
     Some(path.strip_prefix(&namespace_root).ok()?.to_string_lossy().replace('\\', "/"))
 }
 
