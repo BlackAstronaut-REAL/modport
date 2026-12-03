@@ -1324,7 +1324,7 @@ pub fn java_recipe_payloads(
             let name = snake_name(&format!("smelting_{leaf}"));
             if name.is_empty() || !seen.insert(name.clone()) { continue; }
             let experience = args[2].trim().trim_end_matches('F').trim_end_matches('f')
-                .parse::<f32>().unwrap_or(0.0);
+                .parse::<f64>().unwrap_or(0.0);
             output.push(JavaRecipePayload {
                 name,
                 payload: json!({
