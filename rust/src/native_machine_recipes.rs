@@ -1,0 +1,537 @@
+//! Extraction and native runtime support for recipes embedded in legacy machine classes.
+//!
+//! Unlike ordinary crafting JSON, these recipes are tied to a source machine and
+//! must remain attached to that machine's menu/inventory.
+
+use anyhow::Result;
+use regex::Regex;
+use serde::Serialize;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+use crate::native_gui::NativeGuiPlan;
+use crate::recipe_bridge::{java_recipe_item_ref, source_field_registered_names};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMachineIngredient {
+    pub item: Option<String>,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMachineRecipePlan {
+    pub machine_id: String,
+    pub source_recipe_class: String,
+    pub source_path: String,
+    pub recipe_id: String,
+    pub ingredients: Vec<NativeMachineIngredient>,
+    pub result_item: String,
+    pub result_count: u32,
+    pub matching_mode: String,
+    pub associated_blocks: Vec<String>,
+    pub gui_slot_count: usize,
+    pub runtime_supported: bool,
+    pub warnings: Vec<String>,
+}
+
+fn collect_java_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in roots {
+        if !root.exists() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("java")) {
+                files.push(entry.into_path());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+fn snake_id(value: &str) -> String {
+    let mut out = String::new();
+    let mut previous_lower_or_digit = false;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && previous_lower_or_digit && !out.ends_with('_') { out.push('_'); }
+            out.push(ch.to_ascii_lowercase());
+            previous_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !out.is_empty() && !out.ends_with('_') { out.push('_'); }
+            previous_lower_or_digit = false;
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+fn simple_class_name(source: &str, path: &Path) -> String {
+    Regex::new(r"\b(?:class|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()
+        .and_then(|regex| regex.captures(source))
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())
+        .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
+        .unwrap_or_else(|| "UnknownSource".to_owned())
+}
+
+fn native_item_id(reference: &str, source_modid: &str, target_modid: &str) -> Option<String> {
+    let reference = reference.trim();
+    if reference.is_empty() || reference.eq_ignore_ascii_case("Items.AIR") { return None; }
+    if let Some(custom) = reference.strip_prefix("CUSTOM:") {
+        let path = snake_id(custom);
+        return (!path.is_empty()).then(|| format!("{target_modid}:{path}"));
+    }
+    if let Some(item) = reference.strip_prefix("Items.") { return Some(format!("minecraft:{}", snake_id(item))); }
+    if let Some(block) = reference.strip_prefix("Blocks.") {
+        return Some(format!("minecraft:{}", snake_id(block.trim_end_matches("#0"))));
+    }
+    if let Some((namespace, path)) = reference.split_once(':') {
+        let namespace = if namespace.eq_ignore_ascii_case(source_modid) { target_modid } else { namespace };
+        return Some(format!("{namespace}:{}", snake_id(path)));
+    }
+    None
+}
+
+fn registration_expression_map(roots: &[PathBuf], source_modid: &str) -> BTreeMap<String, String> {
+    use crate::source::java::{extract_balanced, split_top_level};
+    let mut map = BTreeMap::new();
+    for path in collect_java_files(roots) {
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        for call in ["registerItem", "registerBlock"] {
+            let mut cursor = 0usize;
+            while let Some(relative) = source[cursor..].find(call) {
+                let start = cursor + relative;
+                let Some(paren_rel) = source[start + call.len()..].find('(') else { break };
+                let paren = start + call.len() + paren_rel;
+                let Ok((args_text, end)) = extract_balanced(&source, paren, '(', ')') else {
+                    cursor = paren.saturating_add(1);
+                    continue;
+                };
+                let args = split_top_level(&args_text, ',');
+                if args.len() >= 2 {
+                    let literals = Regex::new(r#""((?:\\.|[^"\\])*)""#).unwrap();
+                    if let Some(raw) = literals.captures_iter(&args[1]).last().and_then(|c| c.get(1)) {
+                        let registered = raw.as_str();
+                        if let Some((namespace, item_path)) = registered.split_once(':') {
+                            if namespace.eq_ignore_ascii_case(source_modid) {
+                                map.insert(args[0].trim().to_owned(), snake_id(item_path));
+                            }
+                        } else {
+                            map.insert(args[0].trim().to_owned(), snake_id(registered));
+                        }
+                    }
+                }
+                cursor = end.max(paren + 1);
+            }
+        }
+    }
+    map
+}
+
+fn resolve_item_expression(
+    expression: &str,
+    fields: &BTreeMap<String, BTreeSet<String>>,
+    exact: &BTreeMap<String, String>,
+    source_modid: &str,
+    target_modid: &str,
+) -> Option<String> {
+    let expression = expression.trim();
+    if expression.contains("field_190927_a") || expression == "ItemStack.EMPTY" { return None; }
+    if let Some(path) = exact.get(expression) { return Some(format!("{target_modid}:{path}")); }
+    let empty = BTreeMap::new();
+    let reference = java_recipe_item_ref(expression, fields, &empty, source_modid);
+    native_item_id(&reference, source_modid, target_modid)
+}
+
+fn parse_stack_expression(
+    expression: &str,
+    aliases: &BTreeMap<String, NativeMachineIngredient>,
+    fields: &BTreeMap<String, BTreeSet<String>>,
+    exact: &BTreeMap<String, String>,
+    source_modid: &str,
+    target_modid: &str,
+) -> NativeMachineIngredient {
+    use crate::source::java::{extract_balanced, split_top_level};
+    let value = expression.trim();
+    if value.contains("field_190927_a") || value == "ItemStack.EMPTY" {
+        return NativeMachineIngredient { item: None, count: 0 };
+    }
+    if let Some(alias) = aliases.get(value) { return alias.clone(); }
+    let constructor = value.find("new ItemStack").and_then(|at| {
+        let open = value[at..].find('(').map(|offset| at + offset)?;
+        let (args, _) = extract_balanced(value, open, '(', ')').ok()?;
+        Some(args)
+    });
+    if let Some(args) = constructor {
+        let args = split_top_level(&args, ',');
+        let item = args.first().and_then(|arg| resolve_item_expression(arg, fields, exact, source_modid, target_modid));
+        let count = args.get(1).and_then(|arg| arg.trim().parse::<u32>().ok()).unwrap_or(1).max(1);
+        return NativeMachineIngredient { item, count };
+    }
+    NativeMachineIngredient {
+        item: resolve_item_expression(value, fields, exact, source_modid, target_modid),
+        count: 1,
+    }
+}
+
+fn local_stack_aliases(
+    source: &str,
+    fields: &BTreeMap<String, BTreeSet<String>>,
+    exact: &BTreeMap<String, String>,
+    source_modid: &str,
+    target_modid: &str,
+) -> BTreeMap<String, NativeMachineIngredient> {
+    use crate::source::java::{extract_balanced, split_top_level};
+    let mut aliases = BTreeMap::new();
+    let declaration = Regex::new(r"\bItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ItemStack\s*\(").unwrap();
+    for capture in declaration.captures_iter(source) {
+        let Some(name) = capture.get(1).map(|m| m.as_str()) else { continue };
+        let Some(open) = capture.get(0).map(|m| m.end().saturating_sub(1)) else { continue };
+        let Ok((args_text, _)) = extract_balanced(source, open, '(', ')') else { continue };
+        let args = split_top_level(&args_text, ',');
+        let item = args.first().and_then(|arg| resolve_item_expression(arg, fields, exact, source_modid, target_modid));
+        let count = args.get(1).and_then(|arg| arg.trim().parse::<u32>().ok()).unwrap_or(1).max(1);
+        aliases.insert(name.to_owned(), NativeMachineIngredient { item, count });
+    }
+    aliases
+}
+
+fn matching_mode(source: &str, ingredient_count: usize) -> String {
+    let method = Regex::new(r"(?s)\bgetResult\s*\([^)]*\)\s*\{").unwrap()
+        .captures(source).and_then(|capture| capture.get(0))
+        .and_then(|matched| {
+            let open = matched.as_str().rfind('{')? + matched.start();
+            crate::source::java::extract_balanced(source, open, '{', '}').ok().map(|pair| pair.0)
+        }).unwrap_or_default();
+    if method.contains("foundIngots") || (method.contains("inputs[0]") && method.contains("inputs[1]") && method.contains("containsAll")) {
+        return "hybrid".to_owned();
+    }
+    if method.contains("foundInputs") && method.contains("neededInputs") && method.contains("containsAll") {
+        return "unordered".to_owned();
+    }
+    if ingredient_count == 1 { "ordered".to_owned() } else { "ordered".to_owned() }
+}
+
+fn parse_recipe_array(raw: &str) -> Option<Vec<String>> {
+    use crate::source::java::extract_balanced;
+    let open = raw.find('{')?;
+    let (inside, _) = extract_balanced(raw, open, '{', '}').ok()?;
+    Some(crate::source::java::split_top_level(&inside, ','))
+}
+
+fn parse_recipe_declarations(
+    path: &Path,
+    source: &str,
+    fields: &BTreeMap<String, BTreeSet<String>>,
+    exact: &BTreeMap<String, String>,
+    source_modid: &str,
+    target_modid: &str,
+) -> Vec<NativeMachineRecipePlan> {
+    use crate::source::java::{extract_balanced, split_top_level};
+    let class_name = simple_class_name(source, path);
+    if !class_name.ends_with("Recipes") { return Vec::new(); }
+    let machine_base = class_name.trim_end_matches("Recipes");
+    let machine_id = snake_id(machine_base);
+    if machine_id.is_empty() { return Vec::new(); }
+    let aliases = local_stack_aliases(source, fields, exact, source_modid, target_modid);
+    let mut plans = Vec::new();
+    let mut cursor = 0usize;
+    let mut seen = BTreeSet::new();
+    while let Some(relative) = source[cursor..].find("new Recipe") {
+        let start = cursor + relative;
+        let Some(open_rel) = source[start..].find('(') else { break };
+        let open = start + open_rel;
+        let Ok((raw_args, end)) = extract_balanced(source, open, '(', ')') else {
+            cursor = open.saturating_add(1);
+            continue;
+        };
+        cursor = end.max(open + 1);
+        let args = split_top_level(&raw_args, ',');
+        if args.len() < 2 { continue; }
+        let Some(result_item) = resolve_item_expression(&args[0], fields, exact, source_modid, target_modid) else { continue };
+        let Some(raw_inputs) = parse_recipe_array(&args[1]) else { continue };
+        let ingredients: Vec<NativeMachineIngredient> = raw_inputs.iter()
+            .map(|raw| parse_stack_expression(raw, &aliases, fields, exact, source_modid, target_modid))
+            .collect();
+        if ingredients.is_empty() || ingredients.iter().all(|ingredient| ingredient.item.is_none()) { continue; }
+        let result_leaf = result_item.split(':').last().unwrap_or("result");
+        let base_id = snake_id(&format!("{machine_id}_{result_leaf}"));
+        let mut recipe_id = base_id.clone();
+        let mut suffix = 2usize;
+        while !seen.insert(recipe_id.clone()) {
+            recipe_id = format!("{base_id}_{suffix}");
+            suffix += 1;
+        }
+        let mode = matching_mode(source, ingredients.len());
+        plans.push(NativeMachineRecipePlan {
+            machine_id: machine_id.clone(),
+            source_recipe_class: class_name.clone(),
+            source_path: path.to_string_lossy().replace('\\', "/"),
+            recipe_id,
+            ingredients,
+            result_item,
+            result_count: 1,
+            matching_mode: mode,
+            associated_blocks: Vec::new(),
+            gui_slot_count: 0,
+            runtime_supported: false,
+            warnings: Vec::new(),
+        });
+    }
+    plans
+}
+
+/// Discover legacy machine recipe declarations and link them through the
+/// TileEntity that invokes each recipe class.
+pub fn discover_native_machine_recipes(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    target_modid: &str,
+    block_entity_bindings: &[(String, Vec<String>)],
+    guis: &[NativeGuiPlan],
+) -> Result<Vec<NativeMachineRecipePlan>> {
+    let files = collect_java_files(source_roots);
+    let fields = source_field_registered_names(source_roots, source_modid);
+    let exact = registration_expression_map(source_roots, source_modid);
+    let mut sources = Vec::new();
+    let mut recipes = Vec::new();
+    for path in &files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = simple_class_name(&source, path);
+        if class_name.starts_with("TileEntity") {
+            sources.push((class_name.clone(), path.to_path_buf(), source.clone()));
+        }
+        recipes.extend(parse_recipe_declarations(path, &source, &fields, &exact, source_modid, target_modid));
+    }
+
+    let mut output = Vec::new();
+    for recipe in recipes {
+        let mut matching_blocks = BTreeSet::new();
+        for (tile_class, _path, tile_source) in &sources {
+            if !tile_source.contains(&recipe.source_recipe_class) { continue; }
+            if let Some((_, blocks)) = block_entity_bindings.iter()
+                .find(|(source_class, _)| source_class.rsplit('.').next().unwrap_or(source_class) == tile_class) {
+                matching_blocks.extend(blocks.iter().cloned());
+            }
+        }
+        let linked_guis: Vec<&NativeGuiPlan> = guis.iter()
+            .filter(|gui| !gui.associated_blocks.is_empty()
+                && gui.associated_blocks.iter().any(|block| matching_blocks.contains(block)))
+            .collect();
+
+        if linked_guis.is_empty() {
+            let mut orphan = recipe.clone();
+            orphan.warnings.push(
+                "Recipe declaration recovered, but no source TileEntity → registered block → GUI chain was found; it is exported for inspection and is not wired to a runtime machine.".to_owned()
+            );
+            output.push(orphan);
+            continue;
+        }
+        for gui in linked_guis {
+            let mut linked = recipe.clone();
+            linked.machine_id = gui.key.clone();
+            linked.associated_blocks = gui.associated_blocks.clone();
+            linked.gui_slot_count = gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0);
+            let input_slots = linked.gui_slot_count.saturating_sub(1);
+            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered")
+                && linked.ingredients.len() == input_slots && input_slots > 0;
+            if !linked.runtime_supported {
+                linked.warnings.push(format!(
+                    "Recipe has {} ingredient position(s) but the recovered GUI inventory exposes {} machine slot(s) before its output; source-specific processing (mixing, fuel, progress, or button actions) needs a dedicated adapter.",
+                    linked.ingredients.len(), input_slots
+                ));
+            }
+            output.push(linked);
+        }
+    }
+    output.sort_by(|left, right| (&left.machine_id, &left.recipe_id).cmp(&(&right.machine_id, &right.recipe_id)));
+    Ok(output)
+}
+
+/// Write inspectable datapack definitions outside vanilla crafting recipes.
+pub fn write_machine_recipe_resources(
+    resources_root: &Path,
+    target_modid: &str,
+    recipes: &[NativeMachineRecipePlan],
+) -> Result<Vec<String>> {
+    let mut generated = Vec::new();
+    for recipe in recipes {
+        let directory = resources_root.join("data").join(target_modid).join("modport_machine_recipes").join(&recipe.machine_id);
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("{}.json", recipe.recipe_id));
+        let payload = json!({
+            "machine": recipe.machine_id,
+            "ingredients": recipe.ingredients,
+            "result": recipe.result_item,
+            "count": recipe.result_count,
+            "matching": recipe.matching_mode,
+            "runtime_supported": recipe.runtime_supported
+        });
+        fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&payload)?))?;
+        generated.push(path.strip_prefix(resources_root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
+    }
+    Ok(generated)
+}
+
+/// Emit the shared inventory matcher used by generated machine block entities.
+pub fn generate_machine_recipe_runtime_java(package: &str, recipes: &[NativeMachineRecipePlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+
+public final class ModMachineRecipes {{
+    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, boolean unordered) {{}}
+    private static final List<Entry> RECIPES = new ArrayList<>();
+    static {{
+"#);
+    for recipe in recipes.iter().filter(|recipe| recipe.runtime_supported) {
+        let ingredients = recipe.ingredients.iter().map(|ingredient| format!("\"{}\"", ingredient.item.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
+        let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
+        body.push_str(&format!(
+            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, {unordered}));\n",
+            machine = recipe.machine_id, ingredients, counts, result = recipe.result_item,
+            count = recipe.result_count, unordered = recipe.matching_mode == "unordered"
+        ));
+    }
+    body.push_str(r#"    }
+
+    private ModMachineRecipes() {}
+
+    private static String key(ItemStack stack) {
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+    }
+
+    public static void tick(String machine, SimpleContainer inventory) {
+        if (inventory.getContainerSize() < 2) return;
+        int outputIndex = inventory.getContainerSize() - 1;
+        for (Entry recipe : RECIPES) {
+            if (!recipe.machine().equals(machine) || recipe.ingredients().length != outputIndex) continue;
+            int[] consumeFrom = match(recipe, inventory, outputIndex);
+            if (consumeFrom == null) continue;
+            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
+            if (resultId == null) continue;
+            var item = BuiltInRegistries.ITEM.get(resultId);
+            ItemStack output = inventory.getItem(outputIndex);
+            if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(item))) continue;
+            if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) continue;
+            for (int slot = 0; slot < consumeFrom.length; slot++) {
+                int amount = consumeFrom[slot];
+                if (amount > 0) inventory.getItem(slot).shrink(amount);
+            }
+            if (output.isEmpty()) inventory.setItem(outputIndex, new ItemStack(item, recipe.resultCount()));
+            else output.grow(recipe.resultCount());
+            inventory.setChanged();
+            return;
+        }
+    }
+
+    private static int[] match(Entry recipe, SimpleContainer inventory, int inputCount) {
+        String[] expected = recipe.ingredients();
+        int[] required = recipe.counts();
+        int[] consumed = new int[inputCount];
+        if (!recipe.unordered()) {
+            for (int slot = 0; slot < inputCount; slot++) {
+                String item = expected[slot];
+                ItemStack stack = inventory.getItem(slot);
+                if (item == null || item.isEmpty()) {
+                    if (!stack.isEmpty()) return null;
+                    continue;
+                }
+                if (stack.isEmpty() || !key(stack).equals(item) || stack.getCount() < required[slot]) return null;
+                consumed[slot] = required[slot];
+            }
+            return consumed;
+        }
+
+        boolean[] used = new boolean[inputCount];
+        for (int ingredient = 0; ingredient < expected.length; ingredient++) {
+            String item = expected[ingredient];
+            if (item == null || item.isEmpty()) continue;
+            int remaining = required[ingredient];
+            for (int slot = 0; slot < inputCount && remaining > 0; slot++) {
+                ItemStack stack = inventory.getItem(slot);
+                if (!used[slot] && !stack.isEmpty() && key(stack).equals(item)) {
+                    int take = Math.min(remaining, stack.getCount());
+                    consumed[slot] += take;
+                    remaining -= take;
+                    used[slot] = true;
+                }
+            }
+            if (remaining > 0) return null;
+        }
+        for (int slot = 0; slot < inputCount; slot++) {
+            if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return null;
+        }
+        return consumed;
+    }
+}
+"#);
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn extracts_machine_recipe_arrays_and_local_stack_aliases() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("ModuleCreatorRecipes.java");
+        fs::write(&path, r#"
+            class ModuleCreatorRecipes {
+                private static void init() {
+                    ItemStack powerDisc = new ItemStack(ItemInit.powerControlDisc);
+                    new Recipe(ItemInit.modulePower, new ItemStack[]{
+                        powerDisc, new ItemStack(ItemInit.overchargedCell), new ItemStack(ItemInit.powerClamp)
+                    });
+                }
+                public static ItemStack getResult(ItemStack... inputs) {
+                    ArrayList<ItemStack> foundInputs = new ArrayList();
+                    ArrayList<ItemStack> neededInputs = new ArrayList();
+                    if (foundInputs.containsAll(neededInputs)) return new ItemStack(ItemInit.modulePower);
+                    return null;
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("powerControlDisc".to_owned(), BTreeSet::from(["power_control_disc".to_owned()])),
+            ("overchargedCell".to_owned(), BTreeSet::from(["overcharged_cell".to_owned()])),
+            ("powerClamp".to_owned(), BTreeSet::from(["power_clamp".to_owned()])),
+            ("modulePower".to_owned(), BTreeSet::from(["module_power".to_owned()])),
+        ]);
+        let recipes = parse_recipe_declarations(&path, &fs::read_to_string(&path).unwrap(), &fields, &BTreeMap::new(), "oldmod", "newmod");
+        assert_eq!(recipes.len(), 1);
+        assert_eq!(recipes[0].matching_mode, "unordered");
+        assert_eq!(recipes[0].ingredients[0].item.as_deref(), Some("newmod:power_control_disc"));
+        assert_eq!(recipes[0].result_item, "newmod:module_power");
+    }
+
+    #[test]
+    fn generated_runtime_has_ordered_and_unordered_slot_matching() {
+        let recipe = NativeMachineRecipePlan {
+            machine_id: "press".into(), source_recipe_class: "PressRecipes".into(),
+            source_path: "PressRecipes.java".into(), recipe_id: "press_ingot".into(),
+            ingredients: vec![
+                NativeMachineIngredient { item: Some("newmod:ore".into()), count: 2 },
+                NativeMachineIngredient { item: None, count: 0 },
+            ],
+            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(),
+            associated_blocks: vec!["press".into()], gui_slot_count: 3, runtime_supported: true, warnings: Vec::new(),
+        };
+        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
+        assert!(java.contains("RECIPES.add(new Entry(\"press\""));
+        assert!(java.contains("stack.getCount() < required[slot]"));
+        assert!(java.contains("inventory.setChanged()"));
+    }
+}
