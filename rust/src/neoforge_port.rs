@@ -3169,6 +3169,12 @@ fn write_native_registries(
     }
 
     if !guis.is_empty() {
+        if guis.iter().any(crate::native_gui::has_selection_sequence_buttons) {
+            let sequence_root = java_base.join("blockentity");
+            fs::create_dir_all(&sequence_root)?;
+            fs::write(sequence_root.join("ModSequenceMenuTarget.java"), generate_sequence_menu_target_java(package))?;
+            generated.push(format!("src/main/java/{}/blockentity/ModSequenceMenuTarget.java", package.replace('.', "/")));
+        }
         fs::write(
             registry_root.join("ModMachineRecipes.java"),
             crate::native_machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
@@ -4008,6 +4014,47 @@ public final class {class_name} extends BlockEntity {{
     };
     let menu_class = generated_gui_menu_class(gui);
     let slot_count = generated_gui_slot_count(gui);
+    let sequence_enabled = crate::native_gui::has_selection_sequence_buttons(gui);
+    let sequence_implements = if sequence_enabled { ", ModSequenceMenuTarget" } else { "" };
+    let sequence_fields = if sequence_enabled {
+        "    private final int[] guiSequence = new int[9];\\n    private int guiSequenceSize = 0;\\n".to_owned()
+    } else { String::new() };
+    let sequence_save = if sequence_enabled {
+        "        tag.putIntArray(\\\"GuiSequence\\\", this.guiSequence);\\n        tag.putInt(\\\"GuiSequenceSize\\\", this.guiSequenceSize);\\n".to_owned()
+    } else { String::new() };
+    let sequence_load = if sequence_enabled {
+        r#"        java.util.Arrays.fill(this.guiSequence, 0);
+        int[] savedSequence = tag.getIntArray("GuiSequence");
+        System.arraycopy(savedSequence, 0, this.guiSequence, 0, Math.min(savedSequence.length, this.guiSequence.length));
+        this.guiSequenceSize = Math.max(0, Math.min(tag.getInt("GuiSequenceSize"), this.guiSequence.length));
+"#.to_owned()
+    } else { String::new() };
+    let sequence_methods = if sequence_enabled {
+        r#"
+    @Override
+    public void addSequenceValue(int value) {
+        if (value < 0 || value > 2 || this.guiSequenceSize >= this.guiSequence.length) return;
+        this.guiSequence[this.guiSequenceSize++] = value;
+        this.setChanged();
+    }
+
+    @Override
+    public void resetSequence() {
+        java.util.Arrays.fill(this.guiSequence, 0);
+        this.guiSequenceSize = 0;
+        this.setChanged();
+    }
+"#.to_owned()
+    } else { String::new() };
+    let sequence_tick = if sequence_enabled {
+        r#"
+            if (ModMachineRecipes.tickSequence("{machine_id}", this.guiInventory, this.guiSequence, this.guiSequenceSize)) {
+                java.util.Arrays.fill(this.guiSequence, 0);
+                this.guiSequenceSize = 0;
+                this.setChanged();
+            }
+"#.replace("{machine_id}", &gui.key)
+    } else { String::new() };
     format!(r#"package {package}.blockentity;
 
 import {package}.registry.ModMenus;
@@ -4026,7 +4073,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
-public final class {class_name} extends BlockEntity implements MenuProvider {{
+public final class {class_name} extends BlockEntity implements MenuProvider{sequence_implements} {{
     private final SimpleContainer guiInventory = new SimpleContainer({slot_count}) {{
         @Override
         public void setChanged() {{
@@ -4034,7 +4081,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider {{
             {class_name}.this.setChanged();
         }}
     }};
-
+{sequence_fields}
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
     }}
@@ -4056,21 +4103,28 @@ public final class {class_name} extends BlockEntity implements MenuProvider {{
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
         super.saveAdditional(tag, registries);
         tag.put("GuiInventory", this.guiInventory.createTag(registries));
+{sequence_save}
     }}
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
         super.loadAdditional(tag, registries);
         this.guiInventory.fromTag(tag.getList("GuiInventory", 10), registries);
+{sequence_load}
     }}
 
+{sequence_methods}
     public void serverTick() {{
         if (this.level != null && !this.level.isClientSide()) {{
+{sequence_tick}
             ModMachineRecipes.tick("{machine_id}", this.guiInventory);
         }}
     }}
 }}
-"#, class_name = entity.generated_class, key = gui.key, machine_id = gui.key)
+"#, class_name = entity.generated_class, key = gui.key, machine_id = gui.key,
+       sequence_implements = sequence_implements, sequence_fields = sequence_fields,
+       sequence_save = sequence_save, sequence_load = sequence_load,
+       sequence_methods = sequence_methods, sequence_tick = sequence_tick)
 }
 
 fn custom_armor_item_class_name(registry_id: &str) -> String {
@@ -5914,10 +5968,21 @@ fn generated_gui_slot_count(gui: &NativeGuiPlan) -> usize {
     gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0)
 }
 
+fn generate_sequence_menu_target_java(package: &str) -> String {
+    format!(r#"package {package}.blockentity;
+
+public interface ModSequenceMenuTarget {{
+    void addSequenceValue(int value);
+    void resetSequence();
+}}
+"#)
+}
+
 fn generate_menu_registry_java(package: &str, guis: &[NativeGuiPlan]) -> String {
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
+import {package}.blockentity.ModSequenceMenuTarget;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -5971,6 +6036,32 @@ public final class ModMenus {{
                 "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
                 slot.index, slot.x, slot.y, slot.index
             ));
+        }
+        if crate::native_gui::has_selection_sequence_buttons(gui) {
+            body.push_str(r#"
+        @Override
+        public boolean clickMenuButton(Player player, int id) {
+            if (id == 9) {
+                final boolean[] handled = {false};
+                this.access.execute((level, pos) -> {
+                    if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                        target.resetSequence();
+                        handled[0] = true;
+                    }
+                });
+                return handled[0];
+            }
+            if (id < 0 || id > 2) return false;
+            final boolean[] handled = {false};
+            this.access.execute((level, pos) -> {
+                if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                    target.addSequenceValue(id);
+                    handled[0] = true;
+                }
+            });
+            return handled[0];
+        }
+"#);
         }
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
@@ -6069,6 +6160,7 @@ fn generate_screens_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) ->
 import {package}.NeoForgeMod;
 import {package}.registry.ModMenus;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -6110,10 +6202,36 @@ public final class ModScreens {{
         }}
 
         @Override
+        protected void init() {{
+            super.init();
+{sequence_buttons}        }}
+
+{sequence_removed}
+        @Override
         protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {{
 "#,
             width = gui.image_width,
-            height = gui.image_height
+            height = gui.image_height,
+            sequence_buttons = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                let mut controls = String::new();
+                for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
+                    controls.push_str(&format!(
+                        "            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();\\n            sequenceButton{index}.setAlpha(0.0F);\\n            this.addRenderableWidget(sequenceButton{index});\\n",
+                        index = button.id, id = button.id, x = button.x, y = button.y, width = button.width, height = button.height
+                    ));
+                }
+                controls
+            } else { String::new() },
+            sequence_removed = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                r#"        @Override
+        public void removed() {
+            if (this.minecraft != null && this.minecraft.gameMode != null) {
+                this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, 9);
+            }
+            super.removed();
+        }
+"#
+            } else { "" }
         ));
         if gui.texture_path.is_some() {
             body.push_str(&format!(
