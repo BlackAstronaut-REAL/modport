@@ -6020,7 +6020,7 @@ public final class ModBrewingRecipes {{
 "#);
     for (index, recipe) in recipes.iter().enumerate() {
         body.push_str(&format!(
-            "        new Entry(\\\"{}\\\", \\\"{}\\\", \\\"{}\\\"){}",
+            "        new Entry(\"{}\", \"{}\", \"{}\"){}",
             recipe.input, recipe.ingredient, recipe.result,
             if index + 1 == recipes.len() { "" } else { "," }
         ));
@@ -10013,6 +10013,8 @@ mod native_brewing_generator_tests {
         }];
         let java = generate_native_brewing_recipes_java("com.example", "example", &recipes);
         assert!(java.contains("RegisterBrewingRecipesEvent"));
+        assert!(java.contains("new Entry("));
+        assert!(!java.contains("new Entry(\\\""));
         assert!(java.contains("event.getBuilder().addRecipe(new IBrewingRecipe()"));
         assert!(java.contains("input.is(item(recipe.input()))"));
         assert!(java.contains("new ItemStack(item(recipe.result()))"));
