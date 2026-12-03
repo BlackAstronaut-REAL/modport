@@ -1,0 +1,641 @@
+//! Translate the hand-written rotation code of compiled 1.7.10–1.12 `ModelBase` subclasses
+//! (`func_78087_a` / `func_78088_a` and the private helpers they call) into Java for a
+//! NeoForge `setupAnim`. Legacy models animate by writing absolute angles into individual
+//! `ModelRenderer` fields, so a faithful translation (instead of name-based guessing) animates
+//! exactly the cubes the original did, including every cube a head or wing is built from.
+//!
+//! The translator is deliberately conservative: straight-line code with forward-only `if`/`else`,
+//! float/int/double math, `MathHelper`/`Math` calls and reads of a few entity fields. Anything
+//! else makes that one method fail; callers of a failed method simply skip the call.
+
+use crate::bytecode::{decode_instructions, ClassFile, Instruction, JvmType};
+use crate::bytecode::classfile::{ConstantValue, MemberInfo};
+use crate::bytecode::descriptor::parse_method_descriptor;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Default)]
+pub struct LegacyMotion {
+    /// Field declarations, instance initializer and translated helper methods.
+    pub members: String,
+    /// Statement(s) for `setupAnim` that run the translated legacy entry method.
+    pub entry_call: String,
+    pub methods_translated: usize,
+    pub methods_failed: usize,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ty { I, F, D, R }
+
+#[derive(Clone, Debug)]
+struct Ex { code: String, ty: Ty, part: bool }
+
+impl Ex {
+    fn new(code: impl Into<String>, ty: Ty) -> Self { Self { code: code.into(), ty, part: false } }
+}
+
+const PART_DESC: &str = "Lnet/minecraft/client/model/ModelRenderer;";
+
+fn sanitize(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
+}
+
+fn java_type(ty: &JvmType) -> Option<&'static str> {
+    Some(match ty {
+        JvmType::Float => "float",
+        JvmType::Int | JvmType::Boolean | JvmType::Byte | JvmType::Short | JvmType::Char => "int",
+        JvmType::Double => "double",
+        JvmType::Object(_) => "Entity",
+        _ => return None,
+    })
+}
+
+fn ty_of(ty: &JvmType) -> Option<Ty> {
+    Some(match ty {
+        JvmType::Float => Ty::F,
+        JvmType::Int | JvmType::Boolean | JvmType::Byte | JvmType::Short | JvmType::Char => Ty::I,
+        JvmType::Double => Ty::D,
+        JvmType::Object(_) | JvmType::Array(_) => Ty::R,
+        _ => return None,
+    })
+}
+
+fn default_for(ty: &JvmType) -> Option<Ex> {
+    Some(match ty {
+        JvmType::Float => Ex::new("0.0F", Ty::F),
+        JvmType::Int | JvmType::Boolean | JvmType::Byte | JvmType::Short | JvmType::Char => Ex::new("0", Ty::I),
+        JvmType::Double => Ex::new("0.0D", Ty::D),
+        JvmType::Object(_) | JvmType::Array(_) => Ex::new("null", Ty::R),
+        JvmType::Void => return None,
+        _ => return None,
+    })
+}
+
+fn float_literal(value: f32) -> Option<String> {
+    if !value.is_finite() { return None; }
+    let text = format!("{value:?}");
+    Some(format!("{text}F"))
+}
+
+fn double_literal(value: f64) -> Option<String> {
+    if !value.is_finite() { return None; }
+    Some(format!("{value:?}D"))
+}
+
+struct Context<'a> {
+    class: &'a ClassFile,
+    this_name: String,
+    parts: &'a BTreeMap<String, String>,
+    primitives: &'a BTreeMap<String, &'static str>,
+    /// `name+descriptor` of helper methods that translated successfully.
+    available: &'a BTreeSet<String>,
+    method_names: &'a BTreeMap<String, String>,
+}
+
+fn i16_at(bytes: &[u8], at: usize) -> Option<i16> {
+    Some(i16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))
+}
+
+fn part_field_target(name: &str) -> Option<(&'static str, bool)> {
+    Some(match name {
+        "field_78795_f" | "rotateAngleX" => ("xRot", false),
+        "field_78796_g" | "rotateAngleY" => ("yRot", false),
+        "field_78808_h" | "rotateAngleZ" => ("zRot", false),
+        "field_78800_c" | "rotationPointX" => ("x", false),
+        "field_78797_d" | "rotationPointY" => ("y", false),
+        "field_78798_e" | "rotationPointZ" => ("z", false),
+        "field_78806_j" | "showModel" => ("visible", false),
+        "field_78807_k" | "isHidden" => ("visible", true),
+        _ => return None,
+    })
+}
+
+fn entity_field(name: &str, receiver: &str) -> Option<Ex> {
+    Some(match name {
+        "field_70173_k" => Ex::new(format!("{receiver}.tickCount"), Ty::I),
+        "field_70125_A" => Ex::new(format!("{receiver}.getXRot()"), Ty::F),
+        "field_70177_z" => Ex::new(format!("{receiver}.getYRot()"), Ty::F),
+        "field_70159_w" => Ex::new(format!("{receiver}.getDeltaMovement().x"), Ty::D),
+        "field_70181_x" => Ex::new(format!("{receiver}.getDeltaMovement().y"), Ty::D),
+        "field_70179_y" => Ex::new(format!("{receiver}.getDeltaMovement().z"), Ty::D),
+        "field_70122_E" => Ex::new(format!("({receiver}.onGround() ? 1 : 0)"), Ty::I),
+        "field_70165_t" => Ex::new(format!("{receiver}.getX()"), Ty::D),
+        "field_70163_u" => Ex::new(format!("{receiver}.getY()"), Ty::D),
+        "field_70161_v" => Ex::new(format!("{receiver}.getZ()"), Ty::D),
+        _ => return None,
+    })
+}
+
+fn math_helper(name: &str, args: &[Ex]) -> Option<(Ex, bool)> {
+    let a = |i: usize| args.get(i).map(|e| e.code.clone());
+    let f = |code: String| Some((Ex::new(code, Ty::F), true));
+    match name {
+        "func_76126_a" => f(format!("Mth.sin({})", a(0)?)),
+        "func_76134_b" => f(format!("Mth.cos({})", a(0)?)),
+        "func_76129_c" => f(format!("Mth.sqrt({})", a(0)?)),
+        "func_76135_e" => f(format!("Mth.abs({})", a(0)?)),
+        "func_76131_a" => f(format!("Mth.clamp({}, {}, {})", a(0)?, a(1)?, a(2)?)),
+        "func_76142_g" => f(format!("Mth.wrapDegrees({})", a(0)?)),
+        "func_76141_d" => Some((Ex::new(format!("Mth.floor({})", a(0)?), Ty::I), true)),
+        "func_76143_f" => Some((Ex::new(format!("Mth.ceil({})", a(0)?), Ty::I), true)),
+        _ => None,
+    }
+}
+
+fn math_class(name: &str, args: &[Ex], ret: &JvmType) -> Option<Ex> {
+    if !matches!(name, "sin" | "cos" | "tan" | "abs" | "sqrt" | "min" | "max" | "pow" | "atan2"
+        | "toRadians" | "toDegrees" | "floor" | "ceil" | "round" | "atan" | "asin" | "acos") {
+        return None;
+    }
+    let joined: Vec<String> = args.iter().map(|e| e.code.clone()).collect();
+    let code = format!("Math.{name}({})", joined.join(", "));
+    Some(Ex::new(code, ty_of(ret)?))
+}
+
+enum Block { If { end: usize, else_seen: bool } }
+
+/// True when the instructions after a conditional jump only evaluate another condition
+/// (loads, arithmetic, comparisons, pure calls) before the next conditional jump.
+fn continues_group(instructions: &[Instruction], from: usize) -> bool {
+    for instruction in instructions.iter().skip(from) {
+        match instruction.opcode {
+            0x01..=0x2d | 0x59 | 0x5f | 0x60..=0x83 | 0x85..=0x98 | 0xb2 | 0xb4 | 0xb8 | 0xc0 | 0xc1 => {}
+            0x99..=0xa6 | 0xc6 | 0xc7 => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn local_name(slot: usize) -> String { format!("l{slot}") }
+
+#[allow(clippy::too_many_lines)]
+fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Result<String, String> {
+    let code = method.code.as_ref().ok_or("abstract")?;
+    let descriptor = parse_method_descriptor(&method.descriptor).map_err(|e| e.to_string())?;
+    let instructions = decode_instructions(&code.code).map_err(|e| e.to_string())?;
+    if !code.exception_table.is_empty() { return Err("exception handlers".into()); }
+
+    let return_java = match &descriptor.return_type {
+        JvmType::Void => "void",
+        other => java_type(other).filter(|t| *t != "Entity").ok_or("unsupported return type")?,
+    };
+    let mut params = Vec::new();
+    let mut slot = 1usize;
+    let mut locals: Vec<Option<Ex>> = vec![None; code.max_locals as usize + 2];
+    for parameter in &descriptor.parameters {
+        let jt = java_type(parameter).ok_or("unsupported parameter type")?;
+        params.push(format!("{jt} {}", local_name(slot)));
+        if slot < locals.len() {
+            locals[slot] = Some(Ex::new(local_name(slot), ty_of(parameter).ok_or("param")?));
+        }
+        slot += parameter.slots();
+    }
+    let first_free = slot;
+
+    let mut declared: BTreeMap<usize, &'static str> = BTreeMap::new();
+    let mut temps = 0usize;
+    let mut temp_decls: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut stack: Vec<Ex> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut indent = 2usize;
+    let pad = |n: usize| "\t".repeat(n);
+
+    macro_rules! pop { () => { stack.pop().ok_or_else(|| "stack underflow".to_string())? }; }
+    macro_rules! bin {
+        ($ty:expr, $op:expr) => {{
+            let b = pop!(); let a = pop!();
+            stack.push(Ex::new(format!("({} {} {})", a.code, $op, b.code), $ty));
+        }};
+    }
+
+    let count = instructions.len();
+    let mut group: Vec<(String, usize)> = Vec::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        let offset = instruction.offset;
+        while let Some(Block::If { end, else_seen: _ }) = blocks.last() {
+            if *end == offset {
+                blocks.pop();
+                indent -= 1;
+                out.push(format!("{}}}", pad(indent)));
+            } else { break; }
+        }
+        let op = instruction.opcode;
+        let next_offset = instructions.get(index + 1).map(|n| n.offset).unwrap_or(usize::MAX);
+        let operands = &instruction.operands;
+        match op {
+            0x00 => {}
+            0x01 => stack.push(Ex::new("null", Ty::R)),
+            0x02..=0x08 => stack.push(Ex::new(format!("{}", op as i32 - 3), Ty::I)),
+            0x0b..=0x0d => stack.push(Ex::new(format!("{}.0F", op - 0x0b), Ty::F)),
+            0x0e | 0x0f => stack.push(Ex::new(format!("{}.0D", op - 0x0e), Ty::D)),
+            0x10 => stack.push(Ex::new(format!("{}", operands.first().copied().unwrap_or(0) as i8), Ty::I)),
+            0x11 => stack.push(Ex::new(format!("{}", i16_at(operands, 0).ok_or("sipush")?), Ty::I)),
+            0x12..=0x14 => {
+                let idx = if op == 0x12 { operands.first().copied().map(u16::from) } else { u16_at(operands, 0) }
+                    .ok_or("ldc")?;
+                match ctx.class.constant(idx) {
+                    Some(ConstantValue::Float(v)) => stack.push(Ex::new(float_literal(v).ok_or("nan")?, Ty::F)),
+                    Some(ConstantValue::Integer(v)) => stack.push(Ex::new(format!("{v}"), Ty::I)),
+                    Some(ConstantValue::Double(v)) => stack.push(Ex::new(double_literal(v).ok_or("nan")?, Ty::D)),
+                    Some(ConstantValue::String(_)) | Some(ConstantValue::Class(_)) => stack.push(Ex::new("null", Ty::R)),
+                    _ => return Err("unsupported constant".into()),
+                }
+            }
+            0x15 | 0x17 | 0x18 | 0x19 | 0x1a..=0x1d | 0x22..=0x25 | 0x26..=0x29 | 0x2a..=0x2d => {
+                let slot = match op {
+                    0x15 | 0x17 | 0x18 | 0x19 => *operands.first().ok_or("load")? as usize,
+                    0x1a..=0x1d => (op - 0x1a) as usize,
+                    0x22..=0x25 => (op - 0x22) as usize,
+                    0x26..=0x29 => (op - 0x26) as usize,
+                    _ => (op - 0x2a) as usize,
+                };
+                if slot == 0 {
+                    stack.push(Ex::new("this", Ty::R));
+                } else {
+                    let value = locals.get(slot).cloned().flatten().ok_or("load of unset local")?;
+                    stack.push(value);
+                }
+            }
+            0x36 | 0x38 | 0x39 | 0x3a | 0x3b..=0x3e | 0x43..=0x46 | 0x47..=0x4a | 0x4b..=0x4e => {
+                let slot = match op {
+                    0x36 | 0x38 | 0x39 | 0x3a => *operands.first().ok_or("store")? as usize,
+                    0x3b..=0x3e => (op - 0x3b) as usize,
+                    0x43..=0x46 => (op - 0x43) as usize,
+                    0x47..=0x4a => (op - 0x47) as usize,
+                    _ => (op - 0x4b) as usize,
+                };
+                let value = pop!();
+                if value.ty == Ty::R {
+                    if slot < first_free { return Err("reference store to parameter slot".into()); }
+                    // Reference locals only ever alias the entity or a part; keep the expression.
+                    if slot < locals.len() { locals[slot] = Some(value); }
+                } else {
+                    let name = local_name(slot);
+                    let jt = match value.ty { Ty::F => "float", Ty::D => "double", _ => "int" };
+                    if slot >= first_free && declared.insert(slot, jt).is_some_and(|prev| prev != jt) { return Err("local retyped".into()); }
+                    out.push(format!("{}{name} = {};", pad(indent), value.code));
+                    if slot < locals.len() { locals[slot] = Some(Ex::new(name, value.ty)); }
+                }
+            }
+            0x57 => { let _ = pop!(); }
+            0x58 => { let top = pop!(); if matches!(top.ty, Ty::I | Ty::F | Ty::R) { let _ = pop!(); } }
+            0x59 => { let top = stack.last().cloned().ok_or("dup")?; stack.push(top); }
+            0x5a => {
+                let value = pop!(); let below = pop!();
+                temps += 1;
+                let name = format!("t{temps}");
+                let jt = match value.ty { Ty::F => "float", Ty::D => "double", Ty::I => "int", Ty::R => return Err("dup_x1 ref".into()) };
+                temp_decls.push(format!("\t\t{jt} {name} = 0;"));
+                out.push(format!("{}{name} = {};", pad(indent), value.code));
+                let temp = Ex::new(name, value.ty);
+                stack.push(temp.clone()); stack.push(below); stack.push(temp);
+            }
+            0x5f => { let n = stack.len(); if n < 2 { return Err("swap".into()); } stack.swap(n - 1, n - 2); }
+            0x60 => bin!(Ty::I, "+"), 0x62 => bin!(Ty::F, "+"), 0x63 => bin!(Ty::D, "+"),
+            0x64 => bin!(Ty::I, "-"), 0x66 => bin!(Ty::F, "-"), 0x67 => bin!(Ty::D, "-"),
+            0x68 => bin!(Ty::I, "*"), 0x6a => bin!(Ty::F, "*"), 0x6b => bin!(Ty::D, "*"),
+            0x6c => bin!(Ty::I, "/"), 0x6e => bin!(Ty::F, "/"), 0x6f => bin!(Ty::D, "/"),
+            0x70 => bin!(Ty::I, "%"), 0x72 => bin!(Ty::F, "%"), 0x73 => bin!(Ty::D, "%"),
+            0x78 => bin!(Ty::I, "<<"), 0x7a => bin!(Ty::I, ">>"), 0x7e => bin!(Ty::I, "&"),
+            0x80 => bin!(Ty::I, "|"), 0x82 => bin!(Ty::I, "^"),
+            0x74 | 0x76 | 0x77 => { let a = pop!(); stack.push(Ex::new(format!("(-{})", a.code), a.ty)); }
+            0x84 => {
+                let slot = *operands.first().ok_or("iinc")? as usize;
+                let delta = *operands.get(1).ok_or("iinc")? as i8;
+                let name = local_name(slot);
+                if slot >= first_free { declared.insert(slot, "int"); }
+                out.push(format!("{}{name} += {delta};", pad(indent)));
+                if slot < locals.len() { locals[slot] = Some(Ex::new(name, Ty::I)); }
+            }
+            0x86 | 0x89 | 0x8c => { let a = pop!(); stack.push(Ex::new(format!("((float) {})", a.code), Ty::F)); }
+            0x87 | 0x8a | 0x8d => { let a = pop!(); stack.push(Ex::new(format!("((double) {})", a.code), Ty::D)); }
+            0x8b | 0x8e => { let a = pop!(); stack.push(Ex::new(format!("((int) {})", a.code), Ty::I)); }
+            0x90 => { let a = pop!(); stack.push(Ex::new(format!("((float) {})", a.code), Ty::F)); }
+            0x91 | 0x92 | 0x93 => { /* narrowing int casts: keep the value */ }
+            0x95..=0x98 => {
+                let b = pop!(); let a = pop!();
+                stack.push(Ex { code: format!("{}\u{1}{}", a.code, b.code), ty: Ty::I, part: true });
+            }
+            0x99..=0xa6 | 0xc6 | 0xc7 => {
+                let target = (offset as i64 + i64::from(i16_at(operands, 0).ok_or("branch")?)) as usize;
+                if target <= offset { return Err("backward branch (loop)".into()); }
+                let cond = match op {
+                    0x99..=0x9e => {
+                        let a = pop!();
+                        let sym = ["==", "!=", "<", ">=", ">", "<="][(op - 0x99) as usize];
+                        if a.part && a.code.contains('\u{1}') {
+                            let (l, r) = a.code.split_once('\u{1}').unwrap();
+                            format!("{l} {sym} {r}")
+                        } else {
+                            format!("{} {sym} 0", a.code)
+                        }
+                    }
+                    0x9f..=0xa4 => {
+                        let b = pop!(); let a = pop!();
+                        let sym = ["==", "!=", "<", ">=", ">", "<="][(op - 0x9f) as usize];
+                        format!("{} {sym} {}", a.code, b.code)
+                    }
+                    _ => { let _ = pop!(); return Err("reference comparison".into()); }
+                };
+                if !stack.is_empty() { return Err("value left on stack across branch".into()); }
+                group.push((cond, target));
+                if continues_group(&instructions, index + 1) { continue; }
+                // Resolve a chain of conditional jumps (&&, ||) into one `if`.
+                let body_start = next_offset;
+                let end = group.last().map(|(_, t)| *t).ok_or("empty group")?;
+                if end == body_start { return Err("degenerate branch".into()); }
+                let mut expr = "true".to_owned();
+                for (jump_cond, jump_target) in group.iter().rev() {
+                    expr = if *jump_target == body_start {
+                        if expr == "true" { "true".to_owned() } else { format!("({jump_cond}) || ({expr})") }
+                    } else if *jump_target == end {
+                        if expr == "true" { format!("!({jump_cond})") } else { format!("!({jump_cond}) && ({expr})") }
+                    } else {
+                        return Err("unsupported branch chain".into());
+                    };
+                }
+                group.clear();
+                out.push(format!("{}if ({expr}) {{", pad(indent)));
+                indent += 1;
+                blocks.push(Block::If { end, else_seen: false });
+            }
+            0xa7 => {
+                let target = (offset as i64 + i64::from(i16_at(operands, 0).ok_or("goto")?)) as usize;
+                if target <= offset { return Err("backward goto (loop)".into()); }
+                if target == next_offset { continue; }
+                match blocks.last_mut() {
+                    Some(Block::If { end, else_seen }) if *end == next_offset && !*else_seen => {
+                        *end = target;
+                        *else_seen = true;
+                        out.push(format!("{}}} else {{", pad(indent - 1)));
+                    }
+                    _ => return Err("unstructured goto".into()),
+                }
+            }
+            0xb2 => {
+                let idx = u16_at(operands, 0).ok_or("getstatic")?;
+                let (_, _, desc) = ctx.class.member_reference(idx).ok_or("getstatic ref")?;
+                let ty = crate::bytecode::descriptor::parse_field_descriptor(&desc).map_err(|e| e.to_string())?;
+                stack.push(default_for(&ty).ok_or("getstatic type")?);
+            }
+            0xb3 => { let _ = pop!(); }
+            0xb4 => {
+                let idx = u16_at(operands, 0).ok_or("getfield")?;
+                let (owner, name, desc) = ctx.class.member_reference(idx).ok_or("getfield ref")?;
+                let receiver = pop!();
+                let field_type = crate::bytecode::descriptor::parse_field_descriptor(&desc).map_err(|e| e.to_string())?;
+                if owner == ctx.this_name && desc == PART_DESC {
+                    match ctx.parts.get(&name) {
+                        Some(identifier) => stack.push(Ex { code: format!("this.{identifier}"), ty: Ty::R, part: true }),
+                        None => stack.push(Ex::new("null", Ty::R)),
+                    }
+                } else if receiver.part && desc != PART_DESC && part_field_target(&name).is_some() {
+                    let (target, inverted) = part_field_target(&name).unwrap();
+                    if target == "visible" {
+                        let code = if inverted { format!("({}.visible ? 0 : 1)", receiver.code) } else { format!("({}.visible ? 1 : 0)", receiver.code) };
+                        stack.push(Ex::new(code, Ty::I));
+                    } else {
+                        stack.push(Ex::new(format!("{}.{target}", receiver.code), Ty::F));
+                    }
+                } else if owner == ctx.this_name && ctx.primitives.contains_key(&name) {
+                    let ty = ty_of(&field_type).ok_or("field type")?;
+                    stack.push(Ex::new(format!("this.lm_{}", sanitize(&name)), ty));
+                } else if receiver.code.starts_with('l') && receiver.ty == Ty::R {
+                    match entity_field(&name, &receiver.code) {
+                        Some(ex) => stack.push(ex),
+                        None => stack.push(default_for(&field_type).ok_or("field default")?),
+                    }
+                } else {
+                    stack.push(default_for(&field_type).ok_or("field default")?);
+                }
+            }
+            0xb5 => {
+                let idx = u16_at(operands, 0).ok_or("putfield")?;
+                let (owner, name, desc) = ctx.class.member_reference(idx).ok_or("putfield ref")?;
+                let value = pop!(); let receiver = pop!();
+                if receiver.part && part_field_target(&name).is_some() && desc != PART_DESC {
+                    let (target, inverted) = part_field_target(&name).unwrap();
+                    if target == "visible" {
+                        let rhs = if inverted { format!("{} == 0", value.code) } else { format!("{} != 0", value.code) };
+                        out.push(format!("{}{}.visible = {rhs};", pad(indent), receiver.code));
+                    } else {
+                        out.push(format!("{}{}.{target} = {};", pad(indent), receiver.code, value.code));
+                    }
+                } else if owner == ctx.this_name && ctx.primitives.contains_key(&name) && receiver.code == "this" {
+                    let jt = ctx.primitives[&name];
+                    let cast = match (jt, value.ty) {
+                        ("float", Ty::F) | ("int", Ty::I) | ("double", Ty::D) | ("double", Ty::F) | ("float", Ty::I) | ("double", Ty::I) => String::new(),
+                        (_, _) => format!("({jt}) "),
+                    };
+                    out.push(format!("{}this.lm_{} = {cast}{};", pad(indent), sanitize(&name), value.code));
+                }
+                // Writes to other objects (entities, parts' unsupported fields) are dropped.
+            }
+            0xb6 | 0xb7 | 0xb8 | 0xb9 => {
+                let idx = u16_at(operands, 0).ok_or("invoke")?;
+                let (owner, name, desc) = ctx.class.member_reference(idx).ok_or("invoke ref")?;
+                let parsed = parse_method_descriptor(&desc).map_err(|e| e.to_string())?;
+                let mut args = Vec::new();
+                for _ in 0..parsed.parameters.len() { args.push(pop!()); }
+                args.reverse();
+                let receiver = if op == 0xb8 { None } else { Some(pop!()) };
+                let returns = !matches!(parsed.return_type, JvmType::Void);
+                let mut result: Option<Ex> = None;
+                let mut handled = false;
+                if owner == ctx.this_name && receiver.as_ref().is_some_and(|r| r.code == "this") {
+                    let key = format!("{name}{desc}");
+                    if ctx.available.contains(&key) {
+                        let java = ctx.method_names.get(&key).ok_or("method name")?;
+                        let rendered: Vec<String> = args.iter().zip(&parsed.parameters).map(|(arg, p)| {
+                            if matches!(p, JvmType::Object(_)) && !arg.code.starts_with('l') { "null".to_owned() } else { arg.code.clone() }
+                        }).collect();
+                        let call = format!("this.{java}({})", rendered.join(", "));
+                        if returns { result = Some(Ex::new(call, ty_of(&parsed.return_type).ok_or("ret")?)); }
+                        else { out.push(format!("{}{call};", pad(indent))); }
+                    }
+                    handled = true;
+                } else if op == 0xb8 && owner == "net/minecraft/util/MathHelper" {
+                    if let Some((ex, _)) = math_helper(&name, &args) { result = Some(ex); handled = true; }
+                } else if op == 0xb8 && owner == "java/lang/Math" {
+                    if let Some(ex) = math_class(&name, &args, &parsed.return_type) { result = Some(ex); handled = true; }
+                } else if owner == "net/minecraft/client/model/ModelRenderer" && name == "func_78793_a" {
+                    if let (Some(part), 3) = (receiver.as_ref().filter(|r| r.part), args.len()) {
+                        out.push(format!("{p}{r}.x = {x};\n{p}{r}.y = {y};\n{p}{r}.z = {z};",
+                            p = pad(indent), r = part.code, x = args[0].code, y = args[1].code, z = args[2].code));
+                    }
+                    handled = true;
+                }
+                let _ = handled;
+                if returns {
+                    stack.push(result.unwrap_or_else(|| default_for(&parsed.return_type).unwrap_or(Ex::new("null", Ty::R))));
+                }
+            }
+            0xc0 => {}
+            0xc1 => { let _ = pop!(); stack.push(Ex::new("0", Ty::I)); }
+            0xac | 0xae | 0xaf => {
+                let value = pop!();
+                if index + 1 == count { out.push(format!("{}return {};", pad(indent), value.code)); }
+                else { out.push(format!("{}return {};", pad(indent), value.code)); }
+            }
+            0xb1 => {
+                if index + 1 != count { out.push(format!("{}return;", pad(indent))); }
+            }
+            other => return Err(format!("unsupported opcode 0x{other:02x}")),
+        }
+    }
+    if !blocks.is_empty() { return Err("unclosed block".into()); }
+
+    let mut text = format!("\tprivate {return_java} {java_name}({}) {{\n", params.join(", "));
+    for (slot, jt) in &declared {
+        text.push_str(&format!("\t\t{jt} {} = 0;\n", local_name(*slot)));
+    }
+    for decl in &temp_decls { text.push_str(&format!("{decl}\n")); }
+    for line in out { text.push_str(&line); text.push('\n'); }
+    if return_java != "void" && !text.trim_end().ends_with(';') && !text.contains("return ") {
+        return Err("missing return".into());
+    }
+    text.push_str("\t}\n");
+    Ok(text)
+}
+
+/// Constant assignments to primitive fields in the original constructor
+/// (`this.wingspeed = 1.0F;`), used as field initializers.
+fn constructor_defaults(
+    class: &ClassFile,
+    this_name: &str,
+    primitives: &BTreeMap<String, &'static str>,
+) -> BTreeMap<String, String> {
+    let mut output = BTreeMap::new();
+    let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some()) else { return output };
+    let Ok(instructions) = decode_instructions(&init.code.as_ref().unwrap().code) else { return output };
+    let mut receiver_loaded = false;
+    let mut constant: Option<String> = None;
+    for instruction in &instructions {
+        let op = instruction.opcode;
+        match op {
+            0x2a => { receiver_loaded = true; constant = None; }
+            0x02..=0x08 if receiver_loaded => constant = Some(format!("{}", op as i32 - 3)),
+            0x0b..=0x0d if receiver_loaded => constant = Some(format!("{}.0F", op - 0x0b)),
+            0x0e | 0x0f if receiver_loaded => constant = Some(format!("{}.0D", op - 0x0e)),
+            0x10 if receiver_loaded => constant = Some(format!("{}", instruction.operands.first().copied().unwrap_or(0) as i8)),
+            0x11 if receiver_loaded => constant = i16_at(&instruction.operands, 0).map(|v| v.to_string()),
+            0x12..=0x14 if receiver_loaded => {
+                let idx = if op == 0x12 { instruction.operands.first().copied().map(u16::from) } else { u16_at(&instruction.operands, 0) };
+                constant = idx.and_then(|i| match class.constant(i) {
+                    Some(ConstantValue::Float(v)) => float_literal(v),
+                    Some(ConstantValue::Integer(v)) => Some(v.to_string()),
+                    Some(ConstantValue::Double(v)) => double_literal(v),
+                    _ => None,
+                });
+            }
+            0xb5 => {
+                if let (true, Some(value), Some(idx)) = (receiver_loaded, constant.take(), u16_at(&instruction.operands, 0)) {
+                    if let Some((owner, name, _)) = class.member_reference(idx) {
+                        if owner == this_name && primitives.contains_key(&name) { output.insert(name, value); }
+                    }
+                }
+                receiver_loaded = false;
+            }
+            _ => { receiver_loaded = false; constant = None; }
+        }
+    }
+    output
+}
+
+/// Translate the model class. `part_identifier` maps a bytecode `ModelRenderer` field name to the
+/// identifier the generated model class uses for that part.
+pub fn translate_model_motion(
+    class: &ClassFile,
+    part_identifier: &dyn Fn(&str) -> Option<String>,
+) -> Option<LegacyMotion> {
+    let this_name = class.this_name()?.to_owned();
+    let mut parts = BTreeMap::new();
+    let mut primitives = BTreeMap::new();
+    for field in &class.fields {
+        if field.access_flags & 0x0008 != 0 { continue; }
+        if field.descriptor == PART_DESC {
+            if let Some(identifier) = part_identifier(&field.name) { parts.insert(field.name.clone(), identifier); }
+        } else if let Ok(ty) = crate::bytecode::descriptor::parse_field_descriptor(&field.descriptor) {
+            if let Some(jt) = java_type(&ty).filter(|t| *t != "Entity") { primitives.insert(field.name.clone(), jt); }
+        }
+    }
+    if parts.is_empty() { return None; }
+
+    let mut method_names = BTreeMap::new();
+    let mut candidates: Vec<&MemberInfo> = Vec::new();
+    for method in &class.methods {
+        if method.name == "<init>" || method.name == "<clinit>" || method.code.is_none() { continue; }
+        if method.access_flags & 0x0008 != 0 { continue; }
+        let key = format!("{}{}", method.name, method.descriptor);
+        method_names.insert(key, format!("lm_{}_{}", sanitize(&method.name), method_names.len()));
+        candidates.push(method);
+    }
+    let entry_key = candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
+        .find(|key| key.starts_with("func_78088_a(Lnet/minecraft/entity/Entity;FFFFFF)V"))
+        .or_else(|| candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
+            .find(|key| key.starts_with("func_78087_a(FFFFFFLnet/minecraft/entity/Entity;)V")))?;
+
+    let mut available: BTreeSet<String> = method_names.keys().cloned().collect();
+    let mut translated: BTreeMap<String, String> = BTreeMap::new();
+    let mut failures: BTreeMap<String, String> = BTreeMap::new();
+    for _ in 0..4 {
+        translated.clear();
+        failures.clear();
+        for method in &candidates {
+            let key = format!("{}{}", method.name, method.descriptor);
+            let ctx = Context {
+                class, this_name: this_name.clone(), parts: &parts, primitives: &primitives,
+                available: &available, method_names: &method_names,
+            };
+            match translate_method(&ctx, method, &method_names[&key]) {
+                Ok(text) => { translated.insert(key, text); }
+                Err(reason) => { failures.insert(key, reason); }
+            }
+        }
+        let now: BTreeSet<String> = translated.keys().cloned().collect();
+        if now == available { break; }
+        available = now;
+    }
+    if std::env::var_os("MODPORT_MOTION_DEBUG").is_some() {
+        for (key, reason) in &failures { eprintln!("[motion] {this_name}.{key}: {reason}"); }
+    }
+    if !translated.contains_key(&entry_key) { return None; }
+
+    // Entry arguments follow the legacy parameter order.
+    let entry = candidates.iter().find(|m| format!("{}{}", m.name, m.descriptor) == entry_key)?;
+    let parsed = parse_method_descriptor(&entry.descriptor).ok()?;
+    let mut floats = ["limbSwing", "limbSwingAmount", "ageInTicks", "netHeadYaw", "headPitch", "0.0625F"].into_iter();
+    let args: Vec<String> = parsed.parameters.iter().map(|p| match p {
+        JvmType::Float => floats.next().unwrap_or("0.0F").to_owned(),
+        _ => "entity".to_owned(),
+    }).collect();
+    let entry_call = format!("\t\tthis.{}({});\n", method_names[&entry_key], args.join(", "));
+
+    let initial = constructor_defaults(class, &this_name, &primitives);
+    let mut members = String::new();
+    members.push_str("\t// --- Legacy model motion translated from the original model bytecode ---\n");
+    for (name, jt) in &primitives {
+        let value = initial.get(name).cloned().unwrap_or_else(|| "0".to_owned());
+        members.push_str(&format!("\tprivate {jt} lm_{} = ({jt}) {value};\n", sanitize(name)));
+    }
+    members.push('\n');
+    for text in translated.values() { members.push_str(text); members.push('\n'); }
+
+    let mut warnings = Vec::new();
+    for (key, reason) in &failures {
+        warnings.push(format!("Legacy model method {key} was not translated: {reason}."));
+    }
+    Some(LegacyMotion {
+        members, entry_call,
+        methods_translated: translated.len(), methods_failed: failures.len(), warnings,
+    })
+}
+
+#[allow(dead_code)]
+fn _unused(_: &Instruction) {}

@@ -910,6 +910,24 @@ pub fn generate_neoforge_entity_model_sources(
     modid: &str,
     package: &str,
 ) -> Result<NeoForgeEntityModelExport> {
+    generate_neoforge_entity_model_sources_with_motion(model, class_name, modid, package, None)
+}
+
+/// Like [`generate_neoforge_entity_model_sources`], but when the original compiled model class is
+/// supplied its hand-written rotation code is translated and used instead of name-based guessing.
+pub fn generate_neoforge_entity_model_sources_with_motion(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+    legacy_class: Option<&crate::bytecode::ClassFile>,
+) -> Result<NeoForgeEntityModelExport> {
+    let identifiers = part_identifiers(&model.parts);
+    let motion = legacy_class.and_then(|class| {
+        let by_variable: HashMap<&str, &String> = model.parts.iter().zip(identifiers.iter())
+            .map(|(part, identifier)| (part.variable.as_str(), identifier)).collect();
+        crate::legacy_model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
+    });
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
     let generated_animation = generate_animation_definition_java(model, &class_name)?;
     let mut source = generate_mojmap_model_java(model, &class_name, modid)?;
@@ -985,7 +1003,15 @@ pub fn generate_neoforge_entity_model_sources(
             ["idle", "stand", "rest", "hover", "fly", "swim", "flap"].iter().any(|marker| lower.contains(marker))
         })
     });
-    animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
+    if let Some(motion) = motion.as_ref() {
+        // The original model's own rotation code replaces generic name-based motion.
+        animation_calls = format!(
+            "\t\tthis.root.getAllParts().forEach(ModelPart::resetPose);\n{}",
+            motion.entry_call
+        );
+    } else {
+        animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
+    }
     let old_setup = format!(
         "\tpublic void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {{\n\t\tthis.bridgeAgeInTicks = ageInTicks;\n\t\t// AnimationDefinition clips are linked by the generated MCreator living-entity element.\n\t}}"
     );
@@ -996,6 +1022,12 @@ pub fn generate_neoforge_entity_model_sources(
         bail!("Generated base model '{}' did not contain the expected setupAnim body.", class_name);
     }
     source = source.replace(&old_setup, &new_setup);
+    if let Some(motion) = motion.as_ref() {
+        let anchor = "\t@Override\n\tpublic void renderToBuffer(";
+        if let Some(position) = source.find(anchor) {
+            source.insert_str(position, &format!("{}\n", motion.members));
+        }
+    }
 
     let imports = format!(r#"package {package}.client.model;
 

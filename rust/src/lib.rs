@@ -36,6 +36,7 @@ pub mod native_block_entity;
 pub mod native_fluid;
 pub mod native_gui;
 pub mod native_lore;
+pub mod legacy_model_motion;
 pub mod localization;
 pub mod mcreator_model;
 pub mod mcreator_entity;

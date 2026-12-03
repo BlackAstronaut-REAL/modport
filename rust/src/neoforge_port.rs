@@ -4633,8 +4633,11 @@ fn collect_native_entity_models(
                 }
             };
             let generated_class = format!("{}Model", generated_entity_class(entity));
-            let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources(
-                &parsed, &generated_class, mod_id, package
+            let legacy_class = if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("class")) {
+                fs::read(source).ok().and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+            } else { None };
+            let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+                &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
             ) {
                 Ok(generated) => generated,
                 Err(error) => {
