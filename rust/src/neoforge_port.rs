@@ -4104,6 +4104,8 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         }}
     }};
 {sequence_fields}
+    private final int[] machineState = new int[4];
+
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
     }}
@@ -4125,6 +4127,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
         super.saveAdditional(tag, registries);
         tag.put("GuiInventory", this.guiInventory.createTag(registries));
+        tag.putIntArray("MachineState", this.machineState);
 {sequence_save}
     }}
 
@@ -4132,6 +4135,8 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
         super.loadAdditional(tag, registries);
         this.guiInventory.fromTag(tag.getList("GuiInventory", 10), registries);
+        int[] savedMachineState = tag.getIntArray("MachineState");
+        System.arraycopy(savedMachineState, 0, this.machineState, 0, Math.min(savedMachineState.length, this.machineState.length));
 {sequence_load}
     }}
 
@@ -4139,7 +4144,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
     public void serverTick() {{
         if (this.level != null && !this.level.isClientSide()) {{
 {sequence_tick}
-            ModMachineRecipes.tick("{machine_id}", this.guiInventory);
+            if (ModMachineRecipes.tick("{machine_id}", this.guiInventory, this.machineState)) this.setChanged();
         }}
     }}
 }}
