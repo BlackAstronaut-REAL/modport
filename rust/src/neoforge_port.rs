@@ -25,7 +25,7 @@ use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sour
 use crate::legacy_item_actions::{scan_legacy_item_actions, LegacyItemActionPlan, LegacyTeleportRoute};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
-use crate::native_recipe_bridge::{export_native_recipes, NativeRecipeReport};
+use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
@@ -832,6 +832,7 @@ pub fn port_to_neoforge(
         &native_raw_cube_pickups,
         &native_block_entities,
         &native_machine_recipes,
+        &native_recipes.brewing,
         &native_projectile_records,
         &creative_tab_assignments,
         &native_guis,
@@ -3136,6 +3137,7 @@ fn write_native_registries(
     raw_cube_pickups: &[NativeRawCubePickupPlan],
     block_entities: &[NativeBlockEntityPlan],
     machine_recipes: &[NativeMachineRecipePlan],
+    brewing_recipes: &[NativeBrewingRecipe],
     projectiles: &[ProjectileRecord],
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
     guis: &[NativeGuiPlan],
@@ -3174,6 +3176,14 @@ fn write_native_registries(
             "src/main/java/{}/registry/ModCreativeTabs.java",
             package.replace('.', "/")
         ));
+    }
+
+    if !brewing_recipes.is_empty() {
+        fs::write(
+            registry_root.join("ModBrewingRecipes.java"),
+            generate_native_brewing_recipes_java(package, mod_id, brewing_recipes),
+        )?;
+        generated.push(format!("src/main/java/{}/registry/ModBrewingRecipes.java", package.replace('.', "/")));
     }
 
     if !guis.is_empty() {
@@ -5978,6 +5988,73 @@ fn generated_gui_menu_field(gui: &NativeGuiPlan) -> String {
 
 fn generated_gui_slot_count(gui: &NativeGuiPlan) -> usize {
     gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0)
+}
+
+fn generate_native_brewing_recipes_java(
+    package: &str,
+    mod_id: &str,
+    recipes: &[NativeBrewingRecipe],
+) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.brewing.IBrewingRecipe;
+import net.neoforged.neoforge.event.brewing.RegisterBrewingRecipesEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class ModBrewingRecipes {{
+    private record Entry(String input, String ingredient, String result) {{}}
+    private static final List<Entry> RECIPES = List.of(
+"#);
+    for (index, recipe) in recipes.iter().enumerate() {
+        body.push_str(&format!(
+            "        new Entry(\"{}\", \"{}\", \"{}\"){}\\n",
+            recipe.input, recipe.ingredient, recipe.result,
+            if index + 1 == recipes.len() { "" } else { "," }
+        ));
+    }
+    body.push_str(r#"
+    );
+
+    private ModBrewingRecipes() {}
+
+    private static Item item(String id) {
+        return BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
+    }
+
+    @SubscribeEvent
+    public static void register(RegisterBrewingRecipesEvent event) {
+        for (Entry recipe : RECIPES) {
+            event.getBuilder().addRecipe(new IBrewingRecipe() {
+                @Override
+                public boolean isInput(ItemStack input) {
+                    return input.is(item(recipe.input()));
+                }
+
+                @Override
+                public boolean isIngredient(ItemStack ingredient) {
+                    return ingredient.is(item(recipe.ingredient()));
+                }
+
+                @Override
+                public ItemStack getOutput(ItemStack input, ItemStack ingredient) {
+                    if (!isInput(input) || !isIngredient(ingredient)) return ItemStack.EMPTY;
+                    return new ItemStack(item(recipe.result()));
+                }
+            });
+        }
+    }
+}
+"#);
+    let _ = mod_id;
+    body
 }
 
 fn generate_sequence_menu_target_java(package: &str) -> String {
@@ -9914,6 +9991,27 @@ mod tests {
         assert!(entities_java.contains("MobCategory.MISC"));
     }
 
+}
+
+#[cfg(test)]
+mod native_brewing_generator_tests {
+    use super::*;
+
+    #[test]
+    fn generates_runtime_brewing_recipe_registration() {
+        let recipes = vec![NativeBrewingRecipe {
+            name: "brewing_explosive_sack_to_fireblood_solution".into(),
+            input: "minecraft:potion".into(),
+            ingredient: "lostinfinity:explosive_sack".into(),
+            result: "lostinfinity:fireblood_solution".into(),
+        }];
+        let java = generate_native_brewing_recipes_java("com.example", "example", &recipes);
+        assert!(java.contains("RegisterBrewingRecipesEvent"));
+        assert!(java.contains("event.getBuilder().addRecipe(new IBrewingRecipe()"));
+        assert!(java.contains("input.is(item(recipe.input()))"));
+        assert!(java.contains("new ItemStack(item(recipe.result()))"));
+        assert!(java.contains("lostinfinity:fireblood_solution"));
+    }
 }
 
 #[cfg(test)]
