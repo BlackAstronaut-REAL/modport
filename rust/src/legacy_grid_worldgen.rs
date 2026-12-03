@@ -850,7 +850,7 @@ fn parse_outpost_random_placements(
             r#"new\s+WorldGenStructure\s*\(\s*(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)\s*\)\s*\)*\s*\.\s*(?:func_180709_b|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\)\s*(?:,\s*Rotation\.([A-Z0-9_]+))?"#
         ).ok()?;
         for capture in call.captures_iter(body) {
-            if capture[1] != pool_method { continue; }
+            if capture.get(1).map(|value| value.as_str()) != Some(pool_method) { continue; }
             let (Some(x), Some(y), Some(z)) = (
                 source_integer_expression(&capture[2], chunk_x, chunk_z),
                 source_integer_expression(&capture[3], chunk_x, chunk_z),
