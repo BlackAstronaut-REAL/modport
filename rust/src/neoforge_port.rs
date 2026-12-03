@@ -638,11 +638,19 @@ pub fn port_to_neoforge(
     let block_entity_bindings: Vec<(String, String)> = block_records.iter()
         .map(|block| (block.id.clone(), block.class_name.clone())).collect();
     let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
-    if native_guis.is_empty() {
-        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
-            native_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
+    if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        let compiled_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
+        for gui in compiled_guis {
+            if !native_guis.iter().any(|existing| existing.key == gui.key) {
+                native_guis.push(gui);
+            }
         }
     }
+    native_guis.sort_by(|left, right| {
+        left.associated_blocks.cmp(&right.associated_blocks)
+            .then(left.source_gui_id.cmp(&right.source_gui_id))
+            .then(left.key.cmp(&right.key))
+    });
     warnings.extend(native_guis.iter().flat_map(|gui| gui.warnings.iter().cloned()));
     let block_entity_sources = discover_block_entities(roots, &block_entity_bindings)?;
     warnings.extend(block_entity_sources.iter().flat_map(|record| record.warnings.iter().cloned()));
