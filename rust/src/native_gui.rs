@@ -218,6 +218,13 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
         let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue };
         let args = crate::source::java::split_top_level(&arguments, ',');
         if args.len() < 4 { continue; }
+        // Player inventory and hotbar slots belong to the viewer, not the
+        // machine's backing inventory. Only keep slots owned by the machine.
+        let owner = args[0].trim().to_ascii_lowercase();
+        let owner = owner.strip_prefix("this.").unwrap_or(&owner);
+        if matches!(owner, "player" | "playerin" | "playerinventory" | "inventoryplayer" | "invplayer") {
+            continue;
+        }
         let tail = &args[args.len() - 3..];
         let Some(index) = tail[0].trim().parse::<usize>().ok() else { continue };
         let Some(x) = tail[1].trim().parse::<i32>().ok() else { continue };
@@ -640,6 +647,25 @@ mod tests {
         assert_eq!(buttons[2].id, 2);
         assert_eq!(buttons[2].y, 55);
         assert!(buttons.iter().all(|button| button.packet_class == "PacketMixTable"));
+    }
+
+    #[test]
+    fn excludes_player_inventory_slots_from_machine_inventory_layout() {
+        let source = r#"
+            class ContainerExample {
+                void setup() {
+                    addSlotToContainer(new Slot(this.inputSlots, 0, 17, 17));
+                    addSlotToContainer(new Slot(this.outputSlot, 4, 134, 35));
+                    addSlotToContainer(new Slot(player, 9, 8, 84));
+                    addSlotToContainer(new Slot(player, 0, 8, 142));
+                    addSlotToContainer(new Slot(this.invPlayer, 18, 8, 102));
+                }
+            }
+        "#;
+        assert_eq!(slots(source), vec![
+            NativeGuiSlot { index: 0, x: 17, y: 17 },
+            NativeGuiSlot { index: 4, x: 134, y: 35 },
+        ]);
     }
 
     #[test]
