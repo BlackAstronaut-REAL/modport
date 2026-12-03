@@ -707,9 +707,8 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
         }
         Err(error) => {
             discovery_warnings.push(format!("Compiled discovery index could not be built for the browser: {error}"));
-            None
         }
-    };
+    }
 
     // Fluids and source-backed GUI definitions have their own registration paths.
     match discover_native_fluids(&source_roots, &blocks) {
