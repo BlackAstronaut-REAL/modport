@@ -298,6 +298,7 @@ import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -531,10 +532,17 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static void placePearlHouse(WorldGenLevel level, RandomSource random, BlockPos pos) {
         if (!(level instanceof ServerLevelAccessor serverLevel)) return;
         ResourceLocation id = ResourceLocation.fromNamespaceAndPath(MOD_ID, "sea/pearl_house");
-        StructureTemplate template = serverLevel.getLevel().getStructureManager().get(id).orElse(null);
+        // The legacy IStructure helper deliberately resolves templates through
+        // the overworld's server-wide TemplateManager, even when decoration is
+        // running in another dimension. MinecraftServer exposes the matching
+        // shared manager in the target runtime.
+        if (serverLevel.getServer() == null) return;
+        StructureTemplate template = serverLevel.getServer().getStructureManager().get(id).orElse(null);
         if (template == null) return;
         template.placeInWorld(serverLevel, pos, pos, new StructurePlaceSettings()
-            .setRotation(Rotation.NONE), random, 3);
+            .setMirror(Mirror.NONE)
+            .setRotation(Rotation.NONE)
+            .setIgnoreEntities(false), random, 3);
     }
 
     private static void generateShadowCoral(WorldGenLevel level, RandomSource random, RandomSource coralRandom, int chunkX, int chunkZ) {
