@@ -299,7 +299,9 @@ jobs:
               $dimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/$dimensionName.json"
               if (!(Test-Path $dimensionPath)) { throw "LIS dimension $dimensionName was not emitted." }
               $dimensionData = Get-Content -Raw $dimensionPath | ConvertFrom-Json
-              if ($dimensionData.generator.biome_source.biome -ne $expectedDimensionBiomes[$dimensionName]) {
+              $actualBiome = $dimensionData.generator.biome_source.biome
+              if (!$actualBiome) { $actualBiome = $dimensionData.generator.settings.biome }
+              if ($actualBiome -ne $expectedDimensionBiomes[$dimensionName]) {
                   throw "LIS dimension $dimensionName did not recover its original biome."
               }
           }
