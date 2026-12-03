@@ -655,6 +655,7 @@ fn armor_layer_stems(prefix: &str, layer: usize) -> Vec<String> {
         format!("{base}__layer_{layer}"),
         format!("{base}_{layer}"),
         format!("{base}layer{layer}"),
+        format!("{}_{layer}", prefix.to_ascii_lowercase().replace(['_', '-', ' '], "")),
     ]
 }
 
@@ -669,7 +670,11 @@ fn armor_layer_candidates(source_roots: &[PathBuf], stems: &[String]) -> Vec<Pat
                 continue;
             }
             let full = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !full.contains("/models/armor/") && !full.contains("/textures/armor/") && !full.contains("/armor/") {
+            // Legacy mods such as OreSpawn keep `<name>_1.png` / `<name>_2.png` loose in assets/<modid>/.
+            let loose_in_namespace = path.parent().and_then(Path::parent)
+                .and_then(|assets| assets.file_name()).and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("assets"));
+            if !full.contains("/models/armor/") && !full.contains("/textures/armor/") && !full.contains("/armor/") && !loose_in_namespace {
                 continue;
             }
             let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();

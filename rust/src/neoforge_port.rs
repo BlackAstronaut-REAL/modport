@@ -2415,15 +2415,32 @@ fn find_armor_layer(namespace_root: &Path, bases: &[String], layer: usize) -> Op
         expected.insert(format!("{base}_{layer}"));
         expected.insert(format!("{base}layer{layer}"));
     }
+    let squash = |value: &str| value.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let expected_squashed: BTreeSet<String> = expected.iter().map(|value| squash(value)).collect();
     let mut paths: Vec<PathBuf> = WalkDir::new(namespace_root).follow_links(false).into_iter()
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| entry.path().extension().and_then(|value| value.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("png")))
-        .filter(|entry| entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase().contains("/armor/"))
-        .filter(|entry| expected.contains(&entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase()))
+        // Legacy mods such as OreSpawn keep `<name>_1.png` / `_2.png` loose in assets/<modid>/.
+        .filter(|entry| entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase().contains("/armor/")
+            || entry.path().parent() == Some(namespace_root))
+        .filter(|entry| expected_squashed.contains(&squash(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""))))
         .map(|entry| entry.into_path()).collect();
     paths.sort_by_key(|path| path.to_string_lossy().to_ascii_lowercase());
-    paths.into_iter().next()
+    if let Some(found) = paths.into_iter().next() { return Some(found); }
+    // Loose skins often use a shortened material name (`pink_1.png` for CrystalPink,
+    // `peacock_1.png` for PeacockFeather): accept a unique name contained in the set prefix.
+    let suffix = format!("{layer}");
+    let base_squashed: Vec<String> = bases.iter().map(|base| squash(base)).collect();
+    let mut loose: Vec<PathBuf> = fs::read_dir(namespace_root).ok()?.filter_map(|entry| entry.ok()).map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("png")))
+        .filter(|path| {
+            let stem = squash(path.file_stem().and_then(|v| v.to_str()).unwrap_or(""));
+            stem.strip_suffix(&suffix).is_some_and(|name| name.len() >= 4
+                && base_squashed.iter().any(|base| base.starts_with(name) || base.ends_with(name)))
+        }).collect();
+    loose.sort();
+    loose.into_iter().next()
 }
 
 
