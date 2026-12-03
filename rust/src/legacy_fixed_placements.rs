@@ -204,7 +204,11 @@ impl<'a> Machine<'a> {
             _ => owner.to_owned(),
         };
         if depth < DEPTH_LIMIT {
-            if let Some((class, method)) = self.find_method(&runtime, name, descriptor) {
+            // Java 8 interface default methods are inherited by the concrete
+            // generator even when the constant-pool owner is the interface.
+            let resolved = self.find_method(&runtime, name, descriptor)
+                .or_else(|| (runtime != owner).then(|| self.find_method(owner, name, descriptor)).flatten());
+            if let Some((class, method)) = resolved {
                 let mut all = Vec::with_capacity(args.len() + 1);
                 if let Some(r) = receiver { all.push(r); }
                 all.extend(args);
@@ -485,7 +489,7 @@ mod tests {
     fn recovers_all_celestial_void_template_regions_from_original_bytecode() {
         let index = lis_fixture_index();
         let placements = recover_fixed_placements(&index, "ChunkGeneratorCelestialVoid");
-        assert!(placements.len() >= 60, "expected the four original template regions, got {placements:?}");
+        assert_eq!(placements.len(), 65, "all four original Celestial Void maps must be present, got {placements:?}");
         assert!(placements.iter().any(|p| p.template.starts_with("grandarena/")));
         assert!(placements.iter().any(|p| p.template.starts_with("trials/")));
         assert!(placements.iter().any(|p| p.template.starts_with("deviation/")));
@@ -503,6 +507,23 @@ mod tests {
         assert!(
             placements.iter().any(|p| p.template == "contest/contest_welcome_p2"),
             "both grand hall halves should be recovered"
+        );
+        assert!(
+            placements.len() >= 50,
+            "static Outpost maps, including the Holodeck tile field, should be recovered: {} placements",
+            placements.len()
+        );
+        assert!(
+            placements.iter().any(|p| p.template == "contest/contest_redlight_basearena"),
+            "Redlight's four base arenas should be recovered"
+        );
+        assert!(
+            placements.iter().any(|p| p.template == "contest/holodeckpiece"),
+            "the Holodeck's repeated template pieces should be recovered"
+        );
+        assert!(
+            placements.iter().any(|p| p.template == "contest/contest_bombers1"),
+            "the Bombers map should be recovered"
         );
     }
 
