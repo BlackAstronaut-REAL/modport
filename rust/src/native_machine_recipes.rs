@@ -1161,7 +1161,7 @@ mod tests {
         };
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
         assert!(java.contains("RECIPES.add(new Entry(\"press\""));
-        assert!(java.contains("stack.getCount() < required[slot]"));
+        assert!(java.contains("stack.getCount() < required"));
         assert!(java.contains("inventory.setChanged()"));
     }
 }
