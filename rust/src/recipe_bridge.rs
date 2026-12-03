@@ -808,7 +808,7 @@ fn qualified_java_call_arguments(source: &str, receiver: &str, method: &str) -> 
     use crate::source::java::{extract_balanced, strip_java_comments};
     let source = strip_java_comments(source);
     let pattern = crate::regex_cache::cached_regex(&format!(
-        r"\\b{}\\s*\\.\\s*{}\\s*\\(",
+        r"\b{}\s*\.\s*{}\s*\(",
         regex::escape(receiver),
         regex::escape(method),
     )).expect("qualified Java recipe call regex");
