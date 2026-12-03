@@ -385,7 +385,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             if (random.nextInt(280) == 45) {
                 int x = chunkX + random.nextInt(8) + 8;
                 int z = chunkZ + random.nextInt(8) + 8;
-                generateRadionTower(level, random, new BlockPos(x, surfaceY(level, x, z), z));
+                generateRadionTower(level, coralRandom, new BlockPos(x, surfaceY(level, x, z), z));
             }
         }
         return true;
@@ -767,6 +767,7 @@ mod tests {
         assert!(source.contains("int kind = coralRandom.nextInt(8);"));
         assert!(source.contains("generateCoralShape(level, coralRandom, pos, false, kind);"));
         assert!(source.contains("if (coralRandom.nextInt(4) == 0)"));
+        assert!(source.contains("generateRadionTower(level, coralRandom, new BlockPos"));
         assert!(source.contains("if (kind < 7 && validSeaFloor(level, pos, false))"));
         assert!(source.contains("if (!validSeaFloor(level, pos, true)) continue;"));
     }
