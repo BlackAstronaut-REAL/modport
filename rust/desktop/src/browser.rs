@@ -134,7 +134,7 @@ fn resource_discovery_category(path: &Path) -> Option<&'static str> {
                 "configured_feature" | "configured_features" | "placed_feature" | "placed_features"
                 | "configured_carver" | "configured_carvers" | "placed_carver" | "placed_carvers"
                 | "noise_settings" | "density_function" | "density_functions"
-                | "world_preset" | "world_preset" | "multi_noise_biome_source_parameter_list" => Some("Worldgen"),
+                | "world_preset" | "multi_noise_biome_source_parameter_list" => Some("Worldgen"),
                 _ => Some("Worldgen"),
             },
             "jukebox_song" | "jukebox_songs" => Some("Sounds"),
@@ -640,7 +640,7 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
 
     // Compiled-only legacy mods expose biome/dimension providers and registry
     // class ancestry through bytecode even when their original Java is absent.
-    let compiled_index = match scan_compiled_registrations(&source_roots) {
+    match scan_compiled_registrations(&source_roots) {
         Ok(index) => {
             for biome in scan_legacy_biomes(&index) {
                 add(discovery_entry(
@@ -704,7 +704,6 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
                     serde_json::to_value(&gui).unwrap_or(Value::Null),
                 ));
             }
-            Some(index)
         }
         Err(error) => {
             discovery_warnings.push(format!("Compiled discovery index could not be built for the browser: {error}"));
