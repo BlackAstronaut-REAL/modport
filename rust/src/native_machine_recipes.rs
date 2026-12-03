@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-use crate::native_gui::NativeGuiPlan;
+use crate::native_gui::{has_selection_sequence_buttons, NativeGuiPlan};
 use crate::recipe_bridge::{java_recipe_item_ref, source_field_registered_names};
 
 #[derive(Debug, Clone, Serialize)]
@@ -207,6 +207,9 @@ fn matching_mode(source: &str, ingredient_count: usize) -> String {
             let open = matched.as_str().rfind('{')? + matched.start();
             crate::source::java::extract_balanced(source, open, '{', '}').ok().map(|pair| pair.0)
         }).unwrap_or_default();
+    if method.contains("inputs.length == 9") && method.contains("inputs[8]") {
+        return "sequence".to_owned();
+    }
     if method.contains("foundIngots") || (method.contains("inputs[0]") && method.contains("inputs[1]") && method.contains("containsAll")) {
         return "hybrid".to_owned();
     }
@@ -365,8 +368,13 @@ pub fn discover_native_machine_recipes(
             if has_extra_catalyst {
                 linked.matching_mode = "unordered_catalyst".to_owned();
             }
-            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid" | "unordered_catalyst")
-                && (linked.ingredients.len() == input_slots || has_extra_catalyst) && input_slots > 0;
+            let sequence_supported = linked.matching_mode == "sequence"
+                && linked.ingredients.len() == 9
+                && input_slots == 3
+                && has_selection_sequence_buttons(gui);
+            linked.runtime_supported = sequence_supported
+                || (matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid" | "unordered_catalyst")
+                    && (linked.ingredients.len() == input_slots || has_extra_catalyst) && input_slots > 0);
             if !linked.runtime_supported {
                 linked.warnings.push(format!(
                     "Recipe has {} ingredient position(s) but the recovered GUI inventory exposes {} machine slot(s) before its output; source-specific processing (mixing, fuel, progress, or button actions) needs a dedicated adapter.",
@@ -443,9 +451,11 @@ public final class ModMachineRecipes {{
         int outputIndex = inventory.getContainerSize() - 1;
         for (Entry recipe : RECIPES) {
             int ingredientCount = recipe.ingredients().length;
-            boolean slotCountMatches = recipe.matching().equals("unordered_catalyst")
-                    ? ingredientCount + 1 == outputIndex
-                    : ingredientCount == outputIndex;
+            boolean slotCountMatches = !recipe.matching().equals("sequence") && (
+                    recipe.matching().equals("unordered_catalyst")
+                        ? ingredientCount + 1 == outputIndex
+                        : ingredientCount == outputIndex
+            );
             if (!recipe.machine().equals(machine) || !slotCountMatches) continue;
             int[] consumeFrom = match(recipe, inventory, outputIndex);
             if (consumeFrom == null) continue;
@@ -464,6 +474,46 @@ public final class ModMachineRecipes {{
             inventory.setChanged();
             return;
         }
+    }
+
+    public static boolean tickSequence(String machine, SimpleContainer inventory, int[] sequence, int sequenceSize) {
+        if (sequenceSize != 9 || inventory.getContainerSize() != 4) return false;
+        int outputIndex = inventory.getContainerSize() - 1;
+        for (Entry recipe : RECIPES) {
+            if (!recipe.machine().equals(machine) || !recipe.matching().equals("sequence")
+                    || recipe.ingredients().length != 9) continue;
+            boolean matches = true;
+            for (int step = 0; step < 9; step++) {
+                int slot = sequence[step];
+                if (slot < 0 || slot >= 3) { matches = false; break; }
+                ItemStack stack = inventory.getItem(slot);
+                String expected = recipe.ingredients()[step];
+                if (expected == null || expected.isEmpty() || stack.isEmpty() || !key(stack).equals(expected)) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (!matches) continue;
+            ItemStack output = inventory.getItem(outputIndex);
+            if (!output.isEmpty()) continue;
+            int[] consume = new int[3];
+            for (int step = 0; step < 3; step++) consume[sequence[step]]++;
+            boolean enough = true;
+            for (int slot = 0; slot < 3; slot++) {
+                if (inventory.getItem(slot).getCount() < consume[slot]) { enough = false; break; }
+            }
+            if (!enough) continue;
+            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
+            if (resultId == null) continue;
+            var resultItem = BuiltInRegistries.ITEM.get(resultId);
+            for (int slot = 0; slot < 3; slot++) {
+                if (consume[slot] > 0) inventory.getItem(slot).shrink(consume[slot]);
+            }
+            inventory.setItem(outputIndex, new ItemStack(resultItem, recipe.resultCount()));
+            inventory.setChanged();
+            return true;
+        }
+        return false;
     }
 
     private static int[] match(Entry recipe, SimpleContainer inventory, int inputCount) {
@@ -625,7 +675,7 @@ mod tests {
             slots: (0..5).map(|index| crate::native_gui::NativeGuiSlot {
                 index, x: (index as i32) * 18, y: 20,
             }).collect(),
-            associated_blocks: vec!["module_creator".into()], warnings: Vec::new(),
+            associated_blocks: vec!["module_creator".into()], buttons: Vec::new(), warnings: Vec::new(),
         };
         let plans = discover_native_machine_recipes(
             &[root.to_path_buf()], "oldmod", "newmod", &[], &[gui]
@@ -665,6 +715,8 @@ mod tests {
         assert!(java.contains("\"unordered_catalyst\""));
         assert!(java.contains("ingredientCount + 1 == outputIndex"));
         assert!(java.contains("consumed[inputCount - 1] = 1"));
+        assert!(java.contains("public static boolean tickSequence"));
+        assert!(java.contains("consume[sequence[step]]++"));
     }
 
     #[test]
