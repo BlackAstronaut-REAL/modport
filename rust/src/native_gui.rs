@@ -21,6 +21,16 @@ pub struct NativeGuiSlot {
     pub y: i32,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeGuiButton {
+    pub id: i32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub packet_class: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeGuiPlan {
     pub key: String,
@@ -33,6 +43,7 @@ pub struct NativeGuiPlan {
     pub image_width: u32,
     pub image_height: u32,
     pub slots: Vec<NativeGuiSlot>,
+    pub buttons: Vec<NativeGuiButton>,
     pub associated_blocks: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -219,6 +230,74 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
     result
 }
 
+fn gui_coordinate_offset(source: &str, variable: &str, gui_axis: &str) -> Option<i32> {
+    let pattern = crate::regex_cache::cached_regex(&format!(
+        r"\\b{}\\s*=\\s*this\\.[A-Za-z_$][A-Za-z0-9_$]*\\s*\\+\\s*(-?\\d+)",
+        regex::escape(variable)
+    )).ok()?;
+    let _ = gui_axis;
+    pattern.captures(source)?.get(1)?.as_str().parse().ok()
+}
+
+/// Recover simple click targets which send a packet with a constant final
+/// integer argument. This covers legacy GUI button patterns without assuming
+/// a specific packet or screen class.
+fn gui_buttons(source: &str) -> Vec<NativeGuiButton> {
+    if source.is_empty() { return Vec::new(); }
+    let source = crate::source::java::strip_java_comments(source);
+    let rect_pattern = crate::regex_cache::cached_regex(
+        r"\\bisInRect\\s*\\(\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,"
+    ).expect("static GUI click-rectangle regex");
+    let packet_pattern = crate::regex_cache::cached_regex(
+        r"new\\s+(Packet[A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+    ).expect("static GUI packet-constructor regex");
+    let mut result = Vec::new();
+    let mut seen = BTreeSet::new();
+    for rect in rect_pattern.captures_iter(&source) {
+        let Some(matched) = rect.get(0) else { continue };
+        let Some(x_name) = rect.get(1).map(|value| value.as_str()) else { continue };
+        let Some(y_name) = rect.get(2).map(|value| value.as_str()) else { continue };
+        let Some(x) = gui_coordinate_offset(&source, x_name, "x") else { continue };
+        let Some(y) = gui_coordinate_offset(&source, y_name, "y") else { continue };
+        let Some(width) = rect.get(3).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue };
+        let Some(height) = rect.get(4).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue };
+        let tail = &source[matched.end()..];
+        let branch_end = ["else if", "else"].iter()
+            .filter_map(|needle| tail.find(needle))
+            .min().unwrap_or(tail.len());
+        let branch = &tail[..branch_end];
+        let Some(packet) = packet_pattern.captures(branch) else { continue };
+        let Some(packet_class) = packet.get(1).map(|value| value.as_str().to_owned()) else { continue };
+        let Some(packet_match) = packet.get(0) else { continue };
+        let open = packet_match.end().saturating_sub(1);
+        let Ok((args, _)) = extract_balanced(branch, open, '(', ')') else { continue };
+        let args = crate::source::java::split_top_level(&args, ',');
+        let Some(id) = args.last().and_then(|value| value.trim().parse::<i32>().ok()) else { continue };
+        let key = (id, x, y, width, height, packet_class.clone());
+        if seen.insert(key) {
+            result.push(NativeGuiButton { id, x, y, width, height, packet_class });
+        }
+    }
+    result.sort_by_key(|button| (button.id, button.y, button.x));
+    result
+}
+
+/// True when a GUI exposes the three ordered ingredient-selection actions
+/// used by legacy recipe-sequence machines.
+pub fn has_selection_sequence_buttons(gui: &NativeGuiPlan) -> bool {
+    let mut packet = None::<&str>;
+    let mut ids = BTreeSet::new();
+    for button in &gui.buttons {
+        if let Some(existing) = packet {
+            if existing != button.packet_class { return false; }
+        } else {
+            packet = Some(&button.packet_class);
+        }
+        ids.insert(button.id);
+    }
+    [0, 1, 2].iter().all(|id| ids.contains(id))
+}
+
 fn linked_block_key(block_id: &str, gui_id: &str) -> String {
     format!("{}_{}", snake(block_id), snake(gui_id))
 }
@@ -278,12 +357,17 @@ pub fn discover_block_guis(
                 warnings.push(format!("Could not resolve a static texture for GUI screen {}.", source_screen_class));
             }
             let slots = slots(menu_text);
+            let buttons = gui_buttons(screen_text);
             if slots.is_empty() && handler.menu.is_some() {
                 warnings.push(format!("No legacy Slot positions were recovered from container {}.", source_menu_class));
             }
-            warnings.push(
-                "Custom button actions, progress bars, dynamic widgets, container predicates, recipes and machine-specific transfer logic are not reconstructed by the generated compatibility screen.".to_owned()
-            );
+            if buttons.is_empty() {
+                warnings.push(
+                    "Custom button actions, progress bars, dynamic widgets, container predicates, recipes and machine-specific transfer logic are not reconstructed by the generated compatibility screen.".to_owned()
+                );
+            } else {
+                warnings.push(format!("Recovered {} packet-backed GUI click target(s); only recognized ingredient-selection sequences are wired to native machine recipes.", buttons.len()));
+            }
             warnings.push(
                 "The generated GUI uses a generic block inventory; source TileEntity data fields and NBT semantics remain a separate behavior-porting task.".to_owned()
             );
@@ -304,6 +388,7 @@ pub fn discover_block_guis(
                 image_width: width,
                 image_height: height,
                 slots,
+                buttons,
                 associated_blocks: vec![block_id.clone()],
                 warnings,
             });
@@ -334,6 +419,37 @@ mod tests {
         code.resize(100, 0);
         let instructions = vec![Instruction { offset: 0, opcode: 0xab, mnemonic: "lookupswitch", operands: Vec::new() }];
         assert_eq!(switch_targets(&code, &instructions), vec![(0, 40), (1, 65)]);
+    }
+
+    #[test]
+    fn recovers_packet_backed_gui_selection_buttons() {
+        let source = r#"
+            class ExampleScreen {
+                void mouseClicked(int mouseX, int mouseY) {
+                    int buttonX = this.leftPos + 43;
+                    int button0Y = this.topPos + 11;
+                    if (GuiUtil.isInRect(buttonX, button0Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketMixTable(pos, currentMixLevel, 0));
+                    } else if (GuiUtil.isInRect(buttonX, button1Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketMixTable(pos, currentMixLevel, 1));
+                    } else if (GuiUtil.isInRect(buttonX, button2Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketMixTable(pos, currentMixLevel, 2));
+                    }
+                }
+                int button1Y = this.topPos + 33;
+                int button2Y = this.topPos + 55;
+            }
+        "#;
+        let buttons = gui_buttons(source);
+        assert_eq!(buttons.len(), 3);
+        assert_eq!(buttons[0].id, 0);
+        assert_eq!(buttons[0].x, 43);
+        assert_eq!(buttons[0].y, 11);
+        assert_eq!(buttons[1].id, 1);
+        assert_eq!(buttons[1].y, 33);
+        assert_eq!(buttons[2].id, 2);
+        assert_eq!(buttons[2].y, 55);
+        assert!(buttons.iter().all(|button| button.packet_class == "PacketMixTable"));
     }
 
     #[test]
@@ -634,6 +750,7 @@ pub fn discover_compiled_block_guis(
                 image_width: width.unwrap_or(176),
                 image_height: height.unwrap_or(166),
                 slots,
+                buttons: Vec::new(),
                 associated_blocks: vec![block_id.clone()],
                 warnings,
             });
@@ -713,6 +830,7 @@ fn discover_enum_registered_guis(
                     image_width: width.unwrap_or(176),
                     image_height: height.unwrap_or(166),
                     slots,
+                    buttons: Vec::new(),
                     associated_blocks: linked,
                     warnings,
                 });
