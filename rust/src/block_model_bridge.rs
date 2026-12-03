@@ -1594,20 +1594,25 @@ mod tests {
         // The factory platform and murkplank slab state keys carry a constant
         // variant=default field in addition to the bottom/top half selector.
         for registry in ["factory_platform_half", "murkplank_half"] {
+            let (bottom_model, upper_model) = if registry == "factory_platform_half" {
+                ("factory_platform_half", "factory_platform_upper")
+            } else {
+                ("murkplank_half", "murkplank_upper")
+            };
             let mut variants = Map::new();
             variants.insert(
                 "half=bottom,variant=default".to_owned(),
-                json!({"model": format!("demo:block/{registry}")}),
+                json!({"model": format!("demo:block/{bottom_model}")}),
             );
             variants.insert(
                 "half=top,variant=default".to_owned(),
-                json!({"model": format!("demo:block/{registry}_upper")}),
+                json!({"model": format!("demo:block/{upper_model}")}),
             );
             fs::write(
                 states.join(format!("{registry}.json")),
                 serde_json::to_vec(&json!({"variants": variants})).unwrap(),
             ).unwrap();
-            for model_name in [registry.to_owned(), format!("{registry}_upper")] {
+            for model_name in [bottom_model, upper_model] {
                 fs::write(
                     models.join(format!("{model_name}.json")),
                     serde_json::to_vec(&json!({
@@ -1648,10 +1653,10 @@ mod tests {
             assert!(variants.keys().all(|key| !key.contains("variant=")));
             let target_assets = output.join("src/main/resources/assets/ported");
             let copied_half: Value = serde_json::from_slice(
-                &fs::read(target_assets.join(format!("models/block/{registry}.json"))).unwrap()
+                &fs::read(target_assets.join(format!("models/block/{bottom_model}.json"))).unwrap()
             ).unwrap();
             let copied_upper: Value = serde_json::from_slice(
-                &fs::read(target_assets.join(format!("models/block/{registry}_upper.json"))).unwrap()
+                &fs::read(target_assets.join(format!("models/block/{upper_model}.json"))).unwrap()
             ).unwrap();
             assert_eq!(copied_half["parent"], "minecraft:block/slab");
             assert_eq!(copied_upper["parent"], "minecraft:block/slab_top");
