@@ -1031,6 +1031,13 @@ mod tests {
         );
         assert_eq!(plans.len(), 1);
         assert!(plans[0].west_blocks.contains_key("seastone"));
+        // These coral/radion blocks are referenced only by CoralGenerator,
+        // reached through biome.decorate() calls, not by the biome class.
+        assert!(plans[0].west_blocks.contains_key("roughCoral"));
+        assert!(plans[0].west_blocks.contains_key("darkRoughCoral"));
+        assert!(plans[0].west_blocks.contains_key("superRoughCoral"));
+        assert!(plans[0].west_blocks.contains_key("radionOre"));
+        assert!(plans[0].west_blocks.contains_key("radionPillar"));
         assert!(plans[0].west_blocks.contains_key("seaClay"));
         assert!(plans[0].west_blocks.contains_key("denseKelp"));
         assert!(plans[0].east_blocks.contains_key("igneousSeastone"));
