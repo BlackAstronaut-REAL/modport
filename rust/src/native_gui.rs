@@ -538,6 +538,78 @@ mod tests {
     }
 
     #[test]
+    fn recovers_enum_dispatched_source_gui_handlers_and_packet_buttons() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("GuiHandler.java"), r#"
+            class GuiHandler implements IGuiHandler {
+                Object getServerGuiElement() {
+                    switch (gui) {
+                        case CHEMISTRY_TABLE:
+                            result = new ContainerChemistryTable();
+                            break;
+                    }
+                    return result;
+                }
+                Object getClientGuiElement() {
+                    switch (gui) {
+                        case CHEMISTRY_TABLE:
+                            result = new GuiChemistryTable();
+                            break;
+                    }
+                    return result;
+                }
+                enum RegisteredGuis {
+                    CHEMISTRY_TABLE(85, true);
+                    private final int id;
+                    private final boolean requiresBlock;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ContainerChemistryTable.java"), r#"
+            class ContainerChemistryTable {
+                void slots() {
+                    addSlotToContainer(new Slot(tile, 0, 18, 12));
+                    addSlotToContainer(new Slot(tile, 1, 18, 34));
+                    addSlotToContainer(new Slot(tile, 2, 18, 56));
+                    addSlotToContainer(new Slot(tile, 3, 142, 35));
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("GuiChemistryTable.java"), r#"
+            class GuiChemistryTable {
+                ResourceLocation texture = new ResourceLocation("lostinfinity", "textures/gui/chemistry_table.png");
+                int xSize = 176, ySize = 166;
+                void mouseClicked(int mouseX, int mouseY) {
+                    int buttonX = this.guiLeft + 43;
+                    int button0Y = this.guiTop + 11;
+                    int button1Y = this.guiTop + 33;
+                    int button2Y = this.guiTop + 55;
+                    if (GuiUtil.isInRect(buttonX, button0Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketChemistryTable(pos, level, 0));
+                    } else if (GuiUtil.isInRect(buttonX, button1Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketChemistryTable(pos, level, 1));
+                    } else if (GuiUtil.isInRect(buttonX, button2Y, 14, 17, mouseX, mouseY)) {
+                        send(new PacketChemistryTable(pos, level, 2));
+                    }
+                }
+            }
+        "#).unwrap();
+
+        let plans = discover_block_guis(
+            &[temp.path().to_path_buf()],
+            &[("chemistry_table".to_owned(), "BlockChemistryTable".to_owned())],
+        ).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].source_menu_class, "ContainerChemistryTable");
+        assert_eq!(plans[0].source_screen_class, "GuiChemistryTable");
+        assert_eq!(plans[0].source_gui_id, "85");
+        assert_eq!(plans[0].slots.len(), 4);
+        assert_eq!(plans[0].buttons.len(), 3);
+        assert!(has_selection_sequence_buttons(&plans[0]));
+    }
+
+    #[test]
     fn recovers_packet_backed_gui_selection_buttons() {
         let source = r#"
             class ExampleScreen {
