@@ -557,12 +557,15 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         int color = molten ? 6 + random.nextInt(4) : random.nextInt(16);
         BlockState outer = metadataState(outerKey, color);
         BlockState inner = metadataState(innerKey, color);
-        int height = 5 + random.nextInt(13);
+        boolean sourceUsesUnseededShapeRandom = (!molten && (kind == 0 || kind == 3))
+            || (molten && (kind == 0 || kind == 2));
+        RandomSource shapeRandom = sourceUsesUnseededShapeRandom ? RandomSource.create() : random;
+        int height = 5 + shapeRandom.nextInt(13);
         if (kind == 0 || kind == 5) {
             for (int y = 0; y < height; y++) {
                 set(level, origin.above(y), inner);
-                if (y > height / 2 && random.nextInt(3) == 0) {
-                    int dx = random.nextBoolean() ? 1 : -1;
+                if (y > height / 2 && shapeRandom.nextInt(3) == 0) {
+                    int dx = shapeRandom.nextBoolean() ? 1 : -1;
                     int dz = dx == 0 ? 1 : 0;
                     for (int n = 1; n <= 3; n++) set(level, origin.offset(dx * n, y, dz * n), outer);
                 }
@@ -583,7 +586,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             BlockPos cursor = origin;
             for (int y = 0; y < height; y++) {
                 set(level, cursor, inner);
-                if (y % 2 == 1) cursor = cursor.offset(random.nextInt(3) - 1, 1, random.nextInt(3) - 1);
+                if (y % 2 == 1) cursor = cursor.offset(shapeRandom.nextInt(3) - 1, 1, random.nextInt(3) - 1);
                 else cursor = cursor.above();
             }
         } else if (kind == 4) {
