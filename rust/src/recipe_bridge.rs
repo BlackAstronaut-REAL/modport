@@ -271,6 +271,31 @@ mod tests {
     }
 
     #[test]
+    fn resolves_legacy_armor_set_members_by_qualified_field() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path()).unwrap();
+        std::fs::write(temp.path().join("ArmorInit.java"), r#"
+            class ArmorInit {
+                static ArmorSet vampyreonPrimeSet;
+                static ArmorSet spectrosPrimeSet;
+                static {
+                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
+                    spectrosPrimeSet = new ArmorSet("Spectros_prime", ItemSpectrosPrimeArmor.class);
+                }
+            }
+        "#).unwrap();
+        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
+        assert_eq!(
+            java_recipe_item_ref("ArmorInit.vampyreonPrimeSet.helmet", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:vampyreon_prime_helmet"
+        );
+        assert_eq!(
+            java_recipe_item_ref("ArmorInit.spectrosPrimeSet.chestplate", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:spectros_prime_chestplate"
+        );
+    }
+
+    #[test]
     fn maps_custom_and_vanilla_item_block_references() {
         let map = item_map();
         assert_eq!(recipe_ref(&json!("demo:iron_ingot"), &map, "demo", "converted"), "CUSTOM:IronIngot");
@@ -974,7 +999,7 @@ pub fn source_field_registered_names(
     java_files.sort();
 
     let mut combined = String::new();
-    for path in java_files {
+    for path in &java_files {
         if let Ok(bytes) = fs::read(path) {
             combined.push_str(&String::from_utf8_lossy(&bytes));
             combined.push('\n');
@@ -1022,6 +1047,37 @@ pub fn source_field_registered_names(
             field_map.entry(field.to_owned()).or_default().insert(registry);
         }
     }
+
+    // Legacy armor sets often register their four concrete items through
+    // registerAll(set.getArmor()) instead of registerItem(field, name).
+    // Recover the qualified ArmorSet field and its constructor name so
+    // expressions such as ArmorInit.vampyreonPrimeSet.helmet resolve uniquely.
+    let armor_set_assignment = crate::regex_cache::cached_regex(
+        r#"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ArmorSet\s*\(\s*"([^"]+)""#
+    ).expect("static legacy ArmorSet assignment regex");
+    let class_name_pattern = crate::regex_cache::cached_regex(
+        r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).expect("static Java class name regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = class_name_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned())
+            .or_else(|| path.file_stem().and_then(|value| value.to_str()).map(str::to_owned))
+            .unwrap_or_default();
+        if class_name.is_empty() { continue; }
+        for capture in armor_set_assignment.captures_iter(&source) {
+            let Some(set_field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(set_name) = capture.get(2).map(|value| value.as_str()) else { continue };
+            let base = snake_name(set_name);
+            if base.is_empty() { continue; }
+            for part in ["helmet", "chestplate", "leggings", "boots"] {
+                field_map.entry(format!("{class_name}.{set_field}.{part}"))
+                    .or_default().insert(format!("{base}_{part}"));
+            }
+        }
+    }
     field_map
 }
 
@@ -1066,6 +1122,18 @@ pub fn java_recipe_item_ref(
     let normalized = normalize_java_item_ref(&expression);
     if normalized == "AIR" {
         return "Items.AIR".to_owned();
+    }
+    // Prefer a fully-qualified source field when one exists; this matters
+    // for legacy ArmorSet members whose leaf names repeat across every set.
+    if let Some(registries) = field_map.get(&normalized) {
+        for registry in registries {
+            if let Some(element) = registry_to_element.get(&compact_registry(registry)) {
+                return format!("CUSTOM:{element}");
+            }
+        }
+        if let Some(registry) = registries.iter().next() {
+            return format!("CUSTOM:{registry}");
+        }
     }
     let parts: Vec<&str> = normalized.split('.').collect();
     if let Some(name) = parts.last().copied() {
