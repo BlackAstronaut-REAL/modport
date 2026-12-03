@@ -1063,6 +1063,52 @@ pub fn source_blockstate_native_shape(
 }
 
 
+
+/// Recover a source blockstate property whose values are non-negative integers.
+/// Legacy content such as variable coral, ore clusters and inkable floor variants
+/// uses custom integer properties which do not exist on a vanilla Block. Emitting
+/// the variant JSON without registering the same property makes every placed
+/// state resolve to the missing model, even though the model and texture files
+/// were copied correctly.
+pub fn source_blockstate_integer_property(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    registry: &str,
+) -> Option<(String, i32, i32)> {
+    let registry = snake_case(registry);
+    const BUILTIN_PROPERTIES: &[&str] = &[
+        "active", "age", "axis", "east", "facing", "half", "north",
+        "shape", "south", "type", "up", "waterlogged", "west", "variant",
+    ];
+    for root in source_roots {
+        let bases = [
+            root.join("src/main/resources/assets").join(source_modid),
+            root.join("assets").join(source_modid),
+        ];
+        for base in bases {
+            let state_path = base.join("blockstates").join(format!("{registry}.json"));
+            let Some(state) = read_json(&state_path) else { continue };
+            let mut properties = BTreeMap::<String, BTreeSet<String>>::new();
+            collect_variant_property_values(&state, &mut properties);
+            for (property, values) in properties {
+                if BUILTIN_PROPERTIES.contains(&property.as_str()) || values.len() < 2 {
+                    continue;
+                }
+                let numbers = values.iter()
+                    .map(|value| value.parse::<i32>())
+                    .collect::<std::result::Result<Vec<_>, _>>();
+                let Ok(numbers) = numbers else { continue };
+                let Some(minimum) = numbers.iter().min().copied() else { continue };
+                let Some(maximum) = numbers.iter().max().copied() else { continue };
+                if minimum >= 0 && maximum > minimum {
+                    return Some((property, minimum, maximum));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Option<&str>) -> Value {
     fn normalize_wall_value(value: &mut Value) {
         match value {
@@ -1103,19 +1149,32 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
         }
     }
 
-    fn visit(value: &mut Value, native_shape: Option<&str>) {
+    // A property that has exactly one possible value across the entire
+    // blockstate cannot select between models. Legacy blocks frequently retain
+    // inert "variant=default" keys, but the generated vanilla Block has no such
+    // property. Drop only that redundant key instead of registering a fake
+    // enum or leaving an unbakeable variant.
+    let mut source_properties = BTreeMap::<String, BTreeSet<String>>::new();
+    collect_variant_property_values(&payload, &mut source_properties);
+    let drop_fixed_variant = source_properties.get("variant")
+        .is_some_and(|values| values.len() == 1);
+
+    fn visit(value: &mut Value, native_shape: Option<&str>, drop_fixed_variant: bool) {
         match value {
             Value::Object(map) => {
                 if let Some(Value::Object(variants)) = map.get_mut("variants") {
                     let mut normalized = Map::new();
                     for (key, variant) in std::mem::take(variants) {
                         let next_key = key.split(',')
-                            .map(|part| {
+                            .filter_map(|part| {
                                 let Some((property, raw_value)) = part.split_once('=') else {
-                                    return part.to_owned();
+                                    return Some(part.to_owned());
                                 };
                                 let mut property = property.trim().to_owned();
                                 let mut value = raw_value.trim().to_owned();
+                                if property == "variant" && drop_fixed_variant {
+                                    return None;
+                                }
                                 if native_shape == Some("slab")
                                     && property == "half"
                                     && matches!(value.as_str(), "bottom" | "top" | "double")
@@ -1131,7 +1190,7 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
                                         other => other,
                                     }).collect::<Vec<_>>().join("|");
                                 }
-                                format!("{property}={value}")
+                                Some(format!("{property}={value}"))
                             })
                             .collect::<Vec<_>>()
                             .join(",");
@@ -1146,18 +1205,18 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
                     }
                 }
                 for child in map.values_mut() {
-                    visit(child, native_shape);
+                    visit(child, native_shape, drop_fixed_variant);
                 }
             }
             Value::Array(values) => {
                 for child in values {
-                    visit(child, native_shape);
+                    visit(child, native_shape, drop_fixed_variant);
                 }
             }
             _ => {}
         }
     }
-    visit(&mut payload, native_shape);
+    visit(&mut payload, native_shape, drop_fixed_variant);
     payload
 }
 
