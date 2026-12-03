@@ -217,6 +217,12 @@ fn matching_mode(source: &str, ingredient_count: usize) -> String {
     if method.contains("foundIngots") || (method.contains("inputs[0]") && method.contains("inputs[1]") && method.contains("containsAll")) {
         return "hybrid".to_owned();
     }
+    // Fossil Combiner first compares every recipe value against the input
+    // at the same index (including empty slots), then uses containsAll only
+    // as a final aggregate check. Preserve that positional layout.
+    if method.contains("neededInputs.get(k)") && method.contains("inputs[k]") {
+        return "ordered".to_owned();
+    }
     if method.contains("foundInputs") && method.contains("neededInputs") && method.contains("containsAll") {
         return "unordered".to_owned();
     }
@@ -984,6 +990,29 @@ mod tests {
         assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
         assert!(java.contains("fuel.shrink(1)"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
+    }
+
+    #[test]
+    fn fossil_combiner_preserves_positional_empty_recipe_slots() {
+        let source = r#"
+            class FossilCombinerRecipes {
+                public static ItemStack getResult(ItemStack... inputs) {
+                    ArrayList<ItemStack> foundInputs = new ArrayList();
+                    ArrayList<ItemStack> neededInputs = new ArrayList();
+                    if (recipe.values.length == 15) {
+                        for (int k = 0; k < 15; ++k) {
+                            ItemStack stack = (ItemStack)neededInputs.get(k);
+                            if (stack.func_77969_a(inputs[k]) || inputs[k].func_190926_b() && stack.func_190926_b()) {
+                                foundInputs.add(stack);
+                            }
+                        }
+                        if (foundInputs.containsAll(neededInputs)) return new ItemStack(recipe.result);
+                    }
+                    return null;
+                }
+            }
+        "#;
+        assert_eq!(matching_mode(source, 15), "ordered");
     }
 
     #[test]
