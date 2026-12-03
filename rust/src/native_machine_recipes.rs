@@ -31,6 +31,7 @@ pub struct NativeMachineRecipePlan {
     pub result_item: String,
     pub result_count: u32,
     pub matching_mode: String,
+    pub catalyst_item: Option<String>,
     pub associated_blocks: Vec<String>,
     pub gui_slot_count: usize,
     pub runtime_supported: bool,
@@ -279,6 +280,7 @@ fn parse_recipe_declarations(
             result_item,
             result_count: 1,
             matching_mode: mode,
+            catalyst_item: None,
             associated_blocks: Vec::new(),
             gui_slot_count: 0,
             runtime_supported: false,
@@ -354,20 +356,27 @@ pub fn discover_native_machine_recipes(
             linked.associated_blocks = gui.associated_blocks.clone();
             linked.gui_slot_count = gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0);
             let input_slots = linked.gui_slot_count.saturating_sub(1);
-            let has_extra_catalyst = linked.matching_mode == "unordered"
+            let container_source = sources.iter()
+                .find(|(name, _, _)| name == gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class))
+                .map(|(_, _, source)| source.as_str()).unwrap_or("");
+            let has_catalyst_slot = linked.matching_mode == "unordered"
                 && linked.ingredients.len() + 1 == input_slots
                 && gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class).starts_with("Container")
-                && {
-                    // Crafting-result containers expose a separate output inventory and update it
-                    // as the player changes the ordinary input grid.
-                    let container_source = sources.iter()
-                        .find(|(name, _, _)| name == gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class))
-                        .map(|(_, _, source)| source.as_str()).unwrap_or("");
-                    container_source.contains("InventoryCraftResult") && container_source.contains("updateOutput")
-                };
-            if has_extra_catalyst {
-                linked.matching_mode = "unordered_catalyst".to_owned();
+                && container_source.contains("InventoryCraftResult")
+                && container_source.contains("updateOutput");
+            if has_catalyst_slot {
+                let catalyst_field = Regex::new(r"\\bItemInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+                    .unwrap().captures(container_source)
+                    .and_then(|capture| capture.get(1))
+                    .map(|capture| format!("ItemInit.{}", capture.as_str()));
+                linked.catalyst_item = catalyst_field.and_then(|field| {
+                    resolve_item_expression(&field, &fields, &exact, source_modid, target_modid)
+                });
+                if linked.catalyst_item.is_some() {
+                    linked.matching_mode = "unordered_catalyst".to_owned();
+                }
             }
+            let has_extra_catalyst = linked.matching_mode == "unordered_catalyst";
             let sequence_supported = linked.matching_mode == "sequence"
                 && linked.ingredients.len() == 9
                 && input_slots == 3
@@ -405,6 +414,7 @@ pub fn write_machine_recipe_resources(
             "result": recipe.result_item,
             "count": recipe.result_count,
             "matching": recipe.matching_mode,
+            "catalyst": recipe.catalyst_item,
             "runtime_supported": recipe.runtime_supported
         });
         fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&payload)?))?;
@@ -425,7 +435,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 
 public final class ModMachineRecipes {{
-    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching) {{}}
+    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching, String catalyst) {{}}
     private static final List<Entry> RECIPES = new ArrayList<>();
     static {{
 "#);
@@ -433,9 +443,10 @@ public final class ModMachineRecipes {{
         let ingredients = recipe.ingredients.iter().map(|ingredient| format!("\"{}\"", ingredient.item.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
         let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
         body.push_str(&format!(
-            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\"));\n",
+            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\", \"{catalyst}\"));\n",
             machine = recipe.machine_id, ingredients = ingredients, counts = counts,
-            result = recipe.result_item, count = recipe.result_count, matching = recipe.matching_mode
+            result = recipe.result_item, count = recipe.result_count, matching = recipe.matching_mode,
+            catalyst = recipe.catalyst_item.as_deref().unwrap_or("")
         ));
     }
     body.push_str(r#"    }
@@ -543,7 +554,8 @@ public final class ModMachineRecipes {{
             if (expected.length + 1 != inputCount) return null;
             if (!matchUnordered(expected, required, inventory, consumed, 0, expected.length, 0, expected.length)) return null;
             ItemStack catalyst = inventory.getItem(inputCount - 1);
-            if (catalyst.isEmpty()) return null;
+            if (recipe.catalyst() == null || recipe.catalyst().isEmpty()
+                    || catalyst.isEmpty() || !key(catalyst).equals(recipe.catalyst())) return null;
             consumed[inputCount - 1] = 1;
             return consumed;
         }
@@ -683,6 +695,7 @@ mod tests {
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].matching_mode, "unordered_catalyst");
         assert!(plans[0].runtime_supported);
+        assert_eq!(plans[0].catalyst_item.as_deref(), Some("newmod:module_container"));
         assert_eq!(plans[0].associated_blocks, vec!["module_creator"]);
     }
 
@@ -696,7 +709,7 @@ mod tests {
                     item: Some(format!("newmod:item_{index}")), count: 1,
                 }).collect(),
                 result_item: "newmod:prime_helmet".into(), result_count: 1,
-                matching_mode: "hybrid".into(), associated_blocks: vec!["modulator".into()],
+                matching_mode: "hybrid".into(), catalyst_item: None, associated_blocks: vec!["modulator".into()],
                 gui_slot_count: 7, runtime_supported: true, warnings: Vec::new(),
             },
             NativeMachineRecipePlan {
@@ -706,7 +719,7 @@ mod tests {
                     item: Some(format!("newmod:ingredient_{index}")), count: 1,
                 }).collect(),
                 result_item: "newmod:module_power".into(), result_count: 1,
-                matching_mode: "unordered_catalyst".into(), associated_blocks: vec!["module_creator".into()],
+                matching_mode: "unordered_catalyst".into(), catalyst_item: Some("newmod:module_container".into()), associated_blocks: vec!["module_creator".into()],
                 gui_slot_count: 5, runtime_supported: true, warnings: Vec::new(),
             },
         ];
@@ -715,6 +728,7 @@ mod tests {
         assert!(java.contains("\"unordered_catalyst\""));
         assert!(java.contains("ingredientCount + 1 == outputIndex"));
         assert!(java.contains("consumed[inputCount - 1] = 1"));
+        assert!(java.contains("!key(catalyst).equals(recipe.catalyst())"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("consume[sequence[step]]++"));
     }
@@ -728,7 +742,7 @@ mod tests {
                 NativeMachineIngredient { item: Some("newmod:ore".into()), count: 2 },
                 NativeMachineIngredient { item: None, count: 0 },
             ],
-            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(),
+            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(), catalyst_item: None,
             associated_blocks: vec!["press".into()], gui_slot_count: 3, runtime_supported: true, warnings: Vec::new(),
         };
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
