@@ -209,7 +209,7 @@ fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
 fn slots(source: &str) -> Vec<NativeGuiSlot> {
     let source = crate::source::java::strip_java_comments(source);
     let pattern = crate::regex_cache::cached_regex(
-        r"new\s+[A-Za-z_$][A-Za-z0-9_$]*Slot[A-Za-z0-9_$]*\s*\("
+        r"new\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\s*\("
     ).expect("static GUI slot-constructor regex");
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
