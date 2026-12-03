@@ -328,11 +328,20 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         return level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
     }
 
+    // CoralGenerator checks the biome's topBlock (seasand/heatsand), not
+    // the deeper terrainBlock. Keep that predicate distinct from the spire
+    // generators, whose source explicitly accepts either block.
     private static boolean validSeaFloor(WorldGenLevel level, BlockPos pos, boolean molten) {
         String side = molten ? "molten_" : "shadow_";
         BlockState below = level.getBlockState(pos.below());
-        return sameBlock(below, state(side + (molten ? "heatsand" : "seasand")))
-            || sameBlock(below, state(side + (molten ? "igneous_seastone" : "seastone")));
+        return sameBlock(below, state(side + (molten ? "heatsand" : "seasand")));
+    }
+
+    private static boolean validSpireFloor(WorldGenLevel level, BlockPos pos, boolean molten) {
+        String side = molten ? "molten_" : "shadow_";
+        return validSeaFloor(level, pos, molten)
+            || sameBlock(level.getBlockState(pos.below()),
+                state(side + (molten ? "igneous_seastone" : "seastone")));
     }
 
     @Override
@@ -423,7 +432,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     }
 
     private static void generateClaySpire(WorldGenLevel level, RandomSource random, BlockPos pos) {
-        if (!validSeaFloor(level, pos, false)) return;
+        if (!validSpireFloor(level, pos, false)) return;
         BlockPos current = pos;
         boolean shiftLast = true;
         int height = 15 + random.nextInt(34);
@@ -447,7 +456,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     }
 
     private static void generatePearlHouse(WorldGenLevel level, RandomSource random, BlockPos pos) {
-        if (!validSeaFloor(level, pos, true)) return;
+        if (!validSpireFloor(level, pos, true)) return;
         BlockPos current = pos;
         boolean shiftLast = true;
         int height = 35 + random.nextInt(30);
@@ -729,6 +738,24 @@ mod tests {
         assert_eq!(plans.len(), 1);
         assert!(plans[0].west_blocks.contains_key("seastone"));
         assert!(plans[0].east_blocks.contains_key("igneousSeastone"));
+    }
+
+    #[test]
+    fn coral_and_spire_floor_predicates_match_legacy_biome_contracts() {
+        let source = feature_java("com.example.demo", "demo", &LegacyBiomeDecorationPlan {
+            generator_class: "ChunkGeneratorShadowSea".to_owned(),
+            threshold_block_x: 1600,
+            west_biome: "demo:shadowsea".to_owned(),
+            east_biome: "demo:moltensea".to_owned(),
+            west_blocks: BTreeMap::new(),
+            east_blocks: BTreeMap::new(),
+        });
+        assert!(source.contains("return sameBlock(below, state(side + (molten ? \\"heatsand\\" : \\"seasand\\")));"));
+        assert!(source.contains("private static boolean validSpireFloor"));
+        assert!(source.contains("if (!validSpireFloor(level, pos, false)) return;"));
+        assert!(source.contains("if (!validSpireFloor(level, pos, true)) return;"));
+        assert!(source.contains("if (validSeaFloor(level, pos, false))"));
+        assert!(source.contains("if (!validSeaFloor(level, pos, true)) continue;"));
     }
 
     #[test]
