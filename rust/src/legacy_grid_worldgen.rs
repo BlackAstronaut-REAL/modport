@@ -1744,6 +1744,11 @@ mod tests {
             .join("tests/fixtures/lis_fixed_worldgen");
         let index = crate::compiled_registry::scan_compiled_registrations(&[fixture.clone()]).unwrap();
         let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        assert_eq!(
+            crate::legacy_biome::biome_for_provider(&index, "BiomeProviderCartographerRealm", &biomes).as_deref(),
+            Some("cartographerrealm")
+        );
         let plans = scan_legacy_cartographer_generators(&[fixture.join("source")], &dimensions);
 
         assert_eq!(

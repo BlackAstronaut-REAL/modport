@@ -296,6 +296,7 @@ jobs:
               $cartographer = Get-Content -Raw $cartographerPath | ConvertFrom-Json
               if ($cartographer.generator.type -ne "smoke_mod:legacy_grid") { throw "Cartographer Realm $cartographerLayer did not select its custom room generator." }
               if ($null -eq $cartographer.generator.cartographer) { throw "Cartographer Realm $cartographerLayer room pools were not recovered." }
+              if ($cartographer.generator.biome_source.biome -ne "smoke_mod:cartographerrealm") { throw "Cartographer Realm $cartographerLayer did not recover its registered biome." }
               if ($cartographer.generator.cartographer.top_y -ne 20 -or $cartographer.generator.cartographer.bottom_y -ne 11) { throw "Cartographer Realm $cartographerLayer vertical room layers are incorrect." }
               if (@($cartographer.generator.cartographer.connector_rooms).Count -ne 16) { throw "Cartographer Realm $cartographerLayer connector room pool is incomplete." }
           }
