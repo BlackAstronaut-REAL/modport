@@ -395,10 +395,126 @@ pub fn discover_block_guis(
         }
     }
 
+    let existing: BTreeSet<String> = output.iter().map(|gui| gui.key.clone()).collect();
+    output.extend(discover_source_enum_registered_guis(&sources, block_bindings, &existing));
     output.sort_by(|a, b| a.associated_blocks.cmp(&b.associated_blocks)
         .then(a.source_gui_id.cmp(&b.source_gui_id))
         .then(a.key.cmp(&b.key)));
     Ok(output)
+}
+
+fn discover_source_enum_registered_guis(
+    sources: &[JavaSource],
+    block_bindings: &[(String, String)],
+    existing: &BTreeSet<String>,
+) -> Vec<NativeGuiPlan> {
+    let class_sources: BTreeMap<String, &JavaSource> =
+        sources.iter().map(|source| (source.class_name.clone(), source)).collect();
+    let mut containers = BTreeMap::<String, String>::new();
+    let mut screens = BTreeMap::<String, String>::new();
+    let case_pattern = crate::regex_cache::cached_regex(r"\bcase\s+([A-Z][A-Z0-9_]*)\s*:")
+        .expect("static enum GUI switch-case regex");
+    let container_pattern = crate::regex_cache::cached_regex(r"\bnew\s+(Container[A-Za-z0-9_$]*)\s*\(")
+        .expect("static enum GUI container regex");
+    let screen_pattern = crate::regex_cache::cached_regex(r"\bnew\s+(Gui[A-Za-z0-9_$]*)\s*\(")
+        .expect("static enum GUI screen regex");
+
+    for handler in sources.iter().filter(|source| source.text.contains("RegisteredGuis")
+        && (source.text.contains("getServerGuiElement") || source.text.contains("getClientGuiElement"))) {
+        let cases: Vec<_> = case_pattern.captures_iter(&handler.text).filter_map(|capture| {
+            let whole = capture.get(0)?;
+            let name = capture.get(1)?.as_str().to_owned();
+            Some((whole.start(), whole.end(), name))
+        }).collect();
+        for (index, (_, body_start, enum_name)) in cases.iter().enumerate() {
+            let body_end = cases.get(index + 1).map(|next| next.0).unwrap_or(handler.text.len());
+            let body = &handler.text[*body_start..body_end];
+            if let Some(class) = container_pattern.captures(body).and_then(|capture| capture.get(1)) {
+                containers.insert(enum_name.clone(), class.as_str().to_owned());
+            }
+            if let Some(class) = screen_pattern.captures(body).and_then(|capture| capture.get(1)) {
+                screens.insert(enum_name.clone(), class.as_str().to_owned());
+            }
+        }
+    }
+
+    let enum_pattern = crate::regex_cache::cached_regex(
+        r"(?s)enum\s+RegisteredGuis\s*\{(?P<body>.*?)\}"
+    ).expect("static RegisteredGuis enum regex");
+    let entry_pattern = crate::regex_cache::cached_regex(
+        r"\b([A-Z][A-Z0-9_]*)\s*\(\s*(\d+)\s*,\s*(?:true|false)\s*\)"
+    ).expect("static registered GUI enum entry regex");
+    let mut entries = BTreeMap::<String, String>::new();
+    for source in sources {
+        let Some(enum_body) = enum_pattern.captures(&source.text).and_then(|capture| capture.name("body")) else { continue };
+        for capture in entry_pattern.captures_iter(enum_body.as_str()) {
+            let Some(name) = capture.get(1) else { continue };
+            let Some(id) = capture.get(2) else { continue };
+            entries.insert(name.as_str().to_owned(), id.as_str().to_owned());
+        }
+    }
+
+    let normalize = |value: &str| value.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let mut output = Vec::new();
+    let mut emitted = BTreeSet::new();
+    for (enum_name, gui_id) in entries {
+        let (Some(menu_name), Some(screen_name)) =
+            (containers.get(&enum_name), screens.get(&enum_name)) else { continue };
+        let (Some(menu_source), Some(screen_source)) =
+            (class_sources.get(menu_name).copied(), class_sources.get(screen_name).copied()) else { continue };
+
+        let wanted = normalize(&enum_name);
+        let mut associated_blocks: Vec<String> = block_bindings.iter()
+            .filter(|(block_id, _)| normalize(block_id) == wanted)
+            .map(|(block_id, _)| block_id.clone()).collect();
+        if associated_blocks.is_empty() {
+            let loose: Vec<String> = block_bindings.iter()
+                .filter(|(block_id, _)| {
+                    let id = normalize(block_id);
+                    id.len() >= 6 && (id.contains(&wanted) || wanted.contains(&id))
+                })
+                .map(|(block_id, _)| block_id.clone()).collect();
+            if loose.len() == 1 { associated_blocks = loose; }
+        }
+        for block_id in associated_blocks {
+            let key = linked_block_key(&block_id, &enum_name.to_ascii_lowercase());
+            if existing.contains(&key) || !emitted.insert(key.clone()) { continue; }
+            let slots = slots(&menu_source.text);
+            let buttons = gui_buttons(&screen_source.text);
+            let texture = texture_path(&screen_source.text);
+            let width = dimension(&screen_source.text, &["xSize", "imageWidth"], 176);
+            let height = dimension(&screen_source.text, &["ySize", "imageHeight"], 166);
+            let mut warnings = Vec::new();
+            if slots.is_empty() {
+                warnings.push(format!("No legacy Slot positions were recovered from container {menu_name}."));
+            }
+            if texture.is_none() {
+                warnings.push(format!("Could not resolve a static texture for GUI screen {screen_name}."));
+            }
+            if buttons.is_empty() {
+                warnings.push("Custom button actions and machine-specific GUI behavior still require an adapter.".to_owned());
+            } else {
+                warnings.push(format!("Recovered {} packet-backed GUI click target(s).", buttons.len()));
+            }
+            output.push(NativeGuiPlan {
+                key,
+                source_gui_id: gui_id.clone(),
+                source_handler_class: "GuiHandler".to_owned(),
+                source_screen_class: screen_name.clone(),
+                source_menu_class: menu_name.clone(),
+                source_path: screen_source.path.to_string_lossy().to_string(),
+                texture_path: texture,
+                image_width: width,
+                image_height: height,
+                slots,
+                buttons,
+                associated_blocks: vec![block_id],
+                warnings,
+            });
+        }
+    }
+    output
 }
 
 #[cfg(test)]
