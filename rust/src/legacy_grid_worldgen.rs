@@ -586,7 +586,8 @@ fn cartographer_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'
 }
 
 fn cartographer_expand_expression(
-    source: &str,
+    class_source: &str,
+    scope_source: &str,
     expression: &str,
     visited: &mut BTreeSet<String>,
 ) -> Vec<String> {
@@ -603,7 +604,7 @@ fn cartographer_expand_expression(
             r"(?:int|long)\s+{}\s*=\s*(?:this\.)?rand\.nextInt\s*\(\s*(\d+)\s*\)\s*(?:\+\s*(\d+))?",
             variable
         )).unwrap();
-        let declaration = declaration.captures(source);
+        let declaration = declaration.captures(scope_source);
         let count = declaration.as_ref().and_then(|c| c[1].parse::<usize>().ok());
         if let Some(count) = count {
             let base = declaration.as_ref().and_then(|c| c.get(2))
@@ -612,7 +613,7 @@ fn cartographer_expand_expression(
                 r"(?:\+\+\s*{0}\b|\b{0}\s*\+\+|\b{0}\s*\+=\s*1\b|\b{0}\s*=\s*{0}\s*\+\s*1)",
                 variable
             )).unwrap();
-            let start = base + usize::from(increment.is_match(source));
+            let start = base + usize::from(increment.is_match(scope_source));
             return (start..start + count.min(512)).map(|n| format!("{prefix}{n}")).collect();
         }
         return vec![prefix];
@@ -622,7 +623,7 @@ fn cartographer_expand_expression(
     if let Some(capture) = call.captures(expression) {
         let method = capture[1].to_owned();
         if !visited.insert(method.clone()) { return Vec::new(); }
-        let values = cartographer_expand_method(source, &method, visited);
+        let values = cartographer_expand_method(class_source, &method, visited);
         visited.remove(&method);
         return values;
     }
@@ -638,7 +639,7 @@ fn cartographer_expand_method(
     let returns = Regex::new(r"return\s+(.+?);").unwrap();
     let mut output = Vec::new();
     for capture in returns.captures_iter(body) {
-        for value in cartographer_expand_expression(source, capture[1].trim(), visited) {
+        for value in cartographer_expand_expression(source, body, capture[1].trim(), visited) {
             if !output.contains(&value) { output.push(value); }
         }
     }
@@ -655,7 +656,7 @@ fn cartographer_room_pairs(source: &str, method_name: &str) -> Vec<LegacyCartogr
     for capture in assignment.captures_iter(body) {
         let array = capture[1].to_owned();
         let index = &capture[2];
-        let values = cartographer_expand_expression(source, capture[3].trim(), &mut BTreeSet::new());
+        let values = cartographer_expand_expression(source, body, capture[3].trim(), &mut BTreeSet::new());
         if values.is_empty() { continue; }
         if index == "0" {
             pending.insert(array, values);
