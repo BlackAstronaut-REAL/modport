@@ -770,6 +770,55 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn resolves_armor_set_outputs_and_inputs_in_modulator_recipe_declarations() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("ArmorInit.java"), r#"
+            class ArmorInit {
+                static ArmorSet vampyreonSet, vampyreonPrimeSet;
+                static {
+                    vampyreonSet = new ArmorSet("Vampyreon", ItemVampyreonArmor.class);
+                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("ItemInit.java"), r#"
+            class ItemInit {
+                static Item moduleRange;
+                void register() { registerItem(ItemInit.moduleRange, "module_range"); }
+            }
+        "#).unwrap();
+        let recipe_source = r#"
+            class ModulatorRecipes {
+                static void init() {
+                    new Recipe(ArmorInit.vampyreonPrimeSet.helmet, new ItemStack[]{
+                        new ItemStack(ItemInit.moduleRange),
+                        new ItemStack(ItemInit.moduleRange),
+                        new ItemStack(ArmorInit.vampyreonSet.helmet),
+                        ItemStack.field_190927_a, ItemStack.field_190927_a, ItemStack.field_190927_a
+                    });
+                }
+                static ItemStack getResult(ItemStack[] inputs) {
+                    if (inputs[0].equals(inputs[1]) && inputs[1].equals(inputs[0]) && inputs.length == 6
+                        && inputs[0].equals(inputs[1]) && foundIngots.containsAll(ingots)) return null;
+                    return null;
+                }
+            }
+        "#;
+        let path = root.join("ModulatorRecipes.java");
+        fs::write(&path, recipe_source).unwrap();
+        let fields = source_field_registered_names(&[root.to_path_buf()], "oldmod");
+        let exact = registration_expression_map(&[root.to_path_buf()], "oldmod");
+        let recipes = parse_recipe_declarations(
+            &path, recipe_source, &fields, &exact, "oldmod", "newmod"
+        );
+        assert_eq!(recipes.len(), 1);
+        assert_eq!(recipes[0].result_item, "newmod:vampyreon_prime_helmet");
+        assert_eq!(recipes[0].ingredients[2].item.as_deref(), Some("newmod:vampyreon_helmet"));
+    }
+
+    #[test]
     fn extracts_machine_recipe_arrays_and_local_stack_aliases() {
         let temp = tempdir().unwrap();
         let path = temp.path().join("ModuleCreatorRecipes.java");
