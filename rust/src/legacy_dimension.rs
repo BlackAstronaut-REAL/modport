@@ -478,6 +478,57 @@ mod tests {
         assert_eq!(slugify("CelestialVoid"), "celestial_void");
     }
 
+
+    #[test]
+    fn emits_dynamic_cartographer_generator_with_source_derived_room_pools() {
+        use crate::legacy_grid_worldgen::{LegacyCartographerPlan, LegacyCartographerRoomPair};
+        let dim = LegacyDimension {
+            slug: "cartographer_top".into(),
+            provider_class: "WorldProviderCartographerTop".into(),
+            display_name: "Cartographer Realm Top".into(),
+            has_skylight: false,
+            has_ceiling: false,
+            natural: false,
+            fixed_time: None,
+            chunk_generator: Some("ChunkGeneratorCartographerTop".into()),
+            biome_provider: Some("BiomeProviderCartographerTop".into()),
+            biome_slug: Some("cartographer_realm".into()),
+            void_terrain: true,
+            fixed_placements: Vec::new(),
+        };
+        let plan = LegacyCartographerPlan {
+            generator_class: "ChunkGeneratorCartographerTop".into(),
+            top_y: 20,
+            bottom_y: 11,
+            tele_rooms: vec!["labyrinth/labteleroom".into()],
+            gate_rooms: vec!["labyrinth/labgateroom".into()],
+            connector_rooms: vec!["labyrinth/labconnector1".into(), "labyrinth/labconnector2".into()],
+            cross_rooms: vec!["labyrinth/labcross1".into()],
+            game_rooms: vec!["labyrinth/labspeccross1".into()],
+            portal_rooms: vec!["labyrinth/labportal".into()],
+            stairs: vec![LegacyCartographerRoomPair {
+                top: vec!["labyrinth/labelevatortop1".into(), "labyrinth/labelevatortop2".into()],
+                bottom: vec!["labyrinth/labelevatorbase1".into(), "labyrinth/labelevatorbase2".into()],
+            }],
+            two_level: vec![LegacyCartographerRoomPair {
+                top: vec!["labyrinth/labaspectroom".into()],
+                bottom: vec!["labyrinth/labgameroom1".into(), "labyrinth/labgameroom2".into()],
+            }],
+            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+                template: "labyrinth/puzzle".into(), x: 8, y: 30, z: 8, rotation: 0,
+            }],
+        };
+        let value = dimension_json_with_worldgen_plans(&dim, "ported", None, None, Some(&plan));
+        assert_eq!(value["generator"]["type"], "ported:legacy_grid");
+        assert_eq!(value["generator"]["biome_source"]["biome"], "ported:cartographer_realm");
+        assert_eq!(value["generator"]["cartographer"]["top_y"], 20);
+        assert_eq!(value["generator"]["cartographer"]["bottom_y"], 11);
+        assert_eq!(value["generator"]["cartographer"]["connector_rooms"][0], "ported:labyrinth/labconnector1");
+        assert_eq!(value["generator"]["cartographer"]["stairs"][0]["top"][1], "ported:labyrinth/labelevatortop2");
+        assert_eq!(value["generator"]["cartographer"]["two_level"][0]["bottom"][1], "ported:labyrinth/labgameroom2");
+        assert_eq!(value["generator"]["placements"][0]["template"], "ported:labyrinth/puzzle");
+    }
+
     #[test]
     fn emits_source_derived_void_grid_codec_and_namespaced_templates() {
         use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};

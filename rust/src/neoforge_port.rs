@@ -852,17 +852,24 @@ pub fn port_to_neoforge(
                 let detected_grid_plans = crate::legacy_grid_worldgen::scan_legacy_grid_generators(
                     roots, &index, &dimensions, &source_mod_id, &target_mod_id
                 );
+                let detected_cartographer_plans =
+                    crate::legacy_grid_worldgen::scan_legacy_cartographer_generators(roots, &dimensions);
                 let mut active_grid_plans = Vec::new();
-                if !detected_grid_plans.is_empty() {
+                let mut active_cartographer_plans = Vec::new();
+                let needs_grid_codec = !detected_grid_plans.is_empty()
+                    || !detected_cartographer_plans.is_empty()
+                    || dimensions.iter().any(|dimension| !dimension.fixed_placements.is_empty());
+                if needs_grid_codec {
                     match crate::legacy_grid_worldgen::write_legacy_grid_generator_java(
                         output_root, &target_package, &target_mod_id
                     ) {
                         Ok(files) => {
                             generated_java_files.extend(files);
                             active_grid_plans = detected_grid_plans.clone();
+                            active_cartographer_plans = detected_cartographer_plans.clone();
                         }
                         Err(error) => warnings.push(format!(
-                            "Could not emit native legacy grid chunk generator; affected dimensions retain the conservative fallback: {error:#}"
+                            "Could not emit native legacy template chunk generator; affected dimensions retain the conservative fallback: {error:#}"
                         )),
                     }
                 }
@@ -916,14 +923,26 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                match crate::legacy_dimension::write_legacy_dimensions_with_generator_plans(
-                    &resources_root, &target_mod_id, &dimensions, &active_grid_plans, &active_noise_plans
+                match crate::legacy_dimension::write_legacy_dimensions_with_worldgen_plans(
+                    &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
+                    &active_noise_plans, &active_cartographer_plans
                 ) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
                 }
                 for dim in &dimensions {
-                    if let Some(plan) = active_grid_plans.iter().find(|plan| {
+                    if let Some(plan) = active_cartographer_plans.iter().find(|plan| {
+                        dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                            class_name.eq_ignore_ascii_case(&plan.generator_class)
+                        })
+                    }) {
+                        warnings.push(format!(
+                            "Dimension '{}' recovered Cartographer Realm's per-chunk room algorithm from {}: {} connector, {} cross, {} game, {} portal, and {} gate/teleport variants; {} paired stair and {} paired two-level room rules. Dynamic top/bottom template placement and chunk-boundary clipping were emitted.",
+                            dim.slug, plan.generator_class, plan.connector_rooms.len(),
+                            plan.cross_rooms.len(), plan.game_rooms.len(), plan.portal_rooms.len(),
+                            plan.gate_rooms.len() + plan.tele_rooms.len(), plan.stairs.len(), plan.two_level.len()
+                        ));
+                    } else if let Some(plan) = active_grid_plans.iter().find(|plan| {
                         dim.chunk_generator.as_deref().is_some_and(|class_name| {
                             class_name.eq_ignore_ascii_case(&plan.generator_class)
                         })
@@ -948,6 +967,18 @@ pub fn port_to_neoforge(
                             "Dimension '{}' recovered a source-backed octave-noise terrain profile from {}: base Y {}, height amplitude +/-{}, noise scale {}, biome boundary {}. Native seed-based terrain, biome selection, and recovered biome decoration were emitted; source-backed custom cave carving was emitted where the companion MapGenCaves override could be recovered.",
                             dim.slug, plan.generator_class, plan.base_height, plan.height_amplitude,
                             plan.noise_scale, boundary
+                        ));
+                    } else if dim.void_terrain && !dim.fixed_placements.is_empty() {
+                        warnings.push(format!(
+                            "Dimension '{}' recovered {} fixed legacy template placements from {}. The custom void chunk generator and chunk-clipped structure placement codec were emitted.",
+                            dim.slug, dim.fixed_placements.len(),
+                            dim.chunk_generator.as_deref().unwrap_or("unknown generator")
+                        ));
+                    } else if dim.void_terrain {
+                        warnings.push(format!(
+                            "Dimension '{}' recovered an empty/void terrain generator from {} with biome provider {}. No fixed structure placements were declared by its population method.",
+                            dim.slug, dim.chunk_generator.as_deref().unwrap_or("unknown generator"),
+                            dim.biome_provider.as_deref().unwrap_or("unknown provider")
                         ));
                     } else {
                         warnings.push(format!(

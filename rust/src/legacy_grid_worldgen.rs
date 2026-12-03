@@ -25,6 +25,29 @@ pub struct LegacyGridPlan {
     pub pieces: BTreeMap<String, LegacyGridCell>,
 }
 
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LegacyCartographerRoomPair {
+    pub top: Vec<String>,
+    pub bottom: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyCartographerPlan {
+    pub generator_class: String,
+    pub top_y: i32,
+    pub bottom_y: i32,
+    pub tele_rooms: Vec<String>,
+    pub gate_rooms: Vec<String>,
+    pub connector_rooms: Vec<String>,
+    pub cross_rooms: Vec<String>,
+    pub game_rooms: Vec<String>,
+    pub portal_rooms: Vec<String>,
+    pub stairs: Vec<LegacyCartographerRoomPair>,
+    pub two_level: Vec<LegacyCartographerRoomPair>,
+    pub fixed_placements: Vec<crate::legacy_fixed_placements::FixedPlacement>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LegacyGridCell {
     /// Each alternative represents one branch in the old resolver.
@@ -509,6 +532,247 @@ pub fn scan_legacy_grid_generators(
     plans
 }
 
+
+fn cartographer_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
+    let signature = Regex::new(&format!(r"\b{}\s*\([^;{{}}]*\)\s*\{{", regex::escape(method_name))).ok()?;
+    let matched = signature.find(source)?;
+    let open = matched.end().checked_sub(1)?;
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut in_char = false;
+    let mut escaped = false;
+    let mut index = open;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string || in_char {
+            if escaped { escaped = false; }
+            else if byte == b'\\' { escaped = true; }
+            else if (in_string && byte == b'"') || (in_char && byte == b'\'') {
+                in_string = false;
+                in_char = false;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'"' { in_string = true; index += 1; continue; }
+        if byte == b'\'' { in_char = true; index += 1; continue; }
+        if byte == b'{' { depth += 1; }
+        if byte == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 { return source.get(open + 1..index); }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn cartographer_expand_expression(
+    source: &str,
+    expression: &str,
+    visited: &mut BTreeSet<String>,
+) -> Vec<String> {
+    let expression = strip_outer_parentheses(expression).trim();
+    if expression.starts_with('"') && expression.ends_with('"') && expression.len() >= 2 {
+        return vec![expression[1..expression.len() - 1].to_owned()];
+    }
+
+    let dynamic = Regex::new(r#"^"([^"]*)"\s*\+\s*([A-Za-z_$][A-Za-z0-9_$]*)$"#).unwrap();
+    if let Some(capture) = dynamic.captures(expression) {
+        let prefix = capture[1].to_owned();
+        let variable = regex::escape(&capture[2]);
+        let declaration = Regex::new(&format!(
+            r"(?:int|long)\s+{}\s*=\s*(?:this\.)?rand\.nextInt\s*\(\s*(\d+)\s*\)\s*(?:\+\s*(\d+))?",
+            variable
+        )).unwrap();
+        let declaration = declaration.captures(source);
+        let count = declaration.as_ref().and_then(|c| c[1].parse::<usize>().ok());
+        if let Some(count) = count {
+            let base = declaration.as_ref().and_then(|c| c.get(2))
+                .and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or(0);
+            let increment = Regex::new(&format!(
+                r"(?:\+\+\s*{0}\b|\b{0}\s*\+\+|\b{0}\s*\+=\s*1\b|\b{0}\s*=\s*{0}\s*\+\s*1)",
+                variable
+            )).unwrap();
+            let start = base + usize::from(increment.is_match(source));
+            return (start..start + count.min(512)).map(|n| format!("{prefix}{n}")).collect();
+        }
+        return vec![prefix];
+    }
+
+    let call = Regex::new(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
+    if let Some(capture) = call.captures(expression) {
+        let method = capture[1].to_owned();
+        if !visited.insert(method.clone()) { return Vec::new(); }
+        let values = cartographer_expand_method(source, &method, visited);
+        visited.remove(&method);
+        return values;
+    }
+    Vec::new()
+}
+
+fn cartographer_expand_method(
+    source: &str,
+    method_name: &str,
+    visited: &mut BTreeSet<String>,
+) -> Vec<String> {
+    let Some(body) = cartographer_method_body(source, method_name) else { return Vec::new() };
+    let returns = Regex::new(r"return\s+(.+?);").unwrap();
+    let mut output = Vec::new();
+    for capture in returns.captures_iter(body) {
+        for value in cartographer_expand_expression(source, capture[1].trim(), visited) {
+            if !output.contains(&value) { output.push(value); }
+        }
+    }
+    output
+}
+
+fn cartographer_room_pairs(source: &str, method_name: &str) -> Vec<LegacyCartographerRoomPair> {
+    let Some(body) = cartographer_method_body(source, method_name) else { return Vec::new() };
+    let assignment = Regex::new(
+        r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*([01])\s*\]\s*=\s*(.+?);"
+    ).unwrap();
+    let mut pending = BTreeMap::<String, Vec<String>>::new();
+    let mut output = Vec::new();
+    for capture in assignment.captures_iter(body) {
+        let array = capture[1].to_owned();
+        let index = &capture[2];
+        let values = cartographer_expand_expression(source, capture[3].trim(), &mut BTreeSet::new());
+        if values.is_empty() { continue; }
+        if index == "0" {
+            pending.insert(array, values);
+        } else if let Some(top) = pending.remove(&array) {
+            output.push(LegacyCartographerRoomPair { top, bottom: values });
+        }
+    }
+    output
+}
+
+fn cartographer_fixed_placements(source: &str) -> Vec<crate::legacy_fixed_placements::FixedPlacement> {
+    let Some(body) = cartographer_method_body(source, "func_185931_b")
+        .or_else(|| cartographer_method_body(source, "populate")) else { return Vec::new() };
+    let condition = Regex::new(
+        r"if\s*\(\s*chunkX\s*==\s*(-?\d+)\s*&&\s*chunkZ\s*==\s*(-?\d+)\s*\)\s*\{"
+    ).unwrap();
+    let placement = Regex::new(
+        r#"new\s+WorldGenStructure\s*\(\s*"([^"]+)"\s*\)\s*\.\s*(?:func_180709_b|generateStructure|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)"#
+    ).unwrap();
+    let number = Regex::new(r"[+-]?\d+").unwrap();
+    let mut output = BTreeSet::new();
+    for capture in condition.captures_iter(body) {
+        let Some(open) = capture.get(0).map(|m| m.end() - 1) else { continue };
+        let bytes = body.as_bytes();
+        let mut depth = 0usize;
+        let mut close = None;
+        for (offset, byte) in bytes.iter().copied().enumerate().skip(open) {
+            if byte == b'{' { depth += 1; }
+            if byte == b'}' {
+                depth = depth.saturating_sub(1);
+                if depth == 0 { close = Some(offset); break; }
+            }
+        }
+        let Some(close) = close else { continue };
+        let block = &body[open + 1..close];
+        let chunk_x = capture[1].parse::<i32>().unwrap_or(0);
+        let chunk_z = capture[2].parse::<i32>().unwrap_or(0);
+        let resolve_axis = |expression: &str| -> Option<i32> {
+            let expanded = expression.replace("posX", &(chunk_x * 16).to_string())
+                .replace("posZ", &(chunk_z * 16).to_string())
+                .replace('(', "").replace(')', "").replace(' ', "");
+            if expanded.is_empty() { return None; }
+            Some(number.find_iter(&expanded).filter_map(|m| m.as_str().parse::<i32>().ok()).sum())
+        };
+        for placement_capture in placement.captures_iter(block) {
+            let (Some(x), Some(y), Some(z)) = (
+                resolve_axis(&placement_capture[2]),
+                resolve_axis(&placement_capture[3]),
+                resolve_axis(&placement_capture[4]),
+            ) else { continue };
+            output.insert(crate::legacy_fixed_placements::FixedPlacement {
+                template: placement_capture[1].to_owned(),
+                x, y, z, rotation: 0,
+            });
+        }
+    }
+    output.into_iter().collect()
+}
+
+fn parse_cartographer_generator_source(
+    source: &str,
+    interface_source: &str,
+    generator_class: &str,
+) -> Option<LegacyCartographerPlan> {
+    if !source.contains("ICartographerRealm") || !source.contains("doGeneration(") {
+        return None;
+    }
+    let rooms = |name: &str| cartographer_expand_method(source, name, &mut BTreeSet::new());
+    let tele_rooms = rooms("teleRoom");
+    let gate_rooms = rooms("gateRoom");
+    let connector_rooms = rooms("connectorRoom");
+    let cross_rooms = rooms("crossRoom");
+    let game_rooms = rooms("gameRoom");
+    let portal_rooms = rooms("portalRoom");
+    let stairs = cartographer_room_pairs(source, "stairsRoom");
+    let two_level = cartographer_room_pairs(source, "twoLevelRoom");
+    if tele_rooms.is_empty() || gate_rooms.is_empty() || connector_rooms.is_empty()
+        || cross_rooms.is_empty() || game_rooms.is_empty() || portal_rooms.is_empty()
+        || stairs.is_empty() || two_level.is_empty() {
+        return None;
+    }
+    let body = cartographer_method_body(interface_source, "doGeneration")?;
+    let y_values = Regex::new(r"new\s+BlockPos\s*\([^,]+,\s*(-?\d+)\s*,").ok()?
+        .captures_iter(body).filter_map(|c| c[1].parse::<i32>().ok()).collect::<Vec<_>>();
+    if y_values.len() < 2 { return None; }
+    Some(LegacyCartographerPlan {
+        generator_class: generator_class.to_owned(),
+        top_y: y_values[0],
+        bottom_y: y_values[1],
+        tele_rooms, gate_rooms, connector_rooms, cross_rooms, game_rooms, portal_rooms,
+        stairs, two_level,
+        fixed_placements: cartographer_fixed_placements(source),
+    })
+}
+
+pub fn scan_legacy_cartographer_generators(
+    roots: &[PathBuf],
+    dimensions: &[crate::legacy_dimension::LegacyDimension],
+) -> Vec<LegacyCartographerPlan> {
+    let mut output = Vec::new();
+    let mut classes = BTreeSet::new();
+    for dimension in dimensions {
+        let Some(class_name) = dimension.chunk_generator.as_deref() else { continue };
+        if !classes.insert(class_name.to_owned()) { continue; }
+        let mut generator_paths = Vec::new();
+        let mut interface_paths = Vec::new();
+        for root in roots {
+            for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+                if !entry.file_type().is_file()
+                    || !entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("java")) {
+                    continue;
+                }
+                let name = entry.path().file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+                if name.eq_ignore_ascii_case(class_name) {
+                    generator_paths.push(entry.path().to_path_buf());
+                } else if name.eq_ignore_ascii_case("ICartographerRealm") {
+                    interface_paths.push(entry.path().to_path_buf());
+                }
+            }
+        }
+        generator_paths.sort();
+        interface_paths.sort();
+        let Some(interface_source) = interface_paths.first().and_then(|path| fs::read_to_string(path).ok()) else { continue };
+        for path in generator_paths {
+            let Ok(source) = fs::read_to_string(path) else { continue };
+            if let Some(plan) = parse_cartographer_generator_source(&source, &interface_source, class_name) {
+                output.push(plan);
+                break;
+            }
+        }
+    }
+    output.sort_by(|a, b| a.generator_class.cmp(&b.generator_class));
+    output
+}
+
 pub fn write_legacy_grid_generator_java(output_root: &Path, package: &str, mod_id: &str) -> Result<Vec<String>> {
     let worldgen_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("worldgen");
     fs::create_dir_all(&worldgen_dir)?;
@@ -581,6 +845,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 
 public final class LegacyGridChunkGenerator extends ChunkGenerator {{
@@ -610,6 +875,31 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         ).apply(instance, FixedSpec::new));
     }}
 
+    public record RoomPairSpec(List<String> top, List<String> bottom) {{
+        static final Codec<RoomPairSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.listOf().fieldOf("top").forGetter(RoomPairSpec::top),
+            Codec.STRING.listOf().fieldOf("bottom").forGetter(RoomPairSpec::bottom)
+        ).apply(instance, RoomPairSpec::new));
+    }}
+
+    public record CartographerSpec(List<String> teleRooms, List<String> gateRooms,
+            List<String> connectorRooms, List<String> crossRooms, List<String> gameRooms,
+            List<String> portalRooms, List<RoomPairSpec> stairs, List<RoomPairSpec> twoLevel,
+            int topY, int bottomY) {{
+        static final Codec<CartographerSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.listOf().optionalFieldOf("tele_rooms", List.of()).forGetter(CartographerSpec::teleRooms),
+            Codec.STRING.listOf().optionalFieldOf("gate_rooms", List.of()).forGetter(CartographerSpec::gateRooms),
+            Codec.STRING.listOf().optionalFieldOf("connector_rooms", List.of()).forGetter(CartographerSpec::connectorRooms),
+            Codec.STRING.listOf().optionalFieldOf("cross_rooms", List.of()).forGetter(CartographerSpec::crossRooms),
+            Codec.STRING.listOf().optionalFieldOf("game_rooms", List.of()).forGetter(CartographerSpec::gameRooms),
+            Codec.STRING.listOf().optionalFieldOf("portal_rooms", List.of()).forGetter(CartographerSpec::portalRooms),
+            RoomPairSpec.CODEC.listOf().optionalFieldOf("stairs", List.of()).forGetter(CartographerSpec::stairs),
+            RoomPairSpec.CODEC.listOf().optionalFieldOf("two_level", List.of()).forGetter(CartographerSpec::twoLevel),
+            Codec.INT.optionalFieldOf("top_y", 20).forGetter(CartographerSpec::topY),
+            Codec.INT.optionalFieldOf("bottom_y", 11).forGetter(CartographerSpec::bottomY)
+        ).apply(instance, CartographerSpec::new));
+    }}
+
     public static final MapCodec<LegacyGridChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         BiomeSource.CODEC.fieldOf("biome_source").forGetter(LegacyGridChunkGenerator::getBiomeSource),
         Codec.STRING.optionalFieldOf("grid", "").forGetter(generator -> generator.gridResource),
@@ -618,8 +908,10 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         Codec.INT.optionalFieldOf("base_y", 0).forGetter(generator -> generator.baseY),
         Codec.INT.optionalFieldOf("chunk_center_offset", 8).forGetter(generator -> generator.chunkCenterOffset),
         Codec.unboundedMap(Codec.STRING, CellSpec.CODEC).optionalFieldOf("pieces", Map.of()).forGetter(generator -> generator.pieces),
-        FixedSpec.CODEC.listOf().optionalFieldOf("placements", List.of()).forGetter(generator -> generator.fixedPlacements)
-    ).apply(instance, LegacyGridChunkGenerator::new));
+        FixedSpec.CODEC.listOf().optionalFieldOf("placements", List.of()).forGetter(generator -> generator.fixedPlacements),
+        CartographerSpec.CODEC.optionalFieldOf("cartographer").forGetter(generator -> Optional.ofNullable(generator.cartographer))
+    ).apply(instance, (biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer) ->
+        new LegacyGridChunkGenerator(biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer.orElse(null))));
 
     private final String gridResource;
     private final int rowOffset;
@@ -628,13 +920,15 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     private final int chunkCenterOffset;
     private final Map<String, CellSpec> pieces;
     private final List<FixedSpec> fixedPlacements;
+    private final CartographerSpec cartographer;
     private volatile List<String[]> cachedGrid;
     private volatile int cachedTemplateSearchRadiusBackward = -1;
     private volatile int cachedTemplateSearchRadiusForward = -1;
+    private volatile int cachedCartographerSearchRadius = -1;
 
     public LegacyGridChunkGenerator(BiomeSource biomeSource, String gridResource, int rowOffset,
             int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces,
-            List<FixedSpec> fixedPlacements) {{
+            List<FixedSpec> fixedPlacements, CartographerSpec cartographer) {{
         super(biomeSource, biome -> BiomeGenerationSettings.EMPTY);
         this.gridResource = gridResource;
         this.rowOffset = rowOffset;
@@ -643,6 +937,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         this.chunkCenterOffset = chunkCenterOffset;
         this.pieces = Map.copyOf(pieces);
         this.fixedPlacements = List.copyOf(fixedPlacements);
+        this.cartographer = cartographer;
     }}
 
     public static void register(IEventBus modEventBus) {{
@@ -711,22 +1006,174 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
             targetChunkPos.getMinBlockX(), level.getMinBuildHeight(), targetChunkPos.getMinBlockZ(),
             targetChunkPos.getMaxBlockX(), level.getMaxBuildHeight() - 1, targetChunkPos.getMaxBlockZ());
         StructureTemplateManager manager = level.getLevel().getStructureManager();
-        this.cacheTemplateSearchRadii(manager);
-        int searchRadiusBackward = this.cachedTemplateSearchRadiusBackward;
-        int searchRadiusForward = this.cachedTemplateSearchRadiusForward;
-
-        // A cell owns its template origin, but a template may cover neighboring chunks.
-        // Revisit nearby cell origins for each chunk and clip placement to this chunk so
-        // every segment is emitted by the chunk that owns it.
-        for (int anchorChunkX = targetChunkPos.x - searchRadiusBackward;
-                anchorChunkX <= targetChunkPos.x + searchRadiusForward; anchorChunkX++) {{
-            for (int anchorChunkZ = targetChunkPos.z - searchRadiusBackward;
-                    anchorChunkZ <= targetChunkPos.z + searchRadiusForward; anchorChunkZ++) {{
-                this.placeAnchorCell(level, manager, chunkBounds, anchorChunkX, anchorChunkZ);
+        if (this.cartographer != null) {{
+            this.placeCartographer(level, manager, chunkBounds, targetChunkPos);
+        }}
+        if (!this.gridResource.isEmpty() && !this.pieces.isEmpty()) {{
+            this.cacheTemplateSearchRadii(manager);
+            int searchRadiusBackward = this.cachedTemplateSearchRadiusBackward;
+            int searchRadiusForward = this.cachedTemplateSearchRadiusForward;
+            // A cell owns its template origin, but a template may cover neighboring chunks.
+            // Revisit nearby cell origins for each chunk and clip placement to this chunk so
+            // every segment is emitted by the chunk that owns it.
+            for (int anchorChunkX = targetChunkPos.x - searchRadiusBackward;
+                    anchorChunkX <= targetChunkPos.x + searchRadiusForward; anchorChunkX++) {{
+                for (int anchorChunkZ = targetChunkPos.z - searchRadiusBackward;
+                        anchorChunkZ <= targetChunkPos.z + searchRadiusForward; anchorChunkZ++) {{
+                    this.placeAnchorCell(level, manager, chunkBounds, anchorChunkX, anchorChunkZ);
+                }}
             }}
         }}
         for (FixedSpec spec : this.fixedPlacements) {{
             this.placeFixed(level, manager, chunkBounds, spec);
+        }}
+    }}
+
+    private void placeCartographer(WorldGenLevel level, StructureTemplateManager manager,
+            BoundingBox chunkBounds, ChunkPos targetChunkPos) {{
+        int searchRadius = this.cartographerSearchRadius(manager);
+        for (int anchorChunkX = targetChunkPos.x - searchRadius;
+                anchorChunkX <= targetChunkPos.x + searchRadius; anchorChunkX++) {{
+            for (int anchorChunkZ = targetChunkPos.z - searchRadius;
+                    anchorChunkZ <= targetChunkPos.z + searchRadius; anchorChunkZ++) {{
+                Random random = new Random(level.getSeed());
+                long multiplierX = random.nextLong() / 2L * 2L + 1L;
+                long multiplierZ = random.nextLong() / 2L * 2L + 1L;
+                random.setSeed((long) anchorChunkX * multiplierX + (long) anchorChunkZ * multiplierZ ^ level.getSeed());
+
+                int topRotation = random.nextInt(4);
+                int bottomRotation = random.nextInt(4);
+                String topName;
+                String bottomName;
+                if (Math.abs(anchorChunkX % 10) == 0 && Math.abs(anchorChunkZ % 10) == 0) {{
+                    if (anchorChunkX == anchorChunkZ) {{
+                        topName = chooseRoom(this.cartographer.teleRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.gateRooms(), random);
+                    }} else {{
+                        topName = chooseRoom(this.cartographer.gateRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.teleRooms(), random);
+                    }}
+                }} else {{
+                    int style = random.nextInt(20);
+                    if (style == 0) {{
+                        topName = chooseRoom(this.cartographer.crossRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.portalRooms(), random);
+                    }} else if (style == 2) {{
+                        topName = chooseRoom(this.cartographer.crossRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.gameRooms(), random);
+                    }} else if (style == 3) {{
+                        topName = chooseRoom(this.cartographer.gameRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.crossRooms(), random);
+                    }} else if (style == 4 || style == 5) {{
+                        topName = chooseRoom(this.cartographer.crossRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.crossRooms(), random);
+                    }} else if (style == 6 || style == 7) {{
+                        String[] pair = chooseRoomPair(this.cartographer.stairs(), random, true);
+                        topName = pair[0];
+                        bottomName = pair[1];
+                    }} else if (style == 8) {{
+                        String[] pair = chooseRoomPair(this.cartographer.twoLevel(), random, false);
+                        topName = pair[0];
+                        bottomName = pair[1];
+                    }} else {{
+                        topName = chooseRoom(this.cartographer.connectorRooms(), random);
+                        bottomName = chooseRoom(this.cartographer.connectorRooms(), random);
+                    }}
+                }}
+
+                int x = anchorChunkX * 16 + 8;
+                int z = anchorChunkZ * 16 + 8;
+                if (topName != null) {{
+                    this.placeCartographerTemplate(level, manager, chunkBounds, topName,
+                        x, this.cartographer.topY(), z, topRotation, random.nextLong());
+                }}
+                if (bottomName != null) {{
+                    this.placeCartographerTemplate(level, manager, chunkBounds, bottomName,
+                        x, this.cartographer.bottomY(), z, bottomRotation, random.nextLong());
+                }}
+            }}
+        }}
+    }}
+
+    private static String chooseRoom(List<String> rooms, Random random) {{
+        if (rooms == null || rooms.isEmpty()) return null;
+        return rooms.size() == 1 ? rooms.get(0) : rooms.get(random.nextInt(rooms.size()));
+    }}
+
+    private static String[] chooseRoomPair(List<RoomPairSpec> pairs, Random random, boolean sharedVariant) {{
+        if (pairs == null || pairs.isEmpty()) return new String[] {{null, null}};
+        int pairIndex = pairs.size() == 2
+            ? (random.nextBoolean() ? 0 : 1)
+            : (pairs.size() == 1 ? 0 : random.nextInt(pairs.size()));
+        RoomPairSpec pair = pairs.get(pairIndex);
+        List<String> top = pair.top();
+        List<String> bottom = pair.bottom();
+        if (top.isEmpty() || bottom.isEmpty()) return new String[] {{null, null}};
+        if (sharedVariant && top.size() == bottom.size() && top.size() > 1) {{
+            int variant = random.nextInt(top.size());
+            return new String[] {{top.get(variant), bottom.get(variant)}};
+        }}
+        String topRoom = top.size() == 1 ? top.get(0) : top.get(random.nextInt(top.size()));
+        String bottomRoom = bottom.size() == 1 ? bottom.get(0) : bottom.get(random.nextInt(bottom.size()));
+        return new String[] {{topRoom, bottomRoom}};
+    }}
+
+    private void placeCartographerTemplate(WorldGenLevel level, StructureTemplateManager manager,
+            BoundingBox chunkBounds, String templateName, int x, int y, int z,
+            int rotationCode, long placementSeed) {{
+        ResourceLocation templateId = ResourceLocation.tryParse(templateName);
+        if (templateId == null) return;
+        Optional<StructureTemplate> templateOptional = manager.get(templateId);
+        if (templateOptional.isEmpty()) {{
+            this.warnOnce("cartographer:" + templateName,
+                "Cartographer room template '" + templateName + "' failed to load");
+            return;
+        }}
+        StructureTemplate template = templateOptional.get();
+        Rotation rotation = switch (rotationCode) {{
+            case 1 -> Rotation.CLOCKWISE_90;
+            case 2 -> Rotation.COUNTERCLOCKWISE_90;
+            case 3 -> Rotation.CLOCKWISE_180;
+            default -> Rotation.NONE;
+        }};
+        BlockPos position = rotatedOrigin(new BlockPos(x, y, z), template.getSize(), rotation);
+        StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rotation);
+        if (!template.getBoundingBox(settings, position).intersects(chunkBounds)) return;
+        settings.setBoundingBox(chunkBounds);
+        template.placeInWorld(level, position, position, settings, RandomSource.create(placementSeed), 2);
+    }}
+
+    private int cartographerSearchRadius(StructureTemplateManager manager) {{
+        if (this.cachedCartographerSearchRadius >= 0) return this.cachedCartographerSearchRadius;
+        synchronized (this) {{
+            if (this.cachedCartographerSearchRadius >= 0) return this.cachedCartographerSearchRadius;
+            int maxDimension = 16;
+            List<String> rooms = new ArrayList<>();
+            rooms.addAll(this.cartographer.teleRooms());
+            rooms.addAll(this.cartographer.gateRooms());
+            rooms.addAll(this.cartographer.connectorRooms());
+            rooms.addAll(this.cartographer.crossRooms());
+            rooms.addAll(this.cartographer.gameRooms());
+            rooms.addAll(this.cartographer.portalRooms());
+            for (RoomPairSpec pair : this.cartographer.stairs()) {{
+                rooms.addAll(pair.top());
+                rooms.addAll(pair.bottom());
+            }}
+            for (RoomPairSpec pair : this.cartographer.twoLevel()) {{
+                rooms.addAll(pair.top());
+                rooms.addAll(pair.bottom());
+            }}
+            for (String name : rooms) {{
+                ResourceLocation id = ResourceLocation.tryParse(name);
+                if (id == null) continue;
+                Optional<StructureTemplate> template = manager.get(id);
+                if (template.isPresent()) {{
+                    Vec3i size = template.get().getSize();
+                    maxDimension = Math.max(maxDimension, Math.max(size.getX(), size.getZ()));
+                }}
+            }}
+            this.cachedCartographerSearchRadius = Math.max(1, (maxDimension + 15) / 16 + 1);
+            return this.cachedCartographerSearchRadius;
         }}
     }}
 
@@ -951,6 +1398,77 @@ mod tests {
             }
         }
         "#
+    }
+
+
+    #[test]
+    fn recovers_cartographer_room_pools_and_fixed_bot_structures_from_source() {
+        let interface = r#"
+            interface ICartographerRealm {
+                default void doGeneration(World world, Random rand, int chunkX, int chunkZ) {
+                    int posX = chunkX * 16;
+                    int posZ = chunkZ * 16;
+                    new WorldGenStructure("x").generateWithRotation(world, rand,
+                        new BlockPos(posX + 8, 20, posZ + 8), Rotation.NONE);
+                    new WorldGenStructure("y").generateWithRotation(world, rand,
+                        new BlockPos(posX + 8, 11, posZ + 8), Rotation.NONE);
+                }
+            }
+        "#;
+        let source = r#"
+            class ChunkGeneratorCartographerBot implements ICartographerRealm {
+                public void func_185931_b(int chunkX, int chunkZ) {
+                    this.doGeneration(this.world, this.rand, chunkX, chunkZ);
+                    if (chunkX == -1 && chunkZ == -1) {
+                        int posX = chunkX * 16;
+                        int posZ = chunkZ * 16;
+                        new WorldGenStructure("labyrinth/puzzle")
+                            .func_180709_b(this.world, this.rand, new BlockPos(posX + 8, 30, posZ + 8));
+                    }
+                }
+                public String teleRoom() { return "labyrinth/tele"; }
+                public String gateRoom() { return "labyrinth/gate"; }
+                public String[] stairsRoom() {
+                    String[] stairs = new String[2];
+                    int style = this.rand.nextInt(2);
+                    ++style;
+                    stairs[0] = "labyrinth/top" + style;
+                    stairs[1] = "labyrinth/bottom" + style;
+                    return stairs;
+                }
+                public String[] twoLevelRoom() {
+                    String[] room = new String[2];
+                    room[0] = "labyrinth/upper";
+                    room[1] = "labyrinth/lower";
+                    return room;
+                }
+                public String connectorRoom() {
+                    int pick = this.rand.nextInt(3);
+                    ++pick;
+                    return "labyrinth/connector" + pick;
+                }
+                public String crossRoom() { return "labyrinth/cross"; }
+                public String gameRoom() { return "labyrinth/game"; }
+                public String portalRoom() { return "labyrinth/portal"; }
+            }
+        "#;
+        let plan = parse_cartographer_generator_source(
+            source, interface, "ChunkGeneratorCartographerBot"
+        ).unwrap();
+        assert_eq!(plan.top_y, 20);
+        assert_eq!(plan.bottom_y, 11);
+        assert_eq!(plan.tele_rooms, vec!["labyrinth/tele"]);
+        assert_eq!(plan.connector_rooms, vec![
+            "labyrinth/connector1", "labyrinth/connector2", "labyrinth/connector3"
+        ]);
+        assert_eq!(plan.stairs[0].top, vec!["labyrinth/top1", "labyrinth/top2"]);
+        assert_eq!(plan.stairs[0].bottom, vec!["labyrinth/bottom1", "labyrinth/bottom2"]);
+        assert_eq!(plan.fixed_placements, vec![
+            crate::legacy_fixed_placements::FixedPlacement {
+                template: "labyrinth/puzzle".into(),
+                x: -8, y: 30, z: -8, rotation: 0
+            }
+        ]);
     }
 
     #[test]

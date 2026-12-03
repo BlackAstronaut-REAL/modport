@@ -474,6 +474,38 @@ pub fn recover_fixed_placements(index: &CompiledRegistryIndex, generator_class: 
 mod tests {
     use super::*;
 
+
+    fn lis_fixture_index() -> CompiledRegistryIndex {
+        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lis_fixed_worldgen");
+        crate::compiled_registry::scan_compiled_registrations(&[fixture]).unwrap()
+    }
+
+    #[test]
+    fn recovers_all_celestial_void_template_regions_from_original_bytecode() {
+        let index = lis_fixture_index();
+        let placements = recover_fixed_placements(&index, "ChunkGeneratorCelestialVoid");
+        assert!(placements.len() >= 60, "expected the four original template regions, got {placements:?}");
+        assert!(placements.iter().any(|p| p.template.starts_with("grandarena/")));
+        assert!(placements.iter().any(|p| p.template.starts_with("trials/")));
+        assert!(placements.iter().any(|p| p.template.starts_with("deviation/")));
+        assert!(placements.iter().any(|p| p.template.starts_with("celestialmaze/")));
+    }
+
+    #[test]
+    fn resolves_outpost_chunk_pairing_and_contest_coordinate_helpers() {
+        let index = lis_fixture_index();
+        let placements = recover_fixed_placements(&index, "ChunkGeneratorGrandmasterOutpost");
+        assert!(
+            placements.iter().any(|p| p.template == "contest/contest_welcome_p1"),
+            "the grand hall at chunk 0,0 should be discovered from ContestCoordinates: {placements:?}"
+        );
+        assert!(
+            placements.iter().any(|p| p.template == "contest/contest_welcome_p2"),
+            "both grand hall halves should be recovered"
+        );
+    }
+
     #[test]
     fn rotation_codes_follow_enum_names() {
         let r = new_obj("net/minecraft/util/Rotation");
