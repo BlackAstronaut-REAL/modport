@@ -2704,4 +2704,49 @@ mod tests {
             .iter().any(|line| line == "&cUse a Water Bucket on a fully enraged Ghast"));
     }
 
+
+    #[test]
+    fn discovers_raw_infinity_stones_as_distinct_registered_items() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ItemRawInfinityStone.java"), r#"
+            public class ItemRawInfinityStone extends Item {
+                public ItemRawInfinityStone(String registryName) {
+                    setRegistryName(registryName);
+                }
+            }
+        "#).unwrap();
+        std::fs::write(root.join("ItemIngotedStone.java"), r#"
+            public class ItemIngotedStone extends Item {
+                public ItemIngotedStone(String registryName) {
+                    setRegistryName(registryName);
+                }
+            }
+        "#).unwrap();
+        std::fs::write(root.join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final ItemRawInfinityStone DUALITY_CUBE =
+                    new ItemRawInfinityStone("cube_duality");
+                public static final ItemRawInfinityStone ASPIRATION_CUBE =
+                    new ItemRawInfinityStone("cube_aspiration");
+                public static final ItemIngotedStone DUALITY_GEM =
+                    new ItemIngotedStone("gem_duality");
+            }
+        "#).unwrap();
+
+        let discovered = discover_equipment_sources(&[root]).unwrap();
+        let raw_ids: BTreeSet<String> = discovered.iter()
+            .filter(|item| item.class_name == "ItemRawInfinityStone")
+            .map(|item| item.registry_name.clone())
+            .collect();
+        assert_eq!(raw_ids, BTreeSet::from([
+            "cube_aspiration".to_owned(),
+            "cube_duality".to_owned(),
+        ]));
+        assert!(discovered.iter().any(|item| {
+            item.class_name == "ItemIngotedStone" && item.registry_name == "gem_duality"
+        }), "contained gems must remain distinct, ordinary registered items");
+    }
+
 }

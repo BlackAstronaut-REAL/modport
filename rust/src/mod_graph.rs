@@ -310,16 +310,18 @@ fn registry_names(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>)
             let entity = simple_name(&found[1]).to_owned();
             result.entry(entity).or_insert_with(|| found[2].to_owned());
         }
-        if text.contains(".class") && (text.contains("EntityEntryBuilder") || text.contains("registerModEntity") || text.contains("registerGlobalEntityID")) {
-            for found in old_class_first.captures_iter(&text) {
-                if !found[2].to_ascii_lowercase().ends_with(".png") && !found[2].contains('/') {
-                    result.entry(simple_name(&found[1]).to_owned()).or_insert_with(|| found[2].to_owned());
-                }
+        // Some legacy mods wrap the EntityEntryBuilder/registerModEntity call in
+        // a helper such as customEntityEntry(Class, String, ...). The caller
+        // contains the concrete class literal and registry name, not the
+        // underlying Forge API marker, so inspect entity-entry helper calls too.
+        for found in old_class_first.captures_iter(&text) {
+            if !found[2].to_ascii_lowercase().ends_with(".png") && !found[2].contains('/') {
+                result.entry(simple_name(&found[1]).to_owned()).or_insert_with(|| found[2].to_owned());
             }
-            for found in old_string_first.captures_iter(&text) {
-                if !found[1].to_ascii_lowercase().ends_with(".png") && !found[1].contains('/') {
-                    result.entry(simple_name(&found[2]).to_owned()).or_insert_with(|| found[1].to_owned());
-                }
+        }
+        for found in old_string_first.captures_iter(&text) {
+            if !found[1].to_ascii_lowercase().ends_with(".png") && !found[1].contains('/') {
+                result.entry(simple_name(&found[2]).to_owned()).or_insert_with(|| found[1].to_owned());
             }
         }
     }
@@ -431,7 +433,19 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
     let scale_regex = cached_regex(r"(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?")
         .expect("fixed renderer scale regex");
     let visual_scale = scale_regex.captures(&text).and_then(|captures| captures.get(1))
-        .and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(1.0);
+        .and_then(|value| value.as_str().parse::<f64>().ok())
+        .or_else(|| {
+            let field_ref = cached_regex(r"(?is)(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)")
+                .expect("renderer scale field reference regex");
+            let field = field_ref.captures(&text).and_then(|capture| capture.get(1))?.as_str();
+            let declaration = cached_regex(&format!(
+                r"(?is)\b(?:private|protected|public)?\s*(?:static\s+)?(?:float|double)\s+{}\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?",
+                regex::escape(field)
+            )).ok()?;
+            declaration.captures(&text).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f64>().ok())
+        })
+        .unwrap_or(1.0);
     (model, args, shadow, visual_scale, source_texture_references(&text))
 }
 
@@ -1279,7 +1293,6 @@ fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistry
                 if markers.iter().any(|marker| value.as_str() == *marker)
                     || value.ends_with("/EntityEntryBuilder"))
         });
-        if !has_marker { continue; }
         for method in &class.methods {
             let Some(code) = method.code.as_ref() else { continue; };
             let Ok(instructions) = decode_instructions(&code.code) else { continue; };
@@ -1299,8 +1312,10 @@ fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistry
                 // 1.12 mods usually wrap EntityEntryBuilder in a helper such as
                 // customEntityEntry(Class, String, int, int): any call shaped
                 // (Class, String, ...) next to the builder registers a mob.
-                let helper_shape = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;");
-                if (matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID") || helper_shape)
+                let helper_shape = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;")
+                    && ["entity", "entry", "projectile", "mob", "register"].iter()
+                        .any(|token| name.to_ascii_lowercase().contains(token));
+                if (has_marker && matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID") || helper_shape)
                     && !recent_class.is_empty()
                     && !recent_string.is_empty()
                 {
@@ -2261,4 +2276,62 @@ mod tests {
         assert_eq!(graph.registrations[0].renderer_class, "RenderRedAnt");
         assert_eq!(graph.registrations[0].model_class, "ModelRedAnt");
     }
+
+    #[test]
+    fn discovers_entities_registered_through_custom_entity_entry_helpers() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("src/main/java/demo/entity")).unwrap();
+        fs::create_dir_all(root.join("src/main/java/demo/client")).unwrap();
+        fs::write(root.join("src/main/java/demo/entity/EntityInfinityStone.java"), r#"
+            public class EntityInfinityStone extends EntityImmaterial {
+                public byte getStoneNum() { return this.stoneNum; }
+                public void setStoneNum(byte value) { this.stoneNum = value; }
+                public ItemStack getStoneItem() { return ItemInit.dualityCube; }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/entity/EntityInit.java"), r#"
+            public class EntityInit {
+                static void register() {
+                    customEntityEntry(EntityInfinityStone.class, "infinitystone", 0, 0);
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelInfinityCube.java"),
+            "public class ModelInfinityCube { public ModelInfinityCube(float scale) {} }"
+        ).unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderInfinityStone.java"), r#"
+            public class RenderInfinityStone {
+                private float scale = 0.25F;
+                public RenderInfinityStone(Object manager) { new ModelInfinityCube(0.0F); }
+                public void render(Object entity) { GlStateManager.scale(this.scale, this.scale, this.scale); }
+                public ResourceLocation getEntityTexture(Entity entity) {
+                    switch (((EntityInfinityStone) entity).getStoneNum()) {
+                        case 0: return new ResourceLocation("lostinfinity", "textures/stone/cube_duality.png");
+                        case 1: return new ResourceLocation("lostinfinity", "textures/stone/cube_aspiration.png");
+                        default: return new ResourceLocation("lostinfinity", "textures/stone/cube_duality.png");
+                    }
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelRegistry.java"), r#"
+            public class ModelRegistry {
+                static void register() {
+                    registerRender(EntityInfinityStone.class, manager -> new RenderInfinityStone(manager));
+                }
+            }
+        "#).unwrap();
+
+        let graph = scan_mod_graph(root, &[]).unwrap();
+        let entity = graph.entities.get("EntityInfinityStone")
+            .expect("helper-registered raw cube entity should be discovered");
+        assert_eq!(entity.registry_name, "infinitystone");
+        assert!(graph.registrations.iter().any(|registration| {
+            registration.entity_class == "EntityInfinityStone"
+                && registration.model_class == "ModelInfinityCube"
+                && registration.texture_refs.iter().any(|path| path.ends_with("cube_aspiration.png"))
+                && (registration.visual_scale - 0.25).abs() < 1e-6
+        }), "cube model, per-stone textures, and renderer scale should be recovered");
+    }
+
 }

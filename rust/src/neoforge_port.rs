@@ -132,6 +132,17 @@ struct NativeEntityModelSource {
     animation_java: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeRawCubePickupPlan {
+    pub entity_registry_name: String,
+    pub source_entity_class: String,
+    pub item_ids: Vec<String>,
+    pub texture_paths: BTreeMap<String, String>,
+    pub visual_scale: f64,
+    pub generated_as: String,
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 struct NativeArmorModelSource {
     source_path: String,
@@ -199,6 +210,7 @@ pub struct NeoForgePortReport {
     pub custom_guis: Vec<NativeGuiPlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
+    pub raw_cube_pickups: Vec<NativeRawCubePickupPlan>,
     pub armor_sets: Vec<NativeArmorPlan>,
     pub creative_tabs: BTreeMap<String, Vec<String>>,
     pub projectiles: Vec<String>,
@@ -705,6 +717,12 @@ pub fn port_to_neoforge(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
     let native_entities = collect_native_entities(&graph.entities);
+    let native_raw_cube_pickups = collect_native_raw_cube_pickups(
+        &graph, &native_entities, &equipment, &item_records
+    );
+    for pickup in &native_raw_cube_pickups {
+        warnings.extend(pickup.warnings.iter().cloned());
+    }
     let native_entity_model_sources = collect_native_entity_models(
         &graph, &native_entities, &target_mod_id, &target_package, &mut warnings
     );
@@ -786,6 +804,7 @@ pub fn port_to_neoforge(
         &native_fluids,
         &native_armors,
         &native_entities,
+        &native_raw_cube_pickups,
         &native_block_entities,
         &native_projectile_records,
         &creative_tab_assignments,
@@ -1258,6 +1277,7 @@ pub fn port_to_neoforge(
         custom_guis: native_guis,
         entities,
         entity_models: native_entity_models,
+        raw_cube_pickups: native_raw_cube_pickups,
         armor_sets,
         creative_tabs: creative_tab_assignments.iter()
             .map(|(tab, fields)| (tab.clone(), fields.iter().cloned().collect()))
@@ -3080,6 +3100,7 @@ fn write_native_registries(
     fluids: &[NativeFluidSource],
     armors: &[ArmorSetRecord],
     entities: &[EntityMetadata],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
     block_entities: &[NativeBlockEntityPlan],
     projectiles: &[ProjectileRecord],
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
@@ -3094,7 +3115,7 @@ fn write_native_registries(
 
     fs::write(registry_root.join("ModBlocks.java"), generate_blocks_java(package, mod_id, blocks, block_entities))?;
     fs::write(registry_root.join("ModItems.java"), generate_items_java(
-        package, mod_id, items, tools, blocks, armors, projectiles, item_actions
+        package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups
     ))?;
 
     let mut generated = vec![
@@ -3212,13 +3233,13 @@ fn write_native_registries(
 
         fs::write(
             registry_root.join("ModEntities.java"),
-            generate_entities_java(package, mod_id, entities, projectiles)
+            generate_entities_java(package, mod_id, entities, projectiles, raw_cube_pickups)
         )?;
         fs::write(registry_root.join("LegacySounds.java"), crate::legacy_sounds::legacy_sounds_java(package))?;
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
-            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models)
+            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, raw_cube_pickups)
         )?;
 
         generated.push(format!("src/main/java/{}/registry/ModEntities.java", package.replace('.', "/")));
@@ -3246,7 +3267,11 @@ fn write_native_registries(
 
             for entity in entities {
                 let class_name = generated_entity_class(entity);
-                fs::write(entity_root.join(format!("{class_name}.java")), generate_entity_java(package, entity))?;
+                let raw_pickup = raw_cube_pickups.iter().find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
+                fs::write(
+                    entity_root.join(format!("{class_name}.java")),
+                    generate_entity_java(package, entity, raw_pickup)
+                )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
             }
         }
@@ -3275,7 +3300,8 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
 
-    let has_generated_item_classes = items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
+    let has_generated_item_classes = !raw_cube_pickups.is_empty()
+        || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
         || tools.iter().any(|tool| !tool.lore.is_empty())
         || item_actions.iter().any(|action| !action.use_routes.is_empty())
         || armors.iter().flat_map(|armor| &armor.pieces).any(|piece| !piece.lore.is_empty());
@@ -3283,9 +3309,21 @@ fn write_native_registries(
         let item_root = java_base.join("item");
         fs::create_dir_all(&item_root)?;
 
+        if let Some(pickup) = raw_cube_pickups.first() {
+            let entity = entities.iter().find(|entity| normalized_id(&entity.registry_name) == pickup.entity_registry_name)
+                .ok_or_else(|| anyhow::anyhow!("raw cube pickup references missing entity '{}'", pickup.entity_registry_name))?;
+            let raw_item_class = "RawCubeItem";
+            fs::write(
+                item_root.join(format!("{raw_item_class}.java")),
+                generate_raw_cube_item_java(package, entity, pickup)
+            )?;
+            generated.push(format!("src/main/java/{}/item/{raw_item_class}.java", package.replace('.', "/")));
+        }
+
         for item in items.iter().filter(|item| {
-            !item.lore.is_empty() || item.projectile_entity.is_some()
-                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
+            !raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id))
+                && (!item.lore.is_empty() || item.projectile_entity.is_some()
+                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()))
         }) {
             let source;
             let class_name;
@@ -4243,6 +4281,143 @@ fn collect_native_projectiles(
     records
 }
 
+
+fn raw_cube_item_registry_ids(
+    equipment: &[EquipmentSource],
+    items: &[ItemRecord],
+) -> Vec<String> {
+    let available: BTreeSet<String> = items.iter().map(|item| item.id.clone()).collect();
+    let ids: BTreeSet<String> = equipment.iter()
+        .filter(|source| {
+            let class = compact(&source.class_name);
+            source.element_type.eq_ignore_ascii_case("item")
+                && class.contains("raw")
+                && (class.contains("stone") || class.contains("gem"))
+        })
+        .map(|source| normalized_id(&source.registry_name))
+        .filter(|id| id.starts_with("cube_") && available.contains(id))
+        .filter(|id| valid_registry_name_for_cube(id))
+        .collect();
+    ids.into_iter().collect()
+}
+
+fn valid_registry_name_for_cube(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
+}
+
+fn entity_has_raw_cube_pickup_shape(
+    graph: &crate::mod_graph::ModGraph,
+    entity: &EntityMetadata,
+) -> bool {
+    let source_path = graph.java_files.iter()
+        .find(|(name, _)| compact(name) == compact(&entity.class_name))
+        .map(|(_, path)| path);
+    if let Some(path) = source_path {
+        if let Ok(source) = fs::read_to_string(path) {
+            let lower = source.to_ascii_lowercase();
+            if lower.contains("getstonenum")
+                && lower.contains("setstonenum")
+                && lower.contains("getstoneitem")
+                && lower.contains("itemstack")
+            {
+                return true;
+            }
+        }
+    }
+
+    let Some(path) = graph.class_files.iter()
+        .find(|(name, _)| compact(name) == compact(&entity.class_name))
+        .map(|(_, path)| path) else {
+            return false;
+        };
+    let Some(bytes) = read_compiled_source_bytes(&path.to_string_lossy()) else {
+        return false;
+    };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else {
+        return false;
+    };
+    let methods: BTreeSet<String> = class.methods.iter()
+        .map(|method| method.name.to_ascii_lowercase())
+        .collect();
+    methods.contains("getstonenum")
+        && methods.contains("setstonenum")
+        && methods.contains("getstoneitem")
+}
+
+fn raw_cube_texture_path(
+    item_id: &str,
+    texture_refs: &[String],
+) -> Option<String> {
+    let wanted = compact(item_id);
+    for reference in texture_refs {
+        let mut value = reference.trim().replace('\\', "/");
+        if let Some((_, path)) = value.split_once(':') {
+            value = path.to_owned();
+        }
+        let normalized = value.trim_start_matches('/');
+        let Some(stem) = Path::new(normalized).file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(compact) else { continue; };
+        if stem != wanted {
+            continue;
+        }
+        let lower = normalized.to_ascii_lowercase();
+        let Some(texture_start) = lower.find("textures/") else { continue; };
+        return Some(normalized[texture_start..].to_owned());
+    }
+    None
+}
+
+fn collect_native_raw_cube_pickups(
+    graph: &crate::mod_graph::ModGraph,
+    entities: &[EntityMetadata],
+    equipment: &[EquipmentSource],
+    items: &[ItemRecord],
+) -> Vec<NativeRawCubePickupPlan> {
+    let item_ids = raw_cube_item_registry_ids(equipment, items);
+    if item_ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(entity) = entities.iter().find(|entity| entity_has_raw_cube_pickup_shape(graph, entity)) else {
+        return Vec::new();
+    };
+    let Some(registration) = graph.registrations.iter().find(|registration| {
+        compact(&registration.entity_class) == compact(&entity.class_name)
+            && compact(&registration.model_class).contains("cube")
+    }) else {
+        return Vec::new();
+    };
+
+    let mut texture_paths = BTreeMap::new();
+    let mut warnings = Vec::new();
+    for item_id in &item_ids {
+        let path = raw_cube_texture_path(item_id, &registration.texture_refs)
+            .unwrap_or_else(|| {
+                warnings.push(format!(
+                    "The cube renderer did not expose a texture constant for '{}'; the native renderer will use textures/stone/{}.png.",
+                    item_id, item_id
+                ));
+                format!("textures/stone/{item_id}.png")
+            });
+        texture_paths.insert(item_id.clone(), path);
+    }
+    vec![NativeRawCubePickupPlan {
+        entity_registry_name: normalized_id(&entity.registry_name),
+        source_entity_class: entity.class_name.clone(),
+        item_ids,
+        texture_paths,
+        visual_scale: if registration.visual_scale.is_finite() && registration.visual_scale > 0.0 {
+            registration.visual_scale.clamp(0.01, 8.0)
+        } else {
+            0.25
+        },
+        generated_as: "native variant cube entity spawned by raw gem items; synced and saved item variant; explicit right-click inventory pickup".to_owned(),
+        warnings,
+    }]
+}
+
 fn collect_native_entities(source: &BTreeMap<String, EntityMetadata>) -> Vec<EntityMetadata> {
     let mut entities = Vec::new();
     let mut seen_ids = BTreeSet::new();
@@ -4327,6 +4502,7 @@ fn generate_entities_java(
     _mod_id: &str,
     entities: &[EntityMetadata],
     projectiles: &[ProjectileRecord],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -4354,7 +4530,11 @@ public final class ModEntities {{
     for entity in entities {
         let field = java_field_name(&entity.registry_name, "ENTITY");
         let class_name = generated_entity_class(entity);
-        let category = entity_category(entity);
+        let category = if raw_cube_pickups.iter().any(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name)) {
+            "MISC"
+        } else {
+            entity_category(entity)
+        };
         let width = entity.width.clamp(0.1, 16.0);
         let height = entity.height.clamp(0.1, 32.0);
         body.push_str(&format!(
@@ -4500,7 +4680,187 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     (expr, note)
 }
 
-fn generate_entity_java(package: &str, entity: &EntityMetadata) -> String {
+
+fn generate_raw_cube_entity_java(
+    package: &str,
+    entity: &EntityMetadata,
+    pickup: &NativeRawCubePickupPlan,
+) -> String {
+    let class_name = generated_entity_class(entity);
+    let default_item = pickup.item_ids.first().cloned().unwrap_or_default();
+    let mut item_cases = String::new();
+    for item_id in &pickup.item_ids {
+        let field = java_field_name(item_id, "ITEM");
+        item_cases.push_str(&format!(
+            "            case \"{item_id}\" -> new ItemStack(ModItems.{field}.get(), this.getRawCubeCount());\n"
+        ));
+    }
+    format!(r#"package {package}.entity;
+
+import {package}.registry.ModItems;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+public final class {class_name} extends PathfinderMob {{
+    private static final EntityDataAccessor<String> RAW_CUBE_ITEM =
+        SynchedEntityData.defineId({class_name}.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Integer> RAW_CUBE_COUNT =
+        SynchedEntityData.defineId({class_name}.class, EntityDataSerializers.INT);
+
+    public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
+        super(entityType, level);
+        this.setNoAi(true);
+        this.setNoGravity(true);
+        this.setInvulnerable(true);
+    }}
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {{
+        super.defineSynchedData(builder);
+        builder.define(RAW_CUBE_ITEM, "{default_item}");
+        builder.define(RAW_CUBE_COUNT, 1);
+    }}
+
+    public void setRawCubeItemId(String itemId) {{
+        this.entityData.set(RAW_CUBE_ITEM, itemId == null ? "{default_item}" : itemId);
+    }}
+
+    public String getRawCubeItemId() {{
+        return this.entityData.get(RAW_CUBE_ITEM);
+    }}
+
+    public void setRawCubeCount(int count) {{
+        this.entityData.set(RAW_CUBE_COUNT, Math.max(1, Math.min(64, count)));
+    }}
+
+    public int getRawCubeCount() {{
+        return this.entityData.get(RAW_CUBE_COUNT);
+    }}
+
+    private ItemStack createRawCubeStack() {{
+        return switch (this.getRawCubeItemId()) {{
+{item_cases}            default -> ItemStack.EMPTY;
+        }};
+    }}
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {{
+        super.addAdditionalSaveData(tag);
+        tag.putString("RawCubeItem", this.getRawCubeItemId());
+        tag.putInt("RawCubeCount", this.getRawCubeCount());
+    }}
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {{
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("RawCubeItem")) this.setRawCubeItemId(tag.getString("RawCubeItem"));
+        if (tag.contains("RawCubeCount")) this.setRawCubeCount(tag.getInt("RawCubeCount"));
+    }}
+
+    @Override
+    public InteractionResult mobInteract(Player player, InteractionHand hand) {{
+        if (this.level().isClientSide) return InteractionResult.SUCCESS;
+        ItemStack stack = this.createRawCubeStack();
+        if (stack.isEmpty()) {{
+            this.discard();
+            return InteractionResult.CONSUME;
+        }}
+        boolean inserted = player.getInventory().add(stack);
+        if (inserted || stack.isEmpty()) {{
+            this.discard();
+        }} else {{
+            this.setRawCubeCount(stack.getCount());
+        }}
+        return InteractionResult.CONSUME;
+    }}
+
+    @Override
+    public boolean isPickable() {{
+        return !this.isRemoved();
+    }}
+
+    @Override
+    protected void registerGoals() {{
+        // The original pickup cube is stationary and has no AI goals.
+    }}
+}}
+"#)
+}
+
+fn generate_raw_cube_item_java(
+    package: &str,
+    entity: &EntityMetadata,
+    _pickup: &NativeRawCubePickupPlan,
+) -> String {
+    let class_name = generated_entity_class(entity);
+    let entity_field = java_field_name(&entity.registry_name, "ENTITY");
+    format!(r#"package {package}.item;
+
+import {package}.entity.{class_name};
+import {package}.registry.ModEntities;
+import java.util.List;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
+
+public final class RawCubeItem extends Item {{
+    private final String rawCubeId;
+    private final List<Component> legacyLore;
+
+    public RawCubeItem(Item.Properties properties, String rawCubeId, List<Component> legacyLore) {{
+        super(properties);
+        this.rawCubeId = rawCubeId;
+        this.legacyLore = List.copyOf(legacyLore);
+    }}
+
+    @Override
+    public boolean hasCustomEntity(ItemStack stack) {{
+        return true;
+    }}
+
+    @Override
+    public Entity createEntity(Level level, Entity location, ItemStack stack) {{
+        {class_name} cube = new {class_name}(ModEntities.{entity_field}.get(), level);
+        cube.setRawCubeItemId(this.rawCubeId);
+        cube.setRawCubeCount(stack.getCount());
+        cube.moveTo(location.getX(), location.getY(), location.getZ(), location.getYRot(), 0.0F);
+        return cube;
+    }}
+
+    @Override
+    public void appendHoverText(
+        ItemStack stack,
+        Item.TooltipContext context,
+        List<Component> tooltipComponents,
+        TooltipFlag tooltipFlag
+    ) {{
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(this.legacyLore);
+    }}
+}}
+"#)
+}
+
+fn generate_entity_java(
+    package: &str,
+    entity: &EntityMetadata,
+    raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
+) -> String {
+    if let Some(pickup) = raw_cube_pickup {
+        return generate_raw_cube_entity_java(package, entity, pickup);
+    }
     let class_name = generated_entity_class(entity);
     let behavior = &entity.behavior;
     let mut goals = String::new();
@@ -4729,6 +5089,7 @@ fn generate_entity_renderers_java(
     entities: &[EntityMetadata],
     projectiles: &[ProjectileRecord],
     models: &[NativeEntityModelSource],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.client;
 
@@ -4739,7 +5100,8 @@ import {package}.registry.ModEntities;
     if !models.is_empty() {
         body.push_str(&format!("import {package}.client.model.*;\n"));
     }
-    body.push_str(r#"import net.minecraft.client.model.HumanoidModel;
+    body.push_str(r#"import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
@@ -4776,6 +5138,8 @@ public final class ModEntityRenderers {
     for entity in entities {
         let field = java_field_name(&entity.registry_name, "ENTITY");
         let class_name = generated_entity_class(entity);
+        let raw_pickup = raw_cube_pickups.iter()
+            .find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
         let texture_path = entity_texture_from_hint(resources_root, mod_id, entity)
             .or_else(|| find_entity_texture(resources_root, mod_id, entity));
         // Without a recovered texture, fall back to the vanilla zombie skin (a
@@ -4783,6 +5147,31 @@ public final class ModEntityRenderers {
         let texture = texture_path.as_ref()
             .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
             .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/zombie/zombie.png\")".to_owned());
+        let texture_return = if let Some(pickup) = raw_pickup {
+            let default_path = pickup.texture_paths.values().next()
+                .cloned().unwrap_or_else(|| "textures/stone/cube_duality.png".to_owned());
+            let mut arms = String::new();
+            for item_id in &pickup.item_ids {
+                let path = pickup.texture_paths.get(item_id).unwrap_or(&default_path);
+                arms.push_str(&format!(
+                    "                    case \"{item_id}\" -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                ));
+            }
+            format!(
+                "switch (entity.getRawCubeItemId()) {{\n{arms}                    default -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{default_path}\");\n                }}"
+            )
+        } else {
+            texture.clone()
+        };
+        let scale_override = raw_pickup.map(|pickup| format!(
+            r#"
+            @Override
+            protected void scale({class_name} entity, PoseStack poseStack, float partialTickTime) {{
+                poseStack.scale({scale}F, {scale}F, {scale}F);
+            }}
+"#,
+            scale = pickup.visual_scale.clamp(0.01, 8.0),
+        )).unwrap_or_default();
         let biped_layer = match texture_path.as_ref() {
             None => "LEGACY_BIPED_64X64",
             Some(path) => match png_dimensions(&resources_root.join("assets").join(mod_id).join(path)) {
@@ -4795,9 +5184,9 @@ public final class ModEntityRenderers {
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
-                return {texture};
+                return {texture_return};
             }}
-        }});
+{scale_override}        }});
 "#,
                 model_class = model.plan.generated_class,
                 shadow = model.shadow_size.clamp(0.0, 8.0),
@@ -4807,9 +5196,9 @@ public final class ModEntityRenderers {
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, HumanoidModel<{class_name}>>(context, new HumanoidModel<>(context.bakeLayer({biped_layer})), 0.5F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
-                return {texture};
+                return {texture_return};
             }}
-        }});
+{scale_override}        }});
 "#
             ));
         }
@@ -5817,6 +6206,7 @@ fn generate_items_java(
     armors: &[ArmorSetRecord],
     projectiles: &[ProjectileRecord],
     item_actions: &[LegacyItemActionPlan],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -5827,6 +6217,12 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 "#);
+    if !raw_cube_pickups.is_empty() {
+        body.push_str(&format!("import {package}.item.RawCubeItem;\n"));
+        body.push_str("import java.util.List;\n");
+        body.push_str("import net.minecraft.ChatFormatting;\n");
+        body.push_str("import net.minecraft.network.chat.Component;\n");
+    }
     if items.iter().any(|item| item.food.is_some()) {
         body.push_str("import net.minecraft.world.food.FoodProperties;\n");
     }
@@ -5874,6 +6270,21 @@ public final class ModItems {
     for item in items {
         let field = java_field_name(&item.id, "ITEM");
         let properties = item_properties_java(item);
+        if raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id)) {
+            let components: Vec<String> = item.lore.iter()
+                .flat_map(|line| lore_component_expressions(line))
+                .collect();
+            let lore_expression = if components.is_empty() {
+                "List.of()".to_owned()
+            } else {
+                format!("List.of({})", components.join(", "))
+            };
+            body.push_str(&format!(
+                "    public static final DeferredItem<RawCubeItem> {field} = ITEMS.register(\"{id}\", () -> new RawCubeItem({properties}, \"{id}\", {lore_expression}));\n",
+                id = item.id
+            ));
+            continue;
+        }
         if item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
             let class_name = legacy_action_item_class_name(&item.id);
             body.push_str(&format!(
@@ -9194,5 +9605,113 @@ mod tests {
         );
     }
 
+
+
+    #[test]
+    fn raw_infinity_stones_generate_custom_right_click_cube_pickups() {
+        let equipment = vec![
+            EquipmentSource {
+                class_name: "ItemRawInfinityStone".to_owned(),
+                superclass: "Item".to_owned(),
+                registry_name: "cube_duality".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: "ItemInit.java".to_owned(),
+                source_text: String::new(),
+            },
+            EquipmentSource {
+                class_name: "ItemRawInfinityStone".to_owned(),
+                superclass: "Item".to_owned(),
+                registry_name: "cube_aspiration".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: "ItemInit.java".to_owned(),
+                source_text: String::new(),
+            },
+        ];
+        let make_item = |id: &str| ItemRecord {
+            id: id.to_owned(),
+            class_name: "ItemRawInfinityStone".to_owned(),
+            source_path: "ItemInit.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 64,
+            kind: "Item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let items = vec![
+            make_item("cube_duality"),
+            make_item("cube_aspiration"),
+            make_item("gem_duality"),
+        ];
+        let ids = raw_cube_item_registry_ids(&equipment, &items);
+        assert_eq!(ids, vec!["cube_aspiration".to_owned(), "cube_duality".to_owned()]);
+
+        let entity = EntityMetadata {
+            class_name: "EntityInfinityStone".to_owned(),
+            display_name: "Infinity Stone".to_owned(),
+            registry_name: "infinitystone".to_owned(),
+            superclass: "EntityImmaterial".to_owned(),
+            width: 0.5,
+            height: 0.5,
+            health: 100.0,
+            movement_speed: 0.0,
+            attack_damage: 0.0,
+            armor: 0.0,
+            follow_range: 0.0,
+            xp: 0,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        let pickup = NativeRawCubePickupPlan {
+            entity_registry_name: "infinitystone".to_owned(),
+            source_entity_class: "EntityInfinityStone".to_owned(),
+            item_ids: ids,
+            texture_paths: BTreeMap::from([
+                ("cube_aspiration".to_owned(), "textures/stone/cube_aspiration.png".to_owned()),
+                ("cube_duality".to_owned(), "textures/stone/cube_duality.png".to_owned()),
+            ]),
+            visual_scale: 0.25,
+            generated_as: "right-click cube pickup".to_owned(),
+            warnings: Vec::new(),
+        };
+
+        let item_java = generate_raw_cube_item_java("com.example", &entity, &pickup);
+        assert!(item_java.contains("hasCustomEntity(ItemStack stack)"));
+        assert!(item_java.contains("createEntity(Level level, Entity location, ItemStack stack)"));
+        assert!(item_java.contains("setRawCubeItemId(this.rawCubeId)"));
+        assert!(item_java.contains("setRawCubeCount(stack.getCount())"));
+
+        let entity_java = generate_raw_cube_entity_java("com.example", &entity, &pickup);
+        assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));
+        assert!(entity_java.contains("player.getInventory().add(stack)"));
+        assert!(entity_java.contains("case \"cube_duality\""));
+        assert!(entity_java.contains("case \"cube_aspiration\""));
+        assert!(entity_java.contains("tag.putString(\"RawCubeItem\""));
+
+        let items_java = generate_items_java(
+            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()]
+        );
+        assert!(items_java.contains("RawCubeItem"));
+        assert!(items_java.contains("cube_duality"));
+        assert!(items_java.contains("cube_aspiration"));
+        assert!(items_java.contains("gem_duality"));
+        assert!(items_java.contains("ITEM_GEM_DUALITY = ITEMS.registerSimpleItem"));
+        assert!(!items_java.contains("ITEM_GEM_DUALITY = ITEMS.register("));
+
+        let entities_java = generate_entities_java("com.example", "example", &[entity], &[], &[pickup]);
+        assert!(entities_java.contains("MobCategory.MISC"));
+    }
 
 }
