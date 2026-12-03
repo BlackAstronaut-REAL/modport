@@ -365,7 +365,7 @@ pub fn discover_native_machine_recipes(
                 && container_source.contains("InventoryCraftResult")
                 && container_source.contains("updateOutput");
             if has_catalyst_slot {
-                let catalyst_field = Regex::new(r"\\bItemInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+                let catalyst_field = Regex::new(r"\bItemInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
                     .unwrap().captures(container_source)
                     .and_then(|capture| capture.get(1))
                     .map(|capture| format!("ItemInit.{}", capture.as_str()));
@@ -659,6 +659,12 @@ mod tests {
                 }
             }
         "#).unwrap();
+        fs::write(root.join("ItemInit.java"), r#"
+            class ItemInit {
+                static Item moduleContainer;
+                void register() { registerItem(ItemInit.moduleContainer, "module_container"); }
+            }
+        "#).unwrap();
         fs::write(root.join("ModuleCreatorRecipes.java"), r#"
             class ModuleCreatorRecipes {
                 static void init() {
@@ -668,12 +674,20 @@ mod tests {
                         new ItemStack(Items.powerClamp)
                     });
                 }
-                static ItemStack getResult(ItemStack a, ItemStack b, ItemStack c) { return null; }
+                static ItemStack getResult(ItemStack a, ItemStack b, ItemStack c) {
+                    ArrayList<ItemStack> foundInputs = new ArrayList<>();
+                    ArrayList<ItemStack> neededInputs = new ArrayList<>();
+                    if (foundInputs.containsAll(neededInputs)) return new ItemStack(Items.modulePower);
+                    return null;
+                }
             }
         "#).unwrap();
         fs::write(root.join("ContainerModuleCreator.java"), r#"
             class ContainerModuleCreator {
                 Inventory outputSlot = new InventoryCraftResult();
+                Slot catalyst = new Slot(inputSlots, 3, 43, 54) {
+                    public boolean mayPlace(ItemStack stack) { return stack.getItem().equals(ItemInit.moduleContainer); }
+                };
                 void updateOutput() {
                     ModuleCreatorRecipes.getResult(a, b, c);
                 }
