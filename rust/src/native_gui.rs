@@ -222,7 +222,9 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
         // machine's backing inventory. Only keep slots owned by the machine.
         let owner = args[0].trim().to_ascii_lowercase();
         let owner = owner.strip_prefix("this.").unwrap_or(&owner);
-        if matches!(owner, "player" | "playerin" | "playerinventory" | "inventoryplayer" | "invplayer") {
+        if args.len() == 4
+            && matches!(owner, "player" | "playerin" | "playerinventory" | "inventoryplayer" | "invplayer")
+        {
             continue;
         }
         let tail = &args[args.len() - 3..];
@@ -659,12 +661,14 @@ mod tests {
                     addSlotToContainer(new Slot(player, 9, 8, 84));
                     addSlotToContainer(new Slot(player, 0, 8, 142));
                     addSlotToContainer(new Slot(this.invPlayer, 18, 8, 102));
+                    addSlotToContainer(new SlotExampleOutput(player, tileEntity, 5, 142, 35));
                 }
             }
         "#;
         assert_eq!(slots(source), vec![
             NativeGuiSlot { index: 0, x: 17, y: 17 },
             NativeGuiSlot { index: 4, x: 134, y: 35 },
+            NativeGuiSlot { index: 5, x: 142, y: 35 },
         ]);
     }
 
