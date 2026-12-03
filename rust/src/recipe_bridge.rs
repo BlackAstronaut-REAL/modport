@@ -296,6 +296,29 @@ mod tests {
     }
 
     #[test]
+    fn maps_legacy_iteminit_fields_from_item_constructor_registry_names() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path()).unwrap();
+        std::fs::write(temp.path().join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final Item smolderingGhastTear =
+                    new ItemBasicDescription("smoldering_ghasttear", TabsInit.TAB_SUPERMUTATED, "Use a Water Bucket.");
+                public static Item modulePower;
+                static {
+                    modulePower = new ItemBasicDescription("module_power", TabsInit.TAB_MODULES, "A powered module.");
+                }
+            }
+        "#).unwrap();
+        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
+        assert!(fields["smolderingGhastTear"].contains("smoldering_ghasttear"));
+        assert!(fields["modulePower"].contains("module_power"));
+        assert_eq!(
+            java_recipe_item_ref("ItemInit.smolderingGhastTear", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:smoldering_ghasttear"
+        );
+    }
+
+    #[test]
     fn maps_custom_and_vanilla_item_block_references() {
         let map = item_map();
         assert_eq!(recipe_ref(&json!("demo:iron_ingot"), &map, "demo", "converted"), "CUSTOM:IronIngot");
@@ -1045,6 +1068,34 @@ pub fn source_field_registered_names(
         let registry = snake_name(capture.get(2).map(|value| value.as_str()).unwrap_or(""));
         if !field.is_empty() && !registry.is_empty() {
             field_map.entry(field.to_owned()).or_default().insert(registry);
+        }
+    }
+
+    // Legacy item initialization commonly assigns an Item subclass directly
+    // to ItemInit fields and publishes the instances through a shared list.
+    // In those cases the first constructor string is the registry name.
+    let item_constructor_assignment = crate::regex_cache::cached_regex(
+        r"(?m)\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:(?:\\([A-Za-z_$][\\w.$<>?, \\[\\]]*\\)\\s*)|\\(*\\s*)new\\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\("
+    ).expect("static legacy item constructor assignment regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        for capture in item_constructor_assignment.captures_iter(&source) {
+            let Some(field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(constructor) = capture.get(0) else { continue };
+            let open = constructor.end().saturating_sub(1);
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else { continue };
+            let Some(raw_registry) = java_string_literals(&arguments).first().cloned() else { continue };
+            let registry = if let Some((namespace, path)) = raw_registry.split_once(':') {
+                if !namespace.eq_ignore_ascii_case(source_modid) { continue; }
+                path
+            } else {
+                raw_registry.as_str()
+            };
+            let registry = snake_name(registry);
+            if !registry.is_empty() {
+                field_map.entry(field.to_owned()).or_default().insert(registry);
+            }
         }
     }
 
