@@ -1,0 +1,546 @@
+//! Bakes structures that a legacy mod builds in code (`world.setBlock` loops) into NBT templates.
+//!
+//! OreSpawn 1.7.10 has no structure files: `GenericDungeon.makeFrogPond(world, x, y, z)` and its
+//! siblings place every block procedurally. The bytecode interpreter in `legacy_fixed_placements`
+//! runs each builder once with a deterministic `Random`, records every block and spawner write, and
+//! this module stores the result as a vanilla structure template plus a feature that places it.
+//! Placement chance, biome list and dimension are read from the `add*` methods in `OreSpawnWorld`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use fastnbt::Value;
+use flate2::{write::GzEncoder, Compression};
+use serde_json::json;
+
+use crate::bytecode::{decode_instructions, ClassFile};
+use crate::compiled_registry::CompiledRegistryIndex;
+use crate::legacy_fixed_placements::{record_structure_builder, Recorded};
+
+const BUILDER_CLASSES: [&str; 3] = ["GenericDungeon", "NightmareDungeon", "RubyBirdDungeon"];
+const DATA_VERSION: i32 = 3955;
+
+#[derive(Debug, Clone)]
+pub struct CodeStructure {
+    pub name: String,
+    pub class: String,
+    pub method: String,
+    pub chance: i32,
+    pub biomes: Vec<String>,
+    pub biome_tag: Option<String>,
+    pub size: (i32, i32, i32),
+    pub origin_offset: (i32, i32, i32),
+    nbt: Vec<u8>,
+}
+
+fn snake(text: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 && (chars[i - 1].is_ascii_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase())) {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+fn structure_name(class: &str, method: &str) -> String {
+    let base = method.strip_prefix("make").unwrap_or(method);
+    let base = snake(base);
+    match (class, base.as_str()) {
+        ("GenericDungeon", "dungeon") => "dungeon".to_owned(),
+        ("GenericDungeon", other) => other.to_owned(),
+        (c, "dungeon") => snake(c),
+        (c, other) => format!("{}_{other}", snake(c)),
+    }
+}
+
+const COLORS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+const WOODS: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+
+fn facing_from_meta(meta: i32) -> &'static str {
+    match meta & 3 { 0 => "east", 1 => "west", 2 => "south", _ => "north" }
+}
+
+fn side_facing(meta: i32) -> &'static str {
+    match meta & 7 { 2 => "north", 3 => "south", 4 => "west", _ => "east" }
+}
+
+/// Maps a 1.7.10 `Blocks` SRG field plus metadata to a 1.21 block state string.
+fn vanilla_state(field: &str, meta: i32) -> String {
+    let plain = |id: &str| format!("minecraft:{id}");
+    let id = match field.trim_start_matches("field_") {
+        "150350_a" | "150326_M" => "air",
+        "150474_ac" => "spawner",
+        "150357_h" => "bedrock",
+        "150486_ae" => return format!("minecraft:chest[facing={}]", side_facing(meta)),
+        "150343_Z" => "obsidian",
+        "150371_ca" => return plain(match meta { 1 => "chiseled_quartz_block", 2 | 3 | 4 => "quartz_pillar", _ => "quartz_block" }),
+        "150348_b" => "stone",
+        "150411_aY" => "iron_bars",
+        "150347_e" => "cobblestone",
+        "150364_r" => {
+            let wood = ["oak", "spruce", "birch", "jungle"][(meta & 3) as usize];
+            let axis = match (meta >> 2) & 3 { 1 => "x", 2 => "z", _ => "y" };
+            return format!("minecraft:{wood}_log[axis={axis}]");
+        }
+        "150362_t" => return format!("minecraft:{}_leaves[persistent=true]", ["oak", "spruce", "birch", "jungle"][(meta & 3) as usize]),
+        "150406_ce" => return format!("minecraft:{}_terracotta", COLORS[(meta & 15) as usize]),
+        "150404_cg" => return format!("minecraft:{}_carpet", COLORS[(meta & 15) as usize]),
+        "150448_aq" => return format!("minecraft:rail[shape={}]", if meta & 1 == 1 { "east_west" } else { "north_south" }),
+        "150318_D" => return format!("minecraft:powered_rail[shape={}]", if meta & 1 == 1 { "east_west" } else { "north_south" }),
+        "150319_E" => "detector_rail",
+        "150408_cc" => "activator_rail",
+        "150424_aL" => "netherrack",
+        "150480_ab" => "fire",
+        "150478_aa" | "150429_aA" => {
+            let torch = if field.ends_with("150478_aa") { "torch" } else { "redstone_torch" };
+            return match meta {
+                1 => format!("minecraft:{}[facing=east]", wall(torch)),
+                2 => format!("minecraft:{}[facing=west]", wall(torch)),
+                3 => format!("minecraft:{}[facing=south]", wall(torch)),
+                4 => format!("minecraft:{}[facing=north]", wall(torch)),
+                _ => format!("minecraft:{torch}"),
+            };
+        }
+        "150451_bX" => "redstone_block",
+        "150349_c" => "grass_block",
+        "150484_ah" => "diamond_block",
+        "150355_j" | "150358_i" => "water",
+        "150353_l" => "lava",
+        "150341_Y" => "mossy_cobblestone",
+        "150426_aN" => "glowstone",
+        "150417_aV" => return plain(["stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks"][(meta & 3) as usize]),
+        "150377_bs" => "end_stone",
+        "150370_cb" => return format!("minecraft:quartz_stairs[facing={},half={}]", facing_from_meta(meta), if meta & 4 != 0 { "top" } else { "bottom" }),
+        "150344_f" => return format!("minecraft:{}_planks", WOODS[(meta as usize).min(5)]),
+        "150340_R" => "gold_block",
+        "150359_w" => "glass",
+        "150328_O" => return plain(["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"][(meta as usize).min(8)]),
+        "150327_N" => "dandelion",
+        "150386_bk" => "nether_brick_fence",
+        "150369_x" => "lapis_ore",
+        "150339_S" => "iron_block",
+        "150322_A" => return plain(match meta { 1 => "chiseled_sandstone", 2 => "cut_sandstone", _ => "sandstone" }),
+        "150333_U" => {
+            let kind = ["smooth_stone", "sandstone", "oak", "cobblestone", "brick", "stone_brick", "nether_brick", "quartz"][(meta & 7) as usize];
+            let kind = if kind == "oak" { "oak_slab".to_owned() } else { format!("{kind}_slab") };
+            return format!("minecraft:{kind}[type={}]", if meta & 8 != 0 { "top" } else { "bottom" });
+        }
+        "150442_at" => "lever",
+        "150410_aZ" => "glass_pane",
+        "150422_aJ" => "oak_fence",
+        "150346_d" => "dirt",
+        "150368_y" => "lapis_block",
+        "150454_av" => return format!("minecraft:iron_door[half={}]", if meta & 8 != 0 { "upper" } else { "lower" }),
+        "150466_ao" => return format!("minecraft:oak_door[half={}]", if meta & 8 != 0 { "upper" } else { "lower" }),
+        "150430_aB" => "stone_button",
+        "150471_bO" => "oak_button",
+        "150354_m" => "sand",
+        "150433_aE" => "snow_block",
+        "150432_aD" => "ice",
+        "150412_bA" => "emerald_ore",
+        "150392_bi" => "lily_pad",
+        "150360_v" => "sponge",
+        "150477_bB" => return format!("minecraft:ender_chest[facing={}]", side_facing(meta)),
+        "150475_bE" => "emerald_block",
+        "150385_bj" => "nether_bricks",
+        "150380_bt" => "dragon_egg",
+        "150366_p" => "iron_ore",
+        "150365_q" => "coal_ore",
+        "150345_g" => "oak_sapling",
+        "150329_H" => "short_grass",
+        "150468_ap" => return format!("minecraft:ladder[facing={}]", side_facing(meta)),
+        "150352_o" => "gold_ore",
+        "150351_n" => "gravel",
+        "150320_F" => "sticky_piston",
+        "150331_J" => "piston",
+        "150469_bN" => return format!("minecraft:potatoes[age={}]", meta & 7),
+        "150459_bM" => return format!("minecraft:carrots[age={}]", meta & 7),
+        "150464_aj" => return format!("minecraft:wheat[age={}]", meta & 7),
+        "150462_ai" => "crafting_table",
+        "150460_al" => "furnace",
+        "150458_ak" => "farmland",
+        "150436_aH" => "sugar_cane",
+        "150425_aM" => "soul_sand",
+        "150415_aT" => "oak_trapdoor",
+        "150374_bv" => "redstone_lamp[lit=true]",
+        "150342_X" => "bookshelf",
+        "150338_P" => "brown_mushroom",
+        "150337_Q" => "red_mushroom",
+        "150335_W" => "tnt",
+        "150330_I" => "dead_bush",
+        "150321_G" => "cobweb",
+        _ => "stone",
+    };
+    plain(id)
+}
+
+fn wall(torch: &str) -> &'static str {
+    if torch == "torch" { "wall_torch" } else { "redstone_wall_torch" }
+}
+
+fn os_state(index: &CompiledRegistryIndex, field: &str) -> String {
+    let class = index.field_classes.iter()
+        .find(|(key, _)| key.ends_with(&format!("#{field}")) && key.starts_with("danger/orespawn/OreSpawnMain"))
+        .map(|(_, class)| class.clone());
+    let name = class.and_then(|c| index.registries.get(&c))
+        .and_then(|names| names.iter().next().cloned());
+    match name {
+        Some(name) => format!("@mod:{name}"),
+        None => "minecraft:stone".to_owned(),
+    }
+}
+
+fn legacy_entity_id(mod_id: &str, name: &str) -> String {
+    let vanilla = match name {
+        "Zombie" => "zombie", "Skeleton" => "skeleton", "Spider" => "spider", "CaveSpider" => "cave_spider",
+        "Creeper" => "creeper", "Blaze" => "blaze", "Enderman" => "enderman", "Silverfish" => "silverfish",
+        "Ghast" => "ghast", "Slime" => "slime", "PigZombie" => "zombified_piglin", "LavaSlime" => "magma_cube",
+        "Witch" => "witch", "Villager" => "villager", "Chicken" => "chicken", "Pig" => "pig", "Cow" => "cow",
+        "Sheep" => "sheep", "Wolf" => "wolf", "Bat" => "bat", "Squid" => "squid",
+        _ => "",
+    };
+    if !vanilla.is_empty() { return format!("minecraft:{vanilla}"); }
+    let compact: String = name.rsplit(['.', ':']).next().unwrap_or(name).chars()
+        .filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    format!("{mod_id}:{compact}")
+}
+
+fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded) -> Option<(Vec<u8>, (i32, i32, i32), (i32, i32, i32))> {
+    let (mut lo, mut hi) = ((i32::MAX, i32::MAX, i32::MAX), (i32::MIN, i32::MIN, i32::MIN));
+    for (x, y, z) in recorded.blocks.keys() {
+        lo = (lo.0.min(*x), lo.1.min(*y), lo.2.min(*z));
+        hi = (hi.0.max(*x), hi.1.max(*y), hi.2.max(*z));
+    }
+    if lo.0 == i32::MAX { return None; }
+    let size = (hi.0 - lo.0 + 1, hi.1 - lo.1 + 1, hi.2 - lo.2 + 1);
+    if size.0 > 192 || size.1 > 192 || size.2 > 192 { return None; }
+    let spawners: BTreeMap<(i32, i32, i32), &str> = recorded.spawners.iter().map(|(x, y, z, n)| ((*x, *y, *z), n.as_str())).collect();
+    let mut palette: Vec<String> = Vec::new();
+    let mut blocks = Vec::new();
+    for (&(x, y, z), (key, meta)) in &recorded.blocks {
+        let state = match key.strip_prefix("os:") {
+            Some(field) => os_state(index, field),
+            None => vanilla_state(key, *meta),
+        };
+        let state = state.replace("@mod:", &format!("{mod_id}:"));
+        let slot = match palette.iter().position(|p| *p == state) {
+            Some(i) => i,
+            None => { palette.push(state.clone()); palette.len() - 1 }
+        };
+        let mut entry = BTreeMap::new();
+        entry.insert("pos".to_owned(), Value::List(vec![Value::Int(x - lo.0), Value::Int(y - lo.1), Value::Int(z - lo.2)]));
+        entry.insert("state".to_owned(), Value::Int(slot as i32));
+        if let Some(mob) = spawners.get(&(x, y, z)) {
+            let mut spawn = BTreeMap::new();
+            let mut ent = BTreeMap::new();
+            ent.insert("id".to_owned(), Value::String(legacy_entity_id(mod_id, mob)));
+            let mut data = BTreeMap::new();
+            data.insert("entity".to_owned(), Value::Compound(ent.into_iter().collect()));
+            spawn.insert("SpawnData".to_owned(), Value::Compound(data.into_iter().collect()));
+            spawn.insert("id".to_owned(), Value::String("minecraft:mob_spawner".into()));
+            entry.insert("nbt".to_owned(), Value::Compound(spawn.into_iter().collect()));
+        }
+        blocks.push(Value::Compound(entry.into_iter().collect()));
+    }
+    let palette_nbt: Vec<Value> = palette.iter().map(|state| {
+        let (name, props) = match state.split_once('[') {
+            Some((n, p)) => (n, Some(p.trim_end_matches(']'))),
+            None => (state.as_str(), None),
+        };
+        let mut compound = BTreeMap::new();
+        compound.insert("Name".to_owned(), Value::String(name.to_owned()));
+        if let Some(props) = props {
+            let map: BTreeMap<String, Value> = props.split(',').filter_map(|kv| kv.split_once('='))
+                .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned()))).collect();
+            compound.insert("Properties".to_owned(), Value::Compound(map.into_iter().collect()));
+        }
+        Value::Compound(compound.into_iter().collect())
+    }).collect();
+    let mut root = BTreeMap::new();
+    root.insert("DataVersion".to_owned(), Value::Int(DATA_VERSION));
+    root.insert("size".to_owned(), Value::List(vec![Value::Int(size.0), Value::Int(size.1), Value::Int(size.2)]));
+    root.insert("palette".to_owned(), Value::List(palette_nbt));
+    root.insert("blocks".to_owned(), Value::List(blocks));
+    root.insert("entities".to_owned(), Value::List(Vec::new()));
+    let raw = fastnbt::to_bytes(&Value::Compound(root.into_iter().collect())).ok()?;
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&raw).ok()?;
+    // Template origin is the minimum corner; the placement offset shifts it back to the build origin.
+    Some((gz.finish().ok()?, size, (lo.0, lo.1, lo.2)))
+}
+
+struct Rule {
+    chance: i32,
+    biomes: Vec<String>,
+    dimension: &'static str,
+}
+
+fn biome_id(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Plains" => "minecraft:plains", "Forest" => "minecraft:forest", "Desert" => "minecraft:desert",
+        "Taiga" => "minecraft:taiga", "Swampland" => "minecraft:swamp", "Ocean" => "minecraft:ocean",
+        "River" => "minecraft:river", "Jungle" => "minecraft:jungle", "Ice Plains" => "minecraft:snowy_plains",
+        "Extreme Hills" => "minecraft:windswept_hills", "Birch Forest" => "minecraft:birch_forest",
+        "Roofed Forest" => "minecraft:dark_forest", "Savanna" => "minecraft:savanna", "Beach" => "minecraft:beach",
+        "Mesa" => "minecraft:badlands", "Mushroom Island" => "minecraft:mushroom_fields",
+        "Cold Taiga" => "minecraft:snowy_taiga", "Megatiga" | "Mega Taiga" => "minecraft:old_growth_pine_taiga",
+        "Hell" => "minecraft:nether_wastes", "The End" | "Sky" => "minecraft:the_end",
+        _ => return None,
+    })
+}
+
+fn const_int(class: &ClassFile, i: &crate::bytecode::Instruction) -> Option<i32> {
+    match i.opcode {
+        0x02..=0x08 => Some(i.opcode as i32 - 3),
+        0x10 => i.operands.first().map(|b| *b as i8 as i32),
+        0x11 => Some(i16::from_be_bytes([*i.operands.first()?, *i.operands.get(1)?]) as i32),
+        0x12 => match class.constant(*i.operands.first()? as u16)? {
+            crate::bytecode::ConstantValue::Integer(v) => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Reads placement chance, biomes and dimension for every `add*` method in `OreSpawnWorld` that calls a builder.
+fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
+    let mut rules = BTreeMap::new();
+    let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.ends_with("/OreSpawnWorld") || n == "OreSpawnWorld")) else {
+        return rules;
+    };
+    let mut dimension_of: BTreeMap<String, &'static str> = BTreeMap::new();
+    for (method_name, dim) in [("generateSurface", "#minecraft:is_overworld"), ("generateNether", "#minecraft:is_nether"), ("generateEnd", "#minecraft:is_end")] {
+        for m in world.methods.iter().filter(|m| m.name == method_name) {
+            let Some(code) = &m.code else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            for i in instructions.iter().filter(|i| (0xb6..=0xb9).contains(&i.opcode)) {
+                let Some((_, callee, _)) = world.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) else { continue };
+                if callee.starts_with("add") { dimension_of.insert(callee, dim); }
+            }
+        }
+    }
+    for m in world.methods.iter().filter(|m| m.name.starts_with("add")) {
+        let Some(code) = &m.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let mut builders = Vec::new();
+        let mut chance = None;
+        let mut biomes = Vec::new();
+        for (n, i) in instructions.iter().enumerate() {
+            if !(0x12..=0x13).contains(&i.opcode) && !(0xb6..=0xb9).contains(&i.opcode) { continue; }
+            if (0xb6..=0xb9).contains(&i.opcode) {
+                let Some((owner, callee, _)) = world.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) else { continue };
+                let simple = owner.rsplit('/').next().unwrap_or(&owner).to_owned();
+                if BUILDER_CLASSES.contains(&simple.as_str()) && callee.starts_with("make") { builders.push((simple, callee.clone())); }
+                if chance.is_none() && owner.ends_with("java/util/Random") && callee == "nextInt" && n > 0 {
+                    chance = const_int(world, &instructions[n - 1]);
+                }
+            } else if let Some(next) = instructions.get(n + 1) {
+                let idx = if i.opcode == 0x12 { i.operands[0] as u16 } else { u16::from_be_bytes([i.operands[0], i.operands[1]]) };
+                if (0xb6..=0xb9).contains(&next.opcode) {
+                    if let (Some(crate::bytecode::ConstantValue::String(text)), Some((_, callee, _))) =
+                        (world.constant(idx), world.member_reference(u16::from_be_bytes([next.operands[0], next.operands[1]])))
+                    {
+                        if callee == "equals" { if let Some(b) = biome_id(&text) { biomes.push(b.to_owned()); } }
+                    }
+                }
+            }
+        }
+        let dimension = dimension_of.get(&m.name).copied().unwrap_or("#minecraft:is_overworld");
+        for (class, method) in builders {
+            rules.insert(format!("{class}.{method}"), Rule { chance: chance.unwrap_or(200).clamp(1, 5000), biomes: biomes.clone(), dimension });
+        }
+    }
+    rules
+}
+
+/// Runs every parameterless OreSpawn builder and bakes the ones that complete.
+pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
+    let rules = placement_rules(index);
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for class in BUILDER_CLASSES {
+        let Some(info) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class))) else { continue };
+        let methods: Vec<String> = info.methods.iter()
+            .filter(|m| m.name.starts_with("make") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
+            .map(|m| m.name.clone()).collect();
+        for method in methods {
+            let Some(recorded) = record_structure_builder(index, class, &method, &[]) else { continue };
+            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded) else { continue };
+            let name = structure_name(class, &method);
+            if !seen.insert(name.clone()) { continue; }
+            let rule = rules.get(&format!("{class}.{method}"));
+            let (biomes, tag) = match rule {
+                Some(r) if r.biomes.len() > 0 && r.dimension == "#minecraft:is_overworld" => (r.biomes.clone(), None),
+                Some(r) => (Vec::new(), Some(r.dimension.to_owned())),
+                None => (Vec::new(), None),
+            };
+            out.push(CodeStructure {
+                name, class: class.to_owned(), method,
+                // A first `nextInt(2..8)` is a sub-roll rather than the chunk gate; keep those rare.
+                // Non-overworld builders (Ruby, Nightmare) wait for their dimension's own generator.
+                chance: if class != "GenericDungeon" { 0 } else {
+                    rule.map(|r| if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
+                },
+                biomes, biome_tag: tag, size, origin_offset, nbt,
+            });
+        }
+    }
+    out
+}
+
+fn feature_java(package: &str, mod_id: &str) -> String {
+    format!(r#"package {package}.worldgen;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** Places a baked code-built legacy structure template; offsets come from the template recorder. */
+public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {{
+    public record Config(String template, int offsetX, int offsetY, int offsetZ) implements FeatureConfiguration {{
+        public static final Codec<Config> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.STRING.fieldOf("template").forGetter(Config::template),
+            Codec.INT.fieldOf("offset_x").forGetter(Config::offsetX),
+            Codec.INT.fieldOf("offset_y").forGetter(Config::offsetY),
+            Codec.INT.fieldOf("offset_z").forGetter(Config::offsetZ)
+        ).apply(i, Config::new));
+    }}
+
+    private static final DeferredRegister<Feature<?>> FEATURES = DeferredRegister.create(Registries.FEATURE, "{mod_id}");
+    public static final DeferredHolder<Feature<?>, CodeStructureFeature> TYPE =
+        FEATURES.register("code_structure", () -> new CodeStructureFeature(Config.CODEC));
+
+    public static void register(IEventBus bus) {{
+        FEATURES.register(bus);
+    }}
+
+    public CodeStructureFeature(Codec<Config> codec) {{
+        super(codec);
+    }}
+
+    @Override
+    public boolean place(FeaturePlaceContext<Config> context) {{
+        Config config = context.config();
+        ServerLevel level = context.level().getLevel();
+        if (level.getServer() == null) return false;
+        var template = level.getServer().getStructureManager().get(ResourceLocation.parse(config.template())).orElse(null);
+        if (template == null) return false;
+        // Legacy builders receive the ground block's position, so the template sits one below the heightmap hit.
+        BlockPos origin = context.origin().below().offset(config.offsetX(), config.offsetY(), config.offsetZ());
+        return template.placeInWorld(context.level(), origin, origin,
+            new StructurePlaceSettings().setIgnoreEntities(true), context.random(), 2);
+    }}
+}}
+"#)
+}
+
+pub fn write_code_structures(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    structures: &[CodeStructure],
+) -> Result<Vec<String>> {
+    if structures.is_empty() { return Ok(Vec::new()); }
+    let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
+    let worldgen_dir = java_root.join("worldgen");
+    fs::create_dir_all(&worldgen_dir)?;
+    fs::write(worldgen_dir.join("CodeStructureFeature.java"), feature_java(package, mod_id))
+        .context("writing CodeStructureFeature.java")?;
+
+    let entrypoint = java_root.join("NeoForgeMod.java");
+    let mut entry = fs::read_to_string(&entrypoint).with_context(|| format!("reading {}", entrypoint.display()))?;
+    let import = format!("import {package}.worldgen.CodeStructureFeature;\n");
+    if !entry.contains(&import) {
+        let marker = format!("package {package};\n");
+        entry = entry.replacen(&marker, &format!("{marker}\n{import}"), 1);
+    }
+    let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
+    if !entry.contains("CodeStructureFeature.register(modEventBus);") {
+        if !entry.contains(constructor) { anyhow::bail!("NeoForgeMod constructor marker was not found"); }
+        entry = entry.replacen(constructor, &format!("{constructor}\n        CodeStructureFeature.register(modEventBus);"), 1);
+    }
+    fs::write(&entrypoint, entry)?;
+
+    let mut written = vec![
+        format!("src/main/java/{}/worldgen/CodeStructureFeature.java", package.replace('.', "/")),
+        format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")),
+    ];
+    let feature_type = format!("{mod_id}:code_structure");
+    for s in structures {
+        let mut files: Vec<(String, Vec<u8>)> = vec![(format!("data/{mod_id}/structure/code/{}.nbt", s.name), s.nbt.clone())];
+        if s.chance > 0 {
+            let configured = json!({ "type": feature_type, "config": {
+                "template": format!("{mod_id}:code/{}", s.name),
+                "offset_x": s.origin_offset.0, "offset_y": s.origin_offset.1, "offset_z": s.origin_offset.2,
+            }});
+            let placed = json!({ "feature": format!("{mod_id}:code_{}", s.name), "placement": [
+                { "type": "minecraft:rarity_filter", "chance": s.chance },
+                { "type": "minecraft:in_square" },
+                { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
+                { "type": "minecraft:biome" },
+            ]});
+            let biomes = match (&s.biome_tag, s.biomes.is_empty()) {
+                (Some(tag), _) => json!(tag),
+                (None, false) => json!(s.biomes),
+                (None, true) => json!("#minecraft:is_overworld"),
+            };
+            let modifier = json!({ "type": "neoforge:add_features", "biomes": biomes,
+                "features": format!("{mod_id}:code_{}", s.name), "step": "surface_structures" });
+            for (path, value) in [
+                (format!("data/{mod_id}/worldgen/configured_feature/code_{}.json", s.name), configured),
+                (format!("data/{mod_id}/worldgen/placed_feature/code_{}.json", s.name), placed),
+                (format!("data/{mod_id}/neoforge/biome_modifier/code_{}.json", s.name), modifier),
+            ] {
+                files.push((path, serde_json::to_vec_pretty(&value)?));
+            }
+        }
+        for (relative, bytes) in files {
+            let path = resources_root.join(&relative);
+            if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+            fs::write(&path, bytes)?;
+            written.push(relative);
+        }
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_states_map() {
+        assert_eq!(structure_name("GenericDungeon", "makeFrogPond"), "frog_pond");
+        assert_eq!(structure_name("NightmareDungeon", "makeDungeon"), "nightmare_dungeon");
+        assert_eq!(vanilla_state("field_150406_ce", 14), "minecraft:red_terracotta");
+        assert_eq!(vanilla_state("field_150364_r", 4), "minecraft:oak_log[axis=x]");
+    }
+
+    #[test]
+    #[ignore = "needs the compiled OreSpawn jar tree"]
+    fn orespawn_builders_bake() {
+        let root = std::path::PathBuf::from(std::env::var("OS_COMPILED").expect("OS_COMPILED"));
+        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let found = recover_code_structures(&index, "orespawn");
+        for s in &found { eprintln!("{} chance={} biomes={} size={:?}", s.name, s.chance, s.biomes.len(), s.size); }
+        assert!(found.len() > 10);
+    }
+}

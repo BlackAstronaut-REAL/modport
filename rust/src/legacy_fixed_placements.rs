@@ -7,7 +7,7 @@
 //! result does not depend on recognising any particular source pattern.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction, MemberInfo};
@@ -27,6 +27,7 @@ pub struct FixedPlacement {
 const SCAN_RADIUS: i32 = 128;
 const MAX_PLACEMENTS: usize = 256;
 const STEP_LIMIT: usize = 40_000;
+const BUILD_STEP_LIMIT: usize = 4_000_000;
 const DEPTH_LIMIT: usize = 24;
 
 #[derive(Clone)]
@@ -38,6 +39,7 @@ enum V {
     Null,
     Unk,
     Obj(Rc<RefCell<Obj>>),
+    Arr(Rc<RefCell<Vec<V>>>),
 }
 
 struct Obj {
@@ -74,7 +76,50 @@ struct Machine<'a> {
     cache: HashMap<String, Rc<Decoded>>,
     found: BTreeSet<FixedPlacement>,
     steps: usize,
+    step_limit: usize,
+    fail: String,
+    rec: Rec,
 }
+
+/// World writes made by a code-built structure, keyed by position relative to the build origin.
+#[derive(Default)]
+pub struct Recorded {
+    /// (x, y, z) -> (block key, metadata). Keys are SRG `Blocks` fields or `os:<field>`.
+    pub blocks: BTreeMap<(i32, i32, i32), (String, i32)>,
+    /// (x, y, z, legacy mob name)
+    pub spawners: Vec<(i32, i32, i32, String)>,
+}
+
+#[derive(Default)]
+struct Rec {
+    out: Recorded,
+    seed: u64,
+    random: Option<V>,
+}
+
+impl Rec {
+    fn next(&mut self, bits: u32) -> i32 {
+        self.seed = self.seed.wrapping_mul(0x5DEECE66D).wrapping_add(0xB) & ((1u64 << 48) - 1);
+        (self.seed >> (48 - bits)) as i64 as i32
+    }
+    fn next_int(&mut self, bound: i32) -> i32 {
+        if bound <= 0 { return 0; }
+        if bound & -bound == bound { return ((bound as i64 * self.next(31) as i64) >> 31) as i32; }
+        loop {
+            let bits = self.next(31);
+            let val = bits % bound;
+            if bits.wrapping_sub(val).wrapping_add(bound - 1) >= 0 { return val; }
+        }
+    }
+}
+
+fn block_key(value: &V) -> Option<String> {
+    let V::Obj(o) = value else { return None };
+    let o = o.borrow();
+    o.class.ends_with("/Block").then(|| o.text.clone()).flatten()
+}
+
+fn pos_of(value: &V) -> Option<(i32, i32, i32)> { pos_coords(value) }
 
 fn operand_u16(i: &Instruction) -> Res<u16> {
     Ok(u16::from_be_bytes([*i.operands.first().ok_or(Abort)?, *i.operands.get(1).ok_or(Abort)?]))
@@ -156,6 +201,66 @@ impl<'a> Machine<'a> {
         self.found.insert(FixedPlacement { template, x, y, z, rotation });
     }
 
+    fn put(&mut self, x: i32, y: i32, z: i32, block: &V, meta: i32) {
+        if let Some(key) = block_key(block) { self.rec.out.blocks.insert((x, y, z), (key, meta)); }
+    }
+
+    /// Hooks that capture world writes and supply deterministic Random/Math for code-built structures.
+    fn record_hooks(&mut self, simple: &str, name: &str, receiver: &Option<V>, args: &[V]) -> Option<Option<V>> {
+        let int = |n: usize| args.get(n).and_then(|v| v.int().ok());
+        let dbl = |n: usize| match args.get(n) { Some(V::D(v)) => Some(*v), Some(V::F(v)) => Some(*v as f64), Some(V::I(v)) => Some(*v as f64), _ => None };
+        let ret = |v: V| Some(Some(v));
+        match (simple, name) {
+            ("World", "func_147465_d") => { self.put(int(0)?, int(1)?, int(2)?, args.get(3)?, int(4)?); ret(V::I(1)) }
+            ("World", "func_147449_b") => { self.put(int(0)?, int(1)?, int(2)?, args.get(3)?, 0); ret(V::I(1)) }
+            ("OreSpawnMain", "setBlockFast") => { self.put(int(1)?, int(2)?, int(3)?, args.get(4)?, int(5).unwrap_or(0)); ret(V::I(1)) }
+            ("World", "func_72921_c") => {
+                if let Some(entry) = self.rec.out.blocks.get_mut(&(int(0)?, int(1)?, int(2)?)) { entry.1 = int(3)?; }
+                ret(V::I(1))
+            }
+            ("World", "func_147439_a") => {
+                let b = new_obj("net/minecraft/block/Block");
+                let key = self.rec.out.blocks.get(&(int(0)?, int(1)?, int(2)?)).map(|e| e.0.clone()).unwrap_or_else(|| "field_150350_a".into());
+                if let V::Obj(o) = &b { o.borrow_mut().text = Some(key); }
+                ret(b)
+            }
+            ("World", "func_147438_o") => {
+                let te = new_obj("TileEntity");
+                if let V::Obj(o) = &te {
+                    let mut o = o.borrow_mut();
+                    for (k, n) in ["x", "y", "z"].iter().zip(0..3) { o.fields.insert((*k).into(), V::I(int(n)?)); }
+                }
+                ret(te)
+            }
+            ("TileEntityMobSpawner", "func_145881_a") => ret(receiver.clone()?),
+            ("MobSpawnerBaseLogic", "func_98272_a") => {
+                let (x, y, z) = pos_coords(receiver.as_ref()?)?;
+                let V::Obj(t) = args.first()? else { return Some(None) };
+                if let Some(text) = t.borrow().text.clone() { self.rec.out.spawners.push((x, y, z, text)); }
+                Some(None)
+            }
+            ("Random", "nextInt") => ret(V::I(match int(0) { Some(b) => self.rec.next_int(b), None => self.rec.next(32) })),
+            ("Random", "nextBoolean") => ret(V::I((self.rec.next(1) != 0) as i32)),
+            ("Random", "nextFloat") => ret(V::F(self.rec.next(24) as f32 / (1 << 24) as f32)),
+            ("Random", "nextDouble") => {
+                let hi = (self.rec.next(26) as i64) << 27;
+                ret(V::D((hi + self.rec.next(27) as i64) as f64 / (1u64 << 53) as f64))
+            }
+            ("Math", "sin") => ret(V::D(dbl(0)?.sin())),
+            ("Math", "cos") => ret(V::D(dbl(0)?.cos())),
+            ("Math", "toRadians") => ret(V::D(dbl(0)?.to_radians())),
+            ("Math", "sqrt") => ret(V::D(dbl(0)?.sqrt())),
+            ("Math", "floor") => ret(V::D(dbl(0)?.floor())),
+            ("Math", "abs") => ret(match args.first()? { V::I(v) => V::I(v.wrapping_abs()), V::D(v) => V::D(v.abs()), V::F(v) => V::F(v.abs()), _ => return None }),
+            ("Math", "max") | ("Math", "min") => ret(match (args.first()?, args.get(1)?) {
+                (V::I(a), V::I(b)) => V::I(if name == "max" { *a.max(b) } else { *a.min(b) }),
+                (V::D(a), V::D(b)) => V::D(if name == "max" { a.max(*b) } else { a.min(*b) }),
+                _ => return None,
+            }),
+            _ => None,
+        }
+    }
+
     fn invoke(&mut self, owner: &str, name: &str, descriptor: &str, receiver: Option<V>, args: Vec<V>, depth: usize) -> Res<Option<V>> {
         let simple = owner.rsplit('/').next().unwrap_or(owner);
         match (simple, name) {
@@ -199,6 +304,7 @@ impl<'a> Machine<'a> {
             }
             _ => {}
         }
+        if let Some(result) = self.record_hooks(simple, name, &receiver, &args) { return Ok(result); }
         let runtime = match &receiver {
             Some(V::Obj(o)) if self.classes.contains_key(o.borrow().class.as_str()) => o.borrow().class.clone(),
             _ => owner.to_owned(),
@@ -218,7 +324,18 @@ impl<'a> Machine<'a> {
         Ok(if returns_value(descriptor) && name != "<init>" { Some(V::Unk) } else { None })
     }
 
+    fn call_with_limit(&mut self, class: &'a ClassFile, method: &'a MemberInfo, args: Vec<V>) -> Option<()> {
+        self.step_limit = BUILD_STEP_LIMIT;
+        self.call(class, method, args, 0).ok().map(|_| ())
+    }
+
     fn call(&mut self, class: &'a ClassFile, method: &'a MemberInfo, args: Vec<V>, depth: usize) -> Res<Option<V>> {
+        let result = self.call_inner(class, method, args, depth);
+        if result.is_err() && self.fail.is_empty() { self.fail = format!("{}.{}", class.this_name().unwrap_or("?"), method.name); }
+        result
+    }
+
+    fn call_inner(&mut self, class: &'a ClassFile, method: &'a MemberInfo, args: Vec<V>, depth: usize) -> Res<Option<V>> {
         let decoded = self.decoded(class, method).ok_or(Abort)?;
         let code = method.code.as_ref().ok_or(Abort)?;
         let mut locals = vec![V::Unk; code.max_locals as usize + 2];
@@ -239,7 +356,7 @@ impl<'a> Machine<'a> {
         }}; }
         while pc < decoded.instructions.len() {
             self.steps += 1;
-            if self.steps > STEP_LIMIT { return Err(Abort); }
+            if self.steps > self.step_limit { return Err(Abort); }
             let i = &decoded.instructions[pc];
             pc += 1;
             let op = i.opcode;
@@ -269,10 +386,24 @@ impl<'a> Machine<'a> {
                 }
                 0x15..=0x19 => stack.push(locals.get(*i.operands.first().ok_or(Abort)? as usize).cloned().ok_or(Abort)?),
                 0x1a..=0x2d => stack.push(locals.get(((op - 0x1a) % 4) as usize).cloned().ok_or(Abort)?),
-                0x2e..=0x35 => { pop!(); pop!(); stack.push(V::Unk); }
+                0x2e..=0x35 => {
+                    let idx = pop!().int()?;
+                    let arr = pop!();
+                    stack.push(match &arr {
+                        V::Arr(a) => a.borrow().get(idx as usize).cloned().ok_or(Abort)?,
+                        _ => V::Unk,
+                    });
+                }
                 0x36..=0x3a => { let v = pop!(); let n = *i.operands.first().ok_or(Abort)? as usize; if n < locals.len() { locals[n] = v; } }
                 0x3b..=0x4e => { let v = pop!(); let n = ((op - 0x3b) % 4) as usize; if n < locals.len() { locals[n] = v; } }
-                0x4f..=0x56 => { pop!(); pop!(); pop!(); }
+                0x4f..=0x56 => {
+                    let v = pop!();
+                    let idx = pop!().int()?;
+                    if let V::Arr(a) = pop!() {
+                        let mut a = a.borrow_mut();
+                        if (idx as usize) < a.len() { a[idx as usize] = v; } else { return Err(Abort); }
+                    }
+                }
                 0x57 => { pop!(); }
                 0x58 => { let v = pop!(); if !v.wide() { pop!(); } }
                 0x59 => { let v = stack.last().cloned().ok_or(Abort)?; stack.push(v); }
@@ -299,7 +430,15 @@ impl<'a> Machine<'a> {
                 }
                 0x85..=0x93 => { let a = pop!(); stack.push(convert(op, &a)); }
                 0x94 => { let b = pop!(); let a = pop!(); stack.push(match (a.long(), b.long()) { (Ok(x), Ok(y)) => V::I((x > y) as i32 - (x < y) as i32), _ => V::Unk }); }
-                0x95..=0x98 => { pop!(); pop!(); stack.push(V::Unk); }
+                0x95..=0x98 => {
+                    let b = pop!();
+                    let a = pop!();
+                    let f = |v: &V| match v { V::F(x) => Some(*x as f64), V::D(x) => Some(*x), _ => None };
+                    stack.push(match (f(&a), f(&b)) {
+                        (Some(x), Some(y)) => V::I(if x.is_nan() || y.is_nan() { if op == 0x95 || op == 0x97 { -1 } else { 1 } } else { (x > y) as i32 - (x < y) as i32 }),
+                        _ => V::Unk,
+                    });
+                }
                 0x99..=0x9e => {
                     let v = pop!().int()?;
                     let take = match op { 0x99 => v == 0, 0x9a => v != 0, 0x9b => v < 0, 0x9c => v >= 0, 0x9d => v > 0, _ => v <= 0 };
@@ -326,8 +465,16 @@ impl<'a> Machine<'a> {
                 0xac..=0xb0 => return Ok(Some(pop!())),
                 0xb1 => return Ok(None),
                 0xb2 => {
-                    let (owner, field, _) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
-                    stack.push(if owner.ends_with("/Rotation") {
+                    let (owner, field, sdesc) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
+                    let block_type = sdesc.starts_with("Lnet/minecraft/block/")
+                        || sdesc.rsplit('/').next().is_some_and(|n| n.starts_with("Block"));
+                    stack.push(if block_type {
+                        let b = new_obj("net/minecraft/block/Block");
+                        if let V::Obj(o) = &b {
+                            o.borrow_mut().text = Some(if owner.ends_with("/Blocks") { field } else { format!("os:{field}") });
+                        }
+                        b
+                    } else if owner.ends_with("/Rotation") {
                         let r = new_obj("net/minecraft/util/Rotation");
                         if let V::Obj(o) = &r { o.borrow_mut().text = Some(field); }
                         r
@@ -340,6 +487,11 @@ impl<'a> Machine<'a> {
                     let (_, field, descriptor) = class.member_reference(operand_u16(i)?).ok_or(Abort)?;
                     let receiver = pop!();
                     let value = match &receiver {
+                        _ if field == "field_72995_K" => V::I(0),
+                        _ if field == "field_73012_v" => {
+                            if self.rec.random.is_none() { self.rec.random = Some(new_obj("java/util/Random")); }
+                            self.rec.random.clone().unwrap_or(V::Unk)
+                        }
                         V::Obj(o) => {
                             let o = o.borrow();
                             match o.fields.get(&field) {
@@ -373,16 +525,65 @@ impl<'a> Machine<'a> {
                     let name = class.class_name(operand_u16(i)?).ok_or(Abort)?.to_owned();
                     stack.push(new_obj(&name));
                 }
-                0xbc | 0xbd => { pop!(); stack.push(V::Unk); }
-                0xbe => { pop!(); stack.push(V::Unk); }
+                0xbc | 0xbd => {
+                    let n = pop!().int()?;
+                    if !(0..=65536).contains(&n) { return Err(Abort); }
+                    let fill = if op == 0xbd { V::Null } else {
+                        match *i.operands.first().ok_or(Abort)? { 6 => V::F(0.0), 7 => V::D(0.0), 11 => V::L(0), _ => V::I(0) }
+                    };
+                    stack.push(V::Arr(Rc::new(RefCell::new(vec![fill; n as usize]))));
+                }
+                0xbe => { let a = pop!(); stack.push(match a { V::Arr(a) => V::I(a.borrow().len() as i32), _ => V::Unk }); }
                 0xc0 => {}
-                0xc1 => { pop!(); stack.push(V::Unk); }
+                0xc1 => {
+                    let v = pop!();
+                    let target = class.class_name(operand_u16(i)?).ok_or(Abort)?.to_owned();
+                    stack.push(match v {
+                        V::Null => V::I(0),
+                        V::Obj(o) => {
+                            let mut current = o.borrow().class.clone();
+                            let mut hit = current == "TileEntity";
+                            for _ in 0..8 {
+                                if hit || current == target { hit = true; break; }
+                                match self.classes.get(current.as_str()).and_then(|c| c.super_name()) {
+                                    Some(n) => current = n.to_owned(),
+                                    None => break,
+                                }
+                            }
+                            V::I(hit as i32)
+                        }
+                        _ => V::Unk,
+                    });
+                }
+                0xaa | 0xab => {
+                    let key = pop!().int()?;
+                    let mut p = i.offset + 1;
+                    while p % 4 != 0 { p += 1; }
+                    let ops = &i.operands;
+                    let base = p - (i.offset + 1);
+                    let word = |at: usize| -> Res<i32> {
+                        Ok(i32::from_be_bytes(ops.get(base + at..base + at + 4).ok_or(Abort)?.try_into().map_err(|_| Abort)?))
+                    };
+                    let default = word(0)?;
+                    let mut delta = default;
+                    if op == 0xaa {
+                        let (low, high) = (word(4)?, word(8)?);
+                        if key >= low && key <= high { delta = word(12 + 4 * (key - low) as usize)?; }
+                    } else {
+                        for n in 0..word(4)?.max(0) as usize {
+                            if word(8 + 8 * n)? == key { delta = word(12 + 8 * n)?; break; }
+                        }
+                    }
+                    let target = (i.offset as i64 + delta as i64) as usize;
+                    pc = *decoded.by_offset.get(&target).ok_or(Abort)?;
+                    continue;
+                }
                 0xc6 | 0xc7 => {
                     let v = pop!();
-                    let null = match v { V::Null => true, V::Obj(_) => false, _ => return Err(Abort) };
+                    let null = match v { V::Null => true, V::Obj(_) | V::Arr(_) => false, _ => return Err(Abort) };
                     if null == (op == 0xc6) { jump!(i); }
                 }
-                _ => return Err(Abort),
+                _ => { if self.fail.is_empty() { self.fail = format!("op 0x{op:02x} in {}.{}", class.this_name().unwrap_or("?"), method.name); } return Err(Abort) },
             }
         }
         Err(Abort)
@@ -459,7 +660,7 @@ pub fn recover_fixed_placements(index: &CompiledRegistryIndex, generator_class: 
         return Vec::new();
     };
     let generator_name = generator.this_name().unwrap_or_default().to_owned();
-    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0 };
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec::default() };
     for chunk_x in -SCAN_RADIUS..=SCAN_RADIUS {
         for chunk_z in -SCAN_RADIUS..=SCAN_RADIUS {
             machine.steps = 0;
@@ -542,4 +743,33 @@ mod tests {
         assert!(matches!(arith(0x6c, &V::I(2), &V::I(0)), V::Unk));
         assert!(matches!(arith(0x79, &V::L(1), &V::I(40)), V::L(v) if v == 1 << 40));
     }
+}
+
+
+/// Runs one `(World, int, int, int)` builder of a code-generating structure class at the origin
+/// and returns every block and mob-spawner write it makes, relative to that origin.
+pub fn record_structure_builder(index: &CompiledRegistryIndex, class_simple: &str, method: &str, extra_ints: &[i32]) -> Option<Recorded> {
+    let classes: HashMap<&str, &ClassFile> = index.parsed_classes.values()
+        .filter_map(|c| c.this_name().map(|n| (n, &**c))).collect();
+    let class = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class_simple)))?;
+    let descriptor = format!("(Lnet/minecraft/world/World;III{})V", "I".repeat(extra_ints.len()));
+    let m = class.methods.iter().find(|m| m.name == method && m.descriptor == descriptor && m.code.is_some())?;
+    let name = class.this_name()?.to_owned();
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec { seed: (12345u64 ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
+    let mut args = vec![new_obj(&name), new_obj("net/minecraft/world/World"), V::I(0), V::I(0), V::I(0)];
+    args.extend(extra_ints.iter().map(|v| V::I(*v)));
+    machine.steps = 0;
+    if let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.descriptor == "()V" && m.code.is_some()) {
+        // Constructors fill lookup tables (`king`, `queen`, ...) that the builders index.
+        machine.step_limit = BUILD_STEP_LIMIT;
+        let _ = machine.call(class, init, vec![args[0].clone()], 0);
+        machine.fail.clear();
+        machine.steps = 0;
+    }
+    // Builders far exceed the placement scan's budget; bound them separately.
+    let result = machine.call_with_limit(class, m, args);
+    if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() {
+        eprintln!("builder {method}: ok={} steps={} blocks={} fail={}", result.is_some(), machine.steps, machine.rec.out.blocks.len(), machine.fail);
+    }
+    (result.is_some() && !machine.rec.out.blocks.is_empty()).then_some(machine.rec.out)
 }

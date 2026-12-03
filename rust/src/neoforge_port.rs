@@ -978,6 +978,25 @@ pub fn port_to_neoforge(
                     }
                 }
 
+                let code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
+                if !code_structures.is_empty() {
+                    match crate::legacy_code_structures::write_code_structures(
+                        output_root, &resources_root, &target_package, &target_mod_id, &code_structures
+                    ) {
+                        Ok(files) => {
+                            for file in files {
+                                if file.ends_with(".java") { generated_java_files.push(file); } else { generated_resource_files.push(file); }
+                            }
+                            let placed = code_structures.iter().filter(|s| s.chance > 0).count();
+                            warnings.push(format!(
+                                "{} code-built legacy structure(s) were recorded from bytecode and baked into NBT templates; {placed} generate in the world with the chance and biomes read from the original add* methods. Chest loot and some spawner mobs are not translated.",
+                                code_structures.len()
+                            ));
+                        }
+                        Err(error) => warnings.push(format!("Could not emit code-built legacy structures: {error:#}")),
+                    }
+                }
+
                 match crate::legacy_dimension::write_legacy_dimensions_with_worldgen_plans(
                     &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
                     &active_noise_plans, &active_cartographer_plans, &active_random_template_plans

@@ -286,3 +286,5 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 - [ ] Armor issues.
 - [ ] Block issues.
 - [ ] Mob issues.
+
+- OreSpawn code-built structures: `legacy_code_structures.rs` runs each GenericDungeon/Nightmare/RubyBird `make*` builder in the mini-JVM, bakes the recorded setBlock writes to NBT (`data/<mod>/structure/code/`), and places them with `CodeStructureFeature` using chance/biomes from `OreSpawnWorld.add*`. Gaps: chest loot, OreSpawn-mob spawner ids unverified, King/Queen altar builders exceed the step budget, Damsel/Spider/RedAnt hangouts abort, non-overworld dimensions (Ruby, Nightmare) wait for the dimension work.
