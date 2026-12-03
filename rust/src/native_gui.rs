@@ -337,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn recovers_custom_slot_subclasses_with_trailing_coordinates() {
+        let source = r#"
+            class ContainerExample {
+                void setup() {
+                    addSlotToContainer(new Slot(inventory, 0, 17, 21));
+                    addSlotToContainer(new SlotExampleFuel(tile, inventory, 1, 17, 57));
+                    addSlotToContainer(new SlotExampleOutput(player, tile, 2, 98, 39));
+                }
+            }
+        "#;
+        assert_eq!(slots(source), vec![
+            NativeGuiSlot { index: 0, x: 17, y: 21 },
+            NativeGuiSlot { index: 1, x: 17, y: 57 },
+            NativeGuiSlot { index: 2, x: 98, y: 39 },
+        ]);
+    }
+
+    #[test]
     fn links_gui_handler_screen_and_container_to_the_exact_open_gui_block() {
         let temp = tempdir().unwrap();
         let root = temp.path();

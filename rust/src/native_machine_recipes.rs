@@ -533,8 +533,7 @@ public final class ModMachineRecipes {{
             }
             if (remaining > 0) return false;
         }
-        int inputCount = consumed.length;
-        for (int slot = 0; slot < inputCount; slot++) {
+        for (int slot = firstSlot; slot < endSlot && slot < consumed.length; slot++) {
             if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return false;
         }
         return true;
@@ -580,6 +579,61 @@ mod tests {
         assert_eq!(recipes[0].matching_mode, "unordered");
         assert_eq!(recipes[0].ingredients[0].item.as_deref(), Some("newmod:power_control_disc"));
         assert_eq!(recipes[0].result_item, "newmod:module_power");
+    }
+
+    #[test]
+    fn links_recipe_classes_called_by_custom_container_menus() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("Items.java"), r#"
+            class Items {
+                static Item powerControlDisc, overchargedCell, powerClamp, modulePower;
+                void register() {
+                    registerItem(Items.powerControlDisc, "power_control_disc");
+                    registerItem(Items.overchargedCell, "overcharged_cell");
+                    registerItem(Items.powerClamp, "power_clamp");
+                    registerItem(Items.modulePower, "module_power");
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("ModuleCreatorRecipes.java"), r#"
+            class ModuleCreatorRecipes {
+                static void init() {
+                    new Recipe(Items.modulePower, new ItemStack[]{
+                        new ItemStack(Items.powerControlDisc),
+                        new ItemStack(Items.overchargedCell),
+                        new ItemStack(Items.powerClamp)
+                    });
+                }
+                static ItemStack getResult(ItemStack a, ItemStack b, ItemStack c) { return null; }
+            }
+        "#).unwrap();
+        fs::write(root.join("ContainerModuleCreator.java"), r#"
+            class ContainerModuleCreator {
+                Inventory outputSlot = new InventoryCraftResult();
+                void updateOutput() {
+                    ModuleCreatorRecipes.getResult(a, b, c);
+                }
+            }
+        "#).unwrap();
+        let gui = NativeGuiPlan {
+            key: "module_creator".into(), source_gui_id: "module_creator".into(),
+            source_handler_class: "GuiHandler".into(), source_screen_class: "GuiModuleCreator".into(),
+            source_menu_class: "ContainerModuleCreator".into(), source_path: "GuiModuleCreator.java".into(),
+            texture_path: None, image_width: 176, image_height: 166,
+            slots: (0..5).map(|index| crate::native_gui::NativeGuiSlot {
+                index, x: (index as i32) * 18, y: 20,
+            }).collect(),
+            associated_blocks: vec!["module_creator".into()], warnings: Vec::new(),
+        };
+        let plans = discover_native_machine_recipes(
+            &[root.to_path_buf()], "oldmod", "newmod", &[], &[gui]
+        ).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].matching_mode, "unordered_catalyst");
+        assert!(plans[0].runtime_supported);
+        assert_eq!(plans[0].associated_blocks, vec!["module_creator"]);
     }
 
     #[test]
