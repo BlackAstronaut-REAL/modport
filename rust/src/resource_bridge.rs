@@ -1,11 +1,7 @@
 use anyhow::{Context, Result};
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -579,90 +575,10 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
     }
 }
 
-/// Rewrite namespaced registry identifiers stored inside a legacy structure
-/// template. The block palette and block-entity records are encoded as NBT
-/// string values, so a byte-level replacement would corrupt compressed files
-/// and could also change unrelated strings.
-fn remap_legacy_nbt_namespace(
-    bytes: &[u8],
-    source_modid: &str,
-    target_modid: &str,
-) -> Result<Vec<u8>> {
-    let is_gzip = bytes.starts_with(&[0x1f, 0x8b]);
-    let uncompressed = if is_gzip {
-        let mut decoder = GzDecoder::new(bytes);
-        let mut decoded = Vec::new();
-        decoder.read_to_end(&mut decoded)
-            .context("decompressing legacy structure NBT")?;
-        decoded
-    } else {
-        bytes.to_vec()
-    };
-
-    let mut root: fastnbt::Value = fastnbt::from_bytes(&uncompressed)
-        .context("decoding legacy structure NBT")?;
-    remap_nbt_string_values(&mut root, source_modid, target_modid);
-    let rewritten = fastnbt::to_bytes(&root)
-        .context("encoding migrated structure NBT")?;
-
-    if is_gzip {
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&rewritten)
-            .context("compressing migrated structure NBT")?;
-        encoder.finish().context("finishing migrated structure NBT compression")
-    } else {
-        Ok(rewritten)
-    }
-}
-
-fn remap_nbt_string_values(
-    value: &mut fastnbt::Value,
-    source_modid: &str,
-    target_modid: &str,
-) -> usize {
-    match value {
-        fastnbt::Value::String(value) => {
-            let Some(path) = value.strip_prefix(&format!("{source_modid}:")) else {
-                return 0;
-            };
-            *value = format!("{target_modid}:{path}");
-            1
-        }
-        fastnbt::Value::List(values) => values.iter_mut()
-            .map(|value| remap_nbt_string_values(value, source_modid, target_modid))
-            .sum(),
-        fastnbt::Value::Compound(values) => values.values_mut()
-            .map(|value| remap_nbt_string_values(value, source_modid, target_modid))
-            .sum(),
-        _ => 0,
-    }
-}
-
-fn write_migrated_structure_nbt(
-    source: &Path,
-    destination: &Path,
-    source_modid: &str,
-    target_modid: &str,
-) -> Result<bool> {
-    if destination.exists() {
-        return Ok(false);
-    }
-    let bytes = fs::read(source)
-        .with_context(|| format!("reading structure NBT {}", source.display()))?;
-    let migrated = remap_legacy_nbt_namespace(&bytes, source_modid, target_modid)
-        .with_context(|| format!("migrating structure NBT {}", source.display()))?;
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(destination, migrated)
-        .with_context(|| format!("writing migrated structure NBT {}", destination.display()))?;
-    Ok(true)
-}
-
-/// Moves legacy structure template data into the modern datapack locations.
-/// NBT registry identifiers are rewritten from the source namespace to the
-/// target mod id; original asset copies remain available to legacy readers.
-/// The CSV layout is kept separately as a classpath-readable data resource.
+/// Relocates legacy structure template NBT and CSV resources into modern
+/// datapack paths. NBT contents are copied byte-for-byte so the original block
+/// and block-entity identifiers remain intact; original asset copies remain
+/// available to legacy readers. The CSV layout is kept separately.
 fn migrate_legacy_structure_resources(
     source_root: &Path,
     output_resources: &Path,
@@ -700,11 +616,7 @@ fn migrate_legacy_structure_resources(
             continue;
         };
         let destination = output_resources.join(destination_relative);
-        if extension.eq_ignore_ascii_case("nbt") {
-            copied += write_migrated_structure_nbt(source, &destination, source_modid, target_modid)? as usize;
-        } else {
-            copied += copy_if_missing(source, &destination)? as usize;
-        }
+        copied += copy_if_missing(source, &destination)? as usize;
     }
     Ok(copied)
 }
@@ -1068,40 +980,6 @@ mod tests {
 
 
     #[test]
-    fn remaps_namespace_in_original_lost_infinity_pearl_house_template() {
-        fn count_namespace(value: &fastnbt::Value, prefix: &str) -> usize {
-            match value {
-                fastnbt::Value::String(value) => value.starts_with(prefix) as usize,
-                fastnbt::Value::List(values) => values.iter()
-                    .map(|value| count_namespace(value, prefix)).sum(),
-                fastnbt::Value::Compound(values) => values.values()
-                    .map(|value| count_namespace(value, prefix)).sum(),
-                _ => 0,
-            }
-        }
-
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/lost_infinity_shadow_sea/pearl_house.nbt");
-        let original = fs::read(fixture).unwrap();
-        assert!(original.starts_with(&[0x1f, 0x8b]), "source template should be gzip-compressed");
-
-        let mut original_raw = Vec::new();
-        GzDecoder::new(original.as_slice()).read_to_end(&mut original_raw).unwrap();
-        let original_tag: fastnbt::Value = fastnbt::from_bytes(&original_raw).unwrap();
-        let original_count = count_namespace(&original_tag, "lostinfinity:");
-        assert!(original_count > 0, "source template should reference its original mod namespace");
-
-        let migrated = remap_legacy_nbt_namespace(&original, "lostinfinity", "ported").unwrap();
-        assert!(migrated.starts_with(&[0x1f, 0x8b]), "migration should preserve gzip compression");
-        let mut migrated_raw = Vec::new();
-        GzDecoder::new(migrated.as_slice()).read_to_end(&mut migrated_raw).unwrap();
-        let migrated_tag: fastnbt::Value = fastnbt::from_bytes(&migrated_raw).unwrap();
-
-        assert_eq!(count_namespace(&migrated_tag, "lostinfinity:"), 0);
-        assert_eq!(count_namespace(&migrated_tag, "ported:"), original_count);
-    }
-
-    #[test]
     fn migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
@@ -1109,43 +987,14 @@ mod tests {
         let structures = source.join("src/main/resources/assets/oldmod/structures");
         fs::create_dir_all(structures.join("rooms")).unwrap();
         fs::create_dir_all(structures.join("predefined")).unwrap();
-        let mut palette_entry = std::collections::HashMap::new();
-        palette_entry.insert("Name".to_owned(), fastnbt::Value::String("oldmod:rough_coral".to_owned()));
-        palette_entry.insert("Properties".to_owned(), fastnbt::Value::Compound(std::collections::HashMap::new()));
-        let mut block_entity = std::collections::HashMap::new();
-        block_entity.insert("id".to_owned(), fastnbt::Value::String("oldmod:custom_block_entity".to_owned()));
-        let mut root = std::collections::HashMap::new();
-        root.insert("palette".to_owned(), fastnbt::Value::List(vec![
-            fastnbt::Value::Compound(palette_entry),
-        ]));
-        root.insert("block_entities".to_owned(), fastnbt::Value::List(vec![
-            fastnbt::Value::Compound(block_entity),
-        ]));
-        root.insert("CustomName".to_owned(),
-            fastnbt::Value::String("contains oldmod:rough_coral as plain text".to_owned()));
-        let raw_nbt = fastnbt::to_bytes(&fastnbt::Value::Compound(root)).unwrap();
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&raw_nbt).unwrap();
-        fs::write(structures.join("rooms/entry.nbt"), encoder.finish().unwrap()).unwrap();
+        let original_nbt = b"legacy-structure-template-bytes";
+        fs::write(structures.join("rooms/entry.nbt"), original_nbt).unwrap();
         fs::write(structures.join("predefined/layout.csv"), "0entry:0:0\n").unwrap();
 
         let copied = copy_source_resources(&source, &output, Some("oldmod"), Some("ported")).unwrap();
         assert!(copied >= 4, "expected both original and migrated structure resources to be counted");
         let migrated_bytes = fs::read(output.join("data/ported/structures/rooms/entry.nbt")).unwrap();
-        assert!(migrated_bytes.starts_with(&[0x1f, 0x8b]), "migrated structure keeps gzip compression");
-        let mut decoder = GzDecoder::new(migrated_bytes.as_slice());
-        let mut decoded_nbt = Vec::new();
-        decoder.read_to_end(&mut decoded_nbt).unwrap();
-        let decoded: fastnbt::Value = fastnbt::from_bytes(&decoded_nbt).unwrap();
-        let fastnbt::Value::Compound(decoded) = decoded else { panic!("expected root compound") };
-        let fastnbt::Value::List(palette) = &decoded["palette"] else { panic!("expected palette list") };
-        let fastnbt::Value::Compound(first_palette_entry) = &palette[0] else { panic!("expected palette entry") };
-        assert_eq!(first_palette_entry["Name"], fastnbt::Value::String("ported:rough_coral".to_owned()));
-        let fastnbt::Value::List(block_entities) = &decoded["block_entities"] else { panic!("expected block-entity list") };
-        let fastnbt::Value::Compound(first_block_entity) = &block_entities[0] else { panic!("expected block entity") };
-        assert_eq!(first_block_entity["id"], fastnbt::Value::String("ported:custom_block_entity".to_owned()));
-        assert_eq!(decoded["CustomName"], fastnbt::Value::String(
-            "contains oldmod:rough_coral as plain text".to_owned()));
+        assert_eq!(migrated_bytes, original_nbt, "structure NBT must be copied byte-for-byte");
         assert_eq!(fs::read_to_string(output.join("data/ported/legacy_grid/predefined/layout.csv")).unwrap(),
             "0entry:0:0\n");
         // Original assets are still preserved for any code that expects them.
