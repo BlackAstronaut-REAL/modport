@@ -5968,8 +5968,8 @@ public final class ModMenus {{
 "#, key = gui.key));
         for slot in &gui.slots {
             body.push_str(&format!(
-                "            this.addSlot(new Slot(backing, {}, {}, {}));\n",
-                slot.index, slot.x, slot.y
+                "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
+                slot.index, slot.x, slot.y, slot.index
             ));
         }
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
@@ -5997,7 +5997,7 @@ public final class ModMenus {{
             int backingSize = this.backing.getContainerSize();
             if (index < backingSize) {
                 if (!this.moveItemStackTo(stack, backingSize, this.slots.size(), true)) return ItemStack.EMPTY;
-            } else if (!this.moveItemStackTo(stack, 0, backingSize, false)) {
+            } else if (!this.moveItemStackTo(stack, 0, Math.max(0, backingSize - 1), false)) {
                 return ItemStack.EMPTY;
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);

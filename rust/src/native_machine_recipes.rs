@@ -303,7 +303,7 @@ pub fn discover_native_machine_recipes(
         let Ok(bytes) = fs::read(path) else { continue };
         let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
         let class_name = simple_class_name(&source, path);
-        if class_name.starts_with("TileEntity") {
+        if class_name.starts_with("TileEntity") || class_name.starts_with("Container") {
             sources.push((class_name.clone(), path.to_path_buf(), source.clone()));
         }
         recipes.extend(parse_recipe_declarations(path, &source, &fields, &exact, source_modid, target_modid));
@@ -312,16 +312,29 @@ pub fn discover_native_machine_recipes(
     let mut output = Vec::new();
     for recipe in recipes {
         let mut matching_blocks = BTreeSet::new();
-        for (tile_class, _path, tile_source) in &sources {
-            if !tile_source.contains(&recipe.source_recipe_class) { continue; }
-            if let Some((_, blocks)) = block_entity_bindings.iter()
-                .find(|(source_class, _)| source_class.rsplit('.').next().unwrap_or(source_class) == tile_class) {
-                matching_blocks.extend(blocks.iter().cloned());
+        let mut directly_linked_guis = BTreeSet::new();
+        for (caller_class, _path, caller_source) in &sources {
+            if caller_class == &recipe.source_recipe_class || !caller_source.contains(&recipe.source_recipe_class) {
+                continue;
+            }
+            if caller_class.starts_with("TileEntity") {
+                if let Some((_, blocks)) = block_entity_bindings.iter()
+                    .find(|(source_class, _)| source_class.rsplit('.').next().unwrap_or(source_class) == caller_class) {
+                    matching_blocks.extend(blocks.iter().cloned());
+                }
+            } else if caller_class.starts_with("Container") {
+                for (index, gui) in guis.iter().enumerate() {
+                    if gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class) == caller_class {
+                        directly_linked_guis.insert(index);
+                    }
+                }
             }
         }
-        let linked_guis: Vec<&NativeGuiPlan> = guis.iter()
-            .filter(|gui| !gui.associated_blocks.is_empty()
-                && gui.associated_blocks.iter().any(|block| matching_blocks.contains(block)))
+        let linked_guis: Vec<&NativeGuiPlan> = guis.iter().enumerate()
+            .filter(|(index, gui)| directly_linked_guis.contains(index)
+                || (!gui.associated_blocks.is_empty()
+                    && gui.associated_blocks.iter().any(|block| matching_blocks.contains(block))))
+            .map(|(_, gui)| gui)
             .collect();
 
         if linked_guis.is_empty() {
@@ -338,8 +351,22 @@ pub fn discover_native_machine_recipes(
             linked.associated_blocks = gui.associated_blocks.clone();
             linked.gui_slot_count = gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0);
             let input_slots = linked.gui_slot_count.saturating_sub(1);
-            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid")
-                && linked.ingredients.len() == input_slots && input_slots > 0;
+            let has_extra_catalyst = linked.matching_mode == "unordered"
+                && linked.ingredients.len() + 1 == input_slots
+                && gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class).starts_with("Container")
+                && {
+                    // Crafting-result containers expose a separate output inventory and update it
+                    // as the player changes the ordinary input grid.
+                    let container_source = sources.iter()
+                        .find(|(name, _, _)| name == gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class))
+                        .map(|(_, _, source)| source.as_str()).unwrap_or("");
+                    container_source.contains("InventoryCraftResult") && container_source.contains("updateOutput")
+                };
+            if has_extra_catalyst {
+                linked.matching_mode = "unordered_catalyst".to_owned();
+            }
+            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid" | "unordered_catalyst")
+                && (linked.ingredients.len() == input_slots || has_extra_catalyst) && input_slots > 0;
             if !linked.runtime_supported {
                 linked.warnings.push(format!(
                     "Recipe has {} ingredient position(s) but the recovered GUI inventory exposes {} machine slot(s) before its output; source-specific processing (mixing, fuel, progress, or button actions) needs a dedicated adapter.",
@@ -449,14 +476,22 @@ public final class ModMachineRecipes {{
                         || !consumeOne(expected[0], required[0], inventory, consumed, 1)) return null;
             }
             if (!consumeOne(expected[2], required[2], inventory, consumed, 2)) return null;
-            if (!matchUnordered(expected, required, inventory, consumed, 3, 6)) return null;
+            if (!matchUnordered(expected, required, inventory, consumed, 3, 6, 3, 6)) return null;
             for (int slot = 0; slot < inputCount; slot++) {
                 if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return null;
             }
             return consumed;
         }
         if (recipe.matching().equals("unordered")) {
-            return matchUnordered(expected, required, inventory, consumed, 0, inputCount) ? consumed : null;
+            return matchUnordered(expected, required, inventory, consumed, 0, expected.length, 0, inputCount) ? consumed : null;
+        }
+        if (recipe.matching().equals("unordered_catalyst")) {
+            if (expected.length + 1 != inputCount) return null;
+            if (!matchUnordered(expected, required, inventory, consumed, 0, expected.length, 0, expected.length)) return null;
+            ItemStack catalyst = inventory.getItem(inputCount - 1);
+            if (catalyst.isEmpty()) return null;
+            consumed[inputCount - 1] = 1;
+            return consumed;
         }
         if (expected.length != inputCount) return null;
         for (int slot = 0; slot < inputCount; slot++) {
@@ -475,13 +510,13 @@ public final class ModMachineRecipes {{
 
     private static boolean matchUnordered(
             String[] expected, int[] required, SimpleContainer inventory, int[] consumed,
-            int firstIngredient, int endIngredient
+            int firstIngredient, int endIngredient, int firstSlot, int endSlot
     ) {
         for (int ingredient = firstIngredient; ingredient < endIngredient; ingredient++) {
             String item = expected[ingredient];
             if (item == null || item.isEmpty()) continue;
             int remaining = required[ingredient];
-            for (int slot = firstIngredient; slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
+            for (int slot = firstSlot; slot < endSlot && slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
                 ItemStack stack = inventory.getItem(slot);
                 if (!stack.isEmpty() && key(stack).equals(item)) {
                     int available = stack.getCount() - consumed[slot];
