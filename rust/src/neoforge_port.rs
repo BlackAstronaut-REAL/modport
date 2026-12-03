@@ -530,6 +530,34 @@ pub fn port_to_neoforge(
         &source_mod_id,
         &target_mod_id,
     );
+    // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
+    // unlocalized name identifies the sprite for blocks and items alike.
+    if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
+            .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
+        let display: BTreeMap<String, &String> = index.registry_display_names.iter()
+            .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
+        for block in &mut block_records {
+            if let Some(text) = display.get(&block.id.to_ascii_lowercase()) {
+                block.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+            }
+            if !block.source_text.contains("// @icon:") {
+                if let Some(text) = unloc.get(&block.id.to_ascii_lowercase()) {
+                    block.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                }
+            }
+        }
+        for item in &mut item_records {
+            if let Some(text) = display.get(&item.id.to_ascii_lowercase()) {
+                item.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+            }
+            if !item.source_text.contains("// @icon:") {
+                if let Some(text) = unloc.get(&item.id.to_ascii_lowercase()) {
+                    item.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                }
+            }
+        }
+    }
     for block in &mut block_records {
         if let Some(shape) = crate::block_model_bridge::source_blockstate_native_shape(
             roots, &source_mod_id, &block.id
@@ -1415,6 +1443,14 @@ fn localize_generated_entry(
     source_text: &str,
 ) {
     if localization.contains_key(&target_key) { return; }
+    if let Some(start) = source_text.rfind("// @name:") {
+        if let Some(name) = source_text[start + "// @name:".len()..].lines().next() {
+            if !name.trim().is_empty() {
+                localization.insert(target_key, json!(name.trim()));
+                return;
+            }
+        }
+    }
     let translated = source_unlocalized_name(source_text).and_then(|name| {
         let alias = format!("{category}.{mod_id}.{name}");
         localization.get(&alias).cloned().or_else(|| {
@@ -5882,9 +5918,9 @@ fn write_native_resources(
             find_block_texture_from_blockstate(&texture_index, mod_id, &namespace_root, &block.id)
                 .unwrap_or_else(|| "minecraft:missingno".to_owned())
         } else {
-            find_item_sprite_reference_for_source_indexed(
+            find_icon_hint_preferring(&texture_index, mod_id, &block.source_text, "block/").or_else(|| find_item_sprite_reference_for_source_indexed(
                 &texture_index, mod_id, &block.source_path, &block.source_text, true
-            ).or_else(|| find_texture_reference_indexed(
+            )).or_else(|| find_texture_reference_indexed(
                 &texture_index, mod_id, &block.id, &block.class_name
             )).unwrap_or_else(|| "minecraft:missingno".to_owned())
         };
@@ -6951,13 +6987,17 @@ fn texture_lookup_stems(registry_id: &str, class_name: &str) -> BTreeSet<String>
 
 /// Per-registration icon name captured from `setUnlocalizedName("x")` chains.
 fn find_explicit_icon_hint(textures: &TextureIndex, mod_id: &str, source_text: &str) -> Option<String> {
+    find_icon_hint_preferring(textures, mod_id, source_text, "item/")
+}
+
+fn find_icon_hint_preferring(textures: &TextureIndex, mod_id: &str, source_text: &str, folder: &str) -> Option<String> {
     let start = source_text.rfind("// @icon:")? + "// @icon:".len();
     let name = source_text[start..].lines().next()?.trim();
     let name = name.strip_prefix("item.").or_else(|| name.strip_prefix("tile.")).unwrap_or(name);
     if name.is_empty() { return None; }
     let paths = textures.by_stem.get(&compact(name))?;
     let path = paths.iter().filter(|p| !is_non_sprite_texture_folder(&p.to_ascii_lowercase()))
-        .min_by_key(|p| (!p.to_ascii_lowercase().starts_with("item/"), p.len()))?;
+        .min_by_key(|p| (!p.to_ascii_lowercase().starts_with(folder), p.len()))?;
     let reference = path.strip_suffix(".png").unwrap_or(path);
     Some(format!("{mod_id}:{reference}"))
 }

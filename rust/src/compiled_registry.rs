@@ -34,6 +34,9 @@ pub struct CompiledRegistryIndex {
     /// Registry name -> unlocalized name passed to the builder chain that created it
     /// (`new Item().setUnlocalizedName("ruby")`); legacy icons derive from this.
     pub registry_unlocalized: BTreeMap<String, String>,
+    /// Registry name -> English display name passed to
+    /// `LanguageRegistry.addNameForObject(field, "en_US", "Name")` in bytecode.
+    pub registry_display_names: BTreeMap<String, String>,
     /// Decoded class files retained for lambda resolution and downstream exporters.
     pub parsed_classes: HashMap<String, Arc<ClassFile>>,
     /// Original path -> decoded class, matching the winning simple-name class index.
@@ -357,6 +360,7 @@ fn scan_registrations(
     parsed_classes: &HashMap<String, Arc<ClassFile>>,
     output: &mut BTreeMap<String, BTreeSet<String>>,
     registry_fields: &mut BTreeMap<String, String>,
+    field_names: &mut BTreeMap<String, String>,
 ) {
     for method in &class.methods {
         let Some(code) = method.code.as_ref() else { continue };
@@ -423,6 +427,11 @@ fn scan_registrations(
                         // Constructor has consumed the uninitialized reference; a
                         // duplicate left beneath it retains the concrete class.
                     } else {
+                        if matches!(name.as_str(), "addNameForObject" | "addName") {
+                            if let (Some(Value::Field(field)), Some(Value::Text(text))) = (args.first(), args.last()) {
+                                field_names.entry(field.clone()).or_insert_with(|| text.clone());
+                            }
+                        }
                         record_registration_call(class, instruction, &name, &args, field_classes, output, registry_fields);
                         if !matches!(parsed.return_type, crate::bytecode::JvmType::Void) {
                             stack.push(fluent_result(op, receiver, &parsed.return_type));
@@ -658,19 +667,27 @@ pub fn scan_compiled_registrations(roots: &[PathBuf]) -> Result<CompiledRegistry
     }
     index.field_classes = fields.clone();
 
-    let registration_results: Vec<(BTreeMap<String, BTreeSet<String>>, BTreeMap<String, String>)> = parsed_entries.par_iter()
+    let registration_results: Vec<(BTreeMap<String, BTreeSet<String>>, BTreeMap<String, String>, BTreeMap<String, String>)> = parsed_entries.par_iter()
         .map(|(_, class)| {
             let class = class.as_ref();
             let mut registrations = BTreeMap::new();
             let mut registry_fields = BTreeMap::new();
-            scan_registrations(class, &fields, &parsed, &mut registrations, &mut registry_fields);
-            (registrations, registry_fields)
+            let mut field_names = BTreeMap::new();
+            scan_registrations(class, &fields, &parsed, &mut registrations, &mut registry_fields, &mut field_names);
+            (registrations, registry_fields, field_names)
         })
         .collect();
-    for (registrations, registry_fields) in registration_results {
+    let mut all_field_names = BTreeMap::<String, String>::new();
+    for (_, _, names) in &registration_results {
+        for (field, text) in names { all_field_names.entry(field.clone()).or_insert_with(|| text.clone()); }
+    }
+    for (registrations, registry_fields, _) in registration_results {
         for (registry, field) in registry_fields {
             if let Some(text) = field_unloc.get(&field) {
-                index.registry_unlocalized.entry(registry).or_insert_with(|| text.clone());
+                index.registry_unlocalized.entry(registry.clone()).or_insert_with(|| text.clone());
+            }
+            if let Some(text) = all_field_names.get(&field) {
+                index.registry_display_names.entry(registry).or_insert_with(|| text.clone());
             }
         }
         for (class_name, registry_names) in registrations {
@@ -800,7 +817,7 @@ mod tests {
         )]);
         let mut output = BTreeMap::new();
 
-        scan_registrations(&class, &fields, &HashMap::new(), &mut output, &mut BTreeMap::new());
+        scan_registrations(&class, &fields, &HashMap::new(), &mut output, &mut BTreeMap::new(), &mut BTreeMap::new());
 
         assert_eq!(
             output.get("RubyBlock").and_then(|ids| ids.iter().next()).map(String::as_str),

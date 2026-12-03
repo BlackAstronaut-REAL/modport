@@ -56,6 +56,15 @@ impl LocalizationCatalog {
                 catalog.add_java_localizations(&String::from_utf8_lossy(&bytes), field_registry_map);
             }
         }
+        // Compiled-only mods keep their English names in LanguageRegistry bytecode calls.
+        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+            for (registry, display) in &index.registry_display_names {
+                catalog.add(&format!("item.{registry}.name"), display);
+                catalog.add(&format!("block.{registry}.name"), display);
+                catalog.add(&format!("entity.{registry}.name"), display);
+                catalog.add(registry, display);
+            }
+        }
         catalog
     }
 
