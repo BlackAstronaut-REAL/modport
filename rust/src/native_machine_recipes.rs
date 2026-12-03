@@ -338,7 +338,7 @@ pub fn discover_native_machine_recipes(
             linked.associated_blocks = gui.associated_blocks.clone();
             linked.gui_slot_count = gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0);
             let input_slots = linked.gui_slot_count.saturating_sub(1);
-            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered")
+            linked.runtime_supported = matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid")
                 && linked.ingredients.len() == input_slots && input_slots > 0;
             if !linked.runtime_supported {
                 linked.warnings.push(format!(
@@ -398,9 +398,9 @@ public final class ModMachineRecipes {{
         let ingredients = recipe.ingredients.iter().map(|ingredient| format!("\"{}\"", ingredient.item.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
         let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
         body.push_str(&format!(
-            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, {unordered}));\n",
-            machine = recipe.machine_id, ingredients, counts, result = recipe.result_item,
-            count = recipe.result_count, unordered = recipe.matching_mode == "unordered"
+            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\"));\n",
+            machine = recipe.machine_id, ingredients = ingredients, counts = counts,
+            result = recipe.result_item, count = recipe.result_count, matching = recipe.matching_mode
         ));
     }
     body.push_str(r#"    }
@@ -439,40 +439,66 @@ public final class ModMachineRecipes {{
         String[] expected = recipe.ingredients();
         int[] required = recipe.counts();
         int[] consumed = new int[inputCount];
-        if (!recipe.unordered()) {
+        if (recipe.matching().equals("hybrid")) {
+            if (inputCount != 6 || expected.length != 6) return null;
+            boolean firstOrder = consumeOne(expected[0], required[0], inventory, consumed, 0)
+                    && consumeOne(expected[1], required[1], inventory, consumed, 1);
+            if (!firstOrder) {
+                java.util.Arrays.fill(consumed, 0);
+                if (!consumeOne(expected[1], required[1], inventory, consumed, 0)
+                        || !consumeOne(expected[0], required[0], inventory, consumed, 1)) return null;
+            }
+            if (!consumeOne(expected[2], required[2], inventory, consumed, 2)) return null;
+            if (!matchUnordered(expected, required, inventory, consumed, 3, 6)) return null;
             for (int slot = 0; slot < inputCount; slot++) {
-                String item = expected[slot];
-                ItemStack stack = inventory.getItem(slot);
-                if (item == null || item.isEmpty()) {
-                    if (!stack.isEmpty()) return null;
-                    continue;
-                }
-                if (stack.isEmpty() || !key(stack).equals(item) || stack.getCount() < required[slot]) return null;
-                consumed[slot] = required[slot];
+                if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return null;
             }
             return consumed;
         }
+        if (recipe.matching().equals("unordered")) {
+            return matchUnordered(expected, required, inventory, consumed, 0, inputCount) ? consumed : null;
+        }
+        if (expected.length != inputCount) return null;
+        for (int slot = 0; slot < inputCount; slot++) {
+            if (!consumeOne(expected[slot], required[slot], inventory, consumed, slot)) return null;
+        }
+        return consumed;
+    }
 
-        boolean[] used = new boolean[inputCount];
-        for (int ingredient = 0; ingredient < expected.length; ingredient++) {
+    private static boolean consumeOne(String item, int required, SimpleContainer inventory, int[] consumed, int slot) {
+        ItemStack stack = inventory.getItem(slot);
+        if (item == null || item.isEmpty()) return stack.isEmpty();
+        if (stack.isEmpty() || !key(stack).equals(item) || stack.getCount() < required) return false;
+        consumed[slot] += required;
+        return true;
+    }
+
+    private static boolean matchUnordered(
+            String[] expected, int[] required, SimpleContainer inventory, int[] consumed,
+            int firstIngredient, int endIngredient
+    ) {
+        for (int ingredient = firstIngredient; ingredient < endIngredient; ingredient++) {
             String item = expected[ingredient];
             if (item == null || item.isEmpty()) continue;
             int remaining = required[ingredient];
-            for (int slot = 0; slot < inputCount && remaining > 0; slot++) {
+            for (int slot = 0; slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
                 ItemStack stack = inventory.getItem(slot);
-                if (!used[slot] && !stack.isEmpty() && key(stack).equals(item)) {
-                    int take = Math.min(remaining, stack.getCount());
-                    consumed[slot] += take;
-                    remaining -= take;
-                    used[slot] = true;
+                if (!stack.isEmpty() && key(stack).equals(item)) {
+                    int available = stack.getCount() - consumed[slot];
+                    if (available > 0) {
+                        int take = Math.min(remaining, available);
+                        consumed[slot] += take;
+                        remaining -= take;
+                    }
                 }
             }
-            if (remaining > 0) return null;
+            if (remaining > 0) return false;
         }
+        int inputCount = consumed.length;
         for (int slot = 0; slot < inputCount; slot++) {
-            if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return null;
+            if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return false;
         }
-        return consumed;
+        return true;
     }
 }
 "#);

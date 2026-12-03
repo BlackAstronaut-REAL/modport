@@ -196,16 +196,24 @@ fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
 }
 
 fn slots(source: &str) -> Vec<NativeGuiSlot> {
+    let source = crate::source::java::strip_java_comments(source);
     let pattern = crate::regex_cache::cached_regex(
-        r"new\s+Slot\s*\(\s*[^,]+,\s*(\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
-    ).expect("static GUI slot regex");
+        r"new\\s+[A-Za-z_$][A-Za-z0-9_$]*Slot[A-Za-z0-9_$]*\\s*\\("
+    ).expect("static GUI slot-constructor regex");
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
-    for capture in pattern.captures_iter(source) {
-        let Some(index) = capture.get(1).and_then(|value| value.as_str().parse::<usize>().ok()) else { continue };
-        let Some(x) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue };
-        let Some(y) = capture.get(3).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue };
-        if seen.insert(index) { result.push(NativeGuiSlot { index, x, y }); }
+    for matched in pattern.find_iter(&source) {
+        let open = matched.end().saturating_sub(1);
+        let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue };
+        let args = crate::source::java::split_top_level(&arguments, ',');
+        if args.len() < 4 { continue; }
+        let tail = &args[args.len() - 3..];
+        let Some(index) = tail[0].trim().parse::<usize>().ok() else { continue };
+        let Some(x) = tail[1].trim().parse::<i32>().ok() else { continue };
+        let Some(y) = tail[2].trim().parse::<i32>().ok() else { continue };
+        if seen.insert(index) {
+            result.push(NativeGuiSlot { index, x, y });
+        }
     }
     result.sort_by_key(|slot| slot.index);
     result
