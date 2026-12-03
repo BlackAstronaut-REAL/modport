@@ -615,7 +615,7 @@ mod tests {
                 },
                 LegacyRandomTemplatePlacement {
                     templates: vec!["contest/hunters_1".into(), "contest/hunters_2".into()],
-                    chunk_x: 5, chunk_z: 10, x: 80, y: 22, z: 160, rotation: -1
+                    chunk_x: 5, chunk_z: 10, x: 80, y: 22, z: 160, rotation: 2
                 }
             ],
         };
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(value["generator"]["random_template_maps"][0]["chunk_x"], 5);
         assert_eq!(value["generator"]["random_template_maps"][0]["chunk_z"], -5);
         assert_eq!(value["generator"]["random_template_maps"][0]["placements"][0]["templates"][1], "ported:contest/redlight_2");
-        assert_eq!(value["generator"]["random_template_maps"][0]["placements"][1]["rotation"], -1);
+        assert_eq!(value["generator"]["random_template_maps"][0]["placements"][1]["rotation"], 2);
         assert_eq!(value["generator"]["random_template_maps"][1]["chunk_z"], 10);
         assert_eq!(value["generator"]["random_template_maps"][1]["placements"][0]["templates"][1], "ported:contest/hunters_2");
     }

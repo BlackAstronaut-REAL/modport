@@ -820,8 +820,8 @@ fn source_integer_expression(expression: &str, chunk_x: i32, chunk_z: i32) -> Op
 fn source_rotation_code(rotation: Option<&str>) -> i32 {
     match rotation.unwrap_or("NONE") {
         "CLOCKWISE_90" => 1,
-        "CLOCKWISE_180" => 2,
-        "COUNTERCLOCKWISE_90" => -1,
+        "CLOCKWISE_180" => 3,
+        "COUNTERCLOCKWISE_90" => 2,
         _ => 0,
     }
 }
@@ -1327,8 +1327,8 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         StructureTemplate template = templateOptional.get();
         Rotation rotation = switch (rotationCode) {{
             case 1 -> Rotation.CLOCKWISE_90;
-            case -1 -> Rotation.COUNTERCLOCKWISE_90;
-            case 2, 3 -> Rotation.CLOCKWISE_180;
+            case -1, 2 -> Rotation.COUNTERCLOCKWISE_90;
+            case 3 -> Rotation.CLOCKWISE_180;
             default -> Rotation.NONE;
         }};
         BlockPos position = rotatedOrigin(new BlockPos(x, y, z), template.getSize(), rotation);
@@ -1656,8 +1656,8 @@ mod tests {
         ]);
         assert_eq!((redlight[0].chunk_x, redlight[0].chunk_z, redlight[0].x, redlight[0].y, redlight[0].z), (5, -5, 80, 24, -80));
         assert_eq!((redlight[1].x, redlight[1].z, redlight[1].rotation), (112, -80, 1));
-        assert_eq!((redlight[2].x, redlight[2].z, redlight[2].rotation), (112, -48, 2));
-        assert_eq!((redlight[3].x, redlight[3].z, redlight[3].rotation), (80, -48, -1));
+        assert_eq!((redlight[2].x, redlight[2].z, redlight[2].rotation), (112, -48, 3));
+        assert_eq!((redlight[3].x, redlight[3].z, redlight[3].rotation), (80, -48, 2));
         let hunters = plan.placements.iter().filter(|p| p.templates[0].contains("hunters")).collect::<Vec<_>>();
         assert_eq!(hunters.len(), 2);
         assert_eq!(hunters[0].templates, vec![
