@@ -3169,7 +3169,7 @@ fn write_native_registries(
     }
 
     if !guis.is_empty() {
-        if guis.iter().any(crate::native_gui::has_selection_sequence_buttons) {
+        {
             let sequence_root = java_base.join("blockentity");
             fs::create_dir_all(&sequence_root)?;
             fs::write(sequence_root.join("ModSequenceMenuTarget.java"), generate_sequence_menu_target_java(package))?;
@@ -9900,3 +9900,46 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+mod sequence_gui_tests {
+    use super::*;
+    use crate::native_gui::{NativeGuiButton, NativeGuiPlan, NativeGuiSlot};
+
+    #[test]
+    fn sequence_gui_block_entity_and_screen_generate_button_bridge() {
+        let gui = NativeGuiPlan {
+            key: "chemistry_table_chemistry_table".into(),
+            source_gui_id: "chemistry_table".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiChemistryTable".into(),
+            source_menu_class: "ContainerChemistryTable".into(),
+            source_path: "GuiChemistryTable.java".into(),
+            texture_path: Some("textures/gui/chemistry_table.png".into()),
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 18, y: 12 },
+                NativeGuiSlot { index: 1, x: 18, y: 34 },
+                NativeGuiSlot { index: 2, x: 18, y: 56 },
+                NativeGuiSlot { index: 3, x: 142, y: 35 },
+            ],
+            buttons: vec![
+                NativeGuiButton { id: 0, x: 43, y: 11, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+                NativeGuiButton { id: 1, x: 43, y: 33, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+                NativeGuiButton { id: 2, x: 43, y: 55, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+            ],
+            associated_blocks: vec!["chemistry_table".into()],
+            warnings: Vec::new(),
+        };
+        assert!(crate::native_gui::has_selection_sequence_buttons(&gui));
+        let menu = generate_menu_registry_java("com.example", &[gui.clone()]);
+        assert!(menu.contains("target.addSequenceValue(id)"));
+        assert!(menu.contains("target.resetSequence()"));
+        let screen = generate_screens_java("com.example", "example", &[gui]);
+        assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 0)"));
+        assert!(screen.contains("this.leftPos + 43"));
+        assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 9)"));
+    }
+}
+
