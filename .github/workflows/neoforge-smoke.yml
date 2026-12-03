@@ -290,6 +290,20 @@ jobs:
           if (@($outpostDimension.generator.random_template_maps[0].placements[0].templates).Count -ne 12) { throw "Redlight did not recover all 12 random arena variants." }
           if (@($outpostDimension.generator.random_template_maps[1].placements[0].templates).Count -ne 7) { throw "Hunters did not recover all 7 random arena variants." }
           if (@($outpostDimension.generator.random_template_maps[0].placements).Count -ne 4 -or @($outpostDimension.generator.random_template_maps[1].placements).Count -ne 4) { throw "Redlight/Hunters map placements or rotations are incomplete." }
+          $expectedDimensionBiomes = @{
+              "celestial_void" = "smoke_mod:celestialvoid"
+              "grandmaster_outpost" = "smoke_mod:grandmasteroutpost"
+              "infinite_murk" = "smoke_mod:infinitemurk"
+              "nonexistence" = "smoke_mod:nonexistence"
+          }
+          foreach ($dimensionName in $expectedDimensionBiomes.Keys) {
+              $dimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/$dimensionName.json"
+              if (!(Test-Path $dimensionPath)) { throw "LIS dimension $dimensionName was not emitted." }
+              $dimensionData = Get-Content -Raw $dimensionPath | ConvertFrom-Json
+              if ($dimensionData.generator.biome_source.biome -ne $expectedDimensionBiomes[$dimensionName]) {
+                  throw "LIS dimension $dimensionName did not recover its original biome."
+              }
+          }
           foreach ($cartographerLayer in @("top", "mid", "bot")) {
               $cartographerPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/cartographer_realm_$cartographerLayer.json"
               if (!(Test-Path $cartographerPath)) { throw "Cartographer Realm $cartographerLayer dimension JSON was not generated." }
