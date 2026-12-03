@@ -1031,7 +1031,11 @@ mod tests {
         );
         assert_eq!(plans.len(), 1);
         assert!(plans[0].west_blocks.contains_key("seastone"));
+        assert!(plans[0].west_blocks.contains_key("seaClay"));
+        assert!(plans[0].west_blocks.contains_key("denseKelp"));
         assert!(plans[0].east_blocks.contains_key("igneousSeastone"));
+        assert!(plans[0].east_blocks.contains_key("igneousPearlOre"));
+        assert!(plans[0].east_blocks.contains_key("emberkelp"));
     }
 
     #[test]
@@ -1053,6 +1057,10 @@ mod tests {
         assert!(source.contains("generateCoralShape(level, coralRandom, pos, false, kind);"));
         assert!(source.contains("if (coralRandom.nextInt(4) == 0)"));
         assert!(source.contains("generateRadionTower(level, coralRandom, new BlockPos"));
+        assert!(source.contains("serverLevel.getServer().getStructureManager().get(id).orElse(null)"));
+        assert!(source.contains(".setMirror(Mirror.NONE)"));
+        assert!(source.contains(".setIgnoreEntities(false)"));
+        assert!(!source.contains("serverLevel.getLevel().getStructureManager()"));
         assert!(source.contains("private static void generateFunnelCoral"));
         assert!(source.contains("private static void generateBrainCoral"));
         assert!(source.contains("private static void generatePlateCoralWithStates"));
