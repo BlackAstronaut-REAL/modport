@@ -1737,6 +1737,35 @@ mod tests {
         ]);
     }
 
+
+    #[test]
+    fn recovers_all_three_cartographer_layers_from_lis_source_and_class_fixtures() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lis_fixed_worldgen");
+        let index = crate::compiled_registry::scan_compiled_registrations(&[fixture.clone()]).unwrap();
+        let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+        let plans = scan_legacy_cartographer_generators(&[fixture.join("source")], &dimensions);
+
+        assert_eq!(
+            plans.len(), 3,
+            "expected Top/Mid/Bot Cartographer generators, got {:?}",
+            plans.iter().map(|plan| &plan.generator_class).collect::<Vec<_>>()
+        );
+        for plan in &plans {
+            assert_eq!((plan.top_y, plan.bottom_y), (20, 11));
+            assert!(!plan.tele_rooms.is_empty());
+            assert!(!plan.gate_rooms.is_empty());
+            assert_eq!(plan.connector_rooms.len(), 16);
+            assert!(!plan.cross_rooms.is_empty());
+            assert!(!plan.game_rooms.is_empty());
+            assert!(!plan.portal_rooms.is_empty());
+            assert!(!plan.stairs.is_empty());
+            assert!(!plan.two_level.is_empty());
+        }
+        let bot = plans.iter().find(|plan| plan.generator_class == "ChunkGeneratorCartographerBot").unwrap();
+        assert_eq!(bot.fixed_placements.len(), 4);
+    }
+
     #[test]
     fn extracts_void_grid_layout_and_source_driven_piece_variants() {
         let plan = parse_grid_generator_source(synthetic_generator(), "ExampleGridGenerator",
