@@ -1421,6 +1421,160 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn preserves_lis_integer_variants_slabs_and_weighted_block_models() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let assets = source.join("assets/demo");
+        let states = assets.join("blockstates");
+        let models = assets.join("models/block");
+        let textures = assets.join("textures/blocks");
+        fs::create_dir_all(&states).unwrap();
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&textures).unwrap();
+
+        // LIS coral, ore and floor blocks use integer blockstate properties.
+        for (registry, maximum) in [
+            ("rough_coral", 15),
+            ("dark_rough_coral", 15),
+            ("synchronite_ore", 4),
+            ("inkable_floor", 6),
+        ] {
+            let mut variants = Map::new();
+            for amount in 0..=maximum {
+                let model_name = format!("{registry}_{amount}");
+                variants.insert(
+                    format!("amount={amount}"),
+                    json!({"model": format!("demo:block/{model_name}")}),
+                );
+                fs::write(
+                    models.join(format!("{model_name}.json")),
+                    serde_json::to_vec(&json!({
+                        "parent": "minecraft:block/cube_all",
+                        "textures": {"all": format!("demo:blocks/{model_name}")}
+                    })).unwrap(),
+                ).unwrap();
+                fs::write(textures.join(format!("{model_name}.png")), b"texture").unwrap();
+            }
+            fs::write(
+                states.join(format!("{registry}.json")),
+                serde_json::to_vec(&json!({"variants": variants})).unwrap(),
+            ).unwrap();
+
+            assert_eq!(
+                source_blockstate_integer_property(&[source.clone()], "demo", registry),
+                Some(("amount".to_owned(), 0, maximum)),
+                "the complete integer state range must be recovered for {registry}"
+            );
+            let output = temp.path().join(format!("out_{registry}"));
+            copy_source_block_model_resources(
+                &[source.clone()], "demo", "ported", registry, &output
+            ).unwrap();
+            let target = output.join("src/main/resources/assets/ported");
+            let copied: Value = serde_json::from_slice(
+                &fs::read(target.join(format!("blockstates/{registry}.json"))).unwrap()
+            ).unwrap();
+            assert!(copied["variants"].get("amount=0").is_some());
+            assert!(copied["variants"].get(&format!("amount={maximum}")).is_some());
+            for amount in 0..=maximum {
+                let model_name = format!("{registry}_{amount}");
+                assert!(target.join(format!("models/block/{model_name}.json")).is_file());
+                assert!(target.join(format!("textures/blocks/{model_name}.png")).is_file());
+            }
+        }
+
+        // The factory platform and murkplank slab state keys carry a constant
+        // variant=default field in addition to the bottom/top half selector.
+        for registry in ["factory_platform_half", "murkplank_half"] {
+            let mut variants = Map::new();
+            variants.insert(
+                "half=bottom,variant=default".to_owned(),
+                json!({"model": format!("demo:block/{registry}")}),
+            );
+            variants.insert(
+                "half=top,variant=default".to_owned(),
+                json!({"model": format!("demo:block/{registry}_upper")}),
+            );
+            fs::write(
+                states.join(format!("{registry}.json")),
+                serde_json::to_vec(&json!({"variants": variants})).unwrap(),
+            ).unwrap();
+            for model_name in [registry.to_owned(), format!("{registry}_upper")] {
+                fs::write(
+                    models.join(format!("{model_name}.json")),
+                    serde_json::to_vec(&json!({
+                        "parent": "minecraft:block/slab",
+                        "textures": {
+                            "top": "demo:blocks/platform_top",
+                            "bottom": "demo:blocks/platform_bottom",
+                            "side": "demo:blocks/platform_side"
+                        }
+                    })).unwrap(),
+                ).unwrap();
+            }
+            for texture in ["platform_top", "platform_bottom", "platform_side"] {
+                fs::write(textures.join(format!("{texture}.png")), b"texture").unwrap();
+            }
+
+            assert_eq!(
+                source_blockstate_native_shape(&[source.clone()], "demo", registry),
+                Some("slab")
+            );
+            let output = temp.path().join(format!("out_{registry}"));
+            copy_source_block_model_resources(
+                &[source.clone()], "demo", "ported", registry, &output
+            ).unwrap();
+            let copied: Value = serde_json::from_slice(
+                &fs::read(output.join(format!(
+                    "src/main/resources/assets/ported/blockstates/{registry}.json"
+                ))).unwrap()
+            ).unwrap();
+            let variants = copied["variants"].as_object().unwrap();
+            assert!(variants.contains_key("type=bottom"));
+            assert!(variants.contains_key("type=top"));
+            assert!(variants.contains_key("type=double"));
+            assert!(variants.keys().all(|key| !key.contains("variant=")));
+        }
+
+        // Empty Hivenite uses a weighted list under the legacy "normal" key;
+        // every referenced model and each model's texture must be staged.
+        let mut weighted = Vec::new();
+        for suffix in ["", "2", "3", "4"] {
+            let model_name = format!("empty_hivenite{suffix}");
+            weighted.push(json!({
+                "model": format!("demo:block/{model_name}"),
+                "weight": 100
+            }));
+            fs::write(
+                models.join(format!("{model_name}.json")),
+                serde_json::to_vec(&json!({
+                    "parent": "minecraft:block/cube_all",
+                    "textures": {"all": format!("demo:blocks/{model_name}")}
+                })).unwrap(),
+            ).unwrap();
+            fs::write(textures.join(format!("{model_name}.png")), b"texture").unwrap();
+        }
+        fs::write(
+            states.join("empty_hivenite.json"),
+            serde_json::to_vec(&json!({"variants": {"normal": weighted}})).unwrap(),
+        ).unwrap();
+        let output = temp.path().join("out_empty_hivenite");
+        copy_source_block_model_resources(
+            &[source.clone()], "demo", "ported", "empty_hivenite", &output
+        ).unwrap();
+        let target = output.join("src/main/resources/assets/ported");
+        let copied: Value = serde_json::from_slice(
+            &fs::read(target.join("blockstates/empty_hivenite.json")).unwrap()
+        ).unwrap();
+        assert!(copied["variants"].get("").is_some());
+        assert!(copied["variants"].get("normal").is_none());
+        for suffix in ["", "2", "3", "4"] {
+            let model_name = format!("empty_hivenite{suffix}");
+            assert!(target.join(format!("models/block/{model_name}.json")).is_file());
+            assert!(target.join(format!("textures/blocks/{model_name}.png")).is_file());
+        }
+    }
+
+    #[test]
     fn copies_all_placed_block_model_textures_at_their_original_resource_paths() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
