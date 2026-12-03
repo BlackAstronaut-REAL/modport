@@ -175,6 +175,13 @@ fn local_name(slot: usize) -> String { format!("l{slot}") }
 
 #[allow(clippy::too_many_lines)]
 fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Result<String, String> {
+    translate_method_mode(ctx, method, java_name, false).or_else(|structured_error| {
+        translate_method_mode(ctx, method, java_name, true).map_err(|flat_error| format!("{structured_error}; flat: {flat_error}"))
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, flat: bool) -> Result<String, String> {
     let code = method.code.as_ref().ok_or("abstract")?;
     let descriptor = parse_method_descriptor(&method.descriptor).map_err(|e| e.to_string())?;
     let instructions = decode_instructions(&code.code).map_err(|e| e.to_string())?;
@@ -216,9 +223,44 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
 
     let count = instructions.len();
     let mut group: Vec<(String, usize)> = Vec::new();
+    let mut leaders: BTreeSet<usize> = BTreeSet::new();
+    let mut entry_stacks: BTreeMap<usize, Vec<Ex>> = BTreeMap::new();
+    let mut previous_terminated = true;
+    if flat {
+        for (i, ins) in instructions.iter().enumerate() {
+            let is_branch = matches!(ins.opcode, 0x99..=0xa7 | 0xc6 | 0xc7);
+            if is_branch {
+                if let Some(delta) = i16_at(&ins.operands, 0) {
+                    leaders.insert((ins.offset as i64 + i64::from(delta)) as usize);
+                }
+            }
+            if is_branch || matches!(ins.opcode, 0xac..=0xb1) {
+                if let Some(next) = instructions.get(i + 1) { leaders.insert(next.offset); }
+            }
+        }
+        let guard_return = match return_java { "void" => "return;", "float" => "return 0.0F;", "double" => "return 0.0D;", _ => "return 0;" };
+        out.push(format!("{}int pc = 0;", pad(indent)));
+        out.push(format!("{}int guard = 0;", pad(indent)));
+        out.push(format!("{}loop: while (true) {{", pad(indent)));
+        out.push(format!("{}if (++guard > 20000) {{ {guard_return} }}", pad(indent + 1)));
+        out.push(format!("{}switch (pc) {{", pad(indent + 1)));
+        out.push(format!("{}case 0:", pad(indent + 1)));
+        indent += 2;
+    }
     for (index, instruction) in instructions.iter().enumerate() {
         let offset = instruction.offset;
+        if flat && index > 0 && leaders.contains(&offset) {
+            if !previous_terminated {
+                let spilled = spill_stack(&mut stack, &mut temps, &mut temp_decls, &mut out, indent)?;
+                entry_stacks.entry(offset).or_insert(spilled);
+                out.push(format!("{}pc = {offset}; continue loop;", pad(indent)));
+            }
+            out.push(format!("{}case {offset}:", pad(indent - 1)));
+            stack = entry_stacks.get(&offset).cloned().unwrap_or_default();
+            previous_terminated = false;
+        } else if flat { previous_terminated = false; }
         while let Some(Block::If { end, else_seen: _ }) = blocks.last() {
+            if flat { break; }
             if *end == offset {
                 blocks.pop();
                 indent -= 1;
@@ -283,6 +325,20 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
                     if slot < locals.len() { locals[slot] = Some(Ex::new(name, value.ty)); }
                 }
             }
+            0x2e | 0x30 | 0x31 => {
+                let index_ex = pop!(); let array = pop!();
+                let ty = match op { 0x2e => Ty::I, 0x30 => Ty::F, _ => Ty::D };
+                let default = match ty { Ty::I => "0", Ty::F => "0.0F", _ => "0.0D" };
+                let code = if array.code.starts_with("this.lm_") { format!("{}[{}]", array.code, index_ex.code) } else { default.to_owned() };
+                stack.push(Ex::new(code, ty));
+            }
+            0x4f | 0x51 | 0x52 => {
+                let value = pop!(); let index_ex = pop!(); let array = pop!();
+                if array.code.starts_with("this.lm_") {
+                    out.push(format!("{}{}[{}] = {};", pad(indent), array.code, index_ex.code, value.code));
+                }
+            }
+            0xbe => { let array = pop!(); let _ = array; stack.push(Ex::new("0", Ty::I)); }
             0x57 => { let _ = pop!(); }
             0x58 => { let top = pop!(); if matches!(top.ty, Ty::I | Ty::F | Ty::R) { let _ = pop!(); } }
             0x59 => { let top = stack.last().cloned().ok_or("dup")?; stack.push(top); }
@@ -324,7 +380,7 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
             }
             0x99..=0xa6 | 0xc6 | 0xc7 => {
                 let target = (offset as i64 + i64::from(i16_at(operands, 0).ok_or("branch")?)) as usize;
-                if target <= offset { return Err("backward branch (loop)".into()); }
+                if !flat && target <= offset { return Err("backward branch (loop)".into()); }
                 let cond = match op {
                     0x99..=0x9e => {
                         let a = pop!();
@@ -341,8 +397,24 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
                         let sym = ["==", "!=", "<", ">=", ">", "<="][(op - 0x9f) as usize];
                         format!("{} {sym} {}", a.code, b.code)
                     }
-                    _ => { let _ = pop!(); return Err("reference comparison".into()); }
+                    0xa5 | 0xa6 => {
+                        let b = pop!(); let a = pop!();
+                        let sym = if op == 0xa5 { "==" } else { "!=" };
+                        format!("(Object) {} {sym} (Object) {}", a.code, b.code)
+                    }
+                    _ => {
+                        let a = pop!();
+                        let sym = if op == 0xc6 { "==" } else { "!=" };
+                        format!("(Object) {} {sym} null", a.code)
+                    }
                 };
+                if flat {
+                    let spilled = spill_stack(&mut stack, &mut temps, &mut temp_decls, &mut out, indent)?;
+                    entry_stacks.entry(target).or_insert_with(|| spilled.clone());
+                    entry_stacks.entry(next_offset).or_insert(spilled);
+                    out.push(format!("{}if ({cond}) {{ pc = {target}; continue loop; }}", pad(indent)));
+                    continue;
+                }
                 if !stack.is_empty() { return Err("value left on stack across branch".into()); }
                 group.push((cond, target));
                 if continues_group(&instructions, index + 1) { continue; }
@@ -367,6 +439,13 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
             }
             0xa7 => {
                 let target = (offset as i64 + i64::from(i16_at(operands, 0).ok_or("goto")?)) as usize;
+                if flat {
+                    let spilled = spill_stack(&mut stack, &mut temps, &mut temp_decls, &mut out, indent)?;
+                    entry_stacks.entry(target).or_insert(spilled);
+                    out.push(format!("{}pc = {target}; continue loop;", pad(indent)));
+                    previous_terminated = true;
+                    continue;
+                }
                 if target <= offset { return Err("backward goto (loop)".into()); }
                 if target == next_offset { continue; }
                 match blocks.last_mut() {
@@ -404,7 +483,7 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
                         stack.push(Ex::new(format!("{}.{target}", receiver.code), Ty::F));
                     }
                 } else if owner == ctx.this_name && ctx.primitives.contains_key(&name) {
-                    let ty = ty_of(&field_type).ok_or("field type")?;
+                    let ty = if desc.starts_with('[') { Ty::R } else { ty_of(&field_type).ok_or("field type")? };
                     stack.push(Ex::new(format!("this.lm_{}", sanitize(&name)), ty));
                 } else if receiver.code.starts_with('l') && receiver.ty == Ty::R {
                     match entity_field(&name, &receiver.code) {
@@ -480,16 +559,23 @@ fn translate_method(ctx: &Context, method: &MemberInfo, java_name: &str) -> Resu
             0xc1 => { let _ = pop!(); stack.push(Ex::new("0", Ty::I)); }
             0xac | 0xae | 0xaf => {
                 let value = pop!();
-                if index + 1 == count { out.push(format!("{}return {};", pad(indent), value.code)); }
-                else { out.push(format!("{}return {};", pad(indent), value.code)); }
+                out.push(format!("{}return {};", pad(indent), value.code));
+                previous_terminated = true;
             }
             0xb1 => {
-                if index + 1 != count { out.push(format!("{}return;", pad(indent))); }
+                if flat || index + 1 != count { out.push(format!("{}return;", pad(indent))); }
+                previous_terminated = true;
             }
             other => return Err(format!("unsupported opcode 0x{other:02x}")),
         }
     }
     if !blocks.is_empty() { return Err("unclosed block".into()); }
+    if flat {
+        let fallback = match return_java { "void" => "return;".to_owned(), "float" => "return 0.0F;".to_owned(), "double" => "return 0.0D;".to_owned(), _ => "return 0;".to_owned() };
+        out.push(format!("{}default: {fallback}", pad(indent - 1)));
+        out.push(format!("{}}}", pad(indent - 1)));
+        out.push(format!("{}}}", pad(indent - 2)));
+    }
 
     let mut text = format!("\tprivate {return_java} {java_name}({}) {{\n", params.join(", "));
     for (slot, jt) in &declared {
@@ -548,6 +634,28 @@ fn constructor_defaults(
     output
 }
 
+/// Materialize a non-empty operand stack into temps so it survives a basic-block boundary.
+fn spill_stack(
+    stack: &mut Vec<Ex>,
+    temps: &mut usize,
+    temp_decls: &mut Vec<String>,
+    out: &mut Vec<String>,
+    indent: usize,
+) -> Result<Vec<Ex>, String> {
+    let mut spilled = Vec::new();
+    for value in stack.iter() {
+        if value.ty == Ty::R { spilled.push(value.clone()); continue; }
+        *temps += 1;
+        let name = format!("t{temps}");
+        let jt = match value.ty { Ty::F => "float", Ty::D => "double", _ => "int" };
+        temp_decls.push(format!("\t\t{jt} {name} = 0;"));
+        out.push(format!("{}{name} = {};", "\t".repeat(indent), value.code));
+        spilled.push(Ex::new(name, value.ty));
+    }
+    *stack = spilled.clone();
+    Ok(spilled)
+}
+
 /// Translate the model class. `part_identifier` maps a bytecode `ModelRenderer` field name to the
 /// identifier the generated model class uses for that part.
 pub fn translate_model_motion(
@@ -563,6 +671,10 @@ pub fn translate_model_motion(
             if let Some(identifier) = part_identifier(&field.name) { parts.insert(field.name.clone(), identifier); }
         } else if let Ok(ty) = crate::bytecode::descriptor::parse_field_descriptor(&field.descriptor) {
             if let Some(jt) = java_type(&ty).filter(|t| *t != "Entity") { primitives.insert(field.name.clone(), jt); }
+            else if let JvmType::Array(inner) = &ty {
+                let array_type = match inner.as_ref() { JvmType::Float => Some("float[]"), JvmType::Int => Some("int[]"), JvmType::Double => Some("double[]"), _ => None };
+                if let Some(array_type) = array_type { primitives.insert(field.name.clone(), array_type); }
+            }
         }
     }
     if parts.is_empty() { return None; }
@@ -622,7 +734,11 @@ pub fn translate_model_motion(
     members.push_str("\t// --- Legacy model motion translated from the original model bytecode ---\n");
     for (name, jt) in &primitives {
         let value = initial.get(name).cloned().unwrap_or_else(|| "0".to_owned());
-        members.push_str(&format!("\tprivate {jt} lm_{} = ({jt}) {value};\n", sanitize(name)));
+        if jt.ends_with("[]") {
+            members.push_str(&format!("\tprivate {jt} lm_{} = new {}[512];\n", sanitize(name), jt.trim_end_matches("[]")));
+        } else {
+            members.push_str(&format!("\tprivate {jt} lm_{} = ({jt}) {value};\n", sanitize(name)));
+        }
     }
     members.push('\n');
     for text in translated.values() { members.push_str(text); members.push('\n'); }
