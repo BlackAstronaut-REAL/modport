@@ -1068,6 +1068,40 @@ mod tests {
 
 
     #[test]
+    fn remaps_namespace_in_original_lost_infinity_pearl_house_template() {
+        fn count_namespace(value: &fastnbt::Value, prefix: &str) -> usize {
+            match value {
+                fastnbt::Value::String(value) => usize::from(value.starts_with(prefix)),
+                fastnbt::Value::List(values) => values.iter()
+                    .map(|value| count_namespace(value, prefix)).sum(),
+                fastnbt::Value::Compound(values) => values.values()
+                    .map(|value| count_namespace(value, prefix)).sum(),
+                _ => 0,
+            }
+        }
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea/pearl_house.nbt");
+        let original = fs::read(fixture).unwrap();
+        assert!(original.starts_with(&[0x1f, 0x8b]), "source template should be gzip-compressed");
+
+        let mut original_raw = Vec::new();
+        GzDecoder::new(original.as_slice()).read_to_end(&mut original_raw).unwrap();
+        let original_tag: fastnbt::Value = fastnbt::from_bytes(&original_raw).unwrap();
+        let original_count = count_namespace(&original_tag, "lostinfinity:");
+        assert!(original_count > 0, "source template should reference its original mod namespace");
+
+        let migrated = remap_legacy_nbt_namespace(&original, "lostinfinity", "ported").unwrap();
+        assert!(migrated.starts_with(&[0x1f, 0x8b]), "migration should preserve gzip compression");
+        let mut migrated_raw = Vec::new();
+        GzDecoder::new(migrated.as_slice()).read_to_end(&mut migrated_raw).unwrap();
+        let migrated_tag: fastnbt::Value = fastnbt::from_bytes(&migrated_raw).unwrap();
+
+        assert_eq!(count_namespace(&migrated_tag, "lostinfinity:"), 0);
+        assert_eq!(count_namespace(&migrated_tag, "ported:"), original_count);
+    }
+
+    #[test]
     fn migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
