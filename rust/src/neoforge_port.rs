@@ -6132,32 +6132,6 @@ public final class ModMenus {{
                 slot.index, slot.x, slot.y, slot.index
             ));
         }
-        if crate::native_gui::has_selection_sequence_buttons(gui) {
-            body.push_str(r#"
-        @Override
-        public boolean clickMenuButton(Player player, int id) {
-            if (id == 9) {
-                final boolean[] handled = {false};
-                this.access.execute((level, pos) -> {
-                    if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
-                        target.resetSequence();
-                        handled[0] = true;
-                    }
-                });
-                return handled[0];
-            }
-            if (id < 0 || id > 2) return false;
-            final boolean[] handled = {false};
-            this.access.execute((level, pos) -> {
-                if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
-                    target.addSequenceValue(id);
-                    handled[0] = true;
-                }
-            });
-            return handled[0];
-        }
-"#);
-        }
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
                     this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
@@ -6193,6 +6167,32 @@ public final class ModMenus {{
     }
 "#.replace("STILL_VALID_REPLACE", &still_valid);
         body.push_str(&player_inventory_slots);
+        if crate::native_gui::has_selection_sequence_buttons(gui) {
+            body.push_str(r#"
+        @Override
+        public boolean clickMenuButton(Player player, int id) {
+            if (id == 9) {
+                final boolean[] handled = {false};
+                this.access.execute((level, pos) -> {
+                    if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                        target.resetSequence();
+                        handled[0] = true;
+                    }
+                });
+                return handled[0];
+            }
+            if (id < 0 || id > 2) return false;
+            final boolean[] handled = {false};
+            this.access.execute((level, pos) -> {
+                if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                    target.addSequenceValue(id);
+                    handled[0] = true;
+                }
+            });
+            return handled[0];
+        }
+"#);
+        }
     }
     body.push_str(r#"
     private ModMenus() {}
