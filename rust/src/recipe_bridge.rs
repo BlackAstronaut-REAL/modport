@@ -1075,7 +1075,7 @@ pub fn source_field_registered_names(
     // to ItemInit fields and publishes the instances through a shared list.
     // In those cases the first constructor string is the registry name.
     let item_constructor_assignment = crate::regex_cache::cached_regex(
-        r"(?m)\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:(?:\\([A-Za-z_$][\\w.$<>?, \\[\\]]*\\)\\s*)|\\(*\\s*)new\\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\("
+        r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).expect("static legacy item constructor assignment regex");
     for path in &java_files {
         let Ok(bytes) = fs::read(path) else { continue };
