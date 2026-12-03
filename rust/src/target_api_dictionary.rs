@@ -672,10 +672,14 @@ const DEFINITIONS: &[Definition] = &[
     t!("ConfiguredWorldCarver", "carve", "boolean carve(CarvingContext, ChunkAccess, Function<BlockPos, Holder<Biome>>, RandomSource, Aquifer, ChunkPos, CarvingMask)", "worldgen", "Execute one configured carver with biome lookup, aquifer and carving mask; preserve per-chunk start and cave-fluid rules.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate; MapGenBase#func_151539_a; MapGenCaves#recursiveGenerate; MapGenRavine#recursiveGenerate"),
     t!("ConfiguredWorldCarver", "isStartChunk", "boolean isStartChunk(RandomSource)", "worldgen", "Decide whether this chunk begins a carver path using the supplied random source and configuration.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate"),
     t!("ServerLevel", "getStructureManager", "StructureTemplateManager getStructureManager()", "worldgen", "Access the level's cached template manager for datapack structure templates; use during server-side placement rather than resolving client resources.", "net/minecraft/server/level/ServerLevel.html", "WorldServer#getStructureTemplateManager; WorldGenStructure#generate"),
+    t!("MinecraftServer", "getStructureManager", "StructureTemplateManager getStructureManager()", "worldgen", "Access the server-wide template manager shared across dimensions; this matches legacy WorldGenStructure helpers that resolve NBT templates through the overworld server manager.", "net/minecraft/server/MinecraftServer.html", "WorldServer#getStructureTemplateManager; IStructure#worldServer; WorldGenStructure#loadTemplate"),
+
     t!("StructureTemplateManager", "get", "Optional<StructureTemplate> get(ResourceLocation)", "worldgen", "Resolve a namespaced structure template and preserve the missing-resource case instead of silently creating an empty template.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager.html", "TemplateManager#get; WorldServer#getStructureTemplateManager; WorldGenStructure#generate"),
     t!("StructureTemplateManager", "getOrCreate", "StructureTemplate getOrCreate(ResourceLocation)", "worldgen", "Create or retrieve a mutable template only when the source explicitly expects an empty template to be created for a missing id.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager.html", "TemplateManager#get"),
     t!("StructureTemplate", "placeInWorld", "boolean placeInWorld(ServerLevelAccessor, BlockPos, BlockPos, StructurePlaceSettings, RandomSource, int)", "worldgen", "Place the template with the source origin, pivot, rotation, processor settings, random stream and block flags; this is template placement, not a registered StructureStart.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate.html", "Template#addBlocksToWorld; Template#addBlocksToWorldChunk; WorldGenStructure#generate"),
     t!("StructureTemplate", "getBoundingBox", "BoundingBox getBoundingBox(StructurePlaceSettings, BlockPos)", "worldgen", "Calculate transformed template bounds before chunk clipping; keep rotation, mirror and pivot consistent with placement.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate.html", "Template#getTransformedSize; Template#transformedBlockPos"),
+    t!("StructurePlaceSettings", "setMirror", "StructurePlaceSettings setMirror(Mirror)", "worldgen", "Preserve the mirror transform from legacy template placement settings; NONE means coordinates and handedness are not reflected.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "PlacementSettings#setMirror; WorldGenStructure#generate"),
+    t!("StructurePlaceSettings", "setIgnoreEntities", "StructurePlaceSettings setIgnoreEntities(boolean)", "worldgen", "Carry the legacy decision to include or exclude NBT template entities; false keeps saved entities eligible for placement.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "PlacementSettings#setIgnoreEntities; WorldGenStructure#generate"),
     t!("StructurePlaceSettings", "setRotation", "StructurePlaceSettings setRotation(Rotation)", "worldgen", "Preserve the template's exact rotation and fluent settings chain; a rotation changes both placement coordinates and bounding boxes.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "Rotation; Template#addBlocksToWorld; WorldGenStructure#generate"),
     t!("Structure", "generate", "StructureStart generate(RegistryAccess, ChunkGenerator, BiomeSource, RandomState, StructureTemplateManager, long, ChunkPos, int, LevelHeightAccessor, Predicate<Holder<Biome>>)", "worldgen", "Create a structure start from registry settings, seed, biome validity and chunk placement; preserve spacing/separation and reference count.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generate; MapGenStructure#generateStructure; MapGenStructure#getStructureStart; StructureStart#generateStructure"),
     t!("Structure", "afterPlace", "void afterPlace(WorldGenLevel, StructureManager, ChunkGenerator, RandomSource, BoundingBox, ChunkPos, PiecesContainer)", "worldgen", "Run structure post-placement processing after its pieces have been placed in the affected chunk.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generateStructure"),
@@ -1450,6 +1454,8 @@ mod tests {
             ("WorldGenLiquids#generate", "Feature", "place"),
             ("WorldGenDungeons#generate", "Feature", "place"),
             ("WorldGenStructure#generate", "StructureTemplate", "placeInWorld"),
+            ("WorldGenStructure#loadTemplate", "MinecraftServer", "getStructureManager"),
+            ("IStructure#worldServer", "MinecraftServer", "getStructureManager"),
             ("Template#addBlocksToWorld", "StructureTemplate", "placeInWorld"),
         ] {
             let matches = find_target_api_methods_by_legacy_alias(alias);
@@ -1482,6 +1488,9 @@ mod tests {
             ("StructureSet", "structures"),
             ("StructureSet", "placement"),
             ("ServerLevel", "getStructureManager"),
+            ("MinecraftServer", "getStructureManager"),
+            ("StructurePlaceSettings", "setMirror"),
+            ("StructurePlaceSettings", "setIgnoreEntities"),
             ("StructureTemplateManager", "get"),
             ("StructureTemplate", "placeInWorld"),
             ("StructureTemplate", "getBoundingBox"),
