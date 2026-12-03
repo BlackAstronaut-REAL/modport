@@ -421,14 +421,15 @@ fn discover_source_enum_registered_guis(
 
     for handler in sources.iter().filter(|source| source.text.contains("RegisteredGuis")
         && (source.text.contains("getServerGuiElement") || source.text.contains("getClientGuiElement"))) {
-        let cases: Vec<_> = case_pattern.captures_iter(&handler.text).filter_map(|capture| {
+        let handler_text = crate::source::java::strip_java_comments(&handler.text);
+        let cases: Vec<_> = case_pattern.captures_iter(&handler_text).filter_map(|capture| {
             let whole = capture.get(0)?;
             let name = capture.get(1)?.as_str().to_owned();
             Some((whole.start(), whole.end(), name))
         }).collect();
         for (index, (_, body_start, enum_name)) in cases.iter().enumerate() {
-            let body_end = cases.get(index + 1).map(|next| next.0).unwrap_or(handler.text.len());
-            let body = &handler.text[*body_start..body_end];
+            let body_end = cases.get(index + 1).map(|next| next.0).unwrap_or(handler_text.len());
+            let body = &handler_text[*body_start..body_end];
             if let Some(class) = container_pattern.captures(body).and_then(|capture| capture.get(1)) {
                 containers.insert(enum_name.clone(), class.as_str().to_owned());
             }
@@ -446,7 +447,8 @@ fn discover_source_enum_registered_guis(
     ).expect("static registered GUI enum entry regex");
     let mut entries = BTreeMap::<String, String>::new();
     for source in sources {
-        let Some(enum_body) = enum_pattern.captures(&source.text).and_then(|capture| capture.name("body")) else { continue };
+        let enum_source = crate::source::java::strip_java_comments(&source.text);
+        let Some(enum_body) = enum_pattern.captures(&enum_source).and_then(|capture| capture.name("body")) else { continue };
         for capture in entry_pattern.captures_iter(enum_body.as_str()) {
             let Some(name) = capture.get(1) else { continue };
             let Some(id) = capture.get(2) else { continue };
