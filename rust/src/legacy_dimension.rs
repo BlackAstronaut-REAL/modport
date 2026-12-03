@@ -306,7 +306,56 @@ pub fn dimension_json_with_generator_plans(
     grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
     noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
 ) -> Value {
-    let generator = if let Some(plan) = grid_plan {
+    dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, None)
+}
+
+/// Selects the recovered grid, cartographer-room, fixed-template, or terrain codec.
+pub fn dimension_json_with_worldgen_plans(
+    dim: &LegacyDimension,
+    mod_id: &str,
+    grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
+    noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
+    cartographer_plan: Option<&crate::legacy_grid_worldgen::LegacyCartographerPlan>,
+) -> Value {
+    let generator = if let Some(plan) = cartographer_plan {
+        let namespace = |value: &str| {
+            if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") }
+        };
+        let values = |items: &[String]| items.iter().map(|item| namespace(item)).collect::<Vec<_>>();
+        let pairs = |items: &[crate::legacy_grid_worldgen::LegacyCartographerRoomPair]| {
+            items.iter().map(|pair| json!({
+                "top": values(&pair.top),
+                "bottom": values(&pair.bottom)
+            })).collect::<Vec<_>>()
+        };
+        let fixed = plan.fixed_placements.iter().map(|placement| json!({
+            "template": namespace(&placement.template),
+            "x": placement.x,
+            "y": placement.y,
+            "z": placement.z,
+            "rotation": placement.rotation
+        })).collect::<Vec<_>>();
+        let biome = dim.biome_slug.as_ref()
+            .map(|slug| format!("{mod_id}:{slug}"))
+            .unwrap_or_else(|| "minecraft:the_void".to_owned());
+        json!({
+            "type": format!("{mod_id}:legacy_grid"),
+            "biome_source": { "type": "minecraft:fixed", "biome": biome },
+            "cartographer": {
+                "tele_rooms": values(&plan.tele_rooms),
+                "gate_rooms": values(&plan.gate_rooms),
+                "connector_rooms": values(&plan.connector_rooms),
+                "cross_rooms": values(&plan.cross_rooms),
+                "game_rooms": values(&plan.game_rooms),
+                "portal_rooms": values(&plan.portal_rooms),
+                "stairs": pairs(&plan.stairs),
+                "two_level": pairs(&plan.two_level),
+                "top_y": plan.top_y,
+                "bottom_y": plan.bottom_y
+            },
+            "placements": fixed
+        })
+    } else if let Some(plan) = grid_plan {
         let mut pieces = serde_json::Map::new();
         for (piece_id, cell) in &plan.pieces {
             let alternatives = cell.alternatives.iter().map(|placements| {
@@ -333,7 +382,9 @@ pub fn dimension_json_with_generator_plans(
             "type": format!("{mod_id}:legacy_grid"),
             "biome_source": {
                 "type": "minecraft:fixed",
-                "biome": "minecraft:the_void"
+                "biome": dim.biome_slug.as_ref()
+                    .map(|slug| format!("{mod_id}:{slug}"))
+                    .unwrap_or_else(|| "minecraft:the_void".to_owned())
             },
             "grid": plan.grid_resource,
             "row_offset": plan.row_offset,
@@ -431,6 +482,18 @@ pub fn write_legacy_dimensions_with_generator_plans(
     grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
     noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
 ) -> Result<Vec<String>> {
+    write_legacy_dimensions_with_worldgen_plans(resources_root, mod_id, dims, grid_plans, noise_plans, &[])
+}
+
+/// Writes native dimensions including dynamically generated Cartographer Realm rooms.
+pub fn write_legacy_dimensions_with_worldgen_plans(
+    resources_root: &Path,
+    mod_id: &str,
+    dims: &[LegacyDimension],
+    grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
+    noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
+    cartographer_plans: &[crate::legacy_grid_worldgen::LegacyCartographerPlan],
+) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for dim in dims {
         let grid_plan = grid_plans.iter().find(|plan| {
@@ -447,9 +510,18 @@ pub fn write_legacy_dimensions_with_generator_plans(
         } else {
             None
         };
+        let cartographer_plan = if grid_plan.is_none() && noise_plan.is_none() {
+            cartographer_plans.iter().find(|plan| {
+                dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                    class_name.eq_ignore_ascii_case(&plan.generator_class)
+                })
+            })
+        } else {
+            None
+        };
         for (folder, value) in [
             ("dimension_type", dimension_type_json_with_noise_plan(dim, noise_plan)),
-            ("dimension", dimension_json_with_generator_plans(dim, mod_id, grid_plan, noise_plan)),
+            ("dimension", dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, cartographer_plan)),
         ] {
             let relative = format!("data/{mod_id}/{folder}/{}.json", dim.slug);
             let path = resources_root.join(&relative);
