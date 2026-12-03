@@ -533,12 +533,30 @@ public final class ModMachineRecipes {{
     public static boolean tick(String machine, SimpleContainer inventory, int[] machineState) {
         if (inventory.getContainerSize() < 2) return false;
         int outputIndex = inventory.getContainerSize() - 1;
-        for (Entry recipe : RECIPES) {
-            if (!recipe.machine().equals(machine)) continue;
-            if (recipe.matching().equals("fuel_smelting")) {
-                if (tickFuel(recipe, inventory, machineState)) return true;
-                continue;
+
+        // Choose the recipe matching the current input before advancing shared
+        // machine fuel/progress state. A machine may have many recipes and must
+        // only burn/tick once per game tick.
+        Entry fallbackFuelRecipe = null;
+        Entry activeFuelRecipe = null;
+        if (inventory.getContainerSize() == 3) {
+            for (Entry candidate : RECIPES) {
+                if (!candidate.machine().equals(machine) || !candidate.matching().equals("fuel_smelting")) continue;
+                if (fallbackFuelRecipe == null) fallbackFuelRecipe = candidate;
+                String expected = candidate.ingredients().length == 0 ? "" : candidate.ingredients()[0];
+                ItemStack input = inventory.getItem(0);
+                if (!expected.isEmpty() && !input.isEmpty() && key(input).equals(expected)) {
+                    activeFuelRecipe = candidate;
+                    break;
+                }
             }
+        }
+        if (fallbackFuelRecipe != null) {
+            return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe, inventory, machineState);
+        }
+
+        for (Entry recipe : RECIPES) {
+            if (!recipe.machine().equals(machine) || recipe.matching().equals("fuel_smelting")) continue;
             int ingredientCount = recipe.ingredients().length;
             boolean slotCountMatches = !recipe.matching().equals("sequence") && (
                     recipe.matching().equals("unordered_catalyst")
@@ -962,6 +980,53 @@ mod tests {
         assert_eq!(plans[0].fuel_item.as_deref(), Some("newmod:powerful_polarcronite"));
         assert_eq!(plans[0].fuel_burn_ticks, 1000);
         assert_eq!(plans[0].cook_ticks, 1500);
+    }
+
+    #[test]
+    fn fuel_runtime_selects_matching_recipe_before_advancing_shared_progress() {
+        let recipes = vec![
+            NativeMachineRecipePlan {
+                machine_id: "infuser".into(),
+                source_recipe_class: "InfuserRecipes".into(),
+                source_path: "InfuserRecipes.java".into(),
+                recipe_id: "infuser_first".into(),
+                ingredients: vec![NativeMachineIngredient { item: Some("newmod:first_input".into()), count: 1 }],
+                result_item: "newmod:first_result".into(),
+                result_count: 1,
+                matching_mode: "fuel_smelting".into(),
+                catalyst_item: None,
+                fuel_item: Some("newmod:fuel".into()),
+                fuel_burn_ticks: 500,
+                cook_ticks: 100,
+                associated_blocks: vec!["infuser".into()],
+                gui_slot_count: 3,
+                runtime_supported: true,
+                warnings: Vec::new(),
+            },
+            NativeMachineRecipePlan {
+                machine_id: "infuser".into(),
+                source_recipe_class: "InfuserRecipes".into(),
+                source_path: "InfuserRecipes.java".into(),
+                recipe_id: "infuser_second".into(),
+                ingredients: vec![NativeMachineIngredient { item: Some("newmod:second_input".into()), count: 1 }],
+                result_item: "newmod:second_result".into(),
+                result_count: 1,
+                matching_mode: "fuel_smelting".into(),
+                catalyst_item: None,
+                fuel_item: Some("newmod:fuel".into()),
+                fuel_burn_ticks: 500,
+                cook_ticks: 100,
+                associated_blocks: vec!["infuser".into()],
+                gui_slot_count: 3,
+                runtime_supported: true,
+                warnings: Vec::new(),
+            },
+        ];
+        let java = generate_machine_recipe_runtime_java("com.example", &recipes);
+        assert!(java.contains("Entry fallbackFuelRecipe = null"));
+        assert!(java.contains("Entry activeFuelRecipe = null"));
+        assert!(java.contains("key(input).equals(expected)"));
+        assert!(java.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
     }
 
     #[test]
