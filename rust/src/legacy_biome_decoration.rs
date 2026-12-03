@@ -352,11 +352,15 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         int chunkZ = Math.floorDiv(placedAt.getZ(), 16) * 16;
         boolean molten = placedAt.getX() >= BIOME_SPLIT_X;
         RandomSource random = context.random();
+        // CoralGenerator reads World.rand rather than Biome.decorate's Random.
+        // Keep its compatibility stream separate so coral geometry cannot shift
+        // the source decorate stream used by the later spire/tower attempts.
+        RandomSource coralRandom = RandomSource.create();
 
         // Biome.decorate(World, Random, BlockPos) starts from the chunk origin.
         generatePlants(level, random, chunkX, chunkZ, molten);
         if (molten) {
-            generateMoltenCoral(level, random, chunkX, chunkZ);
+            generateMoltenCoral(level, random, coralRandom, chunkX, chunkZ);
             if (random.nextInt(120) == 75) {
                 int x = chunkX + random.nextInt(8) + 8;
                 int z = chunkZ + random.nextInt(8) + 8;
@@ -372,7 +376,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
                 }
             }
         } else {
-            generateShadowCoral(level, random, chunkX, chunkZ);
+            generateShadowCoral(level, random, coralRandom, chunkX, chunkZ);
             if (random.nextInt(25) == 5) {
                 int x = chunkX + random.nextInt(8) + 8;
                 int z = chunkZ + random.nextInt(8) + 8;
@@ -491,7 +495,7 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             .setRotation(Rotation.NONE), random, 3);
     }
 
-    private static void generateShadowCoral(WorldGenLevel level, RandomSource random, int chunkX, int chunkZ) {
+    private static void generateShadowCoral(WorldGenLevel level, RandomSource random, RandomSource coralRandom, int chunkX, int chunkZ) {
         int runs = 1 + random.nextInt(4);
         for (int i = 0; i < runs; i++) {
             int x = chunkX + random.nextInt(8) + 8;
@@ -499,22 +503,22 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
             // Legacy genRandomCoral selects from eight values; case 7 is
             // intentionally empty, so keep the one-in-eight no-op.
-            int kind = random.nextInt(8);
+            int kind = coralRandom.nextInt(8);
             if (kind < 7 && validSeaFloor(level, pos, false)) {
-                generateCoralShape(level, random, pos, false, kind);
+                generateCoralShape(level, coralRandom, pos, false, kind);
             }
         }
     }
 
-    private static void generateMoltenCoral(WorldGenLevel level, RandomSource random, int chunkX, int chunkZ) {
+    private static void generateMoltenCoral(WorldGenLevel level, RandomSource random, RandomSource coralRandom, int chunkX, int chunkZ) {
         int runs = 1 + random.nextInt(3);
         for (int i = 0; i < runs; i++) {
             int x = chunkX + random.nextInt(8) + 8;
             int z = chunkZ + random.nextInt(8) + 8;
             BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
             if (!validSeaFloor(level, pos, true)) continue;
-            if (random.nextInt(4) == 0) generateCoralShape(level, random, pos, true, random.nextInt(3));
-            else generateCoralShape(level, random, pos, true, 3 + random.nextInt(3));
+            if (coralRandom.nextInt(4) == 0) generateCoralShape(level, coralRandom, pos, true, coralRandom.nextInt(3));
+            else generateCoralShape(level, coralRandom, pos, true, 3 + coralRandom.nextInt(3));
         }
     }
 
@@ -759,7 +763,10 @@ mod tests {
         assert!(source.contains("private static boolean validSpireFloor"));
         assert!(source.contains("if (!validSpireFloor(level, pos, false)) return;"));
         assert!(source.contains("if (!validSpireFloor(level, pos, true)) return;"));
-        assert!(source.contains("int kind = random.nextInt(8);"));
+        assert!(source.contains("RandomSource coralRandom = RandomSource.create();"));
+        assert!(source.contains("int kind = coralRandom.nextInt(8);"));
+        assert!(source.contains("generateCoralShape(level, coralRandom, pos, false, kind);"));
+        assert!(source.contains("if (coralRandom.nextInt(4) == 0)"));
         assert!(source.contains("if (kind < 7 && validSeaFloor(level, pos, false))"));
         assert!(source.contains("if (!validSeaFloor(level, pos, true)) continue;"));
     }
