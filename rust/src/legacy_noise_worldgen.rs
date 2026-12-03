@@ -247,7 +247,7 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
 /// Legacy blocks often share one implementation class (for example every
 /// BlockBasic instance), so a class-to-registry map alone cannot distinguish
 /// the individual fields. The holder's constructor argument is field-specific.
-fn source_static_block_registry_id(
+pub(crate) fn source_static_block_registry_id(
     roots: &[PathBuf],
     owner: &str,
     field: &str,
@@ -474,7 +474,7 @@ pub fn scan_legacy_noise_generators(
     plans
 }
 
-fn block_init_owner(source: &str) -> Option<String> {
+pub(crate) fn block_init_owner(source: &str) -> Option<String> {
     let captures = Regex::new(r"(?m)^\s*import\s+([A-Za-z0-9_$.]+)\.BlockInit\s*;")
         .ok()?.captures(source)?;
     Some(captures.get(1)?.as_str().replace('.', "/") + "/BlockInit")
