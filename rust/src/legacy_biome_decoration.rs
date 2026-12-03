@@ -593,6 +593,10 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             generatePoleCoral(level, random, origin, molten);
             return;
         }
+        if (molten && kind == 2) {
+            generateBulbCoral(level, random, origin);
+            return;
+        }
         if ((!molten && kind == 1) || (molten && kind == 3)) {
             generateTubeCoral(level, random, origin, molten);
             return;
@@ -862,6 +866,53 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         }
     }
 
+    private static void generateBulbCoral(WorldGenLevel level, RandomSource random, BlockPos origin) {
+        if (!validSeaFloor(level, origin, true)) return;
+        int variant = 6 + random.nextInt(4);
+        BlockState stem = metadataState("molten_smooth_coral", variant);
+        BlockState bulb = metadataState("molten_patterned_smooth_coral", variant);
+        Random candidateRandom = new Random();
+
+        for (int x = -10; x <= 10; x++) {
+            for (int z = -10; z <= 10; z++) {
+                if (x * x + z * z > 100 || candidateRandom.nextInt(25) != 0) continue;
+                BlockPos candidate = origin.offset(x, 0, z);
+                if (!validSeaFloor(level, candidate, true)) continue;
+
+                // GenBulb uses a fresh java.util.Random for each individual
+                // stalk, matching the source helper's unseeded shape stream.
+                Random bulbRandom = new Random();
+                int height = 6 + bulbRandom.nextInt(5);
+                int offsetX = 0;
+                int offsetZ = 0;
+                for (int y = 0; y < height; y++) {
+                    switch (bulbRandom.nextInt(6)) {
+                        case 0 -> offsetX++;
+                        case 1 -> offsetX--;
+                        case 2 -> offsetZ++;
+                        case 3 -> { offsetX++; offsetZ--; }
+                        default -> { }
+                    }
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            set(level, candidate.offset(offsetX + dx, y, offsetZ + dz), stem);
+                        }
+                    }
+                }
+
+                for (int dx = -3; dx <= 3; dx++) {
+                    for (int dy = -1; dy <= 3; dy++) {
+                        for (int dz = -3; dz <= 3; dz++) {
+                            if (dx * dx + dy * dy + dz * dz < 6) {
+                                set(level, candidate.offset(offsetX + dx, height + dy + 1, offsetZ + dz), bulb);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private static void generateRadionTower(WorldGenLevel level, RandomSource random, BlockPos pos) {
         int towerHeight = 30;
         int radius = 7;
@@ -1075,6 +1126,9 @@ mod tests {
         assert!(source.contains("private static void generateTubeCoral"));
         assert!(source.contains("private static boolean isCoralZigZag"));
         assert!(source.contains("private static void generateFlatTopCoral"));
+        assert!(source.contains("private static void generateBulbCoral"));
+        assert!(source.contains("int height = 6 + bulbRandom.nextInt(5);"));
+        assert!(source.contains("candidateRandom.nextInt(25) != 0"));
         assert!(source.contains("int radius = 8 + shapeRandom.nextInt(8);"));
         assert!(source.contains("distance <= (double)radius * 0.85D ? inner : plate"));
         assert!(source.contains("int height = 10 + random.nextInt(16);"));
