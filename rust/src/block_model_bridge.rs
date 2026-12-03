@@ -426,6 +426,21 @@ fn rewrite_unqualified_source_model_parent(
     if parent.contains(':') {
         return payload;
     }
+    // Forge-era content packs sometimes referenced these common slab parents
+    // without providing model JSON for them. They have direct modern vanilla
+    // equivalents, so keep the original half/upper geometry instead of baking
+    // a parent that does not exist in 1.21.1.
+    match parent.trim_start_matches('/').to_ascii_lowercase().as_str() {
+        "block/half_slab" | "blocks/half_slab" => {
+            payload["parent"] = json!("minecraft:block/slab");
+            return payload;
+        }
+        "block/upper_slab" | "blocks/upper_slab" => {
+            payload["parent"] = json!("minecraft:block/slab_top");
+            return payload;
+        }
+        _ => {}
+    }
     let Some(relative) = safe_model_reference(&parent, source_modid) else {
         return payload;
     };
@@ -1596,7 +1611,11 @@ mod tests {
                 fs::write(
                     models.join(format!("{model_name}.json")),
                     serde_json::to_vec(&json!({
-                        "parent": "minecraft:block/slab",
+                        "parent": if model_name.ends_with("_upper") {
+                            "block/upper_slab"
+                        } else {
+                            "block/half_slab"
+                        },
                         "textures": {
                             "top": "demo:blocks/platform_top",
                             "bottom": "demo:blocks/platform_bottom",
@@ -1627,6 +1646,15 @@ mod tests {
             assert!(variants.contains_key("type=top"));
             assert!(variants.contains_key("type=double"));
             assert!(variants.keys().all(|key| !key.contains("variant=")));
+            let target_assets = output.join("src/main/resources/assets/ported");
+            let copied_half: Value = serde_json::from_slice(
+                &fs::read(target_assets.join(format!("models/block/{registry}.json"))).unwrap()
+            ).unwrap();
+            let copied_upper: Value = serde_json::from_slice(
+                &fs::read(target_assets.join(format!("models/block/{registry}_upper.json"))).unwrap()
+            ).unwrap();
+            assert_eq!(copied_half["parent"], "minecraft:block/slab");
+            assert_eq!(copied_upper["parent"], "minecraft:block/slab_top");
         }
 
         // Factory Platform's double/full blockstate points to a base model
