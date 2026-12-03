@@ -759,7 +759,7 @@ mod tests {
             west_blocks: BTreeMap::new(),
             east_blocks: BTreeMap::new(),
         });
-        assert!(source.contains("return below.equals(state(side + (molten ? \\"heatsand\\" : \\"seasand\\")));"));
+        assert!(source.contains(r#"return below.equals(state(side + (molten ? "heatsand" : "seasand"))); "#.trim_end()));
         assert!(source.contains("private static boolean validSpireFloor"));
         assert!(source.contains("if (!validSpireFloor(level, pos, false)) return;"));
         assert!(source.contains("if (!validSpireFloor(level, pos, true)) return;"));
