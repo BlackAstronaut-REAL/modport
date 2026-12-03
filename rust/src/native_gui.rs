@@ -232,7 +232,7 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
 
 fn gui_coordinate_offset(source: &str, variable: &str, gui_axis: &str) -> Option<i32> {
     let pattern = crate::regex_cache::cached_regex(&format!(
-        r"\\b{}\\s*=\\s*this\\.[A-Za-z_$][A-Za-z0-9_$]*\\s*\\+\\s*(-?\\d+)",
+        r"\b{}\s*=\s*this\.[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*(-?\d+)",
         regex::escape(variable)
     )).ok()?;
     let _ = gui_axis;
@@ -246,10 +246,10 @@ fn gui_buttons(source: &str) -> Vec<NativeGuiButton> {
     if source.is_empty() { return Vec::new(); }
     let source = crate::source::java::strip_java_comments(source);
     let rect_pattern = crate::regex_cache::cached_regex(
-        r"\\bisInRect\\s*\\(\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,"
+        r"\bisInRect\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
     ).expect("static GUI click-rectangle regex");
     let packet_pattern = crate::regex_cache::cached_regex(
-        r"new\\s+(Packet[A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+        r"new\s+(Packet[A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).expect("static GUI packet-constructor regex");
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
