@@ -256,6 +256,11 @@ jobs:
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "compiled") "*") -Destination $source -Recurse -Force
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "decompiled") "*") -Destination $source -Recurse -Force
 
+          $lisWorldgenFixture = Join-Path $env:GITHUB_WORKSPACE "rust/tests/fixtures/lis_fixed_worldgen"
+          Copy-Item -Path (Join-Path $lisWorldgenFixture "*.class") -Destination $source -Force
+          $lisStructureFixture = Join-Path $lisWorldgenFixture "assets/smoke_mod/structures"
+          Copy-Item -Path $lisStructureFixture -Destination (Join-Path $source "src/main/resources/assets/smoke_mod") -Recurse -Force
+
           .\rust\target\release\mojmodelbridge.exe port-neoforge "$output" "$source"
           if ($LASTEXITCODE -ne 0) { throw "The Rust port-neoforge command failed." }
 
@@ -267,6 +272,20 @@ jobs:
           if ($shadowSeaDimension.generator.type -ne "smoke_mod:legacy_noise") { throw "Shadow Sea did not select the recovered custom noise generator." }
           if ($shadowSeaDimension.generator.biome_x_threshold -ne 1600) { throw "Shadow Sea/Molten Sea boundary was not preserved." }
           if ($shadowSeaDimension.generator.west.terrain_block -ne "smoke_mod:seastone" -or $shadowSeaDimension.generator.west.top_block -ne "smoke_mod:seasand" -or $shadowSeaDimension.generator.west.filler_block -ne "smoke_mod:sandy_seastone" -or $shadowSeaDimension.generator.east.terrain_block -ne "smoke_mod:igneous_seastone" -or $shadowSeaDimension.generator.east.top_block -ne "smoke_mod:heatsand" -or $shadowSeaDimension.generator.east.filler_block -ne "smoke_mod:molten_seastone") { throw "Shadow Sea biome terrain palettes were not recovered." }
+
+          $legacyGridGeneratorPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyGridChunkGenerator.java"
+          if (!(Test-Path $legacyGridGeneratorPath)) { throw "Legacy fixed-template dimensions did not emit the native grid chunk generator." }
+          $celestialDimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/celestial_void.json"
+          if (!(Test-Path $celestialDimensionPath)) { throw "Celestial Void dimension JSON was not generated." }
+          $celestialDimension = Get-Content -Raw $celestialDimensionPath | ConvertFrom-Json
+          if ($celestialDimension.generator.type -ne "smoke_mod:legacy_grid") { throw "Celestial Void did not select the fixed-template chunk generator." }
+          if (@($celestialDimension.generator.placements).Count -ne 65) { throw "Celestial Void did not recover all 65 template placements." }
+          $outpostDimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/grandmaster_outpost.json"
+          if (!(Test-Path $outpostDimensionPath)) { throw "Grandmaster Outpost dimension JSON was not generated." }
+          $outpostDimension = Get-Content -Raw $outpostDimensionPath | ConvertFrom-Json
+          if (@($outpostDimension.generator.placements).Count -lt 50) { throw "Grandmaster Outpost static maps were not fully recovered." }
+          $structureTemplatePath = Join-Path $output "src/main/resources/data/smoke_mod/structure/contest/contest_welcome_p1.nbt"
+          if (!(Test-Path $structureTemplatePath)) { throw "Legacy LIS NBT structure templates were not relocated into data resources." }
 
           $statusPath = Join-Path $output "modport/port-status.json"
           if (!(Test-Path $statusPath)) { throw "The converter did not write modport/port-status.json." }
