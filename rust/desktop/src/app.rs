@@ -1322,27 +1322,28 @@ impl MojModelBridgeApp {
         ui.heading("Categories");
         ui.label(RichText::new(format!("{} indexed", self.browser.entries.len())).size(10.0).color(MUTED));
         ui.add_space(7.0);
-        // Eight fixed categories fit in the navigation rail; keeping this list
-        // non-scrollable prevents it from capturing wheel input intended for
-        // the neighboring item and detail panes.
-        ui.vertical(|ui| {
-            for category in browser::CATEGORIES {
-                let count = self.browser.in_category(category).len();
-                let label = format!("{category}  ({count})");
-                if ui.selectable_value(&mut self.category, (*category).to_owned(), label).changed() {
-                    self.item_search.clear();
-                    self.selected_entry = None;
-                    self.scene = None;
-                    self.sprite_3d_preview = false;
-                    self.texture_paths.clear();
-                    self.texture_images.clear();
-                    self.preview_image = None;
-                    self.preview_texture = None;
-                    self.texture_animation = None;
-                    self.selected_error.clear();
+        egui::ScrollArea::vertical()
+            .id_salt("content-browser-categories")
+            .max_height(ui.available_height().max(48.0))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for category in browser::CATEGORIES {
+                    let count = self.browser.in_category(category).len();
+                    let label = format!("{category}  ({count})");
+                    if ui.selectable_value(&mut self.category, (*category).to_owned(), label).changed() {
+                        self.item_search.clear();
+                        self.selected_entry = None;
+                        self.scene = None;
+                        self.sprite_3d_preview = false;
+                        self.texture_paths.clear();
+                        self.texture_images.clear();
+                        self.preview_image = None;
+                        self.preview_texture = None;
+                        self.texture_animation = None;
+                        self.selected_error.clear();
+                    }
                 }
-            }
-        });
+            });
     }
 
     fn show_items(&mut self, context: &egui::Context, ui: &mut egui::Ui) {
@@ -1350,7 +1351,7 @@ impl MojModelBridgeApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.item_search)
                 .desired_width(f32::INFINITY)
-                .hint_text("Search items"),
+                .hint_text("Search entries"),
         );
         let items = self.browser.in_category(&self.category);
         ui.label(RichText::new(format!("{} entries", items.len())).size(10.0).color(MUTED));
@@ -1400,7 +1401,7 @@ impl MojModelBridgeApp {
         let Some(index) = self.selected_entry else {
             ui.group(|ui| {
                 ui.heading("Preview and editor");
-                ui.label("Select a mob, block, item, or model from the browser.");
+                ui.label("Select an entry from the browser to inspect its source and metadata.");
             });
             return;
         };
@@ -1623,7 +1624,7 @@ impl MojModelBridgeApp {
     }
 
     fn show_editor(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Basic item editor");
+        ui.heading("Entry details");
         if self.texture_paths.len() > 1 {
             let selected = self.texture_paths.get(self.selected_texture)
                 .and_then(|path| path.file_name()).map(|name| name.to_string_lossy().to_string())
@@ -1661,7 +1662,7 @@ impl MojModelBridgeApp {
             show_json_object_editor(ui, &mut self.components_json, "components");
         }
         if self.metadata_json.trim() != "{}" && !self.metadata_json.trim().is_empty() {
-            ui.heading("Mob metadata");
+            ui.heading("Entry metadata");
             show_json_object_editor(ui, &mut self.metadata_json, "mob_metadata");
         }
 
