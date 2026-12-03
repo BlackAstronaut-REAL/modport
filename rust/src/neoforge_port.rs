@@ -982,7 +982,9 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                let code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
+                let mut code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
+                let provider_trees = crate::legacy_code_structures::recover_provider_trees(&index, &target_mod_id);
+                code_structures.extend(provider_trees.iter().cloned());
                 if !code_structures.is_empty() {
                     match crate::legacy_code_structures::write_code_structures(
                         output_root, &resources_root, &target_package, &target_mod_id, &code_structures
@@ -1018,6 +1020,10 @@ pub fn port_to_neoforge(
                                     flats.len()
                                 ));
                                 let _ = files;
+                                match crate::legacy_bytecode_dimensions::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees) {
+                                    Ok(files) => generated_resource_files.extend(files),
+                                    Err(error) => warnings.push(format!("Could not write dimension trees and flowers: {error:#}")),
+                                }
                             }
                             Err(error) => warnings.push(format!("Could not write flat legacy dimensions: {error:#}")),
                         }

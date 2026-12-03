@@ -33,7 +33,12 @@ pub struct CodeStructure {
     pub biome_tag: Option<String>,
     pub size: (i32, i32, i32),
     pub origin_offset: (i32, i32, i32),
-    nbt: Vec<u8>,
+    /// Chunk-provider class whose dimension owns this (trees); `None` for overworld structures.
+    pub provider: Option<String>,
+    /// Other providers that run identical tree code and reuse these templates.
+    pub shared_with: Vec<String>,
+    /// One template per variant; structures have exactly one.
+    nbt: Vec<Vec<u8>>,
 }
 
 fn snake(text: &str) -> String {
@@ -217,19 +222,37 @@ fn legacy_entity_id(mod_id: &str, name: &str) -> String {
     format!("{mod_id}:{compact}")
 }
 
-fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded) -> Option<(Vec<u8>, (i32, i32, i32), (i32, i32, i32))> {
+fn is_air(key: &str) -> bool { key == "field_150350_a" }
+
+/// Minimum corner of the blocks `bake` keeps (air is dropped for surface structures).
+fn kept_min(recorded: &Recorded) -> Option<(i32, i32, i32)> {
+    let keep_air = recorded.blocks.keys().map(|p| p.1).min()? < -2;
+    let mut lo = (i32::MAX, i32::MAX, i32::MAX);
+    for ((x, y, z), (key, _)) in &recorded.blocks {
+        if keep_air || !is_air(key) { lo = (lo.0.min(*x), lo.1.min(*y), lo.2.min(*z)); }
+    }
+    (lo.0 != i32::MAX).then_some(lo)
+}
+
+fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced_lo: Option<(i32, i32, i32)>) -> Option<(Vec<u8>, (i32, i32, i32), (i32, i32, i32))> {
+    // Surface builders write large air boxes; dropping them keeps templates small and placement cheap.
+    // Anything reaching below the build origin is a dungeon, where the air is the carved room.
+    let keep_air = recorded.blocks.keys().map(|p| p.1).min()? < -2;
     let (mut lo, mut hi) = ((i32::MAX, i32::MAX, i32::MAX), (i32::MIN, i32::MIN, i32::MIN));
-    for (x, y, z) in recorded.blocks.keys() {
+    for ((x, y, z), (key, _)) in &recorded.blocks {
+        if !keep_air && is_air(key) { continue; }
         lo = (lo.0.min(*x), lo.1.min(*y), lo.2.min(*z));
         hi = (hi.0.max(*x), hi.1.max(*y), hi.2.max(*z));
     }
     if lo.0 == i32::MAX { return None; }
+    if let Some(forced) = forced_lo { lo = forced; }
     let size = (hi.0 - lo.0 + 1, hi.1 - lo.1 + 1, hi.2 - lo.2 + 1);
     if size.0 > 192 || size.1 > 192 || size.2 > 192 { return None; }
     let spawners: BTreeMap<(i32, i32, i32), &str> = recorded.spawners.iter().map(|(x, y, z, n)| ((*x, *y, *z), n.as_str())).collect();
     let mut palette: Vec<String> = Vec::new();
     let mut blocks = Vec::new();
     for (&(x, y, z), (key, meta)) in &recorded.blocks {
+        if !keep_air && is_air(key) { continue; }
         let state = match key.strip_prefix("os:") {
             Some(field) => os_state(index, field),
             None => vanilla_state(key, *meta),
@@ -377,7 +400,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
             .map(|m| m.name.clone()).collect();
         for method in methods {
             let Some(recorded) = record_structure_builder(index, class, &method, &[]) else { continue };
-            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded) else { continue };
+            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else { continue };
             let name = structure_name(class, &method);
             if !seen.insert(name.clone()) { continue; }
             let rule = rules.get(&format!("{class}.{method}"));
@@ -393,11 +416,53 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
                 chance: if class != "GenericDungeon" { 0 } else {
                     rule.map(|r| if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
                 },
-                biomes, biome_tag: tag, size, origin_offset, nbt,
+                biomes, biome_tag: tag, size, origin_offset, provider: None, shared_with: Vec::new(), nbt: vec![nbt],
             });
         }
     }
     out
+}
+
+const TREE_PROVIDERS: [&str; 3] = ["ChunkProviderOreSpawn4", "ChunkProviderOreSpawn5", "ChunkProviderOreSpawn6"];
+const TREE_VARIANTS: u64 = 6;
+
+/// Records the chunk providers' tree builders under several seeds, so the generated world mixes
+/// a handful of pre-baked shapes instead of running block-by-block code at generation time.
+pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
+    let mut out: Vec<CodeStructure> = Vec::new();
+    for provider in TREE_PROVIDERS {
+        let Some(class) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(provider))) else { continue };
+        let methods: Vec<String> = class.methods.iter()
+            .filter(|m| m.descriptor == "(Lnet/minecraft/world/World;IIILnet/minecraft/world/chunk/Chunk;)V"
+                && (m.name == "ScragglyTreeWithBranches" || m.name.ends_with("CrystalTree") || m.name == "ScragglyCrystalTreeWithBranches"))
+            .map(|m| m.name.clone()).collect();
+        for method in methods {
+            let runs: Vec<Recorded> = (0..TREE_VARIANTS)
+                .filter_map(|k| crate::legacy_fixed_placements::record_builder(index, provider, &method, 1000 + k * 7919, &[], true))
+                .collect();
+            let Some(lo) = runs.iter().filter_map(kept_min)
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
+            let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
+            if baked.is_empty() { continue; }
+            let name = format!("tree_{}", snake(&method));
+            // The same tree code ships in several providers; share one set of templates.
+            if let Some(existing) = out.iter_mut().find(|s| s.name == name && s.provider.is_some()) {
+                existing.shared_with.push(provider.to_owned());
+                continue;
+            }
+            let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
+            out.push(CodeStructure {
+                name, class: provider.to_owned(), method, chance: 0, biomes: Vec::new(), biome_tag: None,
+                size, origin_offset: lo, provider: Some(provider.to_owned()), shared_with: Vec::new(),
+                nbt: baked.into_iter().map(|b| b.0).collect(),
+            });
+        }
+    }
+    out
+}
+
+impl CodeStructure {
+    pub fn variants(&self) -> usize { self.nbt.len() }
 }
 
 fn feature_java(package: &str, mod_id: &str) -> String {
@@ -406,6 +471,8 @@ fn feature_java(package: &str, mod_id: &str) -> String {
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -419,9 +486,10 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 
 /** Places a baked code-built legacy structure template; offsets come from the template recorder. */
 public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {{
-    public record Config(String template, int offsetX, int offsetY, int offsetZ) implements FeatureConfiguration {{
+    public record Config(String template, int variants, int offsetX, int offsetY, int offsetZ) implements FeatureConfiguration {{
         public static final Codec<Config> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.STRING.fieldOf("template").forGetter(Config::template),
+            Codec.INT.fieldOf("variants").forGetter(Config::variants),
             Codec.INT.fieldOf("offset_x").forGetter(Config::offsetX),
             Codec.INT.fieldOf("offset_y").forGetter(Config::offsetY),
             Codec.INT.fieldOf("offset_z").forGetter(Config::offsetZ)
@@ -445,12 +513,20 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
         Config config = context.config();
         ServerLevel level = context.level().getLevel();
         if (level.getServer() == null) return false;
-        var template = level.getServer().getStructureManager().get(ResourceLocation.parse(config.template())).orElse(null);
+        String id = config.variants() > 1
+            ? config.template() + "_" + context.random().nextInt(config.variants())
+            : config.template();
+        var template = level.getServer().getStructureManager().get(ResourceLocation.parse(id)).orElse(null);
         if (template == null) return false;
         // Legacy builders receive the ground block's position, so the template sits one below the heightmap hit.
         BlockPos origin = context.origin().below().offset(config.offsetX(), config.offsetY(), config.offsetZ());
+        // Flag 2 only (no neighbour or shape updates) keeps big templates cheap during chunk generation,
+        // and clipping to the chunks this feature may touch stops it from loading neighbours.
+        ChunkPos chunk = new ChunkPos(context.origin());
+        BoundingBox clip = new BoundingBox(chunk.getMinBlockX() - 16, level.getMinBuildHeight(), chunk.getMinBlockZ() - 16,
+            chunk.getMaxBlockX() + 16, level.getMaxBuildHeight() - 1, chunk.getMaxBlockZ() + 16);
         return template.placeInWorld(context.level(), origin, origin,
-            new StructurePlaceSettings().setIgnoreEntities(true), context.random(), 2);
+            new StructurePlaceSettings().setIgnoreEntities(true).setBoundingBox(clip), context.random(), 2);
     }}
 }}
 "#)
@@ -490,10 +566,14 @@ pub fn write_code_structures(
     ];
     let feature_type = format!("{mod_id}:code_structure");
     for s in structures {
-        let mut files: Vec<(String, Vec<u8>)> = vec![(format!("data/{mod_id}/structure/code/{}.nbt", s.name), s.nbt.clone())];
+        let mut files: Vec<(String, Vec<u8>)> = if s.nbt.len() == 1 {
+            vec![(format!("data/{mod_id}/structure/code/{}.nbt", s.name), s.nbt[0].clone())]
+        } else {
+            s.nbt.iter().enumerate().map(|(k, n)| (format!("data/{mod_id}/structure/code/{}_{k}.nbt", s.name), n.clone())).collect()
+        };
         if s.chance > 0 {
             let configured = json!({ "type": feature_type, "config": {
-                "template": format!("{mod_id}:code/{}", s.name),
+                "template": format!("{mod_id}:code/{}", s.name), "variants": s.nbt.len(),
                 "offset_x": s.origin_offset.0, "offset_y": s.origin_offset.1, "offset_z": s.origin_offset.2,
             }});
             let placed = json!({ "feature": format!("{mod_id}:code_{}", s.name), "placement": [
@@ -547,5 +627,16 @@ mod tests {
         let found = recover_code_structures(&index, "orespawn");
         for s in &found { eprintln!("{} chance={} biomes={} size={:?}", s.name, s.chance, s.biomes.len(), s.size); }
         assert!(found.len() > 10);
+    }
+}
+
+#[cfg(test)]
+mod tree_debug {
+    #[test]
+    #[ignore = "needs the compiled OreSpawn jar tree"]
+    fn tall_crystal_tree_runs() {
+        let root = std::path::PathBuf::from(std::env::var("OS_COMPILED").expect("OS_COMPILED"));
+        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let _ = crate::legacy_fixed_placements::record_builder(&index, "ChunkProviderOreSpawn5", "TallCrystalTree", 1000, &[], true);
     }
 }

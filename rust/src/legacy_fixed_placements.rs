@@ -213,6 +213,13 @@ impl<'a> Machine<'a> {
         match (simple, name) {
             ("World", "func_147465_d") => { self.put(int(0)?, int(1)?, int(2)?, args.get(3)?, int(4)?); ret(V::I(1)) }
             ("World", "func_147449_b") => { self.put(int(0)?, int(1)?, int(2)?, args.get(3)?, 0); ret(V::I(1)) }
+            ("OreSpawnMain", "setBlockIDWithMetadataInChunk") => { self.put(int(1)?, int(2)?, int(3)?, args.get(4)?, int(5).unwrap_or(0)); ret(V::I(1)) }
+            ("OreSpawnMain", "getBlockIDInChunk") => {
+                let b = new_obj("net/minecraft/block/Block");
+                let key = self.rec.out.blocks.get(&(int(1)?, int(2)?, int(3)?)).map(|e| e.0.clone()).unwrap_or_else(|| "field_150350_a".into());
+                if let V::Obj(o) = &b { o.borrow_mut().text = Some(key); }
+                ret(b)
+            }
             ("OreSpawnMain", "setBlockFast") => { self.put(int(1)?, int(2)?, int(3)?, args.get(4)?, int(5).unwrap_or(0)); ret(V::I(1)) }
             ("World", "func_72921_c") => {
                 if let Some(entry) = self.rec.out.blocks.get_mut(&(int(0)?, int(1)?, int(2)?)) { entry.1 = int(3)?; }
@@ -480,6 +487,9 @@ impl<'a> Machine<'a> {
                         r
                     } else if owner.ends_with("/BlockPos") && field == "field_177992_a" {
                         block_pos(0, 0, 0)
+                    } else if matches!(sdesc.as_str(), "I" | "Z" | "B" | "S" | "C") {
+                        // Config switches such as OreSpawnMain.LessLag read as their default (0).
+                        V::I(0)
                     } else { V::Unk });
                 }
                 0xb3 => { pop!(); }
@@ -488,7 +498,7 @@ impl<'a> Machine<'a> {
                     let receiver = pop!();
                     let value = match &receiver {
                         _ if field == "field_72995_K" => V::I(0),
-                        _ if field == "field_73012_v" => {
+                        _ if field == "field_73012_v" || descriptor == "Ljava/util/Random;" => {
                             if self.rec.random.is_none() { self.rec.random = Some(new_obj("java/util/Random")); }
                             self.rec.random.clone().unwrap_or(V::Unk)
                         }
@@ -749,14 +759,22 @@ mod tests {
 /// Runs one `(World, int, int, int)` builder of a code-generating structure class at the origin
 /// and returns every block and mob-spawner write it makes, relative to that origin.
 pub fn record_structure_builder(index: &CompiledRegistryIndex, class_simple: &str, method: &str, extra_ints: &[i32]) -> Option<Recorded> {
+    record_builder(index, class_simple, method, 12345, extra_ints, false)
+}
+
+/// Like `record_structure_builder` with an explicit random seed; `with_chunk` selects the
+/// `(World, int, int, int, Chunk)` shape used by chunk-provider tree builders.
+pub fn record_builder(index: &CompiledRegistryIndex, class_simple: &str, method: &str, seed: u64, extra_ints: &[i32], with_chunk: bool) -> Option<Recorded> {
     let classes: HashMap<&str, &ClassFile> = index.parsed_classes.values()
         .filter_map(|c| c.this_name().map(|n| (n, &**c))).collect();
     let class = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class_simple)))?;
-    let descriptor = format!("(Lnet/minecraft/world/World;III{})V", "I".repeat(extra_ints.len()));
+    let tail = if with_chunk { "Lnet/minecraft/world/chunk/Chunk;".to_owned() } else { "I".repeat(extra_ints.len()) };
+    let descriptor = format!("(Lnet/minecraft/world/World;III{tail}{})V", if with_chunk { "I".repeat(extra_ints.len()) } else { String::new() });
     let m = class.methods.iter().find(|m| m.name == method && m.descriptor == descriptor && m.code.is_some())?;
     let name = class.this_name()?.to_owned();
-    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec { seed: (12345u64 ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec { seed: (seed ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
     let mut args = vec![new_obj(&name), new_obj("net/minecraft/world/World"), V::I(0), V::I(0), V::I(0)];
+    if with_chunk { args.push(new_obj("net/minecraft/world/chunk/Chunk")); }
     args.extend(extra_ints.iter().map(|v| V::I(*v)));
     machine.steps = 0;
     if let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.descriptor == "()V" && m.code.is_some()) {
@@ -766,7 +784,6 @@ pub fn record_structure_builder(index: &CompiledRegistryIndex, class_simple: &st
         machine.fail.clear();
         machine.steps = 0;
     }
-    // Builders far exceed the placement scan's budget; bound them separately.
     let result = machine.call_with_limit(class, m, args);
     if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() {
         eprintln!("builder {method}: ok={} steps={} blocks={} fail={}", result.is_some(), machine.steps, machine.rec.out.blocks.len(), machine.fail);
