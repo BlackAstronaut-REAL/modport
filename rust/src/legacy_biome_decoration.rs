@@ -522,12 +522,19 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         }
     }
 
-    // A bounded procedural fallback for legacy coral families. It preserves
-    // their seabed attachment, palette variants and broad silhouettes; source
-    // CoralGenerator geometry/random consumption is still reported as an
-    // approximation rather than silently represented as exact parity.
+    // CoralGenerator's deterministic funnel and brain variants are ported
+    // directly. The graph-based tree/branch/sprout families use unseeded
+    // java.util.Random internally in the source mod and remain bounded fallbacks.
     private static void generateCoralShape(WorldGenLevel level, RandomSource random,
             BlockPos origin, boolean molten, int kind) {
+        if (!molten && kind == 2) {
+            generateFunnelCoral(level, random, origin);
+            return;
+        }
+        if (!molten && kind == 6) {
+            generateBrainCoral(level, random, origin);
+            return;
+        }
         String side = molten ? "molten_" : "shadow_";
         String outerKey = side + (molten ? "rough_coral" : "dark_rough_coral");
         String innerKey = side + (molten ? "super_rough_coral" : "rough_coral");
@@ -573,6 +580,47 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
         } else {
             for (int dx = -2; dx <= 2; dx++) for (int dy = -2; dy <= 2; dy++) for (int dz = -2; dz <= 2; dz++) {
                 if (dx * dx + dy * dy + dz * dz <= 6) set(level, origin.offset(dx, dy + 3, dz), outer);
+            }
+        }
+    }
+
+    private static void generateFunnelCoral(WorldGenLevel level, RandomSource random, BlockPos origin) {
+        if (!validSeaFloor(level, origin, false)) return;
+        BlockState coral = metadataState("shadow_rough_coral", 9 + random.nextInt(4));
+        int height = 10 + random.nextInt(16);
+        int radius = 0;
+        for (int y = 0; y < height; y++) {
+            if (y > height - 2) radius += 3;
+            else if (y % 5 == 4) radius++;
+            for (int x = -radius; x <= radius; x++) {
+                for (int z = -radius; z <= radius; z++) {
+                    int distance = x * x + z * z;
+                    if (distance > radius * radius) continue;
+                    if (y == height - 1 && distance < radius * radius - radius) {
+                        if (random.nextInt(2) == 1) set(level, origin.offset(x, y + 1, z), coral);
+                    }
+                    set(level, origin.offset(x, y, z), coral);
+                }
+            }
+        }
+    }
+
+    private static void generateBrainCoral(WorldGenLevel level, RandomSource random, BlockPos origin) {
+        if (!validSeaFloor(level, origin, false)) return;
+        int first = random.nextInt(16);
+        int second = Math.floorMod(first - 1 + random.nextInt(3), 16);
+        BlockState brainA = metadataState("shadow_patterned_smooth_coral", first);
+        BlockState brainB = metadataState("shadow_patterned_smooth_coral", second);
+        int radius = 4 + random.nextInt(5);
+        int verticalRadius = Math.round((float)radius / 1.5F);
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                for (int y = -verticalRadius; y <= verticalRadius; y++) {
+                    int distance = x * x + Math.round((float)(y * y) * 2.25F) + z * z - radius * radius;
+                    if (distance <= 0) {
+                        set(level, origin.offset(x, y, z), random.nextBoolean() ? brainA : brainB);
+                    }
+                }
             }
         }
     }
@@ -768,6 +816,10 @@ mod tests {
         assert!(source.contains("generateCoralShape(level, coralRandom, pos, false, kind);"));
         assert!(source.contains("if (coralRandom.nextInt(4) == 0)"));
         assert!(source.contains("generateRadionTower(level, coralRandom, new BlockPos"));
+        assert!(source.contains("private static void generateFunnelCoral"));
+        assert!(source.contains("private static void generateBrainCoral"));
+        assert!(source.contains("int height = 10 + random.nextInt(16);"));
+        assert!(source.contains("int distance = x * x + Math.round((float)(y * y) * 2.25F) + z * z - radius * radius;"));
         assert!(source.contains("if (kind < 7 && validSeaFloor(level, pos, false))"));
         assert!(source.contains("if (!validSeaFloor(level, pos, true)) continue;"));
     }
