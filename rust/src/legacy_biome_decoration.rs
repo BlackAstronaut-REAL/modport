@@ -334,14 +334,14 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static boolean validSeaFloor(WorldGenLevel level, BlockPos pos, boolean molten) {
         String side = molten ? "molten_" : "shadow_";
         BlockState below = level.getBlockState(pos.below());
-        return sameBlock(below, state(side + (molten ? "heatsand" : "seasand")));
+        return below.equals(state(side + (molten ? "heatsand" : "seasand")));
     }
 
     private static boolean validSpireFloor(WorldGenLevel level, BlockPos pos, boolean molten) {
         String side = molten ? "molten_" : "shadow_";
+        BlockState below = level.getBlockState(pos.below());
         return validSeaFloor(level, pos, molten)
-            || sameBlock(level.getBlockState(pos.below()),
-                state(side + (molten ? "igneous_seastone" : "seastone")));
+            || below.equals(state(side + (molten ? "igneous_seastone" : "seastone")));
     }
 
     @Override
@@ -759,7 +759,7 @@ mod tests {
             west_blocks: BTreeMap::new(),
             east_blocks: BTreeMap::new(),
         });
-        assert!(source.contains("return sameBlock(below, state(side + (molten ? \\"heatsand\\" : \\"seasand\\")));"));
+        assert!(source.contains("return below.equals(state(side + (molten ? \\"heatsand\\" : \\"seasand\\")));"));
         assert!(source.contains("private static boolean validSpireFloor"));
         assert!(source.contains("if (!validSpireFloor(level, pos, false)) return;"));
         assert!(source.contains("if (!validSpireFloor(level, pos, true)) return;"));
