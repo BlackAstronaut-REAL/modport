@@ -1220,6 +1220,64 @@ fn normalize_native_blockstate_properties(mut payload: Value, native_shape: Opti
     payload
 }
 
+/// When a legacy full-block variant references a missing model but the same
+/// asset set contains half/upper slab models, reconstruct the full cube's
+/// three-face texture mapping from that sibling model family. This is narrowly
+/// limited to the well-defined slab-to-cube case; arbitrary missing models are
+/// left missing rather than silently replaced with guessed geometry.
+fn missing_full_block_model_from_slab_sibling(
+    models_root: &Path,
+    reference: &str,
+    source_modid: &str,
+) -> Option<(String, Value)> {
+    let relative = safe_model_reference(reference, source_modid)?;
+    if models_root.join(&relative).is_file() {
+        return None;
+    }
+    let stem = relative.file_stem()?.to_str()?;
+    for suffix in ["_half", "_upper", "_top"] {
+        let candidate_stem = format!("{stem}{suffix}");
+        let candidate_ref = format!("{source_modid}:block/{candidate_stem}");
+        let mut chain = Vec::new();
+        collect_source_model_chain(
+            models_root,
+            &candidate_ref,
+            source_modid,
+            &mut BTreeSet::new(),
+            &mut chain,
+        );
+        if chain.is_empty() {
+            continue;
+        }
+        let mut textures = Map::new();
+        for model in chain.iter().rev() {
+            if let Some(values) = model.get("textures").and_then(Value::as_object) {
+                for (key, value) in values {
+                    textures.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let texture = |keys: &[&str]| -> Option<String> {
+            keys.iter().find_map(|key| {
+                let raw = textures.get(*key)?.as_str()?;
+                resolve_texture_alias(raw, &textures, &mut BTreeSet::new())
+                    .map(str::to_owned)
+            })
+        };
+        let side = texture(&["side", "all"])?;
+        let top = texture(&["top", "all"]).unwrap_or_else(|| side.clone());
+        let bottom = texture(&["bottom", "all"]).unwrap_or_else(|| side.clone());
+        return Some((
+            candidate_ref,
+            json!({
+                "parent": "minecraft:block/cube_bottom_top",
+                "textures": {"top": top, "bottom": bottom, "side": side}
+            }),
+        ));
+    }
+    None
+}
+
 /// Copy exact source blockstate and referenced block-model JSON into the target
 /// workspace resource tree while remapping only the imported mod namespace.
 pub fn copy_source_block_model_resources(
@@ -1305,6 +1363,42 @@ pub fn copy_source_block_model_resources(
                 };
                 let source = models_root.join(&relative);
                 if !source.is_file() {
+                    if let Some((texture_source_ref, fallback_model)) =
+                        missing_full_block_model_from_slab_sibling(
+                            &models_root, &reference, source_modid
+                        )
+                    {
+                        for texture_path in copy_source_model_chain_textures(
+                            &models_root,
+                            &texture_source_ref,
+                            source_modid,
+                            &texture_index,
+                            &output_assets,
+                        )? {
+                            let key = texture_path.to_string_lossy().to_ascii_lowercase();
+                            if seen_outputs.insert(key) {
+                                outputs.push(texture_path);
+                            }
+                        }
+                        let rewritten = rewrite_model_namespace(
+                            fallback_model, source_modid, target_modid
+                        );
+                        let destination = output_assets.join("models").join(&relative);
+                        if let Some(parent) = destination.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        fs::write(
+                            &destination,
+                            format!("{}\\n", serde_json::to_string_pretty(&rewritten)?),
+                        ).with_context(|| format!(
+                            "Writing reconstructed full-block model {} from slab siblings",
+                            destination.display()
+                        ))?;
+                        let key = destination.to_string_lossy().to_ascii_lowercase();
+                        if seen_outputs.insert(key) {
+                            outputs.push(destination);
+                        }
+                    }
                     continue;
                 }
                 let Some(payload) = read_json(&source) else {
@@ -1534,6 +1628,33 @@ mod tests {
             assert!(variants.contains_key("type=double"));
             assert!(variants.keys().all(|key| !key.contains("variant=")));
         }
+
+        // Factory Platform's double/full blockstate points to a base model
+        // that is absent from the source pack, while its half/upper siblings
+        // contain the complete top/bottom/side texture table.
+        fs::write(
+            states.join("factory_platform_double.json"),
+            br#"{ "variants": { "variant=default": { "model": "demo:block/factory_platform" } } }"#,
+        ).unwrap();
+        let output = temp.path().join("out_factory_platform_double");
+        copy_source_block_model_resources(
+            &[source.clone()], "demo", "ported", "factory_platform_double", &output
+        ).unwrap();
+        let target = output.join("src/main/resources/assets/ported");
+        let full_model: Value = serde_json::from_slice(
+            &fs::read(target.join("models/block/factory_platform.json")).unwrap()
+        ).unwrap();
+        assert_eq!(full_model["parent"], "minecraft:block/cube_bottom_top");
+        assert_eq!(full_model["textures"]["top"], "ported:blocks/platform_top");
+        assert_eq!(full_model["textures"]["bottom"], "ported:blocks/platform_bottom");
+        assert_eq!(full_model["textures"]["side"], "ported:blocks/platform_side");
+        let full_state: Value = serde_json::from_slice(
+            &fs::read(target.join("blockstates/factory_platform_double.json")).unwrap()
+        ).unwrap();
+        assert!(full_state["variants"].get("").is_some());
+        assert!(target.join("textures/blocks/platform_top.png").is_file());
+        assert!(target.join("textures/blocks/platform_bottom.png").is_file());
+        assert!(target.join("textures/blocks/platform_side.png").is_file());
 
         // Empty Hivenite uses a weighted list under the legacy "normal" key;
         // every referenced model and each model's texture must be staged.
