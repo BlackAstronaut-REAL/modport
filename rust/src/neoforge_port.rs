@@ -7825,6 +7825,31 @@ mod tests {
     }
 
     #[test]
+    fn generated_integer_variant_blocks_register_their_blockstate_property() {
+        let block = BlockRecord {
+            id: "rough_coral".to_owned(),
+            class_name: "BlockRoughCoral".to_owned(),
+            source_path: "BlockRoughCoral.class".to_owned(),
+            properties: serde_json::from_value(json!({
+                "native_state_property": "amount",
+                "native_state_min": 0,
+                "native_state_max": 15
+            })).unwrap(),
+            plant_like: false,
+            shape: "integer_property".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        assert!(generated.contains("import net.minecraft.world.level.block.state.properties.IntegerProperty;"));
+        assert!(generated.contains("IntegerProperty.create(\"amount\", 0, 15)"));
+        assert!(generated.contains("builder.add(AMOUNT);"));
+        assert!(generated.contains("this.stateDefinition.any().setValue(AMOUNT, 0)"));
+        assert!(generated.contains("FacingBlockRoughCoral extends Block"));
+        assert!(generated.contains("BLOCKS.register(\"rough_coral\""));
+    }
+
+    #[test]
     fn generated_blocks_use_state_aware_native_classes_for_world_models() {
         let make_block = |id: &str, shape: &str| BlockRecord {
             id: id.to_owned(),
