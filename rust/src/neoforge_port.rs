@@ -6015,10 +6015,11 @@ public final class ModBrewingRecipes {{
 "#);
     for (index, recipe) in recipes.iter().enumerate() {
         body.push_str(&format!(
-            "        new Entry(\"{}\", \"{}\", \"{}\"){}\\n",
+            "        new Entry(\\\"{}\\\", \\\"{}\\\", \\\"{}\\\"){}",
             recipe.input, recipe.ingredient, recipe.result,
             if index + 1 == recipes.len() { "" } else { "," }
         ));
+        body.push('\n');
     }
     body.push_str(r#"
     );
