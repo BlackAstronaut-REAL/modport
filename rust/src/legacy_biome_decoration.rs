@@ -497,7 +497,12 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             int x = chunkX + random.nextInt(8) + 8;
             int z = chunkZ + random.nextInt(8) + 8;
             BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
-            if (validSeaFloor(level, pos, false)) generateCoralShape(level, random, pos, false, random.nextInt(7));
+            // Legacy genRandomCoral selects from eight values; case 7 is
+            // intentionally empty, so keep the one-in-eight no-op.
+            int kind = random.nextInt(8);
+            if (kind < 7 && validSeaFloor(level, pos, false)) {
+                generateCoralShape(level, random, pos, false, kind);
+            }
         }
     }
 
@@ -754,7 +759,8 @@ mod tests {
         assert!(source.contains("private static boolean validSpireFloor"));
         assert!(source.contains("if (!validSpireFloor(level, pos, false)) return;"));
         assert!(source.contains("if (!validSpireFloor(level, pos, true)) return;"));
-        assert!(source.contains("if (validSeaFloor(level, pos, false))"));
+        assert!(source.contains("int kind = random.nextInt(8);"));
+        assert!(source.contains("if (kind < 7 && validSeaFloor(level, pos, false))"));
         assert!(source.contains("if (!validSeaFloor(level, pos, true)) continue;"));
     }
 
