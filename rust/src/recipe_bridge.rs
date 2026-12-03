@@ -796,6 +796,29 @@ pub struct JavaRecipePayload {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JavaBrewingRecipePayload {
+    pub name: String,
+    pub input: String,
+    pub ingredient: String,
+    pub result: String,
+}
+
+fn qualified_java_call_arguments(source: &str, receiver: &str, method: &str) -> Vec<String> {
+    use crate::source::java::{extract_balanced, strip_java_comments};
+    let source = strip_java_comments(source);
+    let pattern = crate::regex_cache::cached_regex(&format!(
+        r"\\b{}\\s*\\.\\s*{}\\s*\\(",
+        regex::escape(receiver),
+        regex::escape(method),
+    )).expect("qualified Java recipe call regex");
+    pattern.find_iter(&source).filter_map(|matched| {
+        let open = matched.end().saturating_sub(1);
+        extract_balanced(&source, open, '(', ')').ok().map(|(arguments, _)| arguments)
+    }).collect()
+}
+
+
 fn normalize_java_item_ref(expression: &str) -> String {
     let mut expression = expression.trim().trim_matches('"').trim_matches('\'').to_owned();
     if let Some(path) = expression.strip_prefix("minecraft:block/") {
@@ -811,7 +834,14 @@ fn normalize_java_item_ref(expression: &str) -> String {
                 tail = next.to_owned();
             }
         }
-        return format!("Items.{}", tail.to_ascii_uppercase().replace('-', "_"));
+        let field = tail.to_ascii_uppercase().replace('-', "_");
+        let mapped = match field.as_str() {
+            "FIELD_151068_BN" => "POTION",
+            "FIELD_185155_BH" => "SPLASH_POTION",
+            "FIELD_185156_BI" => "LINGERING_POTION",
+            _ => field.as_str(),
+        };
+        return format!("Items.{mapped}");
     }
     if let Some(tail) = expression.strip_prefix("Blocks.").or_else(|| expression.strip_prefix("blocks.")) {
         let mut tail = tail.to_owned();
@@ -1070,6 +1100,54 @@ pub fn java_recipe_item_ref(
     String::new()
 }
 
+/// Recover old Forge simple BrewingRecipeRegistry.addRecipe calls.
+pub fn java_brewing_recipe_payloads(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    field_map: &BTreeMap<String, std::collections::BTreeSet<String>>,
+    registry_to_element: &BTreeMap<String, String>,
+) -> Vec<JavaBrewingRecipePayload> {
+    let mut java_files = Vec::new();
+    for root in source_roots {
+        if !root.exists() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("java")) {
+                java_files.push(entry.into_path());
+            }
+        }
+    }
+    java_files.sort();
+    let mut combined = String::new();
+    for path in java_files {
+        if let Ok(bytes) = fs::read(path) {
+            combined.push_str(&String::from_utf8_lossy(&bytes));
+            combined.push('\n');
+        }
+    }
+
+    use crate::source::java::split_top_level;
+    let mut output = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for raw_args in qualified_java_call_arguments(&combined, "BrewingRecipeRegistry", "addRecipe") {
+        let args = split_top_level(&raw_args, ',');
+        if args.len() < 3 { continue; }
+        let input = java_recipe_item_ref(&args[0], field_map, registry_to_element, source_modid);
+        let ingredient = java_recipe_item_ref(&args[1], field_map, registry_to_element, source_modid);
+        let result = java_recipe_item_ref(&args[2], field_map, registry_to_element, source_modid);
+        if input.is_empty() || ingredient.is_empty() || result.is_empty() { continue; }
+        let ingredient_leaf = ingredient.strip_prefix("CUSTOM:")
+            .unwrap_or_else(|| ingredient.split(':').last().unwrap_or(&ingredient));
+        let result_leaf = result.strip_prefix("CUSTOM:")
+            .unwrap_or_else(|| result.split(':').last().unwrap_or(&result));
+        let name = snake_name(&format!("brewing_{ingredient_leaf}_to_{result_leaf}"));
+        if name.is_empty() || !seen.insert(name.clone()) { continue; }
+        output.push(JavaBrewingRecipePayload { name, input, ingredient, result });
+    }
+    output
+}
+
 /// Recover addShapedRecipe/addShapelessRecipe Java helper calls when recipe JSON is absent.
 pub fn java_recipe_payloads(
     source_roots: &[PathBuf],
@@ -1104,8 +1182,31 @@ pub fn java_recipe_payloads(
     use crate::source::java::{split_top_level, unquote_java_string};
     let mut output = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for (call_name, raw_args) in java_call_arguments(&combined, &["addShapelessRecipe", "addShapedRecipe"]) {
+    for (call_name, raw_args) in java_call_arguments(&combined, &["addShapelessRecipe", "addShapedRecipe", "addSmelting"]) {
         let args = split_top_level(&raw_args, ',');
+        if call_name == "addSmelting" {
+            if args.len() < 3 { continue; }
+            let input_ref = java_recipe_item_ref(&args[0], field_map, registry_to_element, source_modid);
+            let output_ref = java_recipe_item_ref(&args[1], field_map, registry_to_element, source_modid);
+            if input_ref.is_empty() || output_ref.is_empty() { continue; }
+            let leaf = input_ref.strip_prefix("CUSTOM:").unwrap_or_else(|| input_ref.split(':').last().unwrap_or(&input_ref));
+            let name = snake_name(&format!("smelting_{leaf}"));
+            if name.is_empty() || !seen.insert(name.clone()) { continue; }
+            let experience = args[2].trim().trim_end_matches('F').trim_end_matches('f')
+                .parse::<f32>().unwrap_or(0.0);
+            output.push(JavaRecipePayload {
+                name,
+                payload: json!({
+                    "type":"minecraft:smelting",
+                    "ingredient":{"item":input_ref},
+                    "result":output_ref,
+                    "experience":experience,
+                    "cookingtime":200
+                }),
+                warnings: Vec::new(),
+            });
+            continue;
+        }
         if args.len() < 4 {
             continue;
         }
