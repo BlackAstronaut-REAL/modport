@@ -306,7 +306,7 @@ pub fn dimension_json_with_generator_plans(
     grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
     noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
 ) -> Value {
-    dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, None)
+    dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, None, None)
 }
 
 /// Selects the recovered grid, cartographer-room, fixed-template, or terrain codec.
@@ -316,6 +316,7 @@ pub fn dimension_json_with_worldgen_plans(
     grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
     noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
     cartographer_plan: Option<&crate::legacy_grid_worldgen::LegacyCartographerPlan>,
+    random_template_plan: Option<&crate::legacy_grid_worldgen::LegacyRandomTemplatePlan>,
 ) -> Value {
     let generator = if let Some(plan) = cartographer_plan {
         let namespace = |value: &str| {
@@ -444,6 +445,29 @@ pub fn dimension_json_with_worldgen_plans(
         }
         generator
     };
+    let mut generator = generator;
+    if let Some(plan) = random_template_plan {
+        let namespace = |value: &str| {
+            if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") }
+        };
+        let mut maps = std::collections::BTreeMap::<(i32, i32), Vec<&crate::legacy_grid_worldgen::LegacyRandomTemplatePlacement>>::new();
+        for placement in &plan.placements {
+            maps.entry((placement.chunk_x, placement.chunk_z)).or_default().push(placement);
+        }
+        generator["random_template_maps"] = Value::Array(maps.into_iter().map(|((chunk_x, chunk_z), placements)| {
+            json!({
+                "chunk_x": chunk_x,
+                "chunk_z": chunk_z,
+                "placements": placements.into_iter().map(|placement| json!({
+                    "templates": placement.templates.iter().map(|template| namespace(template)).collect::<Vec<_>>(),
+                    "x": placement.x,
+                    "y": placement.y,
+                    "z": placement.z,
+                    "rotation": placement.rotation
+                })).collect::<Vec<_>>()
+            })
+        }).collect());
+    }
     json!({
         "type": format!("{mod_id}:{}", dim.slug),
         "generator": generator
@@ -482,7 +506,7 @@ pub fn write_legacy_dimensions_with_generator_plans(
     grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
     noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
 ) -> Result<Vec<String>> {
-    write_legacy_dimensions_with_worldgen_plans(resources_root, mod_id, dims, grid_plans, noise_plans, &[])
+    write_legacy_dimensions_with_worldgen_plans(resources_root, mod_id, dims, grid_plans, noise_plans, &[], &[])
 }
 
 /// Writes native dimensions including dynamically generated Cartographer Realm rooms.
@@ -493,6 +517,7 @@ pub fn write_legacy_dimensions_with_worldgen_plans(
     grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
     noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
     cartographer_plans: &[crate::legacy_grid_worldgen::LegacyCartographerPlan],
+    random_template_plans: &[crate::legacy_grid_worldgen::LegacyRandomTemplatePlan],
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for dim in dims {
@@ -519,9 +544,16 @@ pub fn write_legacy_dimensions_with_worldgen_plans(
         } else {
             None
         };
+        let random_template_plan = random_template_plans.iter().find(|plan| {
+            dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                class_name.eq_ignore_ascii_case(&plan.generator_class)
+            })
+        });
         for (folder, value) in [
             ("dimension_type", dimension_type_json_with_noise_plan(dim, noise_plan)),
-            ("dimension", dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, cartographer_plan)),
+            ("dimension", dimension_json_with_worldgen_plans(
+                dim, mod_id, grid_plan, noise_plan, cartographer_plan, random_template_plan
+            )),
         ] {
             let relative = format!("data/{mod_id}/{folder}/{}.json", dim.slug);
             let path = resources_root.join(&relative);
@@ -550,6 +582,53 @@ mod tests {
         assert_eq!(slugify("CelestialVoid"), "celestial_void");
     }
 
+
+
+    #[test]
+    fn emits_seeded_outpost_random_template_maps_with_namespaced_pools() {
+        use crate::legacy_grid_worldgen::{
+            LegacyRandomTemplatePlacement, LegacyRandomTemplatePlan
+        };
+        let dim = LegacyDimension {
+            slug: "grandmaster_outpost".into(),
+            provider_class: "WorldProviderGrandmasterOutpost".into(),
+            display_name: "Grandmaster Outpost".into(),
+            has_skylight: false,
+            has_ceiling: false,
+            natural: false,
+            fixed_time: None,
+            chunk_generator: Some("ChunkGeneratorGrandmasterOutpost".into()),
+            biome_provider: Some("BiomeProviderGrandmasterOutpost".into()),
+            biome_slug: None,
+            void_terrain: true,
+            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+                template: "contest/contest_welcome_p1".into(),
+                x: -20, y: 30, z: 0, rotation: 0
+            }],
+        };
+        let plan = LegacyRandomTemplatePlan {
+            generator_class: "ChunkGeneratorGrandmasterOutpost".into(),
+            placements: vec![
+                LegacyRandomTemplatePlacement {
+                    templates: vec!["contest/redlight_1".into(), "contest/redlight_2".into()],
+                    chunk_x: 5, chunk_z: -5, x: 80, y: 24, z: -80, rotation: 0
+                },
+                LegacyRandomTemplatePlacement {
+                    templates: vec!["contest/hunters_1".into(), "contest/hunters_2".into()],
+                    chunk_x: 5, chunk_z: 10, x: 80, y: 22, z: 160, rotation: -1
+                }
+            ],
+        };
+        let value = dimension_json_with_worldgen_plans(&dim, "ported", None, None, None, Some(&plan));
+        assert_eq!(value["generator"]["type"], "ported:legacy_grid");
+        assert_eq!(value["generator"]["placements"][0]["template"], "ported:contest/contest_welcome_p1");
+        assert_eq!(value["generator"]["random_template_maps"][0]["chunk_x"], 5);
+        assert_eq!(value["generator"]["random_template_maps"][0]["chunk_z"], -5);
+        assert_eq!(value["generator"]["random_template_maps"][0]["placements"][0]["templates"][1], "ported:contest/redlight_2");
+        assert_eq!(value["generator"]["random_template_maps"][0]["placements"][1]["rotation"], -1);
+        assert_eq!(value["generator"]["random_template_maps"][1]["chunk_z"], 10);
+        assert_eq!(value["generator"]["random_template_maps"][1]["placements"][0]["templates"][1], "ported:contest/hunters_2");
+    }
 
     #[test]
     fn emits_dynamic_cartographer_generator_with_source_derived_room_pools() {
@@ -590,7 +669,7 @@ mod tests {
                 template: "labyrinth/puzzle".into(), x: 8, y: 30, z: 8, rotation: 0,
             }],
         };
-        let value = dimension_json_with_worldgen_plans(&dim, "ported", None, None, Some(&plan));
+        let value = dimension_json_with_worldgen_plans(&dim, "ported", None, None, Some(&plan), None);
         assert_eq!(value["generator"]["type"], "ported:legacy_grid");
         assert_eq!(value["generator"]["biome_source"]["biome"], "ported:cartographer_realm");
         assert_eq!(value["generator"]["cartographer"]["top_y"], 20);

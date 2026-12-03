@@ -854,10 +854,14 @@ pub fn port_to_neoforge(
                 );
                 let detected_cartographer_plans =
                     crate::legacy_grid_worldgen::scan_legacy_cartographer_generators(roots, &dimensions);
+                let detected_random_template_plans =
+                    crate::legacy_grid_worldgen::scan_legacy_outpost_random_generators(roots, &dimensions);
                 let mut active_grid_plans = Vec::new();
                 let mut active_cartographer_plans = Vec::new();
+                let mut active_random_template_plans = Vec::new();
                 let needs_grid_codec = !detected_grid_plans.is_empty()
                     || !detected_cartographer_plans.is_empty()
+                    || !detected_random_template_plans.is_empty()
                     || dimensions.iter().any(|dimension| !dimension.fixed_placements.is_empty());
                 if needs_grid_codec {
                     match crate::legacy_grid_worldgen::write_legacy_grid_generator_java(
@@ -867,6 +871,7 @@ pub fn port_to_neoforge(
                             generated_java_files.extend(files);
                             active_grid_plans = detected_grid_plans.clone();
                             active_cartographer_plans = detected_cartographer_plans.clone();
+                            active_random_template_plans = detected_random_template_plans.clone();
                         }
                         Err(error) => warnings.push(format!(
                             "Could not emit native legacy template chunk generator; affected dimensions retain the conservative fallback: {error:#}"
@@ -925,7 +930,7 @@ pub fn port_to_neoforge(
 
                 match crate::legacy_dimension::write_legacy_dimensions_with_worldgen_plans(
                     &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
-                    &active_noise_plans, &active_cartographer_plans
+                    &active_noise_plans, &active_cartographer_plans, &active_random_template_plans
                 ) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
@@ -941,6 +946,21 @@ pub fn port_to_neoforge(
                             dim.slug, plan.generator_class, plan.connector_rooms.len(),
                             plan.cross_rooms.len(), plan.game_rooms.len(), plan.portal_rooms.len(),
                             plan.gate_rooms.len() + plan.tele_rooms.len(), plan.stairs.len(), plan.two_level.len()
+                        ));
+                    } else if let Some(plan) = active_random_template_plans.iter().find(|plan| {
+                        dim.chunk_generator.as_deref().is_some_and(|class_name| {
+                            class_name.eq_ignore_ascii_case(&plan.generator_class)
+                        })
+                    }) {
+                        let redlight = plan.placements.iter().filter(|placement| {
+                            placement.templates.first().is_some_and(|template| template.contains("redlight"))
+                        }).count();
+                        let hunters = plan.placements.iter().filter(|placement| {
+                            placement.templates.first().is_some_and(|template| template.contains("hunters"))
+                        }).count();
+                        warnings.push(format!(
+                            "Dimension '{}' recovered {} seed-selected Redlight and {} seed-selected Hunters arena placements from {}. Original template pools, map anchors, and rotations were emitted.",
+                            dim.slug, redlight, hunters, plan.generator_class
                         ));
                     } else if let Some(plan) = active_grid_plans.iter().find(|plan| {
                         dim.chunk_generator.as_deref().is_some_and(|class_name| {

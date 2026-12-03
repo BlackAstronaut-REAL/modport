@@ -48,6 +48,24 @@ pub struct LegacyCartographerPlan {
     pub fixed_placements: Vec<crate::legacy_fixed_placements::FixedPlacement>,
 }
 
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyRandomTemplatePlacement {
+    pub templates: Vec<String>,
+    pub chunk_x: i32,
+    pub chunk_z: i32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub rotation: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyRandomTemplatePlan {
+    pub generator_class: String,
+    pub placements: Vec<LegacyRandomTemplatePlacement>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LegacyGridCell {
     /// Each alternative represents one branch in the old resolver.
@@ -655,7 +673,7 @@ fn cartographer_fixed_placements(source: &str) -> Vec<crate::legacy_fixed_placem
         r"if\s*\(\s*chunkX\s*==\s*(-?\d+)\s*&&\s*chunkZ\s*==\s*(-?\d+)\s*\)\s*\{"
     ).unwrap();
     let placement = Regex::new(
-        r#"new\s+WorldGenStructure\s*\(\s*"([^"]+)"\s*\)\s*\.\s*(?:func_180709_b|generateStructure|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)"#
+        r#"new\s+WorldGenStructure\s*\(\s*"([^"]+)"\s*\)\s*\)*\s*\.\s*(?:func_180709_b|generateStructure|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)"#
     ).unwrap();
     let number = Regex::new(r"[+-]?\d+").unwrap();
     let mut output = BTreeSet::new();
@@ -764,6 +782,124 @@ pub fn scan_legacy_cartographer_generators(
         for path in generator_paths {
             let Ok(source) = fs::read_to_string(path) else { continue };
             if let Some(plan) = parse_cartographer_generator_source(&source, &interface_source, class_name) {
+                output.push(plan);
+                break;
+            }
+        }
+    }
+    output.sort_by(|a, b| a.generator_class.cmp(&b.generator_class));
+    output
+}
+
+
+fn source_coordinate_pair(source: &str, helper: &str) -> Option<(i32, i32)> {
+    let body = cartographer_method_body(source, helper)?;
+    let pair = Regex::new(r"new\s+ChunkPairing\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok()?;
+    let capture = pair.captures(body)?;
+    Some((capture[1].parse().ok()?, capture[2].parse().ok()?))
+}
+
+fn source_integer_expression(expression: &str, chunk_x: i32, chunk_z: i32) -> Option<i32> {
+    let expanded = expression.replace("chunkX", &chunk_x.to_string())
+        .replace("chunkZ", &chunk_z.to_string())
+        .replace("posX", &(chunk_x * 16).to_string())
+        .replace("posZ", &(chunk_z * 16).to_string())
+        .replace('(', "").replace(')', "").replace(' ', "");
+    if expanded.is_empty() { return None; }
+    let terms = Regex::new(r"[+-]?\d+").ok()?;
+    let mut total = 0i32;
+    let mut matched = false;
+    for term in terms.find_iter(&expanded) {
+        total = total.checked_add(term.as_str().parse::<i32>().ok()?)?;
+        matched = true;
+    }
+    matched.then_some(total)
+}
+
+fn source_rotation_code(rotation: Option<&str>) -> i32 {
+    match rotation.unwrap_or("NONE") {
+        "CLOCKWISE_90" => 1,
+        "CLOCKWISE_180" => 2,
+        "COUNTERCLOCKWISE_90" => -1,
+        _ => 0,
+    }
+}
+
+fn parse_outpost_random_placements(
+    source: &str,
+    coordinates: &str,
+    generator_class: &str,
+) -> Option<LegacyRandomTemplatePlan> {
+    let mut placements = Vec::new();
+    for (method, coordinate_method, pool_method) in [
+        ("generateRedlight", "redlightGenLoc", "randomRedlightGame"),
+        ("generateHunters", "huntersGenLoc", "randomHuntersGame"),
+    ] {
+        let Some((chunk_x, chunk_z)) = source_coordinate_pair(coordinates, coordinate_method) else { continue };
+        let Some(pool_body) = cartographer_method_body(source, pool_method) else { continue };
+        let mut templates = cartographer_expand_method(source, pool_method, &mut BTreeSet::new());
+        if templates.is_empty() {
+            let returns = Regex::new(r#"return\s+"([^"]+)"\s*;"#).ok()?;
+            templates = returns.captures_iter(pool_body).map(|c| c[1].to_owned()).collect();
+        }
+        if templates.is_empty() { continue; }
+
+        let Some(body) = cartographer_method_body(source, method) else { continue };
+        let call = Regex::new(
+            r#"new\s+WorldGenStructure\s*\(\s*(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)\s*\)\s*\)*\s*\.\s*(?:func_180709_b|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\)\s*(?:,\s*Rotation\.([A-Z0-9_]+))?"#
+        ).ok()?;
+        for capture in call.captures_iter(body) {
+            if capture[1] != pool_method { continue; }
+            let (Some(x), Some(y), Some(z)) = (
+                source_integer_expression(&capture[2], chunk_x, chunk_z),
+                source_integer_expression(&capture[3], chunk_x, chunk_z),
+                source_integer_expression(&capture[4], chunk_x, chunk_z),
+            ) else { continue };
+            placements.push(LegacyRandomTemplatePlacement {
+                templates: templates.clone(),
+                chunk_x, chunk_z, x, y, z,
+                rotation: source_rotation_code(capture.get(5).map(|m| m.as_str())),
+            });
+        }
+    }
+    (!placements.is_empty()).then_some(LegacyRandomTemplatePlan {
+        generator_class: generator_class.to_owned(),
+        placements,
+    })
+}
+
+pub fn scan_legacy_outpost_random_generators(
+    roots: &[PathBuf],
+    dimensions: &[crate::legacy_dimension::LegacyDimension],
+) -> Vec<LegacyRandomTemplatePlan> {
+    let mut output = Vec::new();
+    let mut classes = BTreeSet::new();
+    for dimension in dimensions {
+        let Some(class_name) = dimension.chunk_generator.as_deref() else { continue };
+        if !class_name.eq_ignore_ascii_case("ChunkGeneratorGrandmasterOutpost")
+            || !classes.insert(class_name.to_owned()) { continue; }
+        let mut generator_paths = Vec::new();
+        let mut coordinate_paths = Vec::new();
+        for root in roots {
+            for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+                if !entry.file_type().is_file()
+                    || !entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("java")) {
+                    continue;
+                }
+                let name = entry.path().file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+                if name.eq_ignore_ascii_case(class_name) {
+                    generator_paths.push(entry.path().to_path_buf());
+                } else if name.eq_ignore_ascii_case("ContestCoordinates") {
+                    coordinate_paths.push(entry.path().to_path_buf());
+                }
+            }
+        }
+        generator_paths.sort();
+        coordinate_paths.sort();
+        let Some(coordinates) = coordinate_paths.first().and_then(|p| fs::read_to_string(p).ok()) else { continue };
+        for path in generator_paths {
+            let Ok(source) = fs::read_to_string(path) else { continue };
+            if let Some(plan) = parse_outpost_random_placements(&source, &coordinates, class_name) {
                 output.push(plan);
                 break;
             }
@@ -900,6 +1036,24 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         ).apply(instance, CartographerSpec::new));
     }}
 
+    public record RandomTemplateSpec(List<String> templates, int x, int y, int z, int rotation) {{
+        static final Codec<RandomTemplateSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.listOf().fieldOf("templates").forGetter(RandomTemplateSpec::templates),
+            Codec.INT.fieldOf("x").forGetter(RandomTemplateSpec::x),
+            Codec.INT.fieldOf("y").forGetter(RandomTemplateSpec::y),
+            Codec.INT.fieldOf("z").forGetter(RandomTemplateSpec::z),
+            Codec.INT.optionalFieldOf("rotation", 0).forGetter(RandomTemplateSpec::rotation)
+        ).apply(instance, RandomTemplateSpec::new));
+    }}
+
+    public record RandomTemplateMapSpec(int chunkX, int chunkZ, List<RandomTemplateSpec> placements) {{
+        static final Codec<RandomTemplateMapSpec> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.INT.fieldOf("chunk_x").forGetter(RandomTemplateMapSpec::chunkX),
+            Codec.INT.fieldOf("chunk_z").forGetter(RandomTemplateMapSpec::chunkZ),
+            RandomTemplateSpec.CODEC.listOf().fieldOf("placements").forGetter(RandomTemplateMapSpec::placements)
+        ).apply(instance, RandomTemplateMapSpec::new));
+    }}
+
     public static final MapCodec<LegacyGridChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         BiomeSource.CODEC.fieldOf("biome_source").forGetter(LegacyGridChunkGenerator::getBiomeSource),
         Codec.STRING.optionalFieldOf("grid", "").forGetter(generator -> generator.gridResource),
@@ -909,9 +1063,10 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         Codec.INT.optionalFieldOf("chunk_center_offset", 8).forGetter(generator -> generator.chunkCenterOffset),
         Codec.unboundedMap(Codec.STRING, CellSpec.CODEC).optionalFieldOf("pieces", Map.of()).forGetter(generator -> generator.pieces),
         FixedSpec.CODEC.listOf().optionalFieldOf("placements", List.of()).forGetter(generator -> generator.fixedPlacements),
-        CartographerSpec.CODEC.optionalFieldOf("cartographer").forGetter(generator -> Optional.ofNullable(generator.cartographer))
-    ).apply(instance, (biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer) ->
-        new LegacyGridChunkGenerator(biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer.orElse(null))));
+        CartographerSpec.CODEC.optionalFieldOf("cartographer").forGetter(generator -> Optional.ofNullable(generator.cartographer)),
+        RandomTemplateMapSpec.CODEC.listOf().optionalFieldOf("random_template_maps", List.of()).forGetter(generator -> generator.randomTemplateMaps)
+    ).apply(instance, (biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer, randomMaps) ->
+        new LegacyGridChunkGenerator(biomeSource, grid, row, column, baseY, center, pieces, placements, cartographer.orElse(null), randomMaps)));
 
     private final String gridResource;
     private final int rowOffset;
@@ -921,6 +1076,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
     private final Map<String, CellSpec> pieces;
     private final List<FixedSpec> fixedPlacements;
     private final CartographerSpec cartographer;
+    private final List<RandomTemplateMapSpec> randomTemplateMaps;
     private volatile List<String[]> cachedGrid;
     private volatile int cachedTemplateSearchRadiusBackward = -1;
     private volatile int cachedTemplateSearchRadiusForward = -1;
@@ -928,7 +1084,8 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
 
     public LegacyGridChunkGenerator(BiomeSource biomeSource, String gridResource, int rowOffset,
             int columnOffset, int baseY, int chunkCenterOffset, Map<String, CellSpec> pieces,
-            List<FixedSpec> fixedPlacements, CartographerSpec cartographer) {{
+            List<FixedSpec> fixedPlacements, CartographerSpec cartographer,
+            List<RandomTemplateMapSpec> randomTemplateMaps) {{
         super(biomeSource, biome -> BiomeGenerationSettings.EMPTY);
         this.gridResource = gridResource;
         this.rowOffset = rowOffset;
@@ -938,6 +1095,7 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         this.pieces = Map.copyOf(pieces);
         this.fixedPlacements = List.copyOf(fixedPlacements);
         this.cartographer = cartographer;
+        this.randomTemplateMaps = List.copyOf(randomTemplateMaps);
     }}
 
     public static void register(IEventBus modEventBus) {{
@@ -1009,6 +1167,9 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         if (this.cartographer != null) {{
             this.placeCartographer(level, manager, chunkBounds, targetChunkPos);
         }}
+        if (!this.randomTemplateMaps.isEmpty()) {{
+            this.placeRandomTemplateMaps(level, manager, chunkBounds);
+        }}
         if (!this.gridResource.isEmpty() && !this.pieces.isEmpty()) {{
             this.cacheTemplateSearchRadii(manager);
             int searchRadiusBackward = this.cachedTemplateSearchRadiusBackward;
@@ -1026,6 +1187,39 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         }}
         for (FixedSpec spec : this.fixedPlacements) {{
             this.placeFixed(level, manager, chunkBounds, spec);
+        }}
+    }}
+
+    private void placeRandomTemplateMaps(WorldGenLevel level, StructureTemplateManager manager,
+            BoundingBox chunkBounds) {{
+        long worldSeed = level.getSeed();
+        for (RandomTemplateMapSpec map : this.randomTemplateMaps) {{
+            Random random = new Random(worldSeed);
+            long multiplierX = random.nextLong() / 2L * 2L + 1L;
+            long multiplierZ = random.nextLong() / 2L * 2L + 1L;
+            random.setSeed((long) map.chunkX() * multiplierX
+                + (long) map.chunkZ() * multiplierZ ^ worldSeed);
+            List<String> selected = new ArrayList<>();
+            for (RandomTemplateSpec placement : map.placements()) {{
+                if (placement.templates().isEmpty()) {{
+                    selected.add(null);
+                }} else if (placement.templates().size() == 1) {{
+                    selected.add(placement.templates().get(0));
+                }} else {{
+                    selected.add(placement.templates().get(random.nextInt(placement.templates().size())));
+                }}
+            }}
+            for (int i = 0; i < map.placements().size(); i++) {{
+                RandomTemplateSpec placement = map.placements().get(i);
+                String template = selected.get(i);
+                if (template == null) continue;
+                long placementSeed = worldSeed
+                    ^ ((long) map.chunkX() * 341873128712L)
+                    ^ ((long) map.chunkZ() * 132897987541L)
+                    ^ ((long) placement.x() * 31L + placement.y() * 17L + placement.z() * 13L);
+                this.placeCartographerTemplate(level, manager, chunkBounds, template,
+                    placement.x(), placement.y(), placement.z(), placement.rotation(), placementSeed);
+            }}
         }}
     }}
 
@@ -1132,8 +1326,8 @@ public final class LegacyGridChunkGenerator extends ChunkGenerator {{
         StructureTemplate template = templateOptional.get();
         Rotation rotation = switch (rotationCode) {{
             case 1 -> Rotation.CLOCKWISE_90;
-            case 2 -> Rotation.COUNTERCLOCKWISE_90;
-            case 3 -> Rotation.CLOCKWISE_180;
+            case -1 -> Rotation.COUNTERCLOCKWISE_90;
+            case 2, 3 -> Rotation.CLOCKWISE_180;
             default -> Rotation.NONE;
         }};
         BlockPos position = rotatedOrigin(new BlockPos(x, y, z), template.getSize(), rotation);
@@ -1400,6 +1594,77 @@ mod tests {
         "#
     }
 
+
+
+    #[test]
+    fn recovers_outpost_redlight_and_hunters_random_template_pools() {
+        let coordinates = r#"
+            class ContestCoordinates {
+                static ChunkPairing redlightGenLoc() { return new ChunkPairing(5, -5); }
+                static ChunkPairing huntersGenLoc() { return new ChunkPairing(5, 10); }
+            }
+        "#;
+        let source = r#"
+            class ChunkGeneratorGrandmasterOutpost {
+                private String randomRedlightGame() {
+                    int game_pick = this.rand.nextInt(3);
+                    ++game_pick;
+                    return "contest/contest_redlight_arena_" + game_pick;
+                }
+                private String randomHuntersGame() {
+                    int game_pick = this.rand.nextInt(2);
+                    ++game_pick;
+                    return "contest/contest_hunters_game" + game_pick;
+                }
+                private void generateRedlight(ChunkPairing chunkIn) {
+                    int chunkX = chunkIn.chunkX();
+                    int chunkZ = chunkIn.chunkZ();
+                    int posX = chunkX * 16;
+                    int posZ = chunkZ * 16;
+                    (new WorldGenStructure(this.randomRedlightGame())).func_180709_b(
+                        this.world, this.rand, new BlockPos(posX, 24, posZ));
+                    (new WorldGenStructure(this.randomRedlightGame())).generateWithRotation(
+                        this.world, this.rand, new BlockPos(posX + 32, 24, posZ), Rotation.CLOCKWISE_90);
+                    (new WorldGenStructure(this.randomRedlightGame())).generateWithRotation(
+                        this.world, this.rand, new BlockPos(posX + 32, 24, posZ + 32), Rotation.CLOCKWISE_180);
+                    (new WorldGenStructure(this.randomRedlightGame())).generateWithRotation(
+                        this.world, this.rand, new BlockPos(posX, 24, posZ + 32), Rotation.COUNTERCLOCKWISE_90);
+                }
+                private void generateHunters(ChunkPairing chunkIn) {
+                    int chunkX = chunkIn.chunkX();
+                    int chunkZ = chunkIn.chunkZ();
+                    int posX = chunkX * 16;
+                    int posZ = chunkZ * 16;
+                    (new WorldGenStructure(this.randomHuntersGame())).func_180709_b(
+                        this.world, this.rand, new BlockPos(posX, 22, posZ));
+                    (new WorldGenStructure(this.randomHuntersGame())).generateWithRotation(
+                        this.world, this.rand, new BlockPos(posX + 32, 22, posZ), Rotation.CLOCKWISE_90);
+                }
+            }
+        "#;
+        let plan = parse_outpost_random_placements(
+            source, coordinates, "ChunkGeneratorGrandmasterOutpost"
+        ).unwrap();
+        assert_eq!(plan.placements.len(), 6);
+        let redlight = plan.placements.iter().filter(|p| p.templates[0].contains("redlight")).collect::<Vec<_>>();
+        assert_eq!(redlight.len(), 4);
+        assert_eq!(redlight[0].templates, vec![
+            "contest/contest_redlight_arena_1",
+            "contest/contest_redlight_arena_2",
+            "contest/contest_redlight_arena_3"
+        ]);
+        assert_eq!((redlight[0].chunk_x, redlight[0].chunk_z, redlight[0].x, redlight[0].y, redlight[0].z), (5, -5, 80, 24, -80));
+        assert_eq!((redlight[1].x, redlight[1].z, redlight[1].rotation), (112, -80, 1));
+        assert_eq!((redlight[2].x, redlight[2].z, redlight[2].rotation), (112, -48, 2));
+        assert_eq!((redlight[3].x, redlight[3].z, redlight[3].rotation), (80, -48, -1));
+        let hunters = plan.placements.iter().filter(|p| p.templates[0].contains("hunters")).collect::<Vec<_>>();
+        assert_eq!(hunters.len(), 2);
+        assert_eq!(hunters[0].templates, vec![
+            "contest/contest_hunters_game1",
+            "contest/contest_hunters_game2"
+        ]);
+        assert_eq!((hunters[0].chunk_x, hunters[0].chunk_z, hunters[0].x, hunters[0].y, hunters[0].z), (5, 10, 80, 22, 160));
+    }
 
     #[test]
     fn recovers_cartographer_room_pools_and_fixed_bot_structures_from_source() {
