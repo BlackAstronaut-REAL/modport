@@ -108,6 +108,41 @@ fn texture_value(textures: &Map<String, Value>, names: &[&str]) -> String {
 
 /// Infer MCreator's native block render mode and concrete texture references from
 /// block model/blockstate JSON. This ports the old _mcreator_block_model_info helper.
+fn registry_token_signature(value: &str) -> Vec<String> {
+    let mut tokens = value.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    tokens.sort();
+    tokens
+}
+
+fn matching_blockstate_path(blockstates_root: &Path, registry: &str) -> Option<PathBuf> {
+    let exact = blockstates_root.join(format!("{registry}.json"));
+    if exact.is_file() {
+        return Some(exact);
+    }
+    let wanted = registry_token_signature(registry);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut matches = fs::read_dir(blockstates_root).ok()?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file()
+                || !path.extension().and_then(|value| value.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?;
+            (registry_token_signature(stem) == wanted).then_some(path)
+        })
+        .collect::<Vec<_>>();
+    matches.sort();
+    (matches.len() == 1).then(|| matches.remove(0))
+}
+
 fn mcreator_block_model_info_raw(source_roots: &[PathBuf], source_modid: &str, registry: &str) -> Value {
     let registry = snake_case(registry);
     let mut candidates = Vec::new();
@@ -119,7 +154,7 @@ fn mcreator_block_model_info_raw(source_roots: &[PathBuf], source_modid: &str, r
             candidates.push(block.join(format!("{registry}_inventory.json")));
         }
         for base in asset_namespaces(root, source_modid, "blockstates") {
-            let state = base.join(format!("{registry}.json"));
+            let Some(state) = matching_blockstate_path(&base, &registry) else { continue };
             let Some(payload) = read_json(&state) else { continue };
             for reference in collect_model_refs(&payload) {
                 let model_path = reference.split_once(':').map(|(_, path)| path).unwrap_or(&reference).trim_start_matches('/');
@@ -853,7 +888,8 @@ pub fn source_block_model_render_info(
             let models_root = base.join("models");
             let texture_index = source_texture_index(&base);
             let mut references = Vec::new();
-            let blockstate = base.join("blockstates").join(format!("{registry}.json"));
+            let blockstate = matching_blockstate_path(&base.join("blockstates"), &registry)
+                .unwrap_or_else(|| base.join("blockstates").join(format!("{registry}.json")));
             if let Some(state) = read_json(&blockstate) {
                 references.extend(collect_model_refs(&state));
             }
@@ -985,7 +1021,8 @@ pub fn source_blockstate_native_shape(
             root.join("assets").join(source_modid),
         ];
         for base in bases {
-            let state_path = base.join("blockstates").join(format!("{registry}.json"));
+            let state_path = matching_blockstate_path(&base.join("blockstates"), &registry)
+                .unwrap_or_else(|| base.join("blockstates").join(format!("{registry}.json")));
             let Some(state) = read_json(&state_path) else { continue };
             let mut properties = BTreeMap::<String, BTreeSet<String>>::new();
             collect_variant_property_values(&state, &mut properties);
@@ -1000,7 +1037,10 @@ pub fn source_blockstate_native_shape(
                 )
             });
 
-            let state_shape = if keys.contains("axis") {
+            let state_shape = if registry.ends_with("_double")
+                && !keys.contains("half") && !keys.contains("type") {
+                Some("cube")
+            } else if keys.contains("axis") {
                 Some("pillar")
             } else if keys.contains("facing") && keys.contains("half") && keys.contains("shape") {
                 Some("stairs")
@@ -1101,7 +1141,8 @@ pub fn source_blockstate_integer_property(
             root.join("assets").join(source_modid),
         ];
         for base in bases {
-            let state_path = base.join("blockstates").join(format!("{registry}.json"));
+            let state_path = matching_blockstate_path(&base.join("blockstates"), &registry)
+                .unwrap_or_else(|| base.join("blockstates").join(format!("{registry}.json")));
             let Some(state) = read_json(&state_path) else { continue };
             let mut properties = BTreeMap::<String, BTreeSet<String>>::new();
             collect_variant_property_values(&state, &mut properties);
@@ -1318,7 +1359,8 @@ pub fn copy_source_block_model_resources(
                 continue;
             }
 
-            let blockstate = base.join("blockstates").join(format!("{registry}.json"));
+            let blockstate = matching_blockstate_path(&base.join("blockstates"), &registry)
+                .unwrap_or_else(|| base.join("blockstates").join(format!("{registry}.json")));
             let models_root = base.join("models");
             let texture_index = source_texture_index(&base);
             let mut pending_models = Vec::<String>::new();
@@ -1404,7 +1446,7 @@ pub fn copy_source_block_model_resources(
                         }
                         fs::write(
                             &destination,
-                            format!("{}\\n", serde_json::to_string_pretty(&rewritten)?),
+                            format!("{}\n", serde_json::to_string_pretty(&rewritten)?),
                         ).with_context(|| format!(
                             "Writing reconstructed full-block model {} from slab siblings",
                             destination.display()
@@ -1669,6 +1711,11 @@ mod tests {
             states.join("factory_platform_double.json"),
             br#"{ "variants": { "variant=default": { "model": "demo:block/factory_platform" } } }"#,
         ).unwrap();
+        assert_eq!(
+            source_blockstate_native_shape(&[source.clone()], "demo", "factory_platform_double"),
+            Some("cube"),
+            "a separately registered double slab is a full block, not another SlabBlock"
+        );
         let output = temp.path().join("out_factory_platform_double");
         copy_source_block_model_resources(
             &[source.clone()], "demo", "ported", "factory_platform_double", &output
@@ -1713,11 +1760,11 @@ mod tests {
         ).unwrap();
         let output = temp.path().join("out_empty_hivenite");
         copy_source_block_model_resources(
-            &[source.clone()], "demo", "ported", "empty_hivenite", &output
+            &[source.clone()], "demo", "ported", "hivenite_empty", &output
         ).unwrap();
         let target = output.join("src/main/resources/assets/ported");
         let copied: Value = serde_json::from_slice(
-            &fs::read(target.join("blockstates/empty_hivenite.json")).unwrap()
+            &fs::read(target.join("blockstates/hivenite_empty.json")).unwrap()
         ).unwrap();
         assert!(copied["variants"].get("").is_some());
         assert!(copied["variants"].get("normal").is_none());
