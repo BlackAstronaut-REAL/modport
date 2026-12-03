@@ -442,7 +442,11 @@ public final class ModMachineRecipes {{
         if (inventory.getContainerSize() < 2) return;
         int outputIndex = inventory.getContainerSize() - 1;
         for (Entry recipe : RECIPES) {
-            if (!recipe.machine().equals(machine) || recipe.ingredients().length != outputIndex) continue;
+            int ingredientCount = recipe.ingredients().length;
+            boolean slotCountMatches = recipe.matching().equals("unordered_catalyst")
+                    ? ingredientCount + 1 == outputIndex
+                    : ingredientCount == outputIndex;
+            if (!recipe.machine().equals(machine) || !slotCountMatches) continue;
             int[] consumeFrom = match(recipe, inventory, outputIndex);
             if (consumeFrom == null) continue;
             ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
@@ -576,6 +580,37 @@ mod tests {
         assert_eq!(recipes[0].matching_mode, "unordered");
         assert_eq!(recipes[0].ingredients[0].item.as_deref(), Some("newmod:power_control_disc"));
         assert_eq!(recipes[0].result_item, "newmod:module_power");
+    }
+
+    #[test]
+    fn generated_runtime_preserves_hybrid_and_catalyst_recipe_modes() {
+        let recipes = vec![
+            NativeMachineRecipePlan {
+                machine_id: "modulator".into(), source_recipe_class: "ModulatorRecipes".into(),
+                source_path: "ModulatorRecipes.java".into(), recipe_id: "modulator_prime_helmet".into(),
+                ingredients: (0..6).map(|index| NativeMachineIngredient {
+                    item: Some(format!("newmod:item_{index}")), count: 1,
+                }).collect(),
+                result_item: "newmod:prime_helmet".into(), result_count: 1,
+                matching_mode: "hybrid".into(), associated_blocks: vec!["modulator".into()],
+                gui_slot_count: 7, runtime_supported: true, warnings: Vec::new(),
+            },
+            NativeMachineRecipePlan {
+                machine_id: "module_creator".into(), source_recipe_class: "ModuleCreatorRecipes".into(),
+                source_path: "ModuleCreatorRecipes.java".into(), recipe_id: "module_creator_power".into(),
+                ingredients: (0..3).map(|index| NativeMachineIngredient {
+                    item: Some(format!("newmod:ingredient_{index}")), count: 1,
+                }).collect(),
+                result_item: "newmod:module_power".into(), result_count: 1,
+                matching_mode: "unordered_catalyst".into(), associated_blocks: vec!["module_creator".into()],
+                gui_slot_count: 5, runtime_supported: true, warnings: Vec::new(),
+            },
+        ];
+        let java = generate_machine_recipe_runtime_java("com.example", &recipes);
+        assert!(java.contains("\"hybrid\""));
+        assert!(java.contains("\"unordered_catalyst\""));
+        assert!(java.contains("ingredientCount + 1 == outputIndex"));
+        assert!(java.contains("consumed[inputCount - 1] = 1"));
     }
 
     #[test]
