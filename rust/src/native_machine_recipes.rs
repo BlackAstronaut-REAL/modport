@@ -390,7 +390,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 
 public final class ModMachineRecipes {{
-    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, boolean unordered) {{}}
+    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching) {{}}
     private static final List<Entry> RECIPES = new ArrayList<>();
     static {{
 "#);
@@ -481,7 +481,7 @@ public final class ModMachineRecipes {{
             String item = expected[ingredient];
             if (item == null || item.isEmpty()) continue;
             int remaining = required[ingredient];
-            for (int slot = 0; slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
+            for (int slot = firstIngredient; slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
                 ItemStack stack = inventory.getItem(slot);
                 if (!stack.isEmpty() && key(stack).equals(item)) {
                     int available = stack.getCount() - consumed[slot];
