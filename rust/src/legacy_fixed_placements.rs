@@ -518,7 +518,7 @@ mod tests {
             "Redlight's four base arenas should be recovered"
         );
         assert!(
-            placements.iter().any(|p| p.template == "contest/holodeckpiece"),
+            placements.iter().any(|p| p.template == "holodeckpiece"),
             "the Holodeck's repeated template pieces should be recovered"
         );
         assert!(
