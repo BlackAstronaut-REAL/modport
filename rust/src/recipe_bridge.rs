@@ -1078,7 +1078,7 @@ pub fn source_field_registered_names(
         r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).expect("static legacy item constructor assignment regex");
     let class_name_pattern = crate::regex_cache::cached_regex(
-        r"\\bclass\\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("static Java class name regex");
     for path in &java_files {
         let Ok(bytes) = fs::read(path) else { continue };
