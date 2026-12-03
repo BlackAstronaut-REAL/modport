@@ -7908,7 +7908,7 @@ mod tests {
             warnings: Vec::new(),
          behavior: Default::default(), };
         let generated = generate_entities_java(
-            "com.example.converted", "converted", &[entity], &[]
+            "com.example.converted", "converted", &[entity], &[], &[]
         );
         assert!(generated.contains("MobCategory.MONSTER"));
         assert!(!generated.contains("MobCategory::MONSTER"));
@@ -7938,7 +7938,7 @@ mod tests {
          behavior: Default::default(), }];
 
         let generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &entities, &[], &[]
+            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[]
         );
 
         assert!(generated.contains("package com.example.converted.client;"));
