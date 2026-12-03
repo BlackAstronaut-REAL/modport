@@ -1340,6 +1340,56 @@ mod java_recipe_tests {
     }
 
     #[test]
+    fn recovers_legacy_smelting_calls_and_mcp_potion_aliases() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("CustomRecipes.java"), r#"
+            class CustomRecipes {
+                void register() {
+                    GameRegistry.addSmelting(ItemInit.honeyJar, new ItemStack(ItemInit.amber), 0.7F);
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("honeyJar".to_owned(), std::collections::BTreeSet::from(["honey_jar".to_owned()])),
+            ("amber".to_owned(), std::collections::BTreeSet::from(["amber".to_owned()])),
+        ]);
+        let recovered = java_recipe_payloads(&[temp.path().to_path_buf()], "demo", &fields, &BTreeMap::new());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].name, "smelting_honey_jar");
+        assert_eq!(recovered[0].payload["type"], "minecraft:smelting");
+        assert_eq!(recovered[0].payload["ingredient"]["item"], "CUSTOM:honey_jar");
+        assert_eq!(recovered[0].payload["result"], "CUSTOM:amber");
+        assert_eq!(recovered[0].payload["experience"], 0.7);
+        assert_eq!(normalize_java_item_ref("Items.field_151068_bn"), "Items.POTION");
+    }
+
+    #[test]
+    fn recovers_qualified_legacy_brewing_registry_calls() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("CustomBrewingRecipes.java"), r#"
+            class CustomBrewingRecipes {
+                void register() {
+                    BrewingRecipeRegistry.addRecipe(
+                        new ItemStack(Items.field_151068_bn),
+                        new ItemStack(ItemInit.explosiveSack),
+                        new ItemStack(ItemInit.firebloodSolution));
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("explosiveSack".to_owned(), std::collections::BTreeSet::from(["explosive_sack".to_owned()])),
+            ("firebloodSolution".to_owned(), std::collections::BTreeSet::from(["fireblood_solution".to_owned()])),
+        ]);
+        let recovered = java_brewing_recipe_payloads(&[temp.path().to_path_buf()], "demo", &fields, &BTreeMap::new());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].input, "Items.POTION");
+        assert_eq!(recovered[0].ingredient, "CUSTOM:explosive_sack");
+        assert_eq!(recovered[0].result, "CUSTOM:fireblood_solution");
+    }
+
+    #[test]
     fn derives_registry_names_from_modern_deferred_register_fields() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
