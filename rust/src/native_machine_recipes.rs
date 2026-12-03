@@ -32,6 +32,9 @@ pub struct NativeMachineRecipePlan {
     pub result_count: u32,
     pub matching_mode: String,
     pub catalyst_item: Option<String>,
+    pub fuel_item: Option<String>,
+    pub fuel_burn_ticks: u32,
+    pub cook_ticks: u32,
     pub associated_blocks: Vec<String>,
     pub gui_slot_count: usize,
     pub runtime_supported: bool,
@@ -220,6 +223,38 @@ fn matching_mode(source: &str, ingredient_count: usize) -> String {
     if ingredient_count == 1 { "ordered".to_owned() } else { "ordered".to_owned() }
 }
 
+fn java_method_body(source: &str, method: &str) -> Option<String> {
+    use crate::source::java::extract_balanced;
+    let pattern = Regex::new(&format!(
+        r"(?s)\b{}\s*\([^)]*\)\s*\{{",
+        regex::escape(method)
+    )).ok()?;
+    let matched = pattern.find(source)?;
+    let open = matched.end().saturating_sub(1);
+    extract_balanced(source, open, '{', '}').ok().map(|(body, _)| body)
+}
+
+fn fuel_machine_settings(
+    source: &str,
+    fields: &BTreeMap<String, BTreeSet<String>>,
+    exact: &BTreeMap<String, String>,
+    source_modid: &str,
+    target_modid: &str,
+) -> Option<(String, u32, u32)> {
+    let burn_body = java_method_body(source, "getItemBurnTime")?;
+    let fuel_match = Regex::new(
+        r"(?s)==\s*(ItemInit\.[A-Za-z_$][A-Za-z0-9_$]*)\s*\?\s*(\d+)\s*:\s*0"
+    ).ok()?.captures(&burn_body)?;
+    let fuel_expression = fuel_match.get(1)?.as_str();
+    let fuel_ticks = fuel_match.get(2)?.as_str().parse::<u32>().ok()?;
+    let fuel_item = resolve_item_expression(fuel_expression, fields, exact, source_modid, target_modid)?;
+    let cook_body = java_method_body(source, "getCookTime")?;
+    let cook_ticks = Regex::new(r"\breturn\s+(\d+)\s*;").ok()?
+        .captures(&cook_body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    if fuel_ticks == 0 || cook_ticks == 0 { return None; }
+    Some((fuel_item, fuel_ticks, cook_ticks))
+}
+
 fn parse_recipe_array(raw: &str) -> Option<Vec<String>> {
     use crate::source::java::extract_balanced;
     let open = raw.find('{')?;
@@ -281,6 +316,9 @@ fn parse_recipe_declarations(
             result_count: 1,
             matching_mode: mode,
             catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 0,
             associated_blocks: Vec::new(),
             gui_slot_count: 0,
             runtime_supported: false,
@@ -377,11 +415,35 @@ pub fn discover_native_machine_recipes(
                 }
             }
             let has_extra_catalyst = linked.matching_mode == "unordered_catalyst";
+            if linked.ingredients.len() == 1 && linked.gui_slot_count == 3 {
+                let tile_source = block_entity_bindings.iter()
+                    .find(|(_, blocks)| blocks.iter().any(|block| gui.associated_blocks.contains(block)))
+                    .and_then(|(source_class, _)| {
+                        let simple = source_class.rsplit('.').next().unwrap_or(source_class);
+                        sources.iter().find(|(name, _, _)| name == simple)
+                    })
+                    .map(|(_, _, source)| source.as_str());
+                if let Some(tile_source) = tile_source {
+                    if let Some((fuel, burn_ticks, cook_ticks)) = fuel_machine_settings(
+                        tile_source, &fields, &exact, source_modid, target_modid
+                    ) {
+                        linked.matching_mode = "fuel_smelting".to_owned();
+                        linked.fuel_item = Some(fuel);
+                        linked.fuel_burn_ticks = burn_ticks;
+                        linked.cook_ticks = cook_ticks;
+                    }
+                }
+            }
+            let fuel_supported = linked.matching_mode == "fuel_smelting"
+                && linked.fuel_item.is_some()
+                && linked.fuel_burn_ticks > 0
+                && linked.cook_ticks > 0
+                && linked.gui_slot_count == 3;
             let sequence_supported = linked.matching_mode == "sequence"
                 && linked.ingredients.len() == 9
                 && input_slots == 3
                 && has_selection_sequence_buttons(gui);
-            linked.runtime_supported = sequence_supported
+            linked.runtime_supported = fuel_supported || sequence_supported
                 || (matches!(linked.matching_mode.as_str(), "ordered" | "unordered" | "hybrid" | "unordered_catalyst")
                     && (linked.ingredients.len() == input_slots || has_extra_catalyst) && input_slots > 0);
             if !linked.runtime_supported {
@@ -415,6 +477,9 @@ pub fn write_machine_recipe_resources(
             "count": recipe.result_count,
             "matching": recipe.matching_mode,
             "catalyst": recipe.catalyst_item,
+            "fuel": recipe.fuel_item,
+            "fuel_burn_ticks": recipe.fuel_burn_ticks,
+            "cook_ticks": recipe.cook_ticks,
             "runtime_supported": recipe.runtime_supported
         });
         fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&payload)?))?;
@@ -443,10 +508,12 @@ public final class ModMachineRecipes {{
         let ingredients = recipe.ingredients.iter().map(|ingredient| format!("\"{}\"", ingredient.item.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
         let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
         body.push_str(&format!(
-            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\", \"{catalyst}\"));\n",
+            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\", \"{catalyst}\", \"{fuel}\", {fuel_ticks}, {cook_ticks}));\n",
             machine = recipe.machine_id, ingredients = ingredients, counts = counts,
             result = recipe.result_item, count = recipe.result_count, matching = recipe.matching_mode,
-            catalyst = recipe.catalyst_item.as_deref().unwrap_or("")
+            catalyst = recipe.catalyst_item.as_deref().unwrap_or(""),
+            fuel = recipe.fuel_item.as_deref().unwrap_or(""),
+            fuel_ticks = recipe.fuel_burn_ticks, cook_ticks = recipe.cook_ticks
         ));
     }
     body.push_str(r#"    }
@@ -457,17 +524,22 @@ public final class ModMachineRecipes {{
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
     }
 
-    public static void tick(String machine, SimpleContainer inventory) {
-        if (inventory.getContainerSize() < 2) return;
+    public static boolean tick(String machine, SimpleContainer inventory, int[] machineState) {
+        if (inventory.getContainerSize() < 2) return false;
         int outputIndex = inventory.getContainerSize() - 1;
         for (Entry recipe : RECIPES) {
+            if (!recipe.machine().equals(machine)) continue;
+            if (recipe.matching().equals("fuel_smelting")) {
+                if (tickFuel(recipe, inventory, machineState)) return true;
+                continue;
+            }
             int ingredientCount = recipe.ingredients().length;
             boolean slotCountMatches = !recipe.matching().equals("sequence") && (
                     recipe.matching().equals("unordered_catalyst")
                         ? ingredientCount + 1 == outputIndex
                         : ingredientCount == outputIndex
             );
-            if (!recipe.machine().equals(machine) || !slotCountMatches) continue;
+            if (!slotCountMatches) continue;
             int[] consumeFrom = match(recipe, inventory, outputIndex);
             if (consumeFrom == null) continue;
             ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
@@ -483,8 +555,53 @@ public final class ModMachineRecipes {{
             if (output.isEmpty()) inventory.setItem(outputIndex, new ItemStack(item, recipe.resultCount()));
             else output.grow(recipe.resultCount());
             inventory.setChanged();
-            return;
+            return true;
         }
+        return false;
+    }
+
+    private static boolean tickFuel(Entry recipe, SimpleContainer inventory, int[] state) {
+        if (inventory.getContainerSize() != 3 || state == null || state.length < 4) return false;
+        ItemStack input = inventory.getItem(0);
+        ItemStack fuel = inventory.getItem(1);
+        ItemStack output = inventory.getItem(2);
+        String expected = recipe.ingredients().length == 0 ? "" : recipe.ingredients()[0];
+        if (input.isEmpty() || expected.isEmpty() || !key(input).equals(expected)) return false;
+        ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
+        ResourceLocation fuelId = ResourceLocation.tryParse(recipe.fuel());
+        if (resultId == null || fuelId == null) return false;
+        var resultItem = BuiltInRegistries.ITEM.get(resultId);
+        var fuelItem = BuiltInRegistries.ITEM.get(fuelId);
+        if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(resultItem))) {
+            state[2] = 0;
+            return true;
+        }
+        if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) {
+            state[2] = 0;
+            return true;
+        }
+
+        if (state[0] <= 0 && !fuel.isEmpty() && fuel.is(fuelItem)) {
+            fuel.shrink(1);
+            state[0] = recipe.fuelTicks();
+            state[1] = recipe.fuelTicks();
+            inventory.setChanged();
+        }
+        if (state[0] <= 0) {
+            state[2] = Math.max(0, state[2] - 2);
+            return false;
+        }
+
+        state[0]--;
+        state[2]++;
+        if (state[2] >= recipe.cookTicks()) {
+            state[2] = 0;
+            input.shrink(1);
+            if (output.isEmpty()) inventory.setItem(2, new ItemStack(resultItem, recipe.resultCount()));
+            else output.grow(recipe.resultCount());
+            inventory.setChanged();
+        }
+        return true;
     }
 
     public static boolean tickSequence(String machine, SimpleContainer inventory, int[] sequence, int sequenceSize) {
@@ -723,7 +840,7 @@ mod tests {
                     item: Some(format!("newmod:item_{index}")), count: 1,
                 }).collect(),
                 result_item: "newmod:prime_helmet".into(), result_count: 1,
-                matching_mode: "hybrid".into(), catalyst_item: None, associated_blocks: vec!["modulator".into()],
+                matching_mode: "hybrid".into(), catalyst_item: None, fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0, associated_blocks: vec!["modulator".into()],
                 gui_slot_count: 7, runtime_supported: true, warnings: Vec::new(),
             },
             NativeMachineRecipePlan {
@@ -733,7 +850,7 @@ mod tests {
                     item: Some(format!("newmod:ingredient_{index}")), count: 1,
                 }).collect(),
                 result_item: "newmod:module_power".into(), result_count: 1,
-                matching_mode: "unordered_catalyst".into(), catalyst_item: Some("newmod:module_container".into()), associated_blocks: vec!["module_creator".into()],
+                matching_mode: "unordered_catalyst".into(), catalyst_item: Some("newmod:module_container".into()), fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0, associated_blocks: vec!["module_creator".into()],
                 gui_slot_count: 5, runtime_supported: true, warnings: Vec::new(),
             },
         ];
@@ -743,8 +860,29 @@ mod tests {
         assert!(java.contains("ingredientCount + 1 == outputIndex"));
         assert!(java.contains("consumed[inputCount - 1] = 1"));
         assert!(java.contains("!key(catalyst).equals(recipe.catalyst())"));
+        assert!(java.contains("private static boolean tickFuel"));
+        assert!(java.contains("state[2] >= recipe.cookTicks()"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("consume[sequence[step]]++"));
+    }
+
+    #[test]
+    fn extracts_fuel_and_cook_durations_from_legacy_tile_entities() {
+        let source = r#"
+            class TileEntityNicroniumInfuser {
+                private int getCookTime(ItemStack stack) { return 1500; }
+                private static int getItemBurnTime(ItemStack fuel) {
+                    return fuel.getItem() == ItemInit.powerfulPolarcronite ? 1000 : 0;
+                }
+            }
+        "#;
+        let fields = BTreeMap::from([
+            ("powerfulPolarcronite".to_owned(), BTreeSet::from(["powerful_polarcronite".to_owned()])),
+        ]);
+        let result = fuel_machine_settings(
+            source, &fields, &BTreeMap::new(), "lostinfinity", "lostinfinity"
+        ).unwrap();
+        assert_eq!(result, ("lostinfinity:powerful_polarcronite".into(), 1000, 1500));
     }
 
     #[test]
@@ -756,7 +894,7 @@ mod tests {
                 NativeMachineIngredient { item: Some("newmod:ore".into()), count: 2 },
                 NativeMachineIngredient { item: None, count: 0 },
             ],
-            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(), catalyst_item: None,
+            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(), catalyst_item: None, fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0,
             associated_blocks: vec!["press".into()], gui_slot_count: 3, runtime_supported: true, warnings: Vec::new(),
         };
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
