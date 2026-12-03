@@ -10056,6 +10056,8 @@ mod sequence_gui_tests {
         assert!(crate::native_gui::has_selection_sequence_buttons(&gui));
         let menu = generate_menu_registry_java("com.example", &[gui.clone()]);
         assert!(menu.contains("target.addSequenceValue(id)"));
+        assert!(menu.find("this.addSlot(new Slot(playerInventory").unwrap() < menu.find("public boolean clickMenuButton").unwrap());
+        assert!(menu.contains("        }\n\n        @Override\n        public boolean clickMenuButton"));
         assert!(menu.contains("target.resetSequence()"));
         let screen = generate_screens_java("com.example", "example", &[gui]);
         assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 0)"));
