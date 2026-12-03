@@ -496,12 +496,28 @@ fn cave_registry_id(class_name: &str) -> String {
     out.trim_matches('_').to_owned()
 }
 
+fn fallback_block_field_id(field: &str) -> String {
+    let mut value = String::new();
+    for (index, ch) in field.chars().enumerate() {
+        if ch.is_ascii_uppercase() && index > 0 {
+            value.push('_');
+        }
+        if ch.is_ascii_alphanumeric() {
+            value.push(ch.to_ascii_lowercase());
+        } else if !value.ends_with('_') {
+            value.push('_');
+        }
+    }
+    value.trim_matches('_').to_owned()
+}
+
 /// Recover a custom MapGenCaves subclass that is declared beside a recovered
 /// octave-noise generator. This is source-driven: class names are only used to
 /// locate the companion file; the replacement/floor behavior comes from the
 /// method bodies and block-holder constructor arguments.
 pub fn scan_legacy_cave_generators(
     roots: &[PathBuf],
+    index: &CompiledRegistryIndex,
     noise_plans: &[LegacyNoisePlan],
     target_modid: &str,
 ) -> Vec<LegacyCavePlan> {
@@ -560,8 +576,10 @@ pub fn scan_legacy_cave_generators(
                 let (Some(allowed_field), Some((floor_y, floor_field))) =
                     (allowed_field, floor_field_and_y) else { continue };
 
-                let Some(allowed_block) = source_static_block_registry_id(roots, &owner, &allowed_field) else { continue };
-                let Some(below_floor_block) = source_static_block_registry_id(roots, &owner, &floor_field) else { continue };
+                let allowed_block = static_block_registry_id(index, roots, &owner, &allowed_field)
+                    .unwrap_or_else(|| fallback_block_field_id(&allowed_field));
+                let below_floor_block = static_block_registry_id(index, roots, &owner, &floor_field)
+                    .unwrap_or_else(|| fallback_block_field_id(&floor_field));
                 if allowed_block.is_empty() || below_floor_block.is_empty() {
                     continue;
                 }
@@ -587,16 +605,182 @@ pub fn scan_legacy_cave_generators(
     plans.into_values().collect()
 }
 
+fn java_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn cave_methods_java(plan: Option<&LegacyCavePlan>) -> String {
+    let Some(plan) = plan else {
+        return r#"    @Override
+    public void applyCarvers(WorldGenRegion level, long seed, RandomState random,
+            net.minecraft.world.level.biome.BiomeManager biomeManager,
+            StructureManager structureManager, ChunkAccess chunk, GenerationStep.Carving step) {}
+"#.to_owned();
+    };
+    format!(r#"    private static final int CAVE_THRESHOLD_X = {threshold};
+    private static final int CAVE_FLOOR_Y = {floor};
+    private static final String CAVE_REPLACEABLE = {replaceable};
+    private static final String CAVE_MURKCORE = {murkcore};
+    private static final String CAVE_WEST_TOP = {west_top};
+    private static final String CAVE_WEST_FILLER = {west_filler};
+    private static final String CAVE_EAST_TOP = {east_top};
+    private static final String CAVE_EAST_FILLER = {east_filler};
+
+    @Override
+    public void applyCarvers(WorldGenRegion level, long seed, RandomState random,
+            net.minecraft.world.level.biome.BiomeManager biomeManager,
+            StructureManager structureManager, ChunkAccess chunk, GenerationStep.Carving step) {{
+        if (step != GenerationStep.Carving.AIR) return;
+        this.carveLegacySeaCaves(level, seed, chunk);
+    }}
+
+    private static BlockState caveState(String id) {{
+        ResourceLocation key = ResourceLocation.tryParse(id);
+        if (key == null) return Blocks.AIR.defaultBlockState();
+        return BuiltInRegistries.BLOCK.getOptional(key)
+            .map(Block::defaultBlockState).orElse(Blocks.AIR.defaultBlockState());
+    }}
+
+    private static boolean isLegacyBlock(BlockState state, String id) {{
+        ResourceLocation key = ResourceLocation.tryParse(id);
+        return key != null && BuiltInRegistries.BLOCK.getOptional(key)
+            .map(state::is).orElse(false);
+    }}
+
+    private void carveLegacySeaCaves(WorldGenRegion level, long worldSeed, ChunkAccess chunk) {{
+        ChunkPos target = chunk.getPos();
+        int targetMinX = target.getMinBlockX();
+        int targetMinZ = target.getMinBlockZ();
+        Random seeder = new Random(worldSeed);
+        long xSeed = seeder.nextLong();
+        long zSeed = seeder.nextLong();
+        for (int sourceX = target.x - 8; sourceX <= target.x + 8; sourceX++) {{
+            for (int sourceZ = target.z - 8; sourceZ <= target.z + 8; sourceZ++) {{
+                Random random = new Random((long)sourceX * xSeed ^ (long)sourceZ * zSeed ^ worldSeed);
+                int tunnels = random.nextInt(random.nextInt(random.nextInt(15) + 1) + 1);
+                if (random.nextInt(7) != 0) tunnels = 0;
+                for (int tunnel = 0; tunnel < tunnels; tunnel++) {{
+                    double x = (double)(sourceX * 16 + random.nextInt(16));
+                    double y = (double)random.nextInt(random.nextInt(120) + 8);
+                    double z = (double)(sourceZ * 16 + random.nextInt(16));
+                    int length = 48 + random.nextInt(65);
+                    float yaw = random.nextFloat() * (float)(Math.PI * 2.0D);
+                    float pitch = (random.nextFloat() - 0.5F) * 0.25F;
+                    double width = random.nextFloat() * 2.0D + random.nextFloat();
+                    if (random.nextInt(10) == 0) width *= random.nextFloat() * random.nextFloat() * 3.0D + 1.0D;
+                    long tunnelSeed = random.nextLong();
+                    if (random.nextInt(4) == 0) {{
+                        this.carveLegacyTunnel(tunnelSeed, chunk, targetMinX, targetMinZ,
+                            x, y, z, yaw, pitch, 4.5D + width, length, false);
+                    }} else {{
+                        this.carveLegacyTunnel(tunnelSeed, chunk, targetMinX, targetMinZ,
+                            x, y, z, yaw, pitch, width, length, true);
+                    }}
+                }}
+            }}
+        }}
+    }}
+
+    private void carveLegacyTunnel(long tunnelSeed, ChunkAccess chunk, int targetMinX,
+            int targetMinZ, double x, double y, double z, float yaw, float pitch,
+            double width, int length, boolean allowBranch) {{
+        Random random = new Random(tunnelSeed);
+        float yawDrift = 0.0F;
+        float pitchDrift = 0.0F;
+        int minBuildY = Math.max(this.minY, chunk.getMinBuildHeight());
+        int maxBuildY = Math.min(this.minY + this.worldHeight, chunk.getMaxBuildHeight());
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int step = 0; step < length; step++) {{
+            double progress = (double)step / (double)Math.max(1, length);
+            double radius = 1.25D + Math.sin(Math.PI * progress) * width;
+            double verticalRadius = Math.max(1.0D, radius * 0.55D);
+            if (allowBranch && step == length / 2 && width > 1.5D) {{
+                this.carveLegacyTunnel(tunnelSeed + 1L, chunk, targetMinX, targetMinZ,
+                    x, y, z, yaw - (float)Math.PI / 2.0F, pitch / 3.0F,
+                    width * 0.62D, Math.max(8, length / 2), false);
+                this.carveLegacyTunnel(tunnelSeed + 2L, chunk, targetMinX, targetMinZ,
+                    x, y, z, yaw + (float)Math.PI / 2.0F, pitch / 3.0F,
+                    width * 0.62D, Math.max(8, length / 2), false);
+                break;
+            }}
+
+            int minX = Math.max(targetMinX, (int)Math.floor(x - radius));
+            int maxX = Math.min(targetMinX + 15, (int)Math.floor(x + radius));
+            int minZ = Math.max(targetMinZ, (int)Math.floor(z - radius));
+            int maxZ = Math.min(targetMinZ + 15, (int)Math.floor(z + radius));
+            int minY = Math.max(minBuildY + 1, (int)Math.floor(y - verticalRadius));
+            int maxY = Math.min(maxBuildY - 1, (int)Math.floor(y + verticalRadius));
+            if (minX <= maxX && minZ <= maxZ && minY <= maxY) {{
+                for (int worldX = minX; worldX <= maxX; worldX++) {{
+                    double dx = ((double)worldX + 0.5D - x) / radius;
+                    if (dx * dx >= 1.0D) continue;
+                    for (int worldZ = minZ; worldZ <= maxZ; worldZ++) {{
+                        double dz = ((double)worldZ + 0.5D - z) / radius;
+                        if (dx * dx + dz * dz >= 1.0D) continue;
+                        boolean foundTop = false;
+                        // The legacy CaveGenerator's biome provider is a fixed-biome
+                        // BiomeProviderSingle, independent of the chunk generator's X split.
+                        String topId = CAVE_WEST_TOP;
+                        String fillerId = CAVE_WEST_FILLER;
+                        for (int worldY = maxY; worldY >= minY; worldY--) {{
+                            double dy = ((double)worldY + 0.5D - y) / verticalRadius;
+                            if (dx * dx + dz * dz + dy * dy >= 1.0D) continue;
+                            pos.set(worldX, worldY, worldZ);
+                            BlockState state = chunk.getBlockState(pos);
+                            if (isLegacyBlock(state, topId)) foundTop = true;
+                            boolean replace = isLegacyBlock(state, CAVE_REPLACEABLE)
+                                || isLegacyBlock(state, topId) || isLegacyBlock(state, fillerId);
+                            if (!replace) continue;
+                            chunk.setBlockState(pos, worldY < CAVE_FLOOR_Y
+                                ? caveState(CAVE_MURKCORE) : Blocks.AIR.defaultBlockState(), false);
+                            if (worldY > minBuildY && foundTop) {{
+                                BlockPos below = pos.below();
+                                BlockState belowState = chunk.getBlockState(below);
+                                if (isLegacyBlock(belowState, fillerId)) {{
+                                    chunk.setBlockState(below, caveState(topId), false);
+                                }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}
+
+            x += Math.cos((double)yaw) * Math.cos((double)pitch) * 1.8D;
+            y += Math.sin((double)pitch) * 1.8D;
+            z += Math.sin((double)yaw) * Math.cos((double)pitch) * 1.8D;
+            yaw += yawDrift * 0.1F;
+            pitch += pitchDrift * 0.1F;
+            pitchDrift *= 0.75F;
+            yawDrift *= 0.75F;
+            pitchDrift += (random.nextFloat() - random.nextFloat()) * random.nextFloat() * 2.0F;
+            yawDrift += (random.nextFloat() - random.nextFloat()) * random.nextFloat() * 4.0F;
+            if (random.nextInt(4) == 0) continue;
+        }}
+    }}
+
+"#,
+        threshold = plan.threshold_block_x,
+        floor = plan.floor_y,
+        replaceable = java_literal(&plan.replaceable_block),
+        murkcore = java_literal(&plan.below_floor_block),
+        west_top = java_literal(&plan.west.top_block),
+        west_filler = java_literal(&plan.west.filler_block),
+        east_top = java_literal(&plan.east.top_block),
+        east_filler = java_literal(&plan.east.filler_block),
+    )
+}
+
 pub fn write_legacy_noise_generator_java(
     output_root: &Path,
     package: &str,
     mod_id: &str,
+    cave_plan: Option<&LegacyCavePlan>,
 ) -> Result<Vec<String>> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
     let worldgen_dir = java_root.join("worldgen");
     fs::create_dir_all(&worldgen_dir)?;
     let path = worldgen_dir.join("LegacyNoiseChunkGenerator.java");
-    fs::write(&path, generate_legacy_noise_generator_java(package, mod_id))
+    fs::write(&path, generate_legacy_noise_generator_java(package, mod_id, cave_plan))
         .with_context(|| format!("writing {}", path.display()))?;
 
     let entrypoint = java_root.join("NeoForgeMod.java");
@@ -625,7 +809,7 @@ pub fn write_legacy_noise_generator_java(
     ])
 }
 
-fn generate_legacy_noise_generator_java(package: &str, mod_id: &str) -> String {
+fn generate_legacy_noise_generator_java(package: &str, mod_id: &str, cave_plan: Option<&LegacyCavePlan>) -> String {
     let template = r#"package @PACKAGE@.worldgen;
 
 import com.mojang.serialization.Codec;
@@ -1405,6 +1589,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
     template
         .replace("@PACKAGE@", package)
         .replace("@MOD_ID@", mod_id)
+        .replace("@CAVE_METHODS@", &cave_methods_java(cave_plan))
 }
 
 #[cfg(test)]
@@ -1533,7 +1718,7 @@ mod tests {
 
     #[test]
     fn generated_native_generator_uses_world_seeded_noise_and_chunk_biome_split() {
-        let source = generate_legacy_noise_generator_java("com.example.demo", "demo");
+        let source = generate_legacy_noise_generator_java("com.example.demo", "demo", None);
         assert!(source.contains("public static void register(IEventBus modEventBus)"));
         assert!(source.contains("randomState.getOrCreateRandomFactory"));
         assert!(source.contains("LegacyOctaves"));

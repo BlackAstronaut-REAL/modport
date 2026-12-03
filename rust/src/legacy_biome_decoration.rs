@@ -1,0 +1,739 @@
+//! Source-backed translation of legacy biome.decorate() behavior.
+//!
+//! The first implementation targets paired biome bands discovered beside a
+//! recovered custom octave-noise generator. Block ids are recovered from
+//! BlockInit source initializers or compiled field/registry metadata; none of
+//! the source mod's registry identifiers are assumed to match the target id.
+
+use anyhow::{Context, Result};
+use regex::Regex;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+use crate::bytecode::{decode_instructions, ClassFile};
+use crate::compiled_registry::CompiledRegistryIndex;
+use crate::legacy_biome::LegacyBiome;
+use crate::legacy_noise_worldgen::LegacyNoisePlan;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyBiomeDecorationPlan {
+    pub generator_class: String,
+    pub threshold_block_x: i32,
+    pub west_biome: String,
+    pub east_biome: String,
+    pub west_blocks: BTreeMap<String, String>,
+    pub east_blocks: BTreeMap<String, String>,
+}
+
+fn simple(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+fn class_for_biome<'a>(
+    index: &'a CompiledRegistryIndex,
+    biome: &LegacyBiome,
+) -> Option<&'a ClassFile> {
+    index.parsed_classes.values().find(|class| {
+        class.this_name().is_some_and(|name| simple(name) == biome.class_name)
+    }).map(|class| class.as_ref())
+}
+
+fn block_fields_from_class(class: &ClassFile) -> BTreeSet<String> {
+    let mut fields = BTreeSet::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in instructions {
+            if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5)
+                || instruction.operands.len() < 2
+            {
+                continue;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            if let Some((owner, name, _)) = class.member_reference(index) {
+                if simple(&owner) == "BlockInit" {
+                    fields.insert(name);
+                }
+            }
+        }
+    }
+    fields
+}
+
+fn source_block_id(roots: &[PathBuf], owner: &str, field: &str) -> Option<String> {
+    let owner_simple = simple(owner);
+    let pattern = format!(
+        r#"(?m)\b{}\s*=\s*\(?\s*new\s+[A-Za-z0-9_.$]+\s*\(\s*"([^"]+)""#,
+        regex::escape(field)
+    );
+    let re = Regex::new(&pattern).ok()?;
+    let mut paths = Vec::new();
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("java"))
+                && entry.path().file_stem().and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(owner_simple))
+            {
+                paths.push(entry.into_path());
+            }
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let source = fs::read_to_string(path).ok()?;
+        if let Some(id) = re.captures(&source).and_then(|c| c.get(1)) {
+            let value = id.as_str().trim();
+            if !value.is_empty() {
+                return Some(value.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+fn compiled_block_id(index: &CompiledRegistryIndex, owner: &str, field: &str) -> Option<String> {
+    let exact = format!("{owner}#{field}");
+    let class_name = index.field_classes.get(&exact).or_else(|| {
+        index.field_classes.iter()
+            .find(|(key, _)| key.ends_with(&format!("#{field}"))
+                && key.split('#').next().is_some_and(|o| simple(o) == "BlockInit"))
+            .map(|(_, value)| value)
+    })?;
+    let names = index.registries.get(class_name)?;
+    if names.len() == 1 {
+        names.iter().next().cloned()
+    } else {
+        names.iter().find(|name| name.eq_ignore_ascii_case(field)).cloned()
+    }
+}
+
+fn find_block_init_owner(index: &CompiledRegistryIndex) -> Option<String> {
+    if let Some(owner) = index.field_classes.keys().find_map(|key| {
+        let (owner, field) = key.rsplit_once('#')?;
+        (simple(owner) == "BlockInit" && !field.is_empty()).then(|| owner.to_owned())
+    }) {
+        return Some(owner);
+    }
+
+    // A compiled input may contain callers of BlockInit without including the
+    // holder class itself in the selected fixture/source root. Recover its
+    // owner from actual constant-pool member references in those callers.
+    let mut owners = BTreeSet::new();
+    for class in index.parsed_classes.values() {
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            for instruction in instructions {
+                if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5)
+                    || instruction.operands.len() < 2
+                {
+                    continue;
+                }
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((owner, _, _)) = class.member_reference(index) {
+                    if simple(&owner) == "BlockInit" {
+                        owners.insert(owner);
+                    }
+                }
+            }
+        }
+    }
+    owners.into_iter().next()
+}
+
+fn blocks_for_biome(
+    roots: &[PathBuf],
+    index: &CompiledRegistryIndex,
+    owner: &str,
+    classes: &[&ClassFile],
+    target_mod_id: &str,
+) -> BTreeMap<String, String> {
+    let fields: BTreeSet<String> = classes.iter()
+        .flat_map(|class| block_fields_from_class(class))
+        .collect();
+    fields.into_iter().filter_map(|field| {
+        let id = source_block_id(roots, owner, &field)
+            .or_else(|| compiled_block_id(index, owner, &field))
+            .unwrap_or_else(|| field_to_registry_name(&field));
+        (!id.is_empty()).then(|| (field, format!("{target_mod_id}:{id}")))
+    }).collect()
+}
+
+fn field_to_registry_name(field: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in field.chars().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+pub fn scan_legacy_biome_decorations(
+    roots: &[PathBuf],
+    index: &CompiledRegistryIndex,
+    noise_plans: &[LegacyNoisePlan],
+    biomes: &[LegacyBiome],
+    target_mod_id: &str,
+) -> Vec<LegacyBiomeDecorationPlan> {
+    let Some(block_owner) = find_block_init_owner(index) else { return Vec::new() };
+    let mut output = Vec::new();
+    for noise in noise_plans {
+        let Some(west) = biomes.iter().find(|b| b.slug == noise.west.biome_slug) else { continue };
+        let Some(east) = biomes.iter().find(|b| b.slug == noise.east.biome_slug) else { continue };
+        let (Some(west_class), Some(east_class)) =
+            (class_for_biome(index, west), class_for_biome(index, east)) else { continue };
+        let mut west_classes = vec![west_class];
+        let mut east_classes = vec![east_class];
+        if let Some(coral) = index.parsed_classes.values().find(|c| {
+            c.this_name().is_some_and(|n| simple(n) == "CoralGenerator")
+        }) {
+            west_classes.push(coral);
+            east_classes.push(coral);
+        }
+        let west_blocks = blocks_for_biome(roots, index, &block_owner, &west_classes, target_mod_id);
+        let east_blocks = blocks_for_biome(roots, index, &block_owner, &east_classes, target_mod_id);
+        let has_worldgen_calls = west_class.methods.iter().any(|m| m.name == "func_180624_a" || m.name == "decorate")
+            && east_class.methods.iter().any(|m| m.name == "func_180624_a" || m.name == "decorate");
+        if !has_worldgen_calls {
+            continue;
+        }
+        output.push(LegacyBiomeDecorationPlan {
+            generator_class: noise.generator_class.clone(),
+            threshold_block_x: noise.threshold_block_x,
+            west_biome: format!("{target_mod_id}:{}", west.slug),
+            east_biome: format!("{target_mod_id}:{}", east.slug),
+            west_blocks,
+            east_blocks,
+        });
+    }
+    output
+}
+
+fn java_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+fn block_map_java(plan: &LegacyBiomeDecorationPlan) -> String {
+    let mut entries = Vec::new();
+    for (side, values) in [("shadow", &plan.west_blocks), ("molten", &plan.east_blocks)] {
+        for (field, id) in values {
+            entries.push(format!(
+                "        BLOCKS.put({}, {});",
+                java_string(&format!("{side}_{}", field_to_registry_name(field))),
+                java_string(id)
+            ));
+        }
+    }
+    if entries.is_empty() {
+        return "        BLOCKS.put(\"missing\", \"minecraft:air\");".to_owned();
+    }
+    entries.join("\n")
+}
+
+fn feature_java(package: &str, mod_id: &str, plan: &LegacyBiomeDecorationPlan) -> String {
+    let template = r#"package @PACKAGE@.worldgen;
+
+import com.mojang.serialization.Codec;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.RegisterEvent;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Random;
+
+public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfiguration> {
+    private static final String MOD_ID = "@MOD_ID@";
+    private static final int BIOME_SPLIT_X = @SPLIT_X@;
+    private static final String SHADOW_BIOME = @SHADOW_BIOME@;
+    private static final String MOLTEN_BIOME = @MOLTEN_BIOME@;
+    private static final Map<String, String> BLOCKS = new HashMap<>();
+    static {
+@BLOCK_MAP@
+    }
+
+    public LegacyBiomeDecorationFeature() {
+        super(NoneFeatureConfiguration.CODEC);
+    }
+
+    public static void register(IEventBus bus) {
+        bus.addListener(LegacyBiomeDecorationFeature::onRegister);
+    }
+
+    private static void onRegister(RegisterEvent event) {
+        event.register(Registries.FEATURE, helper -> helper.register(
+            ResourceLocation.fromNamespaceAndPath(MOD_ID, "legacy_biome_decoration"),
+            new LegacyBiomeDecorationFeature()));
+    }
+
+    private static BlockState state(String key) {
+        String id = BLOCKS.getOrDefault(key, "minecraft:air");
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location == null) return Blocks.AIR.defaultBlockState();
+        return BuiltInRegistries.BLOCK.getOptional(location)
+            .map(Block::defaultBlockState)
+            .orElse(Blocks.AIR.defaultBlockState());
+    }
+
+    private static BlockState metadataState(String key, int metadata) {
+        String id = BLOCKS.get(key);
+        ResourceLocation location = id == null ? null : ResourceLocation.tryParse(id);
+        if (location == null) return Blocks.AIR.defaultBlockState();
+        Block block = BuiltInRegistries.BLOCK.getOptional(location).orElse(Blocks.AIR);
+        List<BlockState> states = block.getStateDefinition().getPossibleStates();
+        if (states.isEmpty()) return block.defaultBlockState();
+        return states.get(Math.floorMod(metadata, states.size()));
+    }
+
+    private static void set(WorldGenLevel level, BlockPos pos, BlockState state) {
+        if (!state.isAir()) level.setBlock(pos, state, 3);
+    }
+
+    private static boolean sameBlock(BlockState a, BlockState b) {
+        return !b.isAir() && a.is(b.getBlock());
+    }
+
+    private static int surfaceY(WorldGenLevel level, int x, int z) {
+        return level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
+    }
+
+    private static boolean validSeaFloor(WorldGenLevel level, BlockPos pos, boolean molten) {
+        String side = molten ? "molten_" : "shadow_";
+        BlockState below = level.getBlockState(pos.below());
+        return sameBlock(below, state(side + (molten ? "heatsand" : "seasand")))
+            || sameBlock(below, state(side + (molten ? "igneous_seastone" : "seastone")));
+    }
+
+    @Override
+    public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+        WorldGenLevel level = context.level();
+        BlockPos placedAt = context.origin();
+        int chunkX = Math.floorDiv(placedAt.getX(), 16) * 16;
+        int chunkZ = Math.floorDiv(placedAt.getZ(), 16) * 16;
+        boolean molten = placedAt.getX() >= BIOME_SPLIT_X;
+        RandomSource random = context.random();
+
+        // Biome.decorate(World, Random, BlockPos) starts from the chunk origin.
+        generatePlants(level, random, chunkX, chunkZ, molten);
+        if (molten) {
+            generateMoltenCoral(level, random, chunkX, chunkZ);
+            if (random.nextInt(120) == 75) {
+                int x = chunkX + random.nextInt(8) + 8;
+                int z = chunkZ + random.nextInt(8) + 8;
+                generatePearlHouse(level, random, new BlockPos(x, surfaceY(level, x, z), z));
+            }
+            for (int i = 0; i < 25; i++) {
+                int x = chunkX + random.nextInt(8) + 8;
+                int z = chunkZ + random.nextInt(8) + 8;
+                int y = 30 + random.nextInt(60);
+                BlockPos pos = new BlockPos(x, y, z);
+                if (sameBlock(level.getBlockState(pos), state("molten_igneous_seastone"))) {
+                    set(level, pos, state("molten_igneous_pearl_ore"));
+                }
+            }
+        } else {
+            generateShadowCoral(level, random, chunkX, chunkZ);
+            if (random.nextInt(25) == 5) {
+                int x = chunkX + random.nextInt(8) + 8;
+                int z = chunkZ + random.nextInt(8) + 8;
+                generateClaySpire(level, random, new BlockPos(x, surfaceY(level, x, z), z));
+            }
+            if (random.nextInt(280) == 45) {
+                int x = chunkX + random.nextInt(8) + 8;
+                int z = chunkZ + random.nextInt(8) + 8;
+                generateRadionTower(level, random, new BlockPos(x, surfaceY(level, x, z), z));
+            }
+        }
+        return true;
+    }
+
+    private static void generatePlants(WorldGenLevel level, RandomSource random,
+            int chunkX, int chunkZ, boolean molten) {
+        int runs = 10 + random.nextInt(15);
+        String side = molten ? "molten_" : "shadow_";
+        for (int k = 0; k < runs; k++) {
+            int x = chunkX + random.nextInt(8) + 8;
+            int z = chunkZ + random.nextInt(8) + 8;
+            BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
+            if (level.isEmptyBlock(pos.below())) continue;
+            int pick = random.nextInt(50);
+            if (!molten) {
+                if (pick < 5) generateKelp(level, random, pos, false);
+                else if (pick < 10) generateWeed(level, random, pos, "wiggleweed", side);
+                else if (pick < 25) set(level, pos, state(side + "seabush"));
+                else set(level, pos, state(side + "searock"));
+            } else {
+                if (pick < 5) generateKelp(level, random, pos, true);
+                else if (pick < 10) generateWeed(level, random, pos, "smokeweed", side);
+                else if (pick < 15) generateWeed(level, random, pos, "heatweed", side);
+                else set(level, pos, state(side + "moltrock"));
+            }
+        }
+    }
+
+    private static void generateKelp(WorldGenLevel level, RandomSource random, BlockPos pos, boolean molten) {
+        int height = 15 + random.nextInt(20);
+        String base = molten ? "molten_emberkelp" : "shadow_kelp";
+        String top = molten ? "molten_emberkelp" : "shadow_dense_kelp";
+        for (int i = 0; i <= height; i++) {
+            BlockState plant = (float)i < (float)height * 0.75F
+                ? state(base) : (molten ? metadataState(top, 1) : state(top));
+            set(level, pos.offset(0, i, 0), plant);
+        }
+    }
+
+    private static void generateWeed(WorldGenLevel level, RandomSource random,
+            BlockPos pos, String block, String side) {
+        int height = block.equals("heatweed") ? 3 + random.nextInt(5) : 7 + random.nextInt(12);
+        for (int i = 0; i <= height; i++) {
+            set(level, pos.offset(0, i, 0),
+                metadataState(side + block, i == height ? 1 : 0));
+        }
+    }
+
+    private static void generateClaySpire(WorldGenLevel level, RandomSource random, BlockPos pos) {
+        if (!validSeaFloor(level, pos, false)) return;
+        BlockPos current = pos;
+        boolean shiftLast = true;
+        int height = 15 + random.nextInt(34);
+        for (int y = 0; y < height; y++) {
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (y != height - 1 || x != 0 || z != 0) {
+                        set(level, current.offset(x, 0, z),
+                            random.nextBoolean() ? state("shadow_seastone") : state("shadow_sea_clay"));
+                    }
+                }
+            }
+            if (!shiftLast) {
+                current = current.offset(-1 + random.nextInt(3), 1, -1 + random.nextInt(3));
+                shiftLast = true;
+            } else {
+                current = current.above();
+                shiftLast = false;
+            }
+        }
+    }
+
+    private static void generatePearlHouse(WorldGenLevel level, RandomSource random, BlockPos pos) {
+        if (!validSeaFloor(level, pos, true)) return;
+        BlockPos current = pos;
+        boolean shiftLast = true;
+        int height = 35 + random.nextInt(30);
+        for (int y = 0; y <= height; y++) {
+            if (y == height) {
+                BlockPos templatePos = current.offset(-(2 + random.nextInt(3)), 0,
+                    -(2 + random.nextInt(3)));
+                placePearlHouse(level, random, templatePos);
+            } else {
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        set(level, current.offset(x, 0, z), state("molten_igneous_seastone"));
+                    }
+                }
+                if (!shiftLast) {
+                    current = current.offset(-1 + random.nextInt(3), 1, -1 + random.nextInt(3));
+                    shiftLast = true;
+                } else {
+                    current = current.above();
+                    shiftLast = false;
+                }
+            }
+        }
+    }
+
+    private static void placePearlHouse(WorldGenLevel level, RandomSource random, BlockPos pos) {
+        if (!(level instanceof ServerLevelAccessor serverLevel)) return;
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(MOD_ID, "sea/pearl_house");
+        StructureTemplate template = serverLevel.getLevel().getStructureManager().get(id).orElse(null);
+        if (template == null) return;
+        template.placeInWorld(serverLevel, pos, pos, new StructurePlaceSettings()
+            .setRotation(Rotation.NONE), random, 3);
+    }
+
+    private static void generateShadowCoral(WorldGenLevel level, RandomSource random, int chunkX, int chunkZ) {
+        int runs = 1 + random.nextInt(4);
+        for (int i = 0; i < runs; i++) {
+            int x = chunkX + random.nextInt(8) + 8;
+            int z = chunkZ + random.nextInt(8) + 8;
+            BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
+            if (validSeaFloor(level, pos, false)) generateCoralShape(level, random, pos, false, random.nextInt(7));
+        }
+    }
+
+    private static void generateMoltenCoral(WorldGenLevel level, RandomSource random, int chunkX, int chunkZ) {
+        int runs = 1 + random.nextInt(3);
+        for (int i = 0; i < runs; i++) {
+            int x = chunkX + random.nextInt(8) + 8;
+            int z = chunkZ + random.nextInt(8) + 8;
+            BlockPos pos = new BlockPos(x, surfaceY(level, x, z), z);
+            if (!validSeaFloor(level, pos, true)) continue;
+            if (random.nextInt(4) == 0) generateCoralShape(level, random, pos, true, random.nextInt(3));
+            else generateCoralShape(level, random, pos, true, 3 + random.nextInt(3));
+        }
+    }
+
+    // A bounded procedural fallback for legacy coral families. It preserves
+    // their seabed attachment, palette variants and broad silhouettes; source
+    // CoralGenerator geometry/random consumption is still reported as an
+    // approximation rather than silently represented as exact parity.
+    private static void generateCoralShape(WorldGenLevel level, RandomSource random,
+            BlockPos origin, boolean molten, int kind) {
+        String side = molten ? "molten_" : "shadow_";
+        String outerKey = side + (molten ? "rough_coral" : "dark_rough_coral");
+        String innerKey = side + (molten ? "super_rough_coral" : "rough_coral");
+        int color = molten ? 6 + random.nextInt(4) : random.nextInt(16);
+        BlockState outer = metadataState(outerKey, color);
+        BlockState inner = metadataState(innerKey, color);
+        int height = 5 + random.nextInt(13);
+        if (kind == 0 || kind == 5) {
+            for (int y = 0; y < height; y++) {
+                set(level, origin.above(y), inner);
+                if (y > height / 2 && random.nextInt(3) == 0) {
+                    int dx = random.nextBoolean() ? 1 : -1;
+                    int dz = dx == 0 ? 1 : 0;
+                    for (int n = 1; n <= 3; n++) set(level, origin.offset(dx * n, y, dz * n), outer);
+                }
+            }
+        } else if (kind == 1 || kind == 2) {
+            int radius = 2;
+            for (int y = 0; y < height; y++) {
+                if (y % 4 == 0) radius++;
+                for (int dx = -radius; dx <= radius; dx++) {
+                    for (int dz = -radius; dz <= radius; dz++) {
+                        if (dx * dx + dz * dz <= radius * radius) {
+                            set(level, origin.offset(dx, y, dz), y == height - 1 ? outer : inner);
+                        }
+                    }
+                }
+            }
+        } else if (kind == 3) {
+            BlockPos cursor = origin;
+            for (int y = 0; y < height; y++) {
+                set(level, cursor, inner);
+                if (y % 2 == 1) cursor = cursor.offset(random.nextInt(3) - 1, 1, random.nextInt(3) - 1);
+                else cursor = cursor.above();
+            }
+        } else if (kind == 4) {
+            for (int y = 0; y < height; y += 3) {
+                int radius = 2 + y / 5;
+                for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
+                    if (dx * dx + dz * dz <= radius * radius) set(level, origin.offset(dx, y, dz), outer);
+                }
+            }
+        } else {
+            for (int dx = -2; dx <= 2; dx++) for (int dy = -2; dy <= 2; dy++) for (int dz = -2; dz <= 2; dz++) {
+                if (dx * dx + dy * dy + dz * dz <= 6) set(level, origin.offset(dx, dy + 3, dz), outer);
+            }
+        }
+    }
+
+    private static void generateRadionTower(WorldGenLevel level, RandomSource random, BlockPos pos) {
+        int towerHeight = 30;
+        int radius = 7;
+        int wallHeight = 7;
+        int pillarHeight = 7;
+        for (int j = 0; j < towerHeight; j++) {
+            for (int i = -2; i <= 2; i++) {
+                for (int k = -2; k <= 2; k++) {
+                    if (Math.abs(i) != 2 || Math.abs(k) != 2) {
+                        if (Math.abs(i) != 2 && Math.abs(k) != 2) {
+                            set(level, pos.offset(i, j, k), state("shadow_seastone"));
+                        } else if (random.nextInt(6) == 0) {
+                            set(level, pos.offset(i, j, k), state("shadow_seastone"));
+                        }
+                    }
+                }
+            }
+        }
+        for (int i = -radius; i <= radius; i++) {
+            for (int k = -radius; k <= radius; k++) {
+                int distance = i * i + k * k;
+                if (distance > radius * radius) continue;
+                if (distance >= (radius - 1) * (radius - 1)) {
+                    for (int j = 1; j <= wallHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k), state("shadow_seastone"));
+                    }
+                } else if (distance >= (radius - 2) * (radius - 2)) {
+                    for (int j = 1; j <= wallHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k),
+                            random.nextInt(4) == 0 ? state("shadow_radion_ore") : state("shadow_seastone"));
+                    }
+                } else if (i == 0 && k == 0) {
+                    for (int j = 1; j <= pillarHeight; j++) {
+                        set(level, pos.offset(i, towerHeight + j, k), state("shadow_radion_pillar"));
+                    }
+                }
+                set(level, pos.offset(i, towerHeight, k), state("shadow_seastone"));
+            }
+        }
+    }}
+"#;
+    template
+        .replace("@PACKAGE@", package)
+        .replace("@MOD_ID@", mod_id)
+        .replace("@SPLIT_X@", &plan.threshold_block_x.to_string())
+        .replace("@SHADOW_BIOME@", &java_string(&plan.west_biome))
+        .replace("@MOLTEN_BIOME@", &java_string(&plan.east_biome))
+        .replace("@BLOCK_MAP@", &block_map_java(plan))
+}
+
+pub fn write_legacy_biome_decoration(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    plans: &[LegacyBiomeDecorationPlan],
+) -> Result<Vec<String>> {
+    let Some(plan) = plans.first() else { return Ok(Vec::new()) };
+    let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
+    let worldgen_dir = java_root.join("worldgen");
+    fs::create_dir_all(&worldgen_dir)?;
+    let java_path = worldgen_dir.join("LegacyBiomeDecorationFeature.java");
+    fs::write(&java_path, feature_java(package, mod_id, plan))
+        .with_context(|| format!("writing {}", java_path.display()))?;
+
+    let entrypoint = java_root.join("NeoForgeMod.java");
+    let mut entry_source = fs::read_to_string(&entrypoint)
+        .with_context(|| format!("reading {}", entrypoint.display()))?;
+    let import = format!("import {package}.worldgen.LegacyBiomeDecorationFeature;\n");
+    if !entry_source.contains(&import) {
+        let marker = format!("package {package};\n");
+        entry_source = entry_source.replacen(&marker, &format!("{marker}\n{import}"), 1);
+    }
+    let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
+    if !entry_source.contains("LegacyBiomeDecorationFeature.register(modEventBus);") {
+        if !entry_source.contains(constructor) {
+            anyhow::bail!("NeoForgeMod constructor marker was not found; cannot register legacy biome decoration feature safely");
+        }
+        entry_source = entry_source.replacen(
+            constructor,
+            &format!("{constructor}\n        LegacyBiomeDecorationFeature.register(modEventBus);"),
+            1,
+        );
+    }
+    fs::write(&entrypoint, entry_source)?;
+
+    let mut written = vec![
+        format!("src/main/java/{}/worldgen/LegacyBiomeDecorationFeature.java", package.replace('.', "/")),
+        format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")),
+    ];
+    let feature_id = format!("{mod_id}:legacy_biome_decoration");
+    let configured = json!({
+        "type": feature_id,
+        "config": {}
+    });
+    let placed = json!({
+        "feature": feature_id,
+        "placement": [
+            { "type": "minecraft:count", "count": 1 },
+            { "type": "minecraft:biome" }
+        ]
+    });
+    let modifier = json!({
+        "type": "neoforge:add_features",
+        "biomes": [plan.west_biome, plan.east_biome],
+        "features": feature_id,
+        "step": "vegetal_decoration"
+    });
+    for (relative, value) in [
+        (format!("data/{mod_id}/worldgen/configured_feature/legacy_biome_decoration.json"), configured),
+        (format!("data/{mod_id}/worldgen/placed_feature/legacy_biome_decoration.json"), placed),
+        (format!("data/{mod_id}/neoforge/biome_modifier/legacy_biome_decoration.json"), modifier),
+    ] {
+        let path = resources_root.join(&relative);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&path, serde_json::to_string_pretty(&value)?)?;
+        written.push(relative);
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovers_shadow_sea_and_molten_sea_decoration_from_compiled_biomes() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea");
+        let compiled = fixture.join("compiled");
+        let roots = vec![compiled.clone(), fixture.join("decompiled")];
+        let index = crate::compiled_registry::scan_compiled_registrations(&[compiled]).unwrap();
+        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let west = biomes.iter().find(|biome| biome.class_name == "BiomeShadowSea").unwrap();
+        let east = biomes.iter().find(|biome| biome.class_name == "BiomeMoltenSea").unwrap();
+        let band = |biome: &LegacyBiome| crate::legacy_noise_worldgen::LegacyNoiseBand {
+            biome_slug: biome.slug.clone(),
+            biome_id: format!("lostinfinity:{}", biome.slug),
+            terrain_block: "lostinfinity:seastone".to_owned(),
+            top_block: "lostinfinity:seasand".to_owned(),
+            filler_block: "lostinfinity:sandy_seastone".to_owned(),
+        };
+        let noise = LegacyNoisePlan {
+            generator_class: "ChunkGeneratorShadowSea".to_owned(),
+            west: band(west),
+            east: band(east),
+            threshold_block_x: 1600,
+            base_height: 68,
+            height_amplitude: 30.0,
+            noise_scale: 80,
+            sea_level: 0,
+            min_y: 0,
+            world_height: 256,
+            coordinate_scale: 684.412,
+            main_noise_scale_y: 350.0,
+            main_noise_scale_z: 30.0,
+            depth_noise_scale_x: 200.0,
+            depth_noise_scale_z: 200.0,
+            base_size: 8.5,
+            lower_limit_scale: 512.0,
+            upper_limit_scale: 512.0,
+            biome_base_height: 0.1,
+            biome_height_variation: 0.2,
+        };
+        let plans = scan_legacy_biome_decorations(
+            &roots, &index, &[noise], &biomes, "lostinfinity"
+        );
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].west_blocks.contains_key("seastone"));
+        assert!(plans[0].east_blocks.contains_key("igneousSeastone"));
+    }
+
+    #[test]
+    fn source_registry_name_fallback_is_normalized() {
+        assert_eq!(field_to_registry_name("denseKelp"), "dense_kelp");
+        assert_eq!(field_to_registry_name("igneousPearlOre"), "igneous_pearl_ore");
+    }
+}

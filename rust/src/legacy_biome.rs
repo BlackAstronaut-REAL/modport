@@ -245,6 +245,19 @@ pub fn relocate_structure_templates(resources_root: &Path) -> Result<Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn shadow_sea_biome_provider_recovers_fixed_shadow_biome() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost_infinity_shadow_sea/compiled");
+        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let biomes = scan_legacy_biomes(&index);
+        assert_eq!(
+            biome_for_provider(&index, "BiomeProviderShadowSea", &biomes).as_deref(),
+            Some("shadowsea")
+        );
+    }
 
     #[test]
     fn relocates_pre_1_13_structure_templates_into_data_structure() {
