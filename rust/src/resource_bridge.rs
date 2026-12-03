@@ -263,6 +263,19 @@ fn normalize_texture_resource(
     }
     let lower_path = path.to_ascii_lowercase();
     let mut candidates = vec![lower_path.clone()];
+    if !lower_path.contains('/') {
+        match default_dir {
+            "block" => {
+                candidates.push(format!("block/{lower_path}"));
+                candidates.push(format!("blocks/{lower_path}"));
+            }
+            "item" => {
+                candidates.push(format!("item/{lower_path}"));
+                candidates.push(format!("items/{lower_path}"));
+            }
+            _ => {}
+        }
+    }
     if let Some(rest) = lower_path.strip_prefix("items/") {
         candidates.push(format!("item/{rest}"));
     } else if let Some(rest) = lower_path.strip_prefix("item/") {
@@ -978,6 +991,40 @@ mod tests {
         assert_eq!(rewritten["textures"]["north"], "newmod:block/own_ore");
     }
 
+
+    #[test]
+    fn resolves_bare_legacy_block_texture_stems_from_plural_texture_folder() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures/Blocks");
+        fs::create_dir_all(&textures).unwrap();
+        for name in ["EmberLeaf", "EmberVine"] {
+            fs::write(textures.join(format!("{name}.PNG")), b"plant texture").unwrap();
+        }
+
+        let block_models = resources.join("assets/newmod/models/block");
+        fs::create_dir_all(&block_models).unwrap();
+        for name in ["emberleaf", "embervine"] {
+            fs::write(
+                block_models.join(format!("{name}.json")),
+                serde_json::to_vec(&json!({
+                    "parent": "minecraft:block/cross",
+                    "textures": { "cross": name }
+                })).unwrap(),
+            ).unwrap();
+        }
+
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 2);
+        for name in ["emberleaf", "embervine"] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                block_models.join(format!("{name}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["cross"], format!("newmod:block/{name}"));
+            assert!(resources.join(format!("assets/newmod/textures/block/{name}.png")).is_file());
+        }
+        assert!(resources.join("assets/newmod/textures/Blocks/EmberLeaf.PNG").is_file());
+        assert!(resources.join("assets/newmod/textures/Blocks/EmberVine.PNG").is_file());
+    }
 
     #[test]
     fn migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths() {
