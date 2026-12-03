@@ -886,6 +886,79 @@ mod tests {
     }
 
     #[test]
+    fn links_fuel_driven_infuser_recipe_to_its_menu_and_tick_settings() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("ItemInit.java"), r#"
+            class ItemInit {
+                static Item nicronium, infusedNicronium, powerfulPolarcronite;
+                void register() {
+                    registerItem(ItemInit.nicronium, "nicronium");
+                    registerItem(ItemInit.infusedNicronium, "infused_nicronium");
+                    registerItem(ItemInit.powerfulPolarcronite, "powerful_polarcronite");
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("NicroniumInfuserRecipes.java"), r#"
+            class NicroniumInfuserRecipes {
+                static void init() {
+                    new Recipe(ItemInit.infusedNicronium, new ItemStack[]{new ItemStack(ItemInit.nicronium)});
+                }
+                public static ItemStack getResult(ItemStack input) {
+                    return new ItemStack(ItemInit.infusedNicronium);
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("TileEntityNicroniumInfuser.java"), r#"
+            class TileEntityNicroniumInfuser {
+                void update() { NicroniumInfuserRecipes.getResult(inventory.get(0)); }
+                private int getCookTime(ItemStack stack) { return 1500; }
+                private static int getItemBurnTime(ItemStack fuel) {
+                    return fuel.getItem() == ItemInit.powerfulPolarcronite ? 1000 : 0;
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("ContainerNicroniumInfuser.java"), r#"
+            class ContainerNicroniumInfuser {
+                void update() { NicroniumInfuserRecipes.getResult(tile.getStackInSlot(0)); }
+            }
+        "#).unwrap();
+        let gui = NativeGuiPlan {
+            key: "nicronium_infuser_nicronium_infuser".into(),
+            source_gui_id: "nicronium_infuser".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiNicroniumInfuser".into(),
+            source_menu_class: "ContainerNicroniumInfuser".into(),
+            source_path: "GuiNicroniumInfuser.java".into(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                crate::native_gui::NativeGuiSlot { index: 0, x: 17, y: 21 },
+                crate::native_gui::NativeGuiSlot { index: 1, x: 17, y: 57 },
+                crate::native_gui::NativeGuiSlot { index: 2, x: 98, y: 39 },
+            ],
+            buttons: Vec::new(),
+            associated_blocks: vec!["nicronium_infuser".into()],
+            warnings: Vec::new(),
+        };
+        let plans = discover_native_machine_recipes(
+            &[root.to_path_buf()],
+            "oldmod",
+            "newmod",
+            &[("TileEntityNicroniumInfuser".into(), vec!["nicronium_infuser".into()])],
+            &[gui],
+        ).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].runtime_supported);
+        assert_eq!(plans[0].matching_mode, "fuel_smelting");
+        assert_eq!(plans[0].fuel_item.as_deref(), Some("newmod:powerful_polarcronite"));
+        assert_eq!(plans[0].fuel_burn_ticks, 1000);
+        assert_eq!(plans[0].cook_ticks, 1500);
+    }
+
+    #[test]
     fn generated_fuel_machine_recipe_contains_fuel_and_cook_configuration() {
         let recipe = NativeMachineRecipePlan {
             machine_id: "nicronium_infuser".into(),
