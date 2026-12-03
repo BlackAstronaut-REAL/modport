@@ -773,3 +773,36 @@ pub fn record_structure_builder(index: &CompiledRegistryIndex, class_simple: &st
     }
     (result.is_some() && !machine.rec.out.blocks.is_empty()).then_some(machine.rec.out)
 }
+
+/// Constructs `class_simple` (its first constructor taking a `World` first, other parameters
+/// zeroed) and returns the block keys held by the named array field, e.g. a flat generator's
+/// `cachedBlockIDs` layer table. `None` entries are empty layers.
+pub fn construct_block_array(index: &CompiledRegistryIndex, class_simple: &str, field: &str) -> Option<Vec<Option<String>>> {
+    let classes: HashMap<&str, &ClassFile> = index.parsed_classes.values()
+        .filter_map(|c| c.this_name().map(|n| (n, &**c))).collect();
+    let class = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class_simple)))?;
+    let ctor = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some() && m.descriptor.starts_with("(Lnet/minecraft/world/World;"))?;
+    let name = class.this_name()?.to_owned();
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: BUILD_STEP_LIMIT, fail: String::new(), rec: Rec { seed: 1, ..Rec::default() } };
+    let receiver = new_obj(&name);
+    let mut args = vec![receiver.clone(), new_obj("net/minecraft/world/World")];
+    let descriptor = &ctor.descriptor;
+    let mut i = descriptor.find(';')? + 1;
+    let bytes = descriptor.as_bytes();
+    while i < bytes.len() && bytes[i] != b')' {
+        match bytes[i] {
+            b'J' => args.push(V::L(1)),
+            b'D' => args.push(V::D(0.0)),
+            b'F' => args.push(V::F(0.0)),
+            b'L' => { while bytes[i] != b';' { i += 1; } args.push(V::Null); }
+            b'[' => { while bytes[i] == b'[' { i += 1; } if bytes[i] == b'L' { while bytes[i] != b';' { i += 1; } } args.push(V::Null); }
+            _ => args.push(V::I(0)),
+        }
+        i += 1;
+    }
+    machine.call(class, ctor, args, 0).ok()?;
+    let V::Obj(o) = receiver else { return None };
+    let V::Arr(arr) = o.borrow().fields.get(field)?.clone() else { return None };
+    let out = arr.borrow().iter().map(|v| block_key(v)).collect();
+    Some(out)
+}

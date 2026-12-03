@@ -37,6 +37,8 @@ pub struct CompiledRegistryIndex {
     /// Registry name -> English display name passed to
     /// `LanguageRegistry.addNameForObject(field, "en_US", "Name")` in bytecode.
     pub registry_display_names: BTreeMap<String, String>,
+    /// Static field name -> registry name for blocks and items registered from that field.
+    pub field_registry: BTreeMap<String, String>,
     /// Decoded class files retained for lambda resolution and downstream exporters.
     pub parsed_classes: HashMap<String, Arc<ClassFile>>,
     /// Original path -> decoded class, matching the winning simple-name class index.
@@ -683,6 +685,7 @@ pub fn scan_compiled_registrations(roots: &[PathBuf]) -> Result<CompiledRegistry
     }
     for (registrations, registry_fields, _) in registration_results {
         for (registry, field) in registry_fields {
+            index.field_registry.entry(field.clone()).or_insert_with(|| registry.clone());
             if let Some(text) = field_unloc.get(&field) {
                 index.registry_unlocalized.entry(registry.clone()).or_insert_with(|| text.clone());
             }

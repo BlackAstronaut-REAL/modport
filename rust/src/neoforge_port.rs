@@ -929,9 +929,13 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                let detected_noise_plans = crate::legacy_noise_worldgen::scan_legacy_noise_generators(
+                let mut detected_noise_plans = crate::legacy_noise_worldgen::scan_legacy_noise_generators(
                     roots, &source_mod_id, &target_mod_id, &index, &dimensions, &biomes, &biome_fields
                 );
+                let bytecode_noise_plans = crate::legacy_bytecode_dimensions::scan_noise_plans(
+                    &index, &dimensions, &biomes, &target_mod_id, &detected_noise_plans
+                );
+                detected_noise_plans.extend(bytecode_noise_plans);
                 let detected_cave_plans = crate::legacy_noise_worldgen::scan_legacy_cave_generators(
                     roots, &index, &detected_noise_plans, &target_mod_id
                 );
@@ -1003,6 +1007,21 @@ pub fn port_to_neoforge(
                 ) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
+                }
+                {
+                    let flats = crate::legacy_bytecode_dimensions::scan_flat_dimensions(&index, &dimensions, &target_mod_id);
+                    if !flats.is_empty() {
+                        match crate::legacy_bytecode_dimensions::write_flat_dimensions(&resources_root, &target_mod_id, &flats) {
+                            Ok(files) => {
+                                warnings.push(format!(
+                                    "{} dimension(s) use a flat layer table recovered from the compiled chunk provider constructor.",
+                                    flats.len()
+                                ));
+                                let _ = files;
+                            }
+                            Err(error) => warnings.push(format!("Could not write flat legacy dimensions: {error:#}")),
+                        }
+                    }
                 }
                 for dim in &dimensions {
                     if let Some(plan) = active_cartographer_plans.iter().find(|plan| {

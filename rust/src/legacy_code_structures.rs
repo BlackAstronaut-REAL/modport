@@ -185,13 +185,18 @@ fn wall(torch: &str) -> &'static str {
     if torch == "torch" { "wall_torch" } else { "redstone_wall_torch" }
 }
 
+/// Target block id (`mod:name`, or `minecraft:name`) for a recorded block key; properties are dropped.
+pub fn block_id_for_key(index: &CompiledRegistryIndex, mod_id: &str, key: &str) -> String {
+    let state = match key.strip_prefix("os:") {
+        Some(field) => os_state(index, field).replace("@mod:", &format!("{mod_id}:")),
+        None => vanilla_state(key, 0),
+    };
+    state.split('[').next().unwrap_or(&state).to_owned()
+}
+
 fn os_state(index: &CompiledRegistryIndex, field: &str) -> String {
-    let class = index.field_classes.iter()
-        .find(|(key, _)| key.ends_with(&format!("#{field}")) && key.starts_with("danger/orespawn/OreSpawnMain"))
-        .map(|(_, class)| class.clone());
-    let name = class.and_then(|c| index.registries.get(&c))
-        .and_then(|names| names.iter().next().cloned());
-    match name {
+    let suffix = format!("#{field}");
+    match index.field_registry.iter().find(|(key, _)| key.ends_with(&suffix) || key.as_str() == field).map(|(_, v)| v) {
         Some(name) => format!("@mod:{name}"),
         None => "minecraft:stone".to_owned(),
     }
