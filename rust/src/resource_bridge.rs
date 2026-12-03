@@ -1075,12 +1075,43 @@ mod tests {
         let structures = source.join("src/main/resources/assets/oldmod/structures");
         fs::create_dir_all(structures.join("rooms")).unwrap();
         fs::create_dir_all(structures.join("predefined")).unwrap();
-        fs::write(structures.join("rooms/entry.nbt"), b"nbt-template").unwrap();
+        let mut palette_entry = std::collections::HashMap::new();
+        palette_entry.insert("Name".to_owned(), fastnbt::Value::String("oldmod:rough_coral".to_owned()));
+        palette_entry.insert("Properties".to_owned(), fastnbt::Value::Compound(std::collections::HashMap::new()));
+        let mut block_entity = std::collections::HashMap::new();
+        block_entity.insert("id".to_owned(), fastnbt::Value::String("oldmod:custom_block_entity".to_owned()));
+        let mut root = std::collections::HashMap::new();
+        root.insert("palette".to_owned(), fastnbt::Value::List(vec![
+            fastnbt::Value::Compound(palette_entry),
+        ]));
+        root.insert("block_entities".to_owned(), fastnbt::Value::List(vec![
+            fastnbt::Value::Compound(block_entity),
+        ]));
+        root.insert("CustomName".to_owned(),
+            fastnbt::Value::String("contains oldmod:rough_coral as plain text".to_owned()));
+        let raw_nbt = fastnbt::to_bytes(&fastnbt::Value::Compound(root)).unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw_nbt).unwrap();
+        fs::write(structures.join("rooms/entry.nbt"), encoder.finish().unwrap()).unwrap();
         fs::write(structures.join("predefined/layout.csv"), "0entry:0:0\n").unwrap();
 
         let copied = copy_source_resources(&source, &output, Some("oldmod"), Some("ported")).unwrap();
         assert!(copied >= 4, "expected both original and migrated structure resources to be counted");
-        assert_eq!(fs::read(output.join("data/ported/structures/rooms/entry.nbt")).unwrap(), b"nbt-template");
+        let migrated_bytes = fs::read(output.join("data/ported/structures/rooms/entry.nbt")).unwrap();
+        assert!(migrated_bytes.starts_with(&[0x1f, 0x8b]), "migrated structure keeps gzip compression");
+        let mut decoder = GzDecoder::new(migrated_bytes.as_slice());
+        let mut decoded_nbt = Vec::new();
+        decoder.read_to_end(&mut decoded_nbt).unwrap();
+        let decoded: fastnbt::Value = fastnbt::from_bytes(&decoded_nbt).unwrap();
+        let fastnbt::Value::Compound(decoded) = decoded else { panic!("expected root compound") };
+        let fastnbt::Value::List(palette) = &decoded["palette"] else { panic!("expected palette list") };
+        let fastnbt::Value::Compound(first_palette_entry) = &palette[0] else { panic!("expected palette entry") };
+        assert_eq!(first_palette_entry["Name"], fastnbt::Value::String("ported:rough_coral".to_owned()));
+        let fastnbt::Value::List(block_entities) = &decoded["block_entities"] else { panic!("expected block-entity list") };
+        let fastnbt::Value::Compound(first_block_entity) = &block_entities[0] else { panic!("expected block entity") };
+        assert_eq!(first_block_entity["id"], fastnbt::Value::String("ported:custom_block_entity".to_owned()));
+        assert_eq!(decoded["CustomName"], fastnbt::Value::String(
+            "contains oldmod:rough_coral as plain text".to_owned()));
         assert_eq!(fs::read_to_string(output.join("data/ported/legacy_grid/predefined/layout.csv")).unwrap(),
             "0entry:0:0\n");
         // Original assets are still preserved for any code that expects them.
