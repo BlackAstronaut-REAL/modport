@@ -543,6 +543,10 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             generatePoleCoral(level, random, origin, molten);
             return;
         }
+        if ((!molten && kind == 1) || (molten && kind == 3)) {
+            generateTubeCoral(level, random, origin, molten);
+            return;
+        }
         if (molten && kind == 1) {
             generateFlatTopCoral(level, random, origin);
             return;
@@ -663,6 +667,76 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             BlockPos child = origin.offset(random.nextInt(5) - 2, 2, random.nextInt(5) - 2);
             generatePlateCoralWithStates(level, random, child, plate, inner, depth + 1);
         }
+    }
+
+    private static void generateTubeCoral(WorldGenLevel level, RandomSource random,
+            BlockPos origin, boolean molten) {
+        String side = molten ? "molten_" : "shadow_";
+        int variant = molten ? 6 + random.nextInt(4) : random.nextInt(16);
+        BlockState outer = metadataState(side + "dark_rough_coral", variant);
+        BlockState inner = metadataState(side + "smooth_coral", variant);
+        int radius = 4 + random.nextInt(5);
+        List<int[]> outerRing = new ArrayList<>();
+        List<int[]> innerRing = new ArrayList<>();
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                int distance = x * x + z * z;
+                if (distance >= 2 && distance <= 5) outerRing.add(new int[] {x, z});
+                else if (distance > 0 && distance < 2) innerRing.add(new int[] {x, z});
+            }
+        }
+        List<BlockPos> starts = new ArrayList<>();
+        starts.add(origin);
+        placeTubeCoral(level, random, origin, 6 + random.nextInt(19), outer, inner,
+            outerRing, innerRing, false);
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                BlockPos candidate = origin.offset(x, 0, z);
+                if (!level.getBlockState(candidate.below()).equals(state(side + (molten ? "heatsand" : "seasand")))) continue;
+                boolean tooClose = false;
+                for (BlockPos start : starts) {
+                    double dx = (double)candidate.getX() - (double)start.getX();
+                    double dz = (double)candidate.getZ() - (double)start.getZ();
+                    if (dx * dx + dz * dz < 25.0D) { tooClose = true; break; }
+                }
+                if (tooClose || random.nextInt(4) != 0) continue;
+                starts.add(candidate);
+                placeTubeCoral(level, random, candidate, 6 + random.nextInt(19),
+                    outer, inner, outerRing, innerRing, true);
+            }
+        }
+    }
+
+    private static void placeTubeCoral(WorldGenLevel level, RandomSource random,
+            BlockPos origin, int height, BlockState outer, BlockState inner,
+            List<int[]> outerRing, List<int[]> innerRing, boolean avoidSameOffset) {
+        int[][] base = {
+            {0,-1,1},{1,-1,1},{-1,-1,1},{0,-1,-1},{1,-1,0},
+            {1,-1,-1},{-1,-1,0},{-1,-1,-1},{0,-1,0},
+            {0,-2,1},{1,-2,0},{0,-2,-1},{-1,-2,0},{0,-2,0}
+        };
+        for (int[] p : base) set(level, origin.offset(p[0], p[1], p[2]), outer);
+        int offsetX = 0, offsetZ = 0, previousX = 0, previousZ = 0;
+        for (int y = 0; y < height; y++) {
+            if (y % 5 == 2) {
+                while (isCoralZigZag(previousX, previousZ, offsetX, offsetZ)
+                        || (avoidSameOffset && previousX == offsetX && previousZ == offsetZ)) {
+                    offsetX = random.nextInt(3) - 1;
+                    offsetZ = random.nextInt(3) - 1;
+                }
+                previousX = offsetX;
+                previousZ = offsetZ;
+            }
+            if (y < height - 1) {
+                for (int[] p : innerRing) set(level, origin.offset(offsetX + p[0], y, offsetZ + p[1]), inner);
+            }
+            for (int[] p : outerRing) set(level, origin.offset(offsetX + p[0], y, offsetZ + p[1]), outer);
+        }
+    }
+
+    private static boolean isCoralZigZag(int firstX, int firstZ, int secondX, int secondZ) {
+        return Math.abs(firstX - secondX) + Math.abs(firstZ - secondZ) != 1
+            || (firstX != secondX && secondZ != firstZ);
     }
 
     private static void generatePoleCoral(WorldGenLevel level, RandomSource random,
@@ -930,6 +1004,8 @@ mod tests {
         assert!(source.contains("private static void generateBrainCoral"));
         assert!(source.contains("private static void generatePlateCoralWithStates"));
         assert!(source.contains("private static void generatePoleCoral"));
+        assert!(source.contains("private static void generateTubeCoral"));
+        assert!(source.contains("private static boolean isCoralZigZag"));
         assert!(source.contains("private static void generateFlatTopCoral"));
         assert!(source.contains("int radius = 8 + shapeRandom.nextInt(8);"));
         assert!(source.contains("distance <= (double)radius * 0.85D ? inner : plate"));
