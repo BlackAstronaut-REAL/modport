@@ -29,6 +29,7 @@ use crate::native_recipe_bridge::{export_native_recipes, NativeRecipeReport};
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
+use crate::native_machine_recipes::{discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
@@ -218,6 +219,7 @@ pub struct NeoForgePortReport {
     pub legacy_item_actions: Vec<LegacyItemActionPlan>,
     pub resource_files_copied: usize,
     pub native_recipes: NativeRecipeReport,
+    pub machine_recipes: Vec<NativeMachineRecipePlan>,
     pub generated_java_files: Vec<String>,
     pub generated_resource_files: Vec<String>,
     pub detected_domains: Vec<String>,
@@ -687,6 +689,21 @@ pub fn port_to_neoforge(
         }
     }
 
+    let machine_entity_bindings: Vec<(String, Vec<String>)> = native_block_entities.iter()
+        .map(|entity| (entity.source_class.clone(), entity.associated_blocks.clone())).collect();
+    let native_machine_recipes = discover_native_machine_recipes(
+        roots, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
+    )?;
+    for recipe in &native_machine_recipes {
+        warnings.extend(recipe.warnings.iter().cloned());
+    }
+    if !native_machine_recipes.is_empty() {
+        let runtime_count = native_machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
+        warnings.push(format!(
+            "Recovered {} legacy custom-machine recipe declaration(s); {} are wired to the generated machine inventory processor, while the rest need source-specific GUI or processing adapters.",
+            native_machine_recipes.len(), runtime_count
+        ));
+    }
 
     let mut armor_stats = compiled_armor_stats(roots)?;
     armor_stats.extend(source_armor_stats(roots));
@@ -806,6 +823,7 @@ pub fn port_to_neoforge(
         &native_entities,
         &native_raw_cube_pickups,
         &native_block_entities,
+        &native_machine_recipes,
         &native_projectile_records,
         &creative_tab_assignments,
         &native_guis,
@@ -817,6 +835,10 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     generated_resource_files.extend(fluid_texture_files);
+    match write_machine_recipe_resources(&resources_root, &target_mod_id, &native_machine_recipes) {
+        Ok(files) => generated_resource_files.extend(files),
+        Err(error) => warnings.push(format!("Could not write recovered machine recipe resources: {error:#}")),
+    }
     match crate::legacy_biome::relocate_structure_templates(&resources_root) {
         Ok(files) if !files.is_empty() => {
             warnings.push(format!(
@@ -1287,6 +1309,7 @@ pub fn port_to_neoforge(
         legacy_item_actions,
         resource_files_copied,
         native_recipes: native_recipes.clone(),
+        machine_recipes: native_machine_recipes.clone(),
         generated_java_files,
         generated_resource_files,
         detected_domains,
@@ -1341,6 +1364,8 @@ pub fn port_to_neoforge(
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
             "recipes": report.native_recipes.generated.len(),
+            "custom_machine_recipes": report.machine_recipes.len(),
+            "runtime_machine_recipes": report.machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count(),
             "resource_files": resource_files_copied
         },
         "recognized_but_pending": {
@@ -3102,6 +3127,7 @@ fn write_native_registries(
     entities: &[EntityMetadata],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
     block_entities: &[NativeBlockEntityPlan],
+    machine_recipes: &[NativeMachineRecipePlan],
     projectiles: &[ProjectileRecord],
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
     guis: &[NativeGuiPlan],
@@ -3143,6 +3169,11 @@ fn write_native_registries(
     }
 
     if !guis.is_empty() {
+        fs::write(
+            registry_root.join("ModMachineRecipes.java"),
+            crate::native_machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
+        )?;
+        generated.push(format!("src/main/java/{}/registry/ModMachineRecipes.java", package.replace('.', "/")));
         fs::write(registry_root.join("ModMenus.java"), generate_menu_registry_java(package, guis))?;
         generated.push(format!("src/main/java/{}/registry/ModMenus.java", package.replace('.', "/")));
         let client_root = java_base.join("client");
@@ -3965,6 +3996,8 @@ fn generate_block_entity_java(package: &str, mod_id: &str, entity: &NativeBlockE
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -3980,7 +4013,10 @@ public final class {class_name} extends BlockEntity {{
     format!(r#"package {package}.blockentity;
 
 import {package}.registry.ModMenus;
+import {package}.registry.ModMachineRecipes;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleContainer;
@@ -3993,7 +4029,13 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class {class_name} extends BlockEntity implements MenuProvider {{
-    private final SimpleContainer guiInventory = new SimpleContainer({slot_count});
+    private final SimpleContainer guiInventory = new SimpleContainer({slot_count}) {{
+        @Override
+        public void setChanged() {{
+            super.setChanged();
+            {class_name}.this.setChanged();
+        }}
+    }};
 
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
@@ -4011,8 +4053,26 @@ public final class {class_name} extends BlockEntity implements MenuProvider {{
             : ContainerLevelAccess.create(this.level, this.worldPosition);
         return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);
     }}
+
+    @Override
+    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
+        super.saveAdditional(tag, registries);
+        tag.put("GuiInventory", this.guiInventory.createTag(registries));
+    }}
+
+    @Override
+    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
+        super.loadAdditional(tag, registries);
+        this.guiInventory.fromTag(tag.getList("GuiInventory", 10), registries);
+    }}
+
+    public void serverTick() {{
+        if (this.level != null && !this.level.isClientSide()) {{
+            ModMachineRecipes.tick("{machine_id}", this.guiInventory);
+        }}
+    }}
 }}
-"#, class_name = entity.generated_class, key = gui.key)
+"#, class_name = entity.generated_class, key = gui.key, machine_id = gui.key)
 }
 
 fn custom_armor_item_class_name(registry_id: &str) -> String {
@@ -5783,6 +5843,13 @@ public final class ModBlocks {{
                 light_opacity_override = light_opacity_override
             ));
             if entity.gui.is_some() {
+                body.push_str(&format!(r#"
+        @Override
+        public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {{
+            if (level.isClientSide()) return null;
+            return (tickerLevel, tickerPos, tickerState, blockEntity) -> (({entity_class}) blockEntity).serverTick();
+        }}
+"#, entity_class = format!("{package}.blockentity.{}", entity.generated_class)));
                 body.push_str(r#"
         @Override
         public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
