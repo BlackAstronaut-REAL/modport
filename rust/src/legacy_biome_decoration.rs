@@ -632,8 +632,9 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
     private static void generatePlateCoral(WorldGenLevel level, RandomSource random,
             BlockPos origin, int minVariant, int maxVariant) {
         int variant = minVariant + random.nextInt(maxVariant - minVariant + 1);
-        BlockState plate = metadataState("shadow_smooth_coral", variant);
-        BlockState inner = metadataState("shadow_light_smooth_coral", variant);
+        String side = maxVariant == 9 ? "molten_" : "shadow_";
+        BlockState plate = metadataState(side + "smooth_coral", variant);
+        BlockState inner = metadataState(side + "light_smooth_coral", variant);
         generatePlateCoralWithStates(level, random, origin, plate, inner, 0);
     }
 
