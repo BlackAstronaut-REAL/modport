@@ -311,7 +311,9 @@ mod tests {
         "#).unwrap();
         let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
         assert!(fields["smolderingGhastTear"].contains("smoldering_ghasttear"));
+        assert!(fields["ItemInit.smolderingGhastTear"].contains("smoldering_ghasttear"));
         assert!(fields["modulePower"].contains("module_power"));
+        assert!(fields["ItemInit.modulePower"].contains("module_power"));
         assert_eq!(
             java_recipe_item_ref("ItemInit.smolderingGhastTear", &fields, &BTreeMap::new(), "lostinfinity"),
             "CUSTOM:smoldering_ghasttear"
@@ -1119,9 +1121,6 @@ pub fn source_field_registered_names(
     let armor_set_assignment = crate::regex_cache::cached_regex(
         r#"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ArmorSet\s*\(\s*"([^"]+)""#
     ).expect("static legacy ArmorSet assignment regex");
-    let class_name_pattern = crate::regex_cache::cached_regex(
-        r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
-    ).expect("static Java class name regex");
     for path in &java_files {
         let Ok(bytes) = fs::read(path) else { continue };
         let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
