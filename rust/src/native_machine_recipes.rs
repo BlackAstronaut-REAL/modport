@@ -785,8 +785,7 @@ mod tests {
         "#).unwrap();
         fs::write(root.join("ItemInit.java"), r#"
             class ItemInit {
-                static Item moduleRange;
-                void register() { registerItem(ItemInit.moduleRange, "module_range"); }
+                static Item moduleRange = new ItemBasicDescription("module_range", Tabs.MODULES);
             }
         "#).unwrap();
         let recipe_source = r#"
