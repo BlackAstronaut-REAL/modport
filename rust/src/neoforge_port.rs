@@ -541,6 +541,19 @@ pub fn port_to_neoforge(
                 ));
                 block.shape = shape.to_owned();
             }
+        } else if let Some((property, minimum, maximum)) =
+            crate::block_model_bridge::source_blockstate_integer_property(
+                roots, &source_mod_id, &block.id
+            )
+        {
+            block.shape = "integer_property".to_owned();
+            block.properties.insert("native_state_property".to_owned(), json!(property));
+            block.properties.insert("native_state_min".to_owned(), json!(minimum));
+            block.properties.insert("native_state_max".to_owned(), json!(maximum));
+            block.warnings.push(format!(
+                "Recovered integer blockstate property '{}={minimum}..{maximum}' from source blockstate JSON; generated a matching IntegerProperty.",
+                property
+            ));
         }
     }
     for item in &mut item_records {
@@ -4949,6 +4962,12 @@ fn generate_blocks_java(
     } else {
         ""
     };
+    let integer_state_imports = if blocks.iter().any(|block| block.shape == "integer_property") {
+        "import net.minecraft.world.level.block.state.properties.IntegerProperty;\n"
+    } else {
+        ""
+    };
+
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
@@ -4985,6 +5004,7 @@ import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 {gravity_imports}
+{integer_state_imports}
 public final class ModBlocks {{
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
 "#);
@@ -5106,7 +5126,8 @@ public final class ModBlocks {{
 
         let entity = block_entities.iter()
             .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
-        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional" | "active");
+        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional" | "active")
+            || block.shape == "integer_property";
         let facing_class = if entity.is_some() {
             generated_entity_block_class(&block.id)
         } else {
@@ -5117,7 +5138,9 @@ public final class ModBlocks {{
         } else {
             facing_class.clone()
         };
-        let facing_members = if is_facing_block {
+        let facing_members = if block.shape == "integer_property" {
+            integer_property_block_members(block)
+        } else if is_facing_block {
             facing_block_members(&block.shape)
         } else {
             String::new()
@@ -5143,7 +5166,9 @@ public final class ModBlocks {{
                 _ => "super(properties);",
             }
         };
-        let block_constructor = if is_facing_block {
+        let block_constructor = if block.shape == "integer_property" {
+            integer_property_block_constructor(&block_class, block)
+        } else if is_facing_block {
             facing_block_constructor(&block_class, &block.shape)
         } else {
             format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
@@ -5479,6 +5504,42 @@ fn generated_entity_block_class(block_id: &str) -> String {
 
 fn generated_facing_block_class(block_id: &str) -> String {
     format!("FacingBlock{}", java_type_identifier(block_id))
+}
+
+fn integer_property_block_spec(block: &BlockRecord) -> (String, i32, i32) {
+    let property = block.properties.get("native_state_property")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty()
+            && value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
+        .unwrap_or("amount")
+        .to_owned();
+    let minimum = block.properties.get("native_state_min")
+        .and_then(Value::as_i64).unwrap_or(0).clamp(0, i32::MAX as i64) as i32;
+    let maximum = block.properties.get("native_state_max")
+        .and_then(Value::as_i64).unwrap_or(15).clamp(minimum as i64, i32::MAX as i64) as i32;
+    (property, minimum, maximum)
+}
+
+fn integer_property_block_members(block: &BlockRecord) -> String {
+    let (property, minimum, maximum) = integer_property_block_spec(block);
+    let constant = property.to_ascii_uppercase();
+    format!(r#"
+        private static final IntegerProperty {constant} = IntegerProperty.create("{property}", {minimum}, {maximum});
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {{
+            builder.add({constant});
+        }}
+"#)
+}
+
+fn integer_property_block_constructor(class_name: &str, block: &BlockRecord) -> String {
+    let (property, minimum, _) = integer_property_block_spec(block);
+    let constant = property.to_ascii_uppercase();
+    format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue({constant}, {minimum}));
+        }}"#)
 }
 
 fn facing_block_members(shape: &str) -> String {
