@@ -1,7 +1,11 @@
 use anyhow::{Context, Result};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -575,10 +579,90 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
     }
 }
 
-/// Moves legacy structure template data into the modern datapack locations
-/// without removing the original asset copies. StructureTemplateManager in
-/// current Minecraft resolves NBT templates from data/<namespace>/structures;
-/// the CSV layout is kept separately as a classpath-readable data resource.
+/// Rewrite namespaced registry identifiers stored inside a legacy structure
+/// template. The block palette and block-entity records are encoded as NBT
+/// string values, so a byte-level replacement would corrupt compressed files
+/// and could also change unrelated strings.
+fn remap_legacy_nbt_namespace(
+    bytes: &[u8],
+    source_modid: &str,
+    target_modid: &str,
+) -> Result<Vec<u8>> {
+    let is_gzip = bytes.starts_with(&[0x1f, 0x8b]);
+    let uncompressed = if is_gzip {
+        let mut decoder = GzDecoder::new(bytes);
+        let mut decoded = Vec::new();
+        decoder.read_to_end(&mut decoded)
+            .context("decompressing legacy structure NBT")?;
+        decoded
+    } else {
+        bytes.to_vec()
+    };
+
+    let mut root: fastnbt::Value = fastnbt::from_bytes(&uncompressed)
+        .context("decoding legacy structure NBT")?;
+    remap_nbt_string_values(&mut root, source_modid, target_modid);
+    let rewritten = fastnbt::to_bytes(&root)
+        .context("encoding migrated structure NBT")?;
+
+    if is_gzip {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&rewritten)
+            .context("compressing migrated structure NBT")?;
+        encoder.finish().context("finishing migrated structure NBT compression")
+    } else {
+        Ok(rewritten)
+    }
+}
+
+fn remap_nbt_string_values(
+    value: &mut fastnbt::Value,
+    source_modid: &str,
+    target_modid: &str,
+) -> usize {
+    match value {
+        fastnbt::Value::String(value) => {
+            let Some(path) = value.strip_prefix(&format!("{source_modid}:")) else {
+                return 0;
+            };
+            *value = format!("{target_modid}:{path}");
+            1
+        }
+        fastnbt::Value::List(values) => values.iter_mut()
+            .map(|value| remap_nbt_string_values(value, source_modid, target_modid))
+            .sum(),
+        fastnbt::Value::Compound(values) => values.values_mut()
+            .map(|value| remap_nbt_string_values(value, source_modid, target_modid))
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn write_migrated_structure_nbt(
+    source: &Path,
+    destination: &Path,
+    source_modid: &str,
+    target_modid: &str,
+) -> Result<bool> {
+    if destination.exists() {
+        return Ok(false);
+    }
+    let bytes = fs::read(source)
+        .with_context(|| format!("reading structure NBT {}", source.display()))?;
+    let migrated = remap_legacy_nbt_namespace(&bytes, source_modid, target_modid)
+        .with_context(|| format!("migrating structure NBT {}", source.display()))?;
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(destination, migrated)
+        .with_context(|| format!("writing migrated structure NBT {}", destination.display()))?;
+    Ok(true)
+}
+
+/// Moves legacy structure template data into the modern datapack locations.
+/// NBT registry identifiers are rewritten from the source namespace to the
+/// target mod id; original asset copies remain available to legacy readers.
+/// The CSV layout is kept separately as a classpath-readable data resource.
 fn migrate_legacy_structure_resources(
     source_root: &Path,
     output_resources: &Path,
@@ -615,7 +699,12 @@ fn migrate_legacy_structure_resources(
         } else {
             continue;
         };
-        copied += copy_if_missing(source, &output_resources.join(destination_relative))? as usize;
+        let destination = output_resources.join(destination_relative);
+        if extension.eq_ignore_ascii_case("nbt") {
+            copied += write_migrated_structure_nbt(source, &destination, source_modid, target_modid)? as usize;
+        } else {
+            copied += copy_if_missing(source, &destination)? as usize;
+        }
     }
     Ok(copied)
 }
