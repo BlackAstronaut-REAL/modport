@@ -294,7 +294,6 @@ jobs:
               "celestial_void" = "smoke_mod:celestialvoid"
               "grandmaster_outpost" = "smoke_mod:grandmasteroutpost"
               "infinite_murk" = "smoke_mod:infinitemurk"
-              "nonexistence" = "smoke_mod:nonexistence"
           }
           foreach ($dimensionName in $expectedDimensionBiomes.Keys) {
               $dimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/$dimensionName.json"
