@@ -535,6 +535,10 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
             generateBrainCoral(level, random, origin);
             return;
         }
+        if (kind == 4) {
+            generatePlateCoral(level, random, origin, molten ? 6 : 0, molten ? 9 : 15);
+            return;
+        }
         String side = molten ? "molten_" : "shadow_";
         String outerKey = side + (molten ? "rough_coral" : "dark_rough_coral");
         String innerKey = side + (molten ? "super_rough_coral" : "rough_coral");
@@ -622,6 +626,33 @@ public final class LegacyBiomeDecorationFeature extends Feature<NoneFeatureConfi
                     }
                 }
             }
+        }
+    }
+
+    private static void generatePlateCoral(WorldGenLevel level, RandomSource random,
+            BlockPos origin, int minVariant, int maxVariant) {
+        int variant = minVariant + random.nextInt(maxVariant - minVariant + 1);
+        BlockState plate = metadataState("shadow_smooth_coral", variant);
+        BlockState inner = metadataState("shadow_light_smooth_coral", variant);
+        generatePlateCoralWithStates(level, random, origin, plate, inner, 0);
+    }
+
+    private static void generatePlateCoralWithStates(WorldGenLevel level, RandomSource random,
+            BlockPos origin, BlockState plate, BlockState inner, int depth) {
+        int radius = 3 + random.nextInt(8);
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                double distance = Math.sqrt((double)(x * x + z * z));
+                if (distance > (double)(radius + 1)) continue;
+                int y = (int)((double)origin.getY()
+                    + (double)radius / 5.2D * Math.cos(distance * Math.PI / (double)radius + Math.PI));
+                set(level, new BlockPos(origin.getX() + x, y, origin.getZ() + z),
+                    distance <= (double)radius * 0.85D ? inner : plate);
+            }
+        }
+        if (depth < 16 && random.nextBoolean()) {
+            BlockPos child = origin.offset(random.nextInt(5) - 2, 2, random.nextInt(5) - 2);
+            generatePlateCoralWithStates(level, random, child, plate, inner, depth + 1);
         }
     }
 
@@ -818,6 +849,8 @@ mod tests {
         assert!(source.contains("generateRadionTower(level, coralRandom, new BlockPos"));
         assert!(source.contains("private static void generateFunnelCoral"));
         assert!(source.contains("private static void generateBrainCoral"));
+        assert!(source.contains("private static void generatePlateCoralWithStates"));
+        assert!(source.contains("distance <= (double)radius * 0.85D ? inner : plate"));
         assert!(source.contains("int height = 10 + random.nextInt(16);"));
         assert!(source.contains("int distance = x * x + Math.round((float)(y * y) * 2.25F) + z * z - radius * radius;"));
         assert!(source.contains("if (kind < 7 && validSeaFloor(level, pos, false))"));
