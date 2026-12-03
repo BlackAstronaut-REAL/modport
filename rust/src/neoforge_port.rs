@@ -4017,10 +4017,14 @@ public final class {class_name} extends BlockEntity {{
     let sequence_enabled = crate::native_gui::has_selection_sequence_buttons(gui);
     let sequence_implements = if sequence_enabled { ", ModSequenceMenuTarget" } else { "" };
     let sequence_fields = if sequence_enabled {
-        "    private final int[] guiSequence = new int[9];\\n    private int guiSequenceSize = 0;\\n".to_owned()
+        r#"    private final int[] guiSequence = new int[9];
+    private int guiSequenceSize = 0;
+"#.to_owned()
     } else { String::new() };
     let sequence_save = if sequence_enabled {
-        "        tag.putIntArray(\\\"GuiSequence\\\", this.guiSequence);\\n        tag.putInt(\\\"GuiSequenceSize\\\", this.guiSequenceSize);\\n".to_owned()
+        r#"        tag.putIntArray("GuiSequence", this.guiSequence);
+        tag.putInt("GuiSequenceSize", this.guiSequenceSize);
+"#.to_owned()
     } else { String::new() };
     let sequence_load = if sequence_enabled {
         r#"        java.util.Arrays.fill(this.guiSequence, 0);
@@ -6216,7 +6220,10 @@ public final class ModScreens {{
                 let mut controls = String::new();
                 for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
                     controls.push_str(&format!(
-                        "            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();\\n            sequenceButton{index}.setAlpha(0.0F);\\n            this.addRenderableWidget(sequenceButton{index});\\n",
+                        r#"            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();
+            sequenceButton{index}.setAlpha(0.0F);
+            this.addRenderableWidget(sequenceButton{index});
+"#,
                         index = button.id, id = button.id, x = button.x, y = button.y, width = button.width, height = button.height
                     ));
                 }
