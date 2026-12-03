@@ -2458,9 +2458,12 @@ mod tests {
 
     #[test]
     fn registry_category_logic_does_not_use_texture_filename_guesses() {
-        assert_eq!(category_order("Weapons"), 2);
-        assert_eq!(category_order("Items"), 5);
+        assert_eq!(category_order("Weapons"), 3);
+        assert_eq!(category_order("Items"), 6);
+        assert_eq!(category_order("Biomes"), 9);
+        assert_eq!(category_order("Dimensions"), 10);
         assert_eq!(compact("red_ant"), "redant");
+        assert_eq!(category_order("textures/items/weapons"), usize::MAX);
     }
 
     #[test]
