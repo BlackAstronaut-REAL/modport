@@ -500,7 +500,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 
 public final class ModMachineRecipes {{
-    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching, String catalyst) {{}}
+    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching, String catalyst, String fuel, int fuelTicks, int cookTicks) {{}}
     private static final List<Entry> RECIPES = new ArrayList<>();
     static {{
 "#);
@@ -565,35 +565,53 @@ public final class ModMachineRecipes {{
         ItemStack input = inventory.getItem(0);
         ItemStack fuel = inventory.getItem(1);
         ItemStack output = inventory.getItem(2);
+        boolean changed = false;
+        if (state[0] > 0) {
+            state[0]--;
+            changed = true;
+        }
+
         String expected = recipe.ingredients().length == 0 ? "" : recipe.ingredients()[0];
-        if (input.isEmpty() || expected.isEmpty() || !key(input).equals(expected)) return false;
+        boolean inputMatches = !input.isEmpty() && !expected.isEmpty() && key(input).equals(expected);
+        if (!inputMatches) {
+            int cooled = Math.max(0, state[2] - 2);
+            changed |= cooled != state[2];
+            state[2] = cooled;
+            return changed;
+        }
+
         ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
         ResourceLocation fuelId = ResourceLocation.tryParse(recipe.fuel());
-        if (resultId == null || fuelId == null) return false;
+        if (resultId == null || fuelId == null) return changed;
         var resultItem = BuiltInRegistries.ITEM.get(resultId);
         var fuelItem = BuiltInRegistries.ITEM.get(fuelId);
         if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(resultItem))) {
+            changed |= state[2] != 0;
             state[2] = 0;
-            return true;
+            return changed;
         }
         if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) {
+            changed |= state[2] != 0;
             state[2] = 0;
-            return true;
+            return changed;
         }
 
         if (state[0] <= 0 && !fuel.isEmpty() && fuel.is(fuelItem)) {
             fuel.shrink(1);
             state[0] = recipe.fuelTicks();
             state[1] = recipe.fuelTicks();
+            changed = true;
             inventory.setChanged();
         }
         if (state[0] <= 0) {
-            state[2] = Math.max(0, state[2] - 2);
-            return false;
+            int cooled = Math.max(0, state[2] - 2);
+            changed |= cooled != state[2];
+            state[2] = cooled;
+            return changed;
         }
 
-        state[0]--;
         state[2]++;
+        changed = true;
         if (state[2] >= recipe.cookTicks()) {
             state[2] = 0;
             input.shrink(1);
@@ -601,7 +619,7 @@ public final class ModMachineRecipes {{
             else output.grow(recipe.resultCount());
             inventory.setChanged();
         }
-        return true;
+        return changed;
     }
 
     public static boolean tickSequence(String machine, SimpleContainer inventory, int[] sequence, int sequenceSize) {
@@ -862,8 +880,37 @@ mod tests {
         assert!(java.contains("!key(catalyst).equals(recipe.catalyst())"));
         assert!(java.contains("private static boolean tickFuel"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
+        assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("consume[sequence[step]]++"));
+    }
+
+    #[test]
+    fn generated_fuel_machine_recipe_contains_fuel_and_cook_configuration() {
+        let recipe = NativeMachineRecipePlan {
+            machine_id: "nicronium_infuser".into(),
+            source_recipe_class: "NicroniumInfuserRecipes".into(),
+            source_path: "NicroniumInfuserRecipes.java".into(),
+            recipe_id: "nicronium_infuser_infused_nicronium".into(),
+            ingredients: vec![NativeMachineIngredient {
+                item: Some("newmod:nicronium".into()), count: 1,
+            }],
+            result_item: "newmod:infused_nicronium".into(),
+            result_count: 1,
+            matching_mode: "fuel_smelting".into(),
+            catalyst_item: None,
+            fuel_item: Some("newmod:powerful_polarcronite".into()),
+            fuel_burn_ticks: 1000,
+            cook_ticks: 1500,
+            associated_blocks: vec!["nicronium_infuser".into()],
+            gui_slot_count: 3,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
+        assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
+        assert!(java.contains("fuel.shrink(1)"));
+        assert!(java.contains("state[2] >= recipe.cookTicks()"));
     }
 
     #[test]
