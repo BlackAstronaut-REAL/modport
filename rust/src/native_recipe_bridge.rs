@@ -10,13 +10,22 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::recipe_bridge::{java_recipe_payloads, recipe_source_files, source_field_registered_names};
+use crate::recipe_bridge::{java_brewing_recipe_payloads, java_recipe_payloads, recipe_source_files, source_field_registered_names};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeRecipeReport {
     pub generated: Vec<String>,
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
+    pub brewing: Vec<NativeBrewingRecipe>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeBrewingRecipe {
+    pub name: String,
+    pub input: String,
+    pub ingredient: String,
+    pub result: String,
 }
 
 pub fn export_native_recipes(
@@ -28,7 +37,7 @@ pub fn export_native_recipes(
     let recipe_root = resources_root.join("data").join(target_modid).join("recipes");
     fs::create_dir_all(&recipe_root)?;
 
-    let mut report = NativeRecipeReport { generated: Vec::new(), skipped: Vec::new(), warnings: Vec::new() };
+    let mut report = NativeRecipeReport { generated: Vec::new(), skipped: Vec::new(), warnings: Vec::new(), brewing: Vec::new() };
     let mut generated_keys = BTreeSet::new();
 
     for source in recipe_source_files(source_roots) {
@@ -92,6 +101,32 @@ pub fn export_native_recipes(
             key.to_string_lossy().replace('\\', "/")
         ));
         report.warnings.extend(recipe.warnings.into_iter().map(|warning| format!("{}: {warning}", recipe.name)));
+    }
+
+    let brewing_field_map = source_field_registered_names(source_roots, source_modid);
+    let empty_registry_map = std::collections::BTreeMap::new();
+    for recipe in java_brewing_recipe_payloads(
+        source_roots, source_modid, &brewing_field_map, &empty_registry_map
+    ) {
+        let rewritten = rewrite_java_recipe_refs(json!({
+            "input": recipe.input,
+            "ingredient": recipe.ingredient,
+            "result": recipe.result
+        }), target_modid);
+        let Some(input) = rewritten.get("input").and_then(Value::as_str) else { continue };
+        let Some(ingredient) = rewritten.get("ingredient").and_then(Value::as_str) else { continue };
+        let Some(result) = rewritten.get("result").and_then(Value::as_str) else { continue };
+        report.brewing.push(NativeBrewingRecipe {
+            name: recipe.name, input: input.to_owned(),
+            ingredient: ingredient.to_owned(), result: result.to_owned(),
+        });
+    }
+    report.brewing.sort_by(|left, right| left.name.cmp(&right.name));
+    if !report.brewing.is_empty() {
+        report.warnings.push(format!(
+            "Recovered {} legacy brewing recipe(s) for native RegisterBrewingRecipesEvent registration.",
+            report.brewing.len()
+        ));
     }
 
     report.generated.sort();
