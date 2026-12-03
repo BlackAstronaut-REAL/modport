@@ -8,7 +8,7 @@
 use anyhow::{Context, Result};
 use regex::Regex;
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -41,25 +41,76 @@ fn class_for_biome<'a>(
     }).map(|class| class.as_ref())
 }
 
-fn block_fields_from_class(class: &ClassFile) -> BTreeSet<String> {
+/// Collect BlockInit fields reachable from the biome's legacy decorate method.
+///
+/// Decoration logic is commonly split across small helpers (coral generators,
+/// spires, plant generators, and template placement helpers). Restricting the
+/// scan to the biome class or to a helper with a particular class name silently
+/// drops those blocks from the generated feature registry map.
+fn block_fields_from_decoration_calls(
+    index: &CompiledRegistryIndex,
+    biome_class: &ClassFile,
+) -> BTreeSet<String> {
     let mut fields = BTreeSet::new();
-    for method in &class.methods {
+    let Some(entry_owner) = biome_class.this_name() else { return fields };
+
+    let mut pending = VecDeque::<(String, String, String)>::new();
+    for method in biome_class.methods.iter().filter(|method| {
+        method.name == "func_180624_a" || method.name == "decorate"
+    }) {
+        pending.push_back((
+            entry_owner.to_owned(),
+            method.name.clone(),
+            method.descriptor.clone(),
+        ));
+    }
+
+    // The parsed-class index contains only classes supplied by the import, but
+    // a hard cap still protects unusually large mods and recursive call graphs.
+    let mut visited = HashSet::<(String, String, String)>::new();
+    const MAX_VISITED_METHODS: usize = 8192;
+
+    while let Some((class_name, method_name, descriptor)) = pending.pop_front() {
+        if visited.len() >= MAX_VISITED_METHODS {
+            break;
+        }
+        if !visited.insert((class_name.clone(), method_name.clone(), descriptor.clone())) {
+            continue;
+        }
+
+        let Some(class) = index.parsed_classes.get(&class_name) else { continue };
+        let Some(method) = class.methods.iter().find(|candidate| {
+            candidate.name == method_name && candidate.descriptor == descriptor
+        }) else { continue };
         let Some(code) = method.code.as_ref() else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
+
         for instruction in instructions {
-            if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5)
-                || instruction.operands.len() < 2
-            {
+            if instruction.operands.len() < 2 {
                 continue;
             }
-            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-            if let Some((owner, name, _)) = class.member_reference(index) {
+            let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((owner, name, target_descriptor)) = class.member_reference(cp_index) else {
+                continue;
+            };
+
+            if matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5) {
                 if simple(&owner) == "BlockInit" {
                     fields.insert(name);
                 }
+                continue;
+            }
+
+            // Follow calls only into classes actually included in the imported
+            // mod. External Minecraft/Forge calls therefore terminate naturally.
+            if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                && index.parsed_classes.contains_key(&owner)
+            {
+                pending.push_back((owner, name, target_descriptor));
             }
         }
     }
+
     fields
 }
 
@@ -150,12 +201,9 @@ fn blocks_for_biome(
     roots: &[PathBuf],
     index: &CompiledRegistryIndex,
     owner: &str,
-    classes: &[&ClassFile],
+    fields: BTreeSet<String>,
     target_mod_id: &str,
 ) -> BTreeMap<String, String> {
-    let fields: BTreeSet<String> = classes.iter()
-        .flat_map(|class| block_fields_from_class(class))
-        .collect();
     fields.into_iter().filter_map(|field| {
         let id = source_block_id(roots, owner, &field)
             .or_else(|| compiled_block_id(index, owner, &field))
@@ -193,16 +241,10 @@ pub fn scan_legacy_biome_decorations(
         let Some(east) = biomes.iter().find(|b| b.slug == noise.east.biome_slug) else { continue };
         let (Some(west_class), Some(east_class)) =
             (class_for_biome(index, west), class_for_biome(index, east)) else { continue };
-        let mut west_classes = vec![west_class];
-        let mut east_classes = vec![east_class];
-        if let Some(coral) = index.parsed_classes.values().find(|c| {
-            c.this_name().is_some_and(|n| simple(n) == "CoralGenerator")
-        }) {
-            west_classes.push(coral);
-            east_classes.push(coral);
-        }
-        let west_blocks = blocks_for_biome(roots, index, &block_owner, &west_classes, target_mod_id);
-        let east_blocks = blocks_for_biome(roots, index, &block_owner, &east_classes, target_mod_id);
+        let west_fields = block_fields_from_decoration_calls(index, west_class);
+        let east_fields = block_fields_from_decoration_calls(index, east_class);
+        let west_blocks = blocks_for_biome(roots, index, &block_owner, west_fields, target_mod_id);
+        let east_blocks = blocks_for_biome(roots, index, &block_owner, east_fields, target_mod_id);
         let has_worldgen_calls = west_class.methods.iter().any(|m| m.name == "func_180624_a" || m.name == "decorate")
             && east_class.methods.iter().any(|m| m.name == "func_180624_a" || m.name == "decorate");
         if !has_worldgen_calls {
