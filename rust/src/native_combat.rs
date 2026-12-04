@@ -33,6 +33,8 @@ pub struct NativeCombatPlan {
     pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
     #[serde(default)]
     pub right_click_max_health_items: Vec<NativeRightClickMaxHealthRule>,
+    #[serde(default)]
+    pub mode_switch_melee_items: Vec<NativeModeSwitchMeleeRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,6 +109,20 @@ pub struct NativeMaxHealthAttackItemRule {
     pub required_stack_boolean_tag: Option<String>,
     #[serde(default)]
     pub mode_toggle_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeModeSwitchMeleeRule {
+    pub registry_name: String,
+    pub mode_tag: String,
+    pub max_health_divisor: u32,
+    #[serde(default)]
+    pub target_y_min: Option<f64>,
+    #[serde(default)]
+    pub area_radius: Option<f32>,
+    pub launch_velocity_y: f32,
+    pub launch_area_radius: Option<f32>,
+    pub launch_attacker: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -480,6 +496,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             hotbar_damage_charge_items: Vec::new(),
             right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                mode_switch_melee_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -509,6 +526,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                mode_switch_melee_items: Vec::new(),
 
         })
     }
@@ -777,6 +795,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                mode_switch_melee_items: Vec::new(),
 
         }));
     }
@@ -800,6 +819,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                mode_switch_melee_items: Vec::new(),
 
         })
     } else {
@@ -2485,6 +2505,135 @@ fn discover_successful_hit_effects(
     effects
 }
 
+fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
+    let methods = source_method_bodies(source);
+    let calls_with_stack = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack(?:\s*,|\s*\))"
+    ).ok()?;
+    let setter_pattern = Regex::new(
+        r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok()?;
+    let getter_pattern = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let mut queue = calls_with_stack.captures_iter(hit_body)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let mut visited = BTreeSet::new();
+    for _depth in 0..4 {
+        let mut next = Vec::new();
+        for method_name in queue {
+            if !visited.insert(method_name.clone()) { continue; }
+            let Some((_, body)) = methods.iter().find(|(name, _)| name == &method_name) else {
+                continue;
+            };
+            if let Some(tag) = setter_pattern.captures(body).and_then(|capture| capture.get(1)) {
+                let tag = tag.as_str();
+                let toggles_value = Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)")
+                    .ok().is_some_and(|pattern| pattern.is_match(body));
+                let has_reader = methods.iter().any(|(_, method_body)| {
+                    getter_pattern.captures_iter(method_body)
+                        .any(|capture| capture.get(1).is_some_and(|read| read.as_str() == tag))
+                });
+                if toggles_value && has_reader { return Some(tag.to_owned()); }
+            }
+            next.extend(calls_with_stack.captures_iter(body)
+                .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+        }
+        queue = next;
+        if queue.is_empty() { break; }
+    }
+    None
+}
+
+fn source_mode_switch_melee_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeModeSwitchMeleeRule> {
+    let filtered = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&filtered);
+    let methods = source_method_bodies(&source);
+    for (name, body) in methods.iter().filter(|(name, _)| is_legacy_hit_hook(name)) {
+        let mode_tag = source_stack_boolean_tag(&source, body)
+            .or_else(|| source_mode_switch_tag(&source, body))?;
+        let toggle_tag = source_mode_switch_tag(&source, body)?;
+        if toggle_tag != mode_tag { continue; }
+        let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        let mut divisor = None;
+        let mut target_y_min = None;
+        for call in damage_call.find_iter(body) {
+            let open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let Some(entity) = arguments.get(1).map(|value| value.trim()) else { continue; };
+            let Some(value) = arguments.get(2).and_then(|value| value.trim().parse::<u32>().ok()) else { continue; };
+            if value == 0 { continue; }
+            let y_pattern = Regex::new(&format!(
+                r"(?is)\b{}\s*\.\s*(?:field_70163_u|getY\s*\(\s*\))\s*>\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?",
+                regex::escape(entity)
+            )).ok()?;
+            target_y_min = y_pattern.captures(body).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value >= -4096.0 && *value <= 4096.0);
+            divisor = Some(value);
+            break;
+        }
+        let divisor = divisor?;
+        let toggle_called = source_mode_switch_tag(&source, body).is_some();
+        if !toggle_called { continue; }
+        let radius_pattern = Regex::new(
+            r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+        ).ok()?;
+        let area_radius = radius_pattern.captures(body).and_then(|capture| {
+            let x = capture.get(1)?.as_str().parse::<f32>().ok()?;
+            let y = capture.get(2)?.as_str().parse::<f32>().ok()?;
+            let z = capture.get(3)?.as_str().parse::<f32>().ok()?;
+            (x.is_finite() && y.is_finite() && z.is_finite()
+                && x > 0.0 && y > 0.0 && z > 0.0
+                && (x-y).abs() < 0.001 && (x-z).abs() < 0.001)
+                .then_some(x)
+        });
+        let launch_velocity_y = Regex::new(
+            r"(?is)(?:field_70181_x\s*=|setDeltaMovement\s*\([^,]+,)\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+        ).ok()?.captures(body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0)?;
+        let has_launch = Regex::new(r"(?is)field_70181_x\s*=|setDeltaMovement\s*\(")
+            .ok()?.is_match(body);
+        if !has_launch { continue; }
+        let launch_area_radius = area_radius.filter(|_| {
+            Regex::new(r"(?is)for\s*\(\s*EntityLivingBase\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:")
+                .ok().is_some_and(|pattern| pattern.is_match(body))
+        });
+        let launch_attacker = Regex::new(r"(?is)attacker\s*\.\s*(?:field_70181_x|setDeltaMovement)")
+            .ok()?.is_match(body);
+        return Some(NativeModeSwitchMeleeRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            mode_tag,
+            max_health_divisor: divisor,
+            target_y_min,
+            area_radius,
+            launch_velocity_y,
+            launch_area_radius,
+            launch_attacker,
+        });
+    }
+    None
+}
+
+/// Recover paired mode-switch melee behavior when a hit both toggles a boolean
+/// stack tag and chooses between a max-health execution and a launch effect.
+pub fn discover_mode_switch_melee_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeModeSwitchMeleeRule> {
+    let mut rules = items.iter().filter_map(source_mode_switch_melee_rule).collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
 pub fn discover_max_health_attack_items(
     items: &[NativeHeldItemReductionInput],
     class_files: &BTreeMap<String, PathBuf>,
@@ -2493,6 +2642,9 @@ pub fn discover_max_health_attack_items(
     let effect_fields = discover_potion_field_registry_names(roots, class_files);
     let mut rules = Vec::new();
     for item in items {
+        if source_mode_switch_melee_rule(item).is_some() {
+            continue;
+        }
         let variant_source = crate::native_lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
@@ -4866,6 +5018,7 @@ mod tests {
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                mode_switch_melee_items: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
