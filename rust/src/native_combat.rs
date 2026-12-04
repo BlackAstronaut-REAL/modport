@@ -356,8 +356,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 result_tracking: result_tracking.is_match(&source),
                 damage_types: damage_types.clone(),
                 biome_damage_classes: Vec::new(),
-            equipment_reduction: None,
-            effect_damage_rules: Vec::new(),
+                equipment_reduction: None,
+                effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
@@ -382,8 +382,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             result_tracking: false,
             damage_types,
             biome_damage_classes: Vec::new(),
-            equipment_reduction: None,
-            effect_damage_rules: Vec::new(),
+                equipment_reduction: None,
+                effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
         })
     }
@@ -646,8 +646,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             result_tracking,
             damage_types: Vec::new(),
             biome_damage_classes: Vec::new(),
-            equipment_reduction: None,
-            effect_damage_rules: Vec::new(),
+                equipment_reduction: None,
+                effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
         }));
     }
@@ -665,8 +665,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             result_tracking: false,
             damage_types,
             biome_damage_classes: Vec::new(),
-            equipment_reduction: None,
-            effect_damage_rules: Vec::new(),
+                equipment_reduction: None,
+                effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
         })
     } else {
@@ -2648,8 +2648,8 @@ mod tests {
             fixed_true_damage: false,
             result_tracking: false,
             biome_damage_classes: Vec::new(),
-            equipment_reduction: None,
-            effect_damage_rules: Vec::new(),
+                equipment_reduction: None,
+                effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
