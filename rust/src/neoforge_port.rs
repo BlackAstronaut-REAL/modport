@@ -174,6 +174,10 @@ pub struct NativeProjectilePlan {
     pub bound_item: Option<String>,
     #[serde(default)]
     pub bound_items: Vec<String>,
+    #[serde(default)]
+    pub impact_effects_recovered: bool,
+    #[serde(default)]
+    pub impact_behavior: String,
     pub generated_as: String,
     pub warnings: Vec<String>,
 }
@@ -323,12 +327,114 @@ struct ToolRecord {
 }
 
 #[derive(Debug, Clone)]
+struct ProjectileImpactRule {
+    form: u8,
+    divisor: u32,
+    multiplier: f32,
+    attacker_min_fraction: Option<f32>,
+    attacker_max_fraction: Option<f32>,
+    target_min_fraction: Option<f32>,
+    target_max_fraction: Option<f32>,
+}
+
+#[derive(Debug, Clone)]
+struct ProjectileImpactProfile {
+    area_radius: Option<f32>,
+    rules: Vec<ProjectileImpactRule>,
+}
+
+#[derive(Debug, Clone)]
 struct ProjectileRecord {
     id: String,
     class_name: String,
     source_path: String,
     bound_item: Option<String>,
     bound_items: Vec<String>,
+    impact: Option<ProjectileImpactProfile>,
+}
+
+fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let hook = crate::regex_cache::cached_regex(
+        r"(?is)\bfunc_70184_a\s*\("
+    ).ok()?.find(&source)?;
+    let open = hook.end().checked_sub(1)?;
+    let (_, signature_end) = crate::source::java::extract_balanced(
+        &source, open, '(', ')'
+    ).ok()?;
+    let body_open = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset)?;
+    let (body, _) = crate::source::java::extract_balanced(
+        &source, body_open, '{', '}'
+    ).ok()?;
+    if !body.contains("getForm") || !body.contains("dealMaxHealth") {
+        return None;
+    }
+
+    let area_radius = if body.contains("func_72872_a") {
+        crate::regex_cache::cached_regex(
+            r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
+        ).ok().and_then(|regex| regex.captures(&body))
+            .and_then(|capture| capture.get(1))
+            .and_then(|capture| capture.as_str().parse::<f32>().ok())
+            .filter(|radius| radius.is_finite() && *radius > 0.0 && *radius <= 128.0)
+    } else { None };
+
+    let cases = crate::regex_cache::cached_regex(
+        r"(?is)\bcase\s+(\d+)\s*:(.*?)(?=\bcase\s+\d+\s*:|\bdefault\s*:|$)"
+    ).ok()?;
+    let damage_call = crate::regex_cache::cached_regex(
+        r"(?is)\bdealMaxHealth\s*\("
+    ).ok()?;
+    let condition = crate::regex_cache::cached_regex(
+        r"(?is)\b(attacker|target)\s*\.\s*func_110143_aJ\s*\(\s*\)\s*(>=|<=)\s*(?:(\d+(?:\.\d+)?)\s*[fF]?\s*\*\s*\(\s*(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+)|(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+))"
+    ).ok()?;
+    let mut rules = Vec::new();
+    for case in cases.captures_iter(&body) {
+        let form = case.get(1)?.as_str().parse::<u8>().ok()?;
+        let case_body = case.get(2)?.as_str();
+        let Some(call) = damage_call.find(case_body) else { continue; };
+        let call_open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(
+            case_body, call_open, '(', ')'
+        ).ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
+            .filter(|value| *value > 0)?;
+        let multiplier = arguments.get(3).map(|argument| {
+            let number = crate::regex_cache::cached_regex(r"(?is)(\d+(?:\.\d+)?)\s*[fFdD]?")
+                .ok().and_then(|regex| regex.find(argument))
+                .and_then(|matched| matched.as_str().trim_end_matches(|ch: char| matches!(ch, 'f'|'F'|'d'|'D')).parse::<f32>().ok())
+                .unwrap_or(1.0);
+            if argument.contains("multi") { number * 2.0 } else { number }
+        }).unwrap_or(1.0);
+        let mut rule = ProjectileImpactRule {
+            form, divisor, multiplier,
+            attacker_min_fraction: None, attacker_max_fraction: None,
+            target_min_fraction: None, target_max_fraction: None,
+        };
+        if let Some(capture) = condition.captures(case_body) {
+            let actor = capture.get(1)?.as_str();
+            let comparator = capture.get(2)?.as_str();
+            let numerator = capture.get(3).and_then(|v| v.as_str().parse::<f32>().ok()).unwrap_or(1.0);
+            let denominator = capture.get(4).or_else(|| capture.get(5))?
+                .as_str().parse::<f32>().ok()?;
+            if denominator > 0.0 {
+                let fraction = numerator / denominator;
+                match (actor, comparator) {
+                    ("attacker", ">=") => rule.attacker_min_fraction = Some(fraction),
+                    ("attacker", "<=") => rule.attacker_max_fraction = Some(fraction),
+                    ("target", ">=") => rule.target_min_fraction = Some(fraction),
+                    ("target", "<=") => rule.target_max_fraction = Some(fraction),
+                    _ => {}
+                }
+            }
+        }
+        rules.push(rule);
+    }
+    if rules.is_empty() { return None; }
+    rules.sort_by_key(|rule| rule.form);
+    Some(ProjectileImpactProfile { area_radius, rules })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1128,9 +1234,10 @@ pub fn port_to_neoforge(
         ));
     }
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
-        let mut warnings = vec![
-            "The source projectile is emitted as a generic ThrowableItemProjectile. Original impact effects, damage, explosions, pickup rules, custom gravity, and specialized physics are not ported.".to_owned()
-        ];
+        let mut warnings = Vec::new();
+        if projectile.impact.is_none() {
+            warnings.push("The source projectile is emitted as a generic ThrowableItemProjectile. Original impact effects, damage, explosions, pickup rules, custom gravity, and specialized physics are not ported.".to_owned());
+        }
         if projectile.bound_item.is_none() {
             warnings.push("No registered source item was linked; the generated entity displays a snowball by default and can be summoned, but no launcher item is generated.".to_owned());
         }
@@ -1139,7 +1246,16 @@ pub fn port_to_neoforge(
             source_class: projectile.class_name.clone(),
             bound_item: projectile.bound_item.clone(),
             bound_items: projectile.bound_items.clone(),
-            generated_as: "native ThrowableItemProjectile with ThrownItemRenderer and source-configured launchers for linked registered items".to_owned(),
+            impact_effects_recovered: projectile.impact.is_some(),
+            impact_behavior: projectile.impact.as_ref().map(|profile| {
+                if profile.area_radius.is_some() { "form-gated max-health area impact".to_owned() }
+                else { "form-gated max-health entity impact".to_owned() }
+            }).unwrap_or_else(|| "generic throwable impact".to_owned()),
+            generated_as: if projectile.impact.is_some() {
+                "native throwable with source-recovered form-specific impact damage".to_owned()
+            } else {
+                "native ThrowableItemProjectile with ThrownItemRenderer and source-configured launchers for linked registered items".to_owned()
+            },
             warnings,
         }
     }).collect();
@@ -5211,6 +5327,7 @@ fn collect_native_projectiles(
             source_path: source.source_path.clone(),
             bound_item: bound_items.first().cloned(),
             bound_items,
+            impact: projectile_impact_profile(&source.source_text),
         });
     }
     records.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
@@ -5500,6 +5617,75 @@ public final class ModEntities {{
     body
 }
 
+fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
+    let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
+    let rules = profile.rules.iter().map(|rule| format!(
+        "        new ImpactRule({}, {}, {}F, {}, {}, {}, {})",
+        rule.form,
+        rule.divisor,
+        java_float_literal(rule.multiplier),
+        rule.attacker_min_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
+        rule.attacker_max_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
+        rule.target_min_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
+        rule.target_max_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned())
+    )).collect::<Vec<_>>().join(",\n");
+    let on_hit = if let Some(radius) = profile.area_radius {
+        format!(r#"    @Override
+    protected void onHit(HitResult result) {{
+        super.onHit(result);
+        if (this.level().isClientSide()) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) return;
+        AABB area = this.getBoundingBox().inflate({radius}D);
+        for (LivingEntity target : this.level().getEntitiesOfClass(
+            LivingEntity.class, area, candidate -> candidate != attacker
+        )) {{
+            applyImpactRules(attacker, target);
+        }}
+        this.discard();
+    }}
+"#)
+    } else {
+        r#"    @Override
+    protected void onHit(HitResult result) {
+        super.onHit(result);
+        if (this.level().isClientSide()) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) return;
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {
+            applyImpactRules(attacker, target);
+        }
+        this.discard();
+    }
+"#.to_owned()
+    };
+    format!(r#"    private record ImpactRule(int form, int divisor, float multiplier,
+        Float attackerMin, Float attackerMax, Float targetMin, Float targetMax) {{}}
+
+    private static final java.util.List<ImpactRule> IMPACT_RULES = java.util.List.of(
+{rules}
+    );
+
+    private void applyImpactRules(LivingEntity attacker, LivingEntity target) {{
+        float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F
+            : attacker.getHealth() / attacker.getMaxHealth();
+        float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F
+            : target.getHealth() / target.getMaxHealth();
+        for (ImpactRule rule : IMPACT_RULES) {{
+            if (rule.form() != this.getWeaponForm()) continue;
+            if (rule.attackerMin() != null && attackerRatio < rule.attackerMin()) continue;
+            if (rule.attackerMax() != null && attackerRatio > rule.attackerMax()) continue;
+            if (rule.targetMin() != null && targetRatio < rule.targetMin()) continue;
+            if (rule.targetMax() != null && targetRatio > rule.targetMax()) continue;
+            CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());
+        }}
+    }}
+
+{on_hit}"#,
+        rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
+        on_hit=on_hit
+    )
+}
+
 fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
     let class_name = generated_projectile_class(projectile);
     let default_item = projectile.bound_item.as_ref()
@@ -5516,6 +5702,10 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.AABB;
+import {package}.combat.CombatDamage;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -5541,8 +5731,12 @@ public final class {class_name} extends ThrowableItemProjectile {{
     public int getWeaponForm() {{
         return this.getPersistentData().getInt("modport_weapon_form");
     }}
+
+{impact_methods}
 }}
-"#)
+"#,
+        impact_methods=generate_projectile_impact_methods(projectile)
+    )
 }
 
 
@@ -11017,6 +11211,86 @@ mod sequence_gui_tests {
 
 
 #[cfg(test)]
+mod projectile_impact_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_four_color_projectile_impact_conditions_and_damage() {
+        let knife = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit != null) {
+                    EntityLivingBase attacker = this.getThrower();
+                    EntityLivingBase target = (EntityLivingBase) result.entityHit;
+                    switch (this.getForm()) {
+                        case 0:
+                            if (attacker.func_110143_aJ() >= 4.0F * (attacker.func_110138_aP() / 5.0F)) {
+                                IMaxAttack.dealMaxHealth(this, target, 5, (float)multi);
+                            }
+                            break;
+                        case 1:
+                            if (target.func_110143_aJ() <= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            }
+                            break;
+                        case 2:
+                            if (target.func_110143_aJ() >= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            }
+                            break;
+                        case 3:
+                            if (attacker.func_110143_aJ() <= attacker.func_110138_aP() / 5.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 4, (float)multi);
+                            }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(knife).unwrap();
+        assert_eq!(profile.area_radius, None);
+        assert_eq!(profile.rules.len(), 4);
+        assert_eq!(profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!(profile.rules[0].multiplier, 2.0);
+        assert_eq!(profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!(profile.rules[1].multiplier, 6.0);
+        assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+    #[test]
+    fn generates_projectile_impact_runtime_for_color_forms() {
+        let profile = ProjectileImpactProfile {
+            area_radius: None,
+            rules: vec![
+                ProjectileImpactRule {
+                    form: 0, divisor: 5, multiplier: 2.0,
+                    attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: None,
+                },
+                ProjectileImpactRule {
+                    form: 1, divisor: 20, multiplier: 6.0,
+                    attacker_min_fraction: None, attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: Some(0.5),
+                },
+            ],
+        };
+        let projectile = ProjectileRecord {
+            id: "galaxy_knife".into(),
+            class_name: "EntityGalaxyKnife".into(),
+            source_path: "EntityGalaxyKnife.java".into(),
+            bound_item: Some("moonglow_throwingknife".into()),
+            bound_items: vec!["moonglow_throwingknife".into()],
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("protected void onHit(HitResult result)"));
+        assert!(java.contains("rule.form() != this.getWeaponForm()"));
+        assert!(java.contains("attackerRatio < rule.attackerMin()"));
+        assert!(java.contains("targetRatio > rule.targetMax()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())"));
+    }
+}
+
+#[cfg(test)]
 mod projectile_launcher_profile_tests {
     use super::*;
 
@@ -11152,6 +11426,7 @@ mod projectile_launcher_profile_tests {
             source_path: "EntityInkShot.java".into(),
             bound_item: Some("ink_gun".into()),
             bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
+            impact: None,
         };
         let java = generate_projectile_launcher_java(
             "com.example", "ProjectileLauncherInkShotgun", &item, &projectile
