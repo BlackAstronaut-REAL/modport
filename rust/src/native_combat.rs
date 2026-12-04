@@ -602,9 +602,9 @@ mod tests {
         assert!(policies.contains("registerEntityPolicy"));
         assert!(policies.contains("registerBiomeDamageClasses"));
         assert!(policies.contains("Collections.disjoint"));
-assert!(result.contains("before - after"));
+        assert!(result.contains("before - after"));
         assert!(result.contains("Math.min(appliedAmount, before)"));
-        assert!(s.contains("result.finish(before, target.getHealth(), accepted, amount);"));
+                assert!(java.contains("result.finish(before, target.getHealth(), accepted, amount);"));
         assert!(result.contains("consumedLife"));
         assert!(result.contains("targetLifeTaken = consumedLife"));
     }
