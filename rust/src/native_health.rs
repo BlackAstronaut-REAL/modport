@@ -110,9 +110,9 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
                 animation_interval_frames,
                 compact_threshold,
             };
-            let score = usize::from(plan.texture_path.is_some()) * 4
-                + usize::from(plan.digit_start_u.is_some()) * 4
-                + usize::from(source.contains("Character.getNumericValue"));
+            let score = (plan.texture_path.is_some() as usize) * 4
+                + (plan.digit_start_u.is_some() as usize) * 4
+                + (source.contains("Character.getNumericValue") as usize);
             candidates.push((score, plan));
         }
     }
@@ -154,7 +154,7 @@ pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHe
     }}
 
     private static void drawHealth(GuiGraphics graphics, String value, int x, int y) {{
-        if (++renderFrames % ANIMATION_INTERVAL_FRAMES == 0) {{
+        if (renderFrames++ % ANIMATION_INTERVAL_FRAMES == 0) {{
             animationOffset++;
             int cycle = value.length() * ANIMATION_FRAMES + ANIMATION_FRAMES;
             if (animationOffset >= cycle) animationOffset = 0;
@@ -256,6 +256,7 @@ class NumericVitals {
     int current = player.func_110143_aJ();
     String display = current + "/" + maximum;
     drawAtlas(display);
+    if (frame % 5 == 0) Math.floorDiv(frameValue, 4);
   }
   int digitSprite(char c) { return 10 + Character.getNumericValue(c) * 9; }
   int specialSprite(char c) { switch(c) { case '.': return 118; case '/': return 109; case 'k': return 100; } return 0; }
@@ -280,6 +281,8 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         assert_eq!(plan.separator_u, Some(109));
         assert_eq!(plan.compact_suffix_u, Some(100));
         assert_eq!(plan.compact_threshold, 1000);
+        assert_eq!(plan.animation_frames, 4);
+        assert_eq!(plan.animation_interval_frames, 5);
     }
 
     #[test]
