@@ -47,6 +47,10 @@ pub struct NativePotionDamageRule {
 pub struct NativeMaxHealthAttackItemRule {
     pub registry_name: String,
     pub divisor: u32,
+    // An explicit boolean returned by the original legacy hit hook, when recoverable.
+    // None means use the max-health damage result as the boolean fallback.
+    #[serde(default)]
+    pub hit_return_value: Option<bool>,
     #[serde(default)]
     pub post_hit_effects: Vec<NativeMaxHealthAttackPostEffect>,
 }
@@ -819,6 +823,13 @@ fn source_max_health_attack_divisor(body: &str) -> Option<u32> {
     None
 }
 
+fn source_hit_hook_constant_return(body: &str) -> Option<bool> {
+    let returns = Regex::new(r"(?is)\\breturn\\s+(true|false)\\s*;").ok()?;
+    returns.captures_iter(body).last()
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().eq_ignore_ascii_case("true"))
+}
+
 fn compiled_attack_integer(
     class: &ClassFile,
     instruction: &crate::bytecode::Instruction,
@@ -873,6 +884,49 @@ fn compiled_max_health_attack_divisor_in_hierarchy(
         // An overriding hit hook replaces the parent implementation. Do not
         // accidentally apply a parent's max-health attack to an override that
         // intentionally uses ordinary damage.
+        if compiled_class_declares_legacy_hit_hook(&class) {
+            return None;
+        }
+        current = simple_java_class_name(class.super_name()?).to_owned();
+    }
+    None
+}
+
+fn compiled_max_health_attack_return_value(class: &ClassFile) -> Option<bool> {
+    for method in class.methods.iter().filter(|method| {
+        is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
+    }) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for window in instructions.windows(2).rev() {
+            if window[1].opcode != 0xac {
+                continue;
+            }
+            if let Some(value) = compiled_attack_integer(class, &window[0]) {
+                if value == 0 { return Some(false); }
+                if value == 1 { return Some(true); }
+            }
+        }
+    }
+    None
+}
+
+fn compiled_max_health_attack_return_value_in_hierarchy(
+    class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<bool> {
+    let mut current = simple_java_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..16 {
+        if !visited.insert(current.clone()) {
+            break;
+        }
+        let path = class_files.get(&current)?;
+        let bytes = fs::read(path).ok()?;
+        let class = ClassFile::parse(&bytes).ok()?;
+        if compiled_max_health_attack_divisor(&class).is_some() {
+            return compiled_max_health_attack_return_value(&class);
+        }
         if compiled_class_declares_legacy_hit_hook(&class) {
             return None;
         }
@@ -990,9 +1044,16 @@ pub fn discover_max_health_attack_items(
         let post_hit_effects = source_hit_hook.as_ref()
             .map(|(_, body)| discover_successful_hit_effects(body, &effect_fields))
             .unwrap_or_default();
+        let source_return_value = source_hit_hook.as_ref()
+            .and_then(|(_, body)| source_hit_hook_constant_return(body));
 
         let compiled_divisor = if source_divisor.is_none() {
             compiled_max_health_attack_divisor_in_hierarchy(&item.class_name, class_files)
+        } else {
+            None
+        };
+        let compiled_return_value = if source_divisor.is_none() {
+            compiled_max_health_attack_return_value_in_hierarchy(&item.class_name, class_files)
         } else {
             None
         };
@@ -1001,6 +1062,7 @@ pub fn discover_max_health_attack_items(
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
             divisor,
+            hit_return_value: source_return_value.or(compiled_return_value),
             post_hit_effects,
         });
     }
@@ -2810,6 +2872,27 @@ mod tests {
     }
 
     #[test]
+    fn preserves_constant_true_hit_hook_return_while_gating_potion_effects_on_damage_success() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "abyssal_curse".to_owned(),
+            class_name: "ItemAbyssalCurse".to_owned(),
+            source_text: r#"
+                class ItemAbyssalCurse extends ItemSword implements IMaxAttack {
+                    public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (IMaxAttack.dealMaxHealth(attacker, target, 1).didSuccessfulHit()) {
+                            target.addPotionEffect(new PotionEffect(PotionInit.BLOOD_TOXIN, 200));
+                        }
+                        return true;
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].hit_return_value, Some(true));
+    }
+
+    #[test]
     fn discovers_max_health_item_attack_divisors_from_hit_hooks() {
         let items = vec![
             NativeHeldItemReductionInput {
@@ -2857,6 +2940,7 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].registry_name, "abyssal_curse");
         assert_eq!(rules[0].divisor, 1);
+        assert_eq!(rules[0].hit_return_value, Some(true));
     }
 
     #[test]
