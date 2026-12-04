@@ -2529,13 +2529,11 @@ fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
             };
             if let Some(tag) = setter_pattern.captures(body).and_then(|capture| capture.get(1)) {
                 let tag = tag.as_str();
-                let toggles_value = Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)")
-                    .ok().is_some_and(|pattern| pattern.is_match(body));
                 let has_reader = methods.iter().any(|(_, method_body)| {
                     getter_pattern.captures_iter(method_body)
                         .any(|capture| capture.get(1).is_some_and(|read| read.as_str() == tag))
                 });
-                if toggles_value && has_reader { return Some(tag.to_owned()); }
+                if has_reader { return Some(tag.to_owned()); }
             }
             next.extend(calls_with_stack.captures_iter(body)
                 .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
