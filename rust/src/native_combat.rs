@@ -419,6 +419,7 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
         let source_class = name.rsplit('/').next().unwrap_or(name).to_owned();
         let mut constructor_strings = Vec::new();
         let mut death_message = None;
+        let mut death_message_suffix = None;
         for method in &class.methods {
             let strings = compiled_method_strings(class, method);
             if method.name == "<init>" {
@@ -427,7 +428,22 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
             let is_message_method = method.name.to_ascii_lowercase().contains("deathmessage")
                 || method.name.to_ascii_lowercase().contains("death_message");
             if is_message_method {
-                death_message = strings.into_iter().find(|value| value.contains('%'));
+                death_message = strings.iter().find(|value| value.contains('%')).cloned();
+            }
+            // Legacy APIs often build a TextComponent from literals inside an
+            // obfuscated method such as func_151519_b. Recover the message fragments
+            // by their translation placeholders instead of requiring a named method.
+            if death_message.is_none() {
+                if let Some(base) = strings.iter().find(|value| {
+                    value.contains("%l$s") || value.contains("%1$s")
+                }) {
+                    death_message = Some(base.clone());
+                }
+            }
+            if let Some(suffix) = strings.iter().find(|value| value.contains("%2$s")) {
+                if !suffix.contains("%l$s") && !suffix.contains("%1$s") {
+                    death_message_suffix = Some(suffix.clone());
+                }
             }
         }
 
@@ -449,6 +465,10 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
             .unwrap_or(default_message);
         let player_message = if base_message.contains("%2$s") {
             base_message.clone()
+        } else if let Some(suffix) = death_message_suffix.as_deref() {
+            format!("{}{}", base_message, suffix)
+                .replace("%l$s", "%1$s")
+                .replace("%s", "%1$s")
         } else {
             format!("{base_message}, caused by %2$s")
         };
