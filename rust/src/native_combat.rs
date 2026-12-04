@@ -434,6 +434,33 @@ mod tests {
     }
 
     #[test]
+    fn recovers_custom_damage_sources_and_death_messages() {
+        let dir = tempdir().unwrap();
+        let source = r#"
+            class SourcedDamage extends DamageSource {
+                SourcedDamage(String path) {
+                    super("sample." + path);
+                }
+                String deathMessage() {
+                    String baseMsg = "%l$s was scorched";
+                    return baseMsg + ", while fleeing %2$s";
+                }
+            }
+            class DamageCatalog {
+                Object first = new SourcedDamage("acid_burn");
+                Object second = new SourcedDamage("void_touch");
+            }
+        "#;
+        fs::write(dir.path().join("DamageCatalog.java"), source).unwrap();
+        let plan = discover_combat_system(&[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(plan.damage_types.len(), 2);
+        assert_eq!(plan.damage_types[0].registry_name, "acid_burn");
+        assert_eq!(plan.damage_types[0].base_message, "%1$s was scorched");
+        assert_eq!(plan.damage_types[0].player_message, "%1$s was scorched, while fleeing %2$s");
+        assert_eq!(plan.damage_types[1].registry_name, "void_touch");
+    }
+
+    #[test]
     fn generates_separate_fixed_and_max_health_apis() {
         let java = generate_combat_damage_java("com.example.ported", "ported");
         assert!(java.contains("dealMaxHealthDamage"));
