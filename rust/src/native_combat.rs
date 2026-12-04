@@ -963,12 +963,12 @@ public final class CombatDamage {{
         DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
             target, attacker, "true_damage", damageClasses, amount
         );
+        result.addReduction(decision.reductionAmount());
+        result.addAmplification(decision.amplificationAmount());
         if (!decision.allowed()) {{
             result.markMissed();
             return result;
         }}
-        result.addReduction(decision.reductionAmount());
-        result.addAmplification(decision.amplificationAmount());
         amount = decision.amount();
 
         Holder<DamageType> type = target.level().registryAccess()
