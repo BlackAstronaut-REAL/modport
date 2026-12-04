@@ -4336,6 +4336,87 @@ mod tests {
     }
 
     #[test]
+    fn discovers_generic_vampyreon_style_player_drain_aura() {
+        let source = r#"
+            class ItemDrainArmor {
+                protected void handleSpecialArmorBonus(EntityPlayer player) {
+                    World world = player.world;
+                    if (!world.isClientSide && player.ticksExisted % 10 == 0) {
+                        int leeched = 0;
+                        for (EntityPlayer target : world.getEntitiesWithinAABB(
+                            EntityPlayer.class, player.getBoundingBox().inflate(4.0D, 4.0D, 4.0D))) {
+                            if (target != player) {
+                                ++leeched;
+                                IMaxAttack.dealMaxHealth(player, target, 20);
+                            }
+                        }
+                        if (leeched > 0) {
+                            player.heal(Math.min((float)leeched * (player.getMaxHealth() / 50.0F),
+                                player.getMaxHealth() / 10.0F));
+                        }
+                    }
+                }
+            }
+        "#;
+        let input = NativeArmorSetAuraInput {
+            registry_names: vec!["drain_helmet".into(),"drain_chest".into(),"drain_legs".into(),"drain_boots".into()],
+            source_texts: vec![source.to_owned()],
+        };
+        let rules = discover_armor_set_auras(&[input]);
+        assert_eq!(rules.len(),1);
+        let rule = &rules[0];
+        assert!(rule.target_players_only);
+        assert_eq!(rule.interval_ticks,10);
+        assert_eq!((rule.radius_x,rule.radius_y,rule.radius_z),(4.0,4.0,4.0));
+        assert_eq!(rule.damage_divisor_above_threshold,20);
+        assert_eq!(rule.health_threshold_fraction,None);
+        assert_eq!(rule.heal_per_target_above_fraction,0.02);
+        assert_eq!(rule.heal_cap_above_fraction,0.1);
+    }
+
+    #[test]
+    fn discovers_prime_style_health_scaled_living_entity_drain_aura() {
+        let source = r#"
+            class ItemEnhancedDrainArmor {
+                protected void handleSpecialArmorBonus(Player player) {
+                    if (!player.level.isClientSide && player.tickCount % 10 == 0) {
+                        boolean belowHalf = player.getHealth() <= player.getMaxHealth() / 2.0F;
+                        int leeched = 0;
+                        for (LivingEntity target : player.level.getEntitiesOfClass(
+                            LivingEntity.class, player.getBoundingBox().inflate(25.0D, 15.0D, 25.0D))) {
+                            if (target != player) {
+                                ++leeched;
+                                IMaxAttack.dealMaxHealth(player, target, belowHalf ? 4 : 8);
+                            }
+                        }
+                        if (leeched > 0) {
+                            float healing = Math.min(leeched * (player.getMaxHealth() / (float)(belowHalf ? 20 : 50)),
+                                player.getMaxHealth() / (float)(belowHalf ? 2 : 4));
+                            player.heal(healing);
+                        }
+                    }
+                }
+            }
+        "#;
+        let input = NativeArmorSetAuraInput {
+            registry_names: vec!["prime_helmet".into(),"prime_chest".into(),"prime_legs".into(),"prime_boots".into()],
+            source_texts: vec![source.to_owned()],
+        };
+        let rules = discover_armor_set_auras(&[input]);
+        assert_eq!(rules.len(),1);
+        let rule = &rules[0];
+        assert!(!rule.target_players_only);
+        assert_eq!((rule.radius_x,rule.radius_y,rule.radius_z),(25.0,15.0,25.0));
+        assert_eq!(rule.damage_divisor_above_threshold,8);
+        assert_eq!(rule.damage_divisor_below_threshold,Some(4));
+        assert_eq!(rule.health_threshold_fraction,Some(0.5));
+        assert_eq!(rule.heal_per_target_above_fraction,0.02);
+        assert_eq!(rule.heal_per_target_below_fraction,Some(0.05));
+        assert_eq!(rule.heal_cap_above_fraction,0.25);
+        assert_eq!(rule.heal_cap_below_fraction,Some(0.5));
+    }
+
+    #[test]
     fn recovers_equipment_reduction_and_full_set_bonuses_from_generic_source() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("VitalityResolver.java"), r#"
