@@ -964,7 +964,7 @@ fn discover_successful_hit_effects(
             effects.push(NativeMaxHealthAttackPostEffect {
                 effect_registry_name: registry_name.clone(),
                 duration_ticks,
-                increment_existing,
+                increment_existing: increments_existing,
                 maximum_amplifier,
             });
         }
