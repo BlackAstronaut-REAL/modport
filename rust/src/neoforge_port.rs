@@ -8560,6 +8560,7 @@ mod tests {
         let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
             registry_name: "echo_blade".to_owned(),
             divisor: 4,
+            multiplier: 1.0,
             hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
         }];
