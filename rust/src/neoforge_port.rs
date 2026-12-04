@@ -3688,7 +3688,8 @@ fn write_native_registries(
             {
                 let class_name = max_health_attack_item_class_name(&item.id);
                 let source = generate_max_health_attack_item_java(
-                    package, mod_id, &class_name, &parent_class, rule.divisor, &rule.post_hit_effects
+                    package, mod_id, &class_name, &parent_class, rule.divisor,
+                    rule.hit_return_value, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -3742,7 +3743,7 @@ fn write_native_registries(
                 let class_name = max_health_attack_item_class_name(&tool.id);
                 let source = generate_max_health_attack_tool_java(
                     package, mod_id, &class_name, &parent_class, parameters, super_call,
-                    rule.divisor, &rule.post_hit_effects
+                    rule.divisor, rule.hit_return_value, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4257,9 +4258,12 @@ fn generate_max_health_attack_item_java(
     class_name: &str,
     parent_class: &str,
     divisor: u32,
+    hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let hit_return_value = hit_return_value.map(|value| value.to_string())
+        .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     format!(r#"package {package}.item;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -4280,7 +4284,7 @@ public class {class_name} extends {parent_class} {{
         var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}F);
         if (result.didSuccessfulHit()) {{
 {effect_code}        }}
-        return result.didSuccessfulHit();
+        return {hit_return_value};
     }}
 }}
 "#)
@@ -4294,9 +4298,12 @@ fn generate_max_health_attack_tool_java(
     parameters: &str,
     super_call: &str,
     divisor: u32,
+    hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let hit_return_value = hit_return_value.map(|value| value.to_string())
+        .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     format!(r#"package {package}.item;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -4315,11 +4322,10 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        boolean parentResult = super.hurtEnemy(stack, target, attacker);
         var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}F);
         if (result.didSuccessfulHit()) {{
 {effect_code}        }}
-        return parentResult;
+        return {hit_return_value};
     }}
 }}
 "#)
@@ -8521,6 +8527,7 @@ mod tests {
         let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
             registry_name: "echo_blade".to_owned(),
             divisor: 4,
+            hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
         }];
         let registry = generate_items_java(
@@ -8533,12 +8540,12 @@ mod tests {
 
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
-            "net.minecraft.world.item.Item", 4, &[]
+            "net.minecraft.world.item.Item", 4, Some(true), &[]
         );
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4F)"));
-        assert!(generated.contains("return result.didSuccessfulHit();"));
+        assert!(generated.contains("return true;"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
     }
 
