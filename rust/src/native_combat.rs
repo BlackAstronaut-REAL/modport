@@ -1668,10 +1668,16 @@ fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
         let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
         let arguments = crate::source::java::split_top_level(&arguments, ',');
         let Some(multiplier) = arguments.get(3).map(|value| value.trim()) else { continue; };
-        if effect_count.captures_iter(body).any(|capture| {
-            capture.get(1).is_some_and(|name| name.as_str() == multiplier)
-        }) {
-            return true;
+        let variable = Regex::new(
+            r"(?is)^\\s*\\(?\\s*(?:float|double|int)?\\s*\\)?\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)?\\s*$"
+        ).ok().and_then(|pattern| pattern.captures(multiplier))
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str());
+        if let Some(variable) = variable {
+            if effect_count.captures_iter(body).any(|capture| {
+                capture.get(1).is_some_and(|name| name.as_str() == variable)
+            }) {
+                return true;
+            }
         }
     }
     false
@@ -5388,6 +5394,22 @@ mod tests {
         let moonglow = rules.iter().find(|rule| rule.registry_name == "moonglow_blade").unwrap();
         assert_eq!(moonglow.divisor, 3);
         assert_eq!(moonglow.health_conditions.attacker_health_min_fraction, Some(0.8));
+    }
+
+    #[test]
+    fn recognizes_effect_count_multiplier_with_legacy_float_cast() {
+        let source = r#"
+            class VenomBlade {
+                boolean hit(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                    int potion_count = target.func_70651_bq().size();
+                    if (potion_count > 0) {
+                        IMaxAttack.dealMaxHealth(attacker, target, 5, (float)potion_count);
+                    }
+                    return true;
+                }
+            }
+        "#;
+        assert!(source_max_health_attack_uses_target_effect_count(source));
     }
 
     #[test]
