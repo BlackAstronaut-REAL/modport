@@ -387,7 +387,6 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
-                hotbar_damage_charge_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -414,6 +413,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                hotbar_damage_charge_items: Vec::new(),
         })
     }
 }
@@ -678,6 +678,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                hotbar_damage_charge_items: Vec::new(),
         }));
     }
 
@@ -697,6 +698,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                hotbar_damage_charge_items: Vec::new(),
         })
     } else {
         None
@@ -3628,6 +3630,7 @@ mod tests {
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                hotbar_damage_charge_items: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
