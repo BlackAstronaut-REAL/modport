@@ -25,6 +25,8 @@ pub struct NativeCombatPlan {
     pub equipment_reduction: Option<NativeEquipmentReductionPlan>,
     #[serde(default)]
     pub effect_damage_rules: Vec<NativePotionDamageRule>,
+    #[serde(default)]
+    pub max_health_attack_items: Vec<NativeMaxHealthAttackItemRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +41,12 @@ pub struct NativePotionDamageRule {
     pub consume_effect: bool,
     pub secondary_true_damage_base: Option<f32>,
     pub secondary_true_damage_per_level: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMaxHealthAttackItemRule {
+    pub registry_name: String,
+    pub divisor: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -318,6 +326,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 biome_damage_classes: Vec::new(),
             equipment_reduction: None,
             effect_damage_rules: Vec::new(),
+                max_health_attack_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -343,6 +352,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
             effect_damage_rules: Vec::new(),
+                max_health_attack_items: Vec::new(),
         })
     }
 }
@@ -606,6 +616,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
             effect_damage_rules: Vec::new(),
+                max_health_attack_items: Vec::new(),
         }));
     }
 
@@ -624,6 +635,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
             effect_damage_rules: Vec::new(),
+                max_health_attack_items: Vec::new(),
         })
     } else {
         None
@@ -768,6 +780,115 @@ pub fn discover_potion_damage_rules(roots: &[PathBuf]) -> Vec<NativePotionDamage
         left.effect_registry_name == right.effect_registry_name
             && left.applies_to_attacker == right.applies_to_attacker
     });
+    rules
+}
+
+fn is_legacy_hit_hook(name: &str) -> bool {
+    matches!(name, "func_77644_a" | "hitEntity" | "hurtEnemy" | "postHit" | "onLeftClickEntity")
+}
+
+fn source_max_health_attack_divisor(body: &str) -> Option<u32> {
+    let call = Regex::new(r"\\bdealMaxHealth\\s*\\(").ok()?;
+    for matched in call.find_iter(body) {
+        let open = matched.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let divisor = arguments.last()?.trim();
+        let literal = Regex::new(r"(?is)^\\(?\\s*(\\d+)\\s*\\)?[lLfFdD]?$").ok()?;
+        let value = literal.captures(divisor)?.get(1)?.as_str().parse::<u32>().ok()?;
+        if value > 0 { return Some(value); }
+    }
+    None
+}
+
+fn compiled_attack_integer(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some((instruction.opcode - 0x03) as i32),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]) as i32),
+        0x12 => {
+            let index = *instruction.operands.first()? as u16;
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
+    for method in class.methods.iter().filter(|method| {
+        is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
+    }) {
+        let code = method.code.as_ref()?;
+        let instructions = decode_instructions(&code.code).ok()?;
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb8 || instruction.operands.len() < 2 {
+                continue;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, name, descriptor)) = class.member_reference(reference) else { continue; };
+            if name != "dealMaxHealth" || !descriptor.contains("I)") {
+                continue;
+            }
+            let divisor = instructions.iter().take(index).rev().take(6)
+                .find_map(|candidate| compiled_attack_integer(class, candidate))?;
+            if divisor > 0 { return Some(divisor as u32); }
+        }
+    }
+    None
+}
+
+/// Detect item hit hooks that delegate to a max-health damage API. The attack
+/// amount is retained as a divisor so the generated runtime does not assume a
+/// fixed percentage or any Lost Infinity-specific registry names.
+pub fn discover_max_health_attack_items(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<NativeMaxHealthAttackItemRule> {
+    let mut rules = Vec::new();
+    for item in items {
+        let source = crate::source::java::strip_java_comments(&item.source_text);
+        let source_divisor = source_method_bodies(&source).into_iter()
+            .filter(|(name, _)| is_legacy_hit_hook(name))
+            .find_map(|(_, body)| source_max_health_attack_divisor(&body));
+
+        let compiled_divisor = if source_divisor.is_none() {
+            class_files.values().find_map(|path| {
+                let bytes = fs::read(path).ok()?;
+                let class = ClassFile::parse(&bytes).ok()?;
+                let name = class.this_name()?;
+                if simple_java_class_name(name) != simple_java_class_name(&item.class_name) {
+                    return None;
+                }
+                compiled_max_health_attack_divisor(&class)
+            })
+        } else {
+            None
+        };
+        let Some(divisor) = source_divisor.or(compiled_divisor) else { continue; };
+        rules.push(NativeMaxHealthAttackItemRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            divisor,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
     rules
 }
 
@@ -2096,6 +2217,7 @@ mod tests {
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
             effect_damage_rules: Vec::new(),
+                max_health_attack_items: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
@@ -2370,6 +2492,56 @@ mod tests {
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
+    }
+
+    #[test]
+    fn discovers_max_health_item_attack_divisors_from_hit_hooks() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "fractional_blade".to_owned(),
+                class_name: "ItemFractionalBlade".to_owned(),
+                source_text: r#"
+                    class ItemFractionalBlade extends ItemSword implements IMaxAttack {
+                        public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                            CustomDamageResult result = IMaxAttack.dealMaxHealth(attacker, target, 4);
+                            return result.didSuccessfulHit();
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "ordinary_blade".to_owned(),
+                class_name: "ItemOrdinaryBlade".to_owned(),
+                source_text: r#"
+                    class ItemOrdinaryBlade extends ItemSword {
+                        public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                            return target.attackEntityFrom(source, 5.0F);
+                        }
+                    }
+                "#.to_owned(),
+            },
+        ];
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new());
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "fractional_blade");
+        assert_eq!(rules[0].divisor, 4);
+    }
+
+    #[test]
+    fn discovers_max_health_attack_from_compiled_lost_infinity_item_fixture() {
+        let class_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemAbyssalCurse.class");
+        assert!(class_path.is_file(), "compiled Lost Infinity item fixture must exist");
+        let input = NativeHeldItemReductionInput {
+            registry_name: "abyssal_curse".to_owned(),
+            class_name: "ItemAbyssalCurse".to_owned(),
+            source_text: String::new(),
+        };
+        let class_files = BTreeMap::from([("ItemAbyssalCurse".to_owned(), class_path)]);
+        let rules = discover_max_health_attack_items(&[input], &class_files);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "abyssal_curse");
+        assert_eq!(rules[0].divisor, 1);
     }
 
     #[test]
