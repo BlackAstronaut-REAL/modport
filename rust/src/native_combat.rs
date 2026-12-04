@@ -2942,7 +2942,7 @@ public final class EquipmentDamageReduction {{
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide || ARMOR_AURAS.isEmpty()) return;
+        if (player.level().isClientSide() || ARMOR_AURAS.isEmpty()) return;
         for (AuraRule rule : ARMOR_AURAS) {{
             if (player.tickCount % rule.interval() != 0) continue;
             Set<ResourceLocation> worn = new HashSet<>();
