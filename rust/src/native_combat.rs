@@ -596,33 +596,46 @@ pub fn write_native_combat(
     let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
     if true_damage_enabled {
         let damage_type = resources_root.join("data").join(mod_id).join("damage_type/true_damage.json");
-        let damage_tag = resources_root.join("data/minecraft/tags/damage_type/bypasses_armor.json");
         if let Some(parent) = damage_type.parent() { fs::create_dir_all(parent)?; }
-        if let Some(parent) = damage_tag.parent() { fs::create_dir_all(parent)?; }
         fs::write(&damage_type, format!("{}\n", serde_json::to_string_pretty(&json!({
             "message_id": format!("{mod_id}.true_damage"),
             "exhaustion": 0.0,
             "scaling": "never"
         }))?))?;
 
-        let mut tag_values = vec![json!(format!("{mod_id}:true_damage"))];
-        if damage_tag.is_file() {
-            if let Ok(existing) = serde_json::from_slice::<Value>(&fs::read(&damage_tag)?) {
-                if let Some(values) = existing.get("values").and_then(Value::as_array) {
-                    tag_values.extend(values.iter().cloned());
+        // True damage deliberately skips armor, shields, potion/enchantment
+        // mitigation and the vanilla hurt cooldown, but still respects immunity.
+        // These are all 1.21.1 damage-type tags, not custom damage JSON fields.
+        for tag in [
+            "bypasses_armor",
+            "bypasses_shield",
+            "bypasses_cooldown",
+            "bypasses_effects",
+            "bypasses_resistance",
+            "bypasses_enchantments",
+        ] {
+            let relative = format!("data/minecraft/tags/damage_type/{tag}.json");
+            let damage_tag = resources_root.join(&relative);
+            if let Some(parent) = damage_tag.parent() { fs::create_dir_all(parent)?; }
+            let mut tag_values = vec![json!(format!("{mod_id}:true_damage"))];
+            if damage_tag.is_file() {
+                if let Ok(existing) = serde_json::from_slice::<Value>(&fs::read(&damage_tag)?) {
+                    if let Some(values) = existing.get("values").and_then(Value::as_array) {
+                        tag_values.extend(values.iter().cloned());
+                    }
                 }
             }
+            let mut unique = Vec::<Value>::new();
+            for value in tag_values {
+                if !unique.contains(&value) { unique.push(value); }
+            }
+            fs::write(&damage_tag, format!("{}\n", serde_json::to_string_pretty(&json!({
+                "replace": false,
+                "values": unique
+            }))?))?;
+            generated_resources.push(relative);
         }
-        let mut unique = Vec::<Value>::new();
-        for value in tag_values {
-            if !unique.contains(&value) { unique.push(value); }
-        }
-        fs::write(&damage_tag, format!("{}\n", serde_json::to_string_pretty(&json!({
-            "replace": false,
-            "values": unique
-        }))?))?;
         generated_resources.push(format!("data/{mod_id}/damage_type/true_damage.json"));
-        generated_resources.push("data/minecraft/tags/damage_type/bypasses_armor.json".to_owned());
     }
 
     let lang = resources_root.join("assets").join(mod_id).join("lang/en_us.json");
@@ -1047,6 +1060,17 @@ mod tests {
         ).unwrap();
         assert!(java.iter().any(|path| path.ends_with("/DamagePolicyRegistry.java")));
         assert!(generated.iter().any(|path| path == "data/ported/damage_type/true_damage.json"));
+        for tag in [
+            "bypasses_armor", "bypasses_shield", "bypasses_cooldown",
+            "bypasses_effects", "bypasses_resistance", "bypasses_enchantments",
+        ] {
+            let path = format!("data/minecraft/tags/damage_type/{tag}.json");
+            assert!(generated.iter().any(|generated_path| generated_path == &path));
+            let tag_json: Value = serde_json::from_slice(
+                &fs::read(resources.join(&path)).unwrap()
+            ).unwrap();
+            assert!(tag_json["values"].as_array().unwrap().contains(&json!("ported:true_damage")));
+        }
         assert!(resources.join("data/ported/damage_type/true_damage.json").is_file());
         assert!(resources.join("data/ported/damage_type/elemental_burn.json").is_file());
     }
