@@ -592,6 +592,268 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
     }
 }
 
+
+/// Extract method bodies by their declaration rather than relying on source-specific method names.
+fn source_method_bodies(source: &str) -> Vec<(String, String)> {
+    let stripped = crate::source::java::strip_java_comments(source);
+    let signature = Regex::new(
+        r"(?is)\b(?:(?:public|protected|private)\s+)?(?:(?:static|final|synchronized|default)\s+)*[\w.$<>\[\],?]+\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^{};]*\)\s*\{"
+    ).unwrap();
+    let mut bodies = Vec::new();
+    for capture in signature.captures_iter(&stripped) {
+        let Some(full) = capture.get(0) else { continue; };
+        let Some(name) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+        let open = full.end().saturating_sub(1);
+        if let Ok((body, _)) = crate::source::java::extract_balanced(&stripped, open, '{', '}') {
+            bodies.push((name, body));
+        }
+    }
+    bodies
+}
+
+fn enhanced_class_returns_true(
+    class_name: &str,
+    method_name: &str,
+    roots: &[PathBuf],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> bool {
+    let simple_name = class_name.rsplit('/').next().unwrap_or(class_name);
+    let class_decl = Regex::new(&format!(
+        r"(?is)\bclass\s+{}\b",
+        regex::escape(simple_name)
+    )).unwrap();
+    let returns_true = Regex::new(r"(?is)\breturn\s+true\s*;").unwrap();
+
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            let file_matches = entry.path().file_stem().and_then(|value| value.to_str()) == Some(simple_name);
+            if !file_matches && !class_decl.is_match(&source) { continue; }
+            if source_method_bodies(&source).iter().any(|(name, body)| {
+                name == method_name && returns_true.is_match(body)
+            }) {
+                return true;
+            }
+        }
+    }
+
+    // Compiled-only input: recognize a boolean marker method that returns true.
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        if class.this_name().is_none_or(|name| name.rsplit('/').next() != Some(simple_name)) {
+            continue;
+        }
+        for method in class.methods.iter().filter(|method| method.name == method_name && method.descriptor.ends_with(")Z")) {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            if instructions.windows(2).any(|window| window[0].opcode == 0x04 && window[1].opcode == 0xac) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Recover a source mod's equipment multiplier from a method that iterates armor,
+/// applies a complete-set branch, and clamps the multiplier. No source method,
+/// armor class, registry prefix, or mod namespace is assumed.
+pub fn discover_equipment_damage_reduction(
+    roots: &[PathBuf],
+    class_files: &BTreeMap<String, PathBuf>,
+    sets: &[NativeArmorSetReductionInput],
+) -> Option<NativeEquipmentReductionPlan> {
+    let armor_inventory = Regex::new(
+        r"(?i)(?:getArmorInventoryList|getArmorSlots|func_184193_aE|armorSlots)"
+    ).unwrap();
+    let complete_set = Regex::new(
+        r"(?i)(?:isWearingAnySet|isWearingFullSet|hasFullSet|hasCompleteSet|isFullSet)"
+    ).unwrap();
+    let subtract = Regex::new(r"(?i)-=\s*(\d+(?:\.\d+)?)[fFdD]?").unwrap();
+    let floor = Regex::new(
+        r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*(\d*\.\d+)\s*[fF]?\s*\)"
+    ).unwrap();
+    let method_call = Regex::new(r"(?i)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").unwrap();
+
+    let mut candidate: Option<(f32, f32, f32, f32, f32, Option<String>)> = None;
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            for (_, body) in source_method_bodies(&source) {
+                if !armor_inventory.is_match(&body)
+                    || !body.contains("instanceof")
+                    || !complete_set.is_match(&body)
+                { continue; }
+
+                let Some(minimum) = floor.captures(&body)
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|value| value.as_str().parse::<f32>().ok())
+                else { continue; };
+
+                let mut reductions = subtract.captures_iter(&body)
+                    .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+                    .collect::<Vec<_>>();
+                reductions.sort_by(f32::total_cmp);
+                reductions.dedup_by(|left, right| (*left - *right).abs() < 0.000001);
+                if reductions.len() < 2 { continue; }
+
+                let per_piece = reductions[0];
+                let normal_bonus = reductions.get(1).copied().unwrap_or(per_piece);
+                let enhanced_bonus = reductions.last().copied().unwrap_or(normal_bonus);
+                let enhanced_method = method_call.captures_iter(&body).find_map(|capture| {
+                    let name = capture.get(1)?.as_str();
+                    let lower = name.to_ascii_lowercase();
+                    ["prime", "enhanced", "upgraded", "elite", "advanced"]
+                        .iter().any(|marker| lower.contains(marker))
+                        .then(|| name.to_owned())
+                });
+                let score = reductions.len() as f32 + if enhanced_method.is_some() { 2.0 } else { 0.0 };
+                if candidate.as_ref().is_none_or(|(old_score, ..)| score > *old_score) {
+                    candidate = Some((
+                        score, per_piece, normal_bonus, enhanced_bonus, minimum, enhanced_method
+                    ));
+                }
+            }
+        }
+    }
+
+    let (_, per_piece_reduction, normal_set_bonus, enhanced_set_bonus, minimum_multiplier, enhanced_method) =
+        candidate?;
+
+    let mut armor_piece_ids = BTreeSet::new();
+    let mut armor_sets = Vec::new();
+    for set in sets {
+        let mut registry_names = set.registry_names.iter()
+            .map(|value| value.rsplit(':').next().unwrap_or(value).trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>();
+        registry_names.sort();
+        registry_names.dedup();
+        if registry_names.len() != 4 { continue; }
+        armor_piece_ids.extend(registry_names.iter().cloned());
+        let enhanced = enhanced_method.as_deref().is_some_and(|method| {
+            set.piece_classes.iter().any(|class_name| {
+                enhanced_class_returns_true(class_name, method, roots, class_files)
+            })
+        });
+        armor_sets.push(NativeArmorSetReductionRule { registry_names, enhanced });
+    }
+
+    if armor_piece_ids.is_empty() || armor_sets.is_empty() { return None; }
+    Some(NativeEquipmentReductionPlan {
+        per_piece_reduction,
+        normal_set_bonus,
+        enhanced_set_bonus,
+        minimum_multiplier,
+        armor_piece_ids: armor_piece_ids.into_iter().collect(),
+        armor_sets,
+    })
+}
+
+fn java_float_literal(value: f32) -> String {
+    let mut rendered = format!("{value:.6}");
+    while rendered.contains('.') && rendered.ends_with('0') { rendered.pop(); }
+    if rendered.ends_with('.') { rendered.push('0'); }
+    format!("{rendered}F")
+}
+
+/// Generate the equipment multiplier used by custom max-health damage. Vanilla
+/// damage remains governed by vanilla armor attributes and ordinary damage tags.
+pub fn generate_equipment_damage_reduction_java(
+    package: &str,
+    mod_id: &str,
+    plan: Option<&NativeEquipmentReductionPlan>,
+) -> String {
+    let plan = plan.cloned().unwrap_or_default();
+    let item_location = |id: &str| {
+        format!(
+            "ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\")",
+            id.replace('\\', "").replace('"', "")
+        )
+    };
+    let pieces = plan.armor_piece_ids.iter()
+        .map(|id| format!("        {}", item_location(id)))
+        .collect::<Vec<_>>().join(",\n");
+    let sets = plan.armor_sets.iter().filter_map(|set| {
+        let ids = set.registry_names.iter().map(|id| item_location(id))
+            .collect::<Vec<_>>().join(", ");
+        (set.registry_names.len() == 4).then(|| format!(
+            "        new SetRule(Set.of({ids}), {})",
+            set.enhanced
+        ))
+    }).collect::<Vec<_>>().join(",\n");
+
+    format!(r#"package {package}.combat;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+
+/** Equipment mitigation recovered from a source mod's custom health-damage routine. */
+public final class EquipmentDamageReduction {{
+    private static final float PER_PIECE = {per_piece};
+    private static final float NORMAL_SET_BONUS = {normal_bonus};
+    private static final float ENHANCED_SET_BONUS = {enhanced_bonus};
+    private static final float MINIMUM_MULTIPLIER = {minimum};
+    private static final Set<ResourceLocation> ARMOR_PIECES = Set.of(
+{pieces}
+    );
+    private static final List<SetRule> ARMOR_SETS = List.of(
+{sets}
+    );
+
+    private record SetRule(Set<ResourceLocation> pieces, boolean enhanced) {{}}
+
+    private EquipmentDamageReduction() {{}}
+
+    public static float apply(LivingEntity target, float damage, DamageResult result) {{
+        if (!(target instanceof Player player) || damage <= 0.0F || ARMOR_PIECES.isEmpty()) {{
+            return damage;
+        }}
+        float multiplier = 1.0F;
+        Set<ResourceLocation> worn = new HashSet<>();
+        for (ItemStack stack : player.getArmorSlots()) {{
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (ARMOR_PIECES.contains(id)) {{
+                multiplier -= PER_PIECE;
+                worn.add(id);
+            }}
+        }}
+        for (SetRule rule : ARMOR_SETS) {{
+            if (worn.containsAll(rule.pieces())) {{
+                multiplier -= rule.enhanced() ? ENHANCED_SET_BONUS : NORMAL_SET_BONUS;
+            }}
+        }}
+        multiplier = Math.max(multiplier, MINIMUM_MULTIPLIER);
+        float adjusted = damage * multiplier;
+        float reduced = damage - adjusted;
+        if (reduced > 0.0F) result.addReduction(reduced);
+        return adjusted;
+    }}
+}}
+"#,
+        per_piece=java_float_literal(plan.per_piece_reduction),
+        normal_bonus=java_float_literal(plan.normal_set_bonus),
+        enhanced_bonus=java_float_literal(plan.enhanced_set_bonus),
+        minimum=java_float_literal(plan.minimum_multiplier),
+        pieces=if pieces.is_empty() { "        // No source-backed custom armor pieces were identified.".to_owned() } else { pieces },
+        sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
+    )
+}
+
 /// Write the shared runtime classes and its armor-bypassing damage type.
 pub fn write_native_combat(
     output_root: &Path,
