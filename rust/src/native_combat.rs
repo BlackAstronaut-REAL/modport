@@ -4319,7 +4319,7 @@ pub fn generate_right_click_max_health_java(
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}F, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, java_float_literal(rule.damage_multiplier),
             nullable_float(condition.attacker_health_min_fraction),
