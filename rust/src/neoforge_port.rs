@@ -1470,7 +1470,7 @@ pub fn port_to_neoforge(
             "target_api_reference_symbols": report.target_api_knowledge.len(),
             "custom_entity_ai_and_models": report.entities.len(),
             "custom_gui_button_and_machine_logic": report.custom_guis.len(),
-            "custom_combat_damage_logic": usize::from(report.native_combat.is_some()),
+            "custom_combat_damage_logic": report.native_combat.is_some() as usize,
             "block_entity_storage_ticking_menus_and_logic": report.block_entities.iter().filter(|entity| !entity.associated_blocks.is_empty()).count(),
             "custom_armor_repair_and_effects": report.armor_sets.len(),
             "custom_projectile_impact_logic": report.native_projectiles.len(),

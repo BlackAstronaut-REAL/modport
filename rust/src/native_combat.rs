@@ -26,7 +26,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
     let mut candidates = Vec::new();
 
     for root in roots {
-        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
             if !entry.file_type().is_file()
                 || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
             { continue; }
@@ -178,8 +178,8 @@ public final class CombatDamage {{
         }}
 
         Holder<DamageType> type = target.level().registryAccess()
-            .lookupOrThrow(Registries.DAMAGE_TYPE)
-            .getOrThrow(TRUE_DAMAGE);
+            .registryOrThrow(Registries.DAMAGE_TYPE)
+            .getHolderOrThrow(TRUE_DAMAGE);
         DamageSource source = new DamageSource(type, attacker, attacker);
         float before = target.getHealth();
         boolean accepted = target.hurt(source, amount);
@@ -258,7 +258,7 @@ public final class DamageResult {{
     public boolean targetHealthChanged() {{ return this.initialTargetHealth != this.postTargetHealth; }}
     public int numberOfReductions() {{ return this.damageReductions.size(); }}
     public int numberOfAmplifications() {{ return this.damageAmplifications.size(); }}
-    public float extraDamageDealt() {{ return this.damageAmplifications.stream().mapToDouble(Float::doubleValue).sum() > Float.MAX_VALUE ? 0.0F : this.damageAmplifications.stream().reduce(0.0F, Float::sum); }}
+    public float extraDamageDealt() {{ return (float)this.damageAmplifications.stream().mapToDouble(Float::doubleValue).sum(); }}
     public float damageReduced() {{ return this.damageReductions.stream().reduce(0.0F, Float::sum); }}
     public List<String> getDamageClassifications() {{ return List.copyOf(this.damageClassifications); }}
 }}
