@@ -4361,11 +4361,11 @@ fn generate_max_health_attack_item_java(
     let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
     let method_body = if let Some(condition) = condition {
         format!(
-            "        if ({condition}) {{\\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n            if (result.didSuccessfulHit()) {{\\n{effect_code}            }}\\n            return {hit_return_value};\\n        }}\\n        return {fallback_return};"
+            "        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
         )
     } else {
         format!(
-            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n        if (result.didSuccessfulHit()) {{\\n{effect_code}        }}\\n        return {hit_return_value};"
+            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
         )
     };
     format!(r#"package {package}.item;
