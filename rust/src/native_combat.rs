@@ -161,10 +161,16 @@ pub struct NativeModeSwitchMeleeRule {
     pub launch_attacker: bool,
 }
 
+fn one_f32() -> f32 { 1.0 }
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeRightClickMaxHealthRule {
     pub registry_name: String,
     pub divisor: u32,
+    #[serde(default = "one_f32")]
+    pub damage_multiplier: f32,
+    #[serde(default)]
+    pub health_conditions: NativeMaxHealthAttackHealthConditions,
     pub range: f32,
     pub cooldown_ticks: u32,
     pub target_effect_count_multiplier: bool,
@@ -1976,6 +1982,44 @@ fn source_right_click_true_damage_rule(
     None
 }
 
+
+/// Read a color/variant-specific max-health percentage and health threshold
+/// from the filtered tooltip text. The values are generic and can drive any
+/// source-discovered weapon action that has this tooltip convention.
+fn source_tooltip_max_health_attack_profile(
+    variant_source: &str,
+) -> Option<(f32, NativeMaxHealthAttackHealthConditions)> {
+    let damage_percent = Regex::new(
+        r"(?is)Deal\s+(\d+(?:\.\d+)?)\s*%\s+Max\s+Health\s+Damage"
+    ).ok()?.captures(variant_source).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 500.0)?;
+    let mut conditions = NativeMaxHealthAttackHealthConditions::default();
+    let patterns = [
+        (r"(?is)While\s+Above\s+(\d+(?:\.\d+)?)\s*%\s+Life", 0u8),
+        (r"(?is)While\s+Below\s+(\d+(?:\.\d+)?)\s*%\s+Life", 1u8),
+        (r"(?is)To\s+Targets\s+Above\s+(\d+(?:\.\d+)?)\s*%\s+Health", 2u8),
+        (r"(?is)To\s+Targets\s+Below\s+(\d+(?:\.\d+)?)\s*%\s+Health", 3u8),
+    ];
+    for (pattern, kind) in patterns {
+        if let Some(value) = Regex::new(pattern).ok()?.captures(variant_source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        {
+            let fraction = value / 100.0;
+            match kind {
+                0 => conditions.attacker_health_min_fraction = Some(fraction),
+                1 => conditions.attacker_health_max_fraction = Some(fraction),
+                2 => conditions.target_health_min_fraction = Some(fraction),
+                3 => conditions.target_health_max_fraction = Some(fraction),
+                _ => {}
+            }
+        }
+    }
+    Some((damage_percent, conditions))
+}
+
 fn source_right_click_max_health_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickMaxHealthRule> {
@@ -2071,10 +2115,20 @@ fn source_right_click_max_health_rule(
             .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
     }).unwrap_or(0);
     let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+    let (tooltip_percent, health_conditions) =
+        source_tooltip_max_health_attack_profile(&source)
+            .unwrap_or((0.0, NativeMaxHealthAttackHealthConditions::default()));
+    let (divisor, damage_multiplier) = if tooltip_percent > 0.0 {
+        (100, tooltip_percent)
+    } else {
+        (divisor, 1.0)
+    };
     Some(NativeRightClickMaxHealthRule {
         registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
             .trim().to_ascii_lowercase(),
         divisor,
+        damage_multiplier,
+        health_conditions,
         range,
         cooldown_ticks,
         target_effect_count_multiplier,
@@ -2303,10 +2357,20 @@ fn source_right_click_block_area_rule(
             r"(?is)TimeUnit\s*\.\s*SECONDS\s*\.\s*toMillis\s*\(\s*(\d+)L?\s*\)"
         ).ok()?.captures(body)?.get(1)?.as_str().parse::<u32>().ok())
         .unwrap_or(0);
+    let (tooltip_percent, health_conditions) =
+        source_tooltip_max_health_attack_profile(&source)
+            .unwrap_or((0.0, NativeMaxHealthAttackHealthConditions::default()));
+    let (divisor, damage_multiplier) = if tooltip_percent > 0.0 {
+        (100, tooltip_percent)
+    } else {
+        (divisor, 1.0)
+    };
     Some(NativeRightClickMaxHealthRule {
         registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
             .trim().to_ascii_lowercase(),
         divisor,
+        damage_multiplier,
+        health_conditions,
         range,
         cooldown_ticks: cooldown_seconds.saturating_mul(20),
         target_effect_count_multiplier: false,
@@ -4251,10 +4315,18 @@ pub fn generate_right_click_max_health_java(
             .replace('"', "").replace('\\', "");
         let mode_value = rule.required_stack_boolean_value
             .map(|value| value.to_string()).unwrap_or_else(|| "null".to_owned());
+        let condition = &rule.health_conditions;
+        let nullable_float = |value: Option<f32>| value.map(java_float_literal)
+            .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}F, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
             rule.registry_name.replace('"', "").replace('\\', ""),
-            rule.divisor, rule.range, rule.cooldown_ticks, tag, mode_value,
+            rule.divisor, java_float_literal(rule.damage_multiplier),
+            nullable_float(condition.attacker_health_min_fraction),
+            nullable_float(condition.attacker_health_max_fraction),
+            nullable_float(condition.target_health_min_fraction),
+            nullable_float(condition.target_health_max_fraction),
+            rule.range, rule.cooldown_ticks, tag, mode_value,
             rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets,
             rule.require_not_sneaking, rule.require_block_target, rule.area_radius
         )
@@ -4289,12 +4361,22 @@ public final class RightClickMaxHealth {{
 {entries}
     );
 
-    private record Rule(ResourceLocation item, int divisor, double range, int cooldownTicks,
-        String modeTag, Boolean modeValue, boolean effectCountMultiplier,
-        double chainRadius, int chainExtraTargets, boolean requireNotSneaking,
-        boolean requireBlockTarget, double areaRadius) {{}}
+    private record Rule(ResourceLocation item, int divisor, float multiplier,
+        Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
+        double range, int cooldownTicks, String modeTag, Boolean modeValue,
+        boolean effectCountMultiplier, double chainRadius, int chainExtraTargets,
+        boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius) {{}}
 
     private RightClickMaxHealth() {{}}
+
+    private static boolean healthCondition(Rule rule, Player attacker, LivingEntity target) {{
+        float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F : attacker.getHealth() / attacker.getMaxHealth();
+        float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F : target.getHealth() / target.getMaxHealth();
+        return (rule.attackerMin() == null || attackerRatio >= rule.attackerMin())
+            && (rule.attackerMax() == null || attackerRatio <= rule.attackerMax())
+            && (rule.targetMin() == null || targetRatio >= rule.targetMin())
+            && (rule.targetMax() == null || targetRatio <= rule.targetMax());
+    }}
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
@@ -4326,7 +4408,9 @@ public final class RightClickMaxHealth {{
                 for (LivingEntity target : player.level().getEntitiesOfClass(
                     LivingEntity.class, area, candidate -> candidate != player
                 )) {{
-                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor());
+                    if (healthCondition(rule, player, target)) {{
+                        CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
+                    }}
                 }}
                 return;
             }}
@@ -4375,8 +4459,11 @@ public final class RightClickMaxHealth {{
             for (LivingEntity target : targets) {{
                 int effectCount = target.getActiveEffects().size();
                 if (effectCount <= 0) continue;
-                float multiplier = rule.effectCountMultiplier() ? effectCount : 1.0F;
-                CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier);
+                float multiplier = rule.effectCountMultiplier()
+                    ? effectCount * rule.multiplier() : rule.multiplier();
+                if (healthCondition(rule, player, target)) {{
+                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier);
+                }}
             }}
             return;
         }}
@@ -7441,6 +7528,8 @@ mod tests {
         let rules = vec![NativeRightClickMaxHealthRule {
             registry_name: "chain_of_venoms".into(),
             divisor: 10,
+            damage_multiplier: 1.0,
+            health_conditions: NativeMaxHealthAttackHealthConditions::default(),
             range: 45.0,
             cooldown_ticks: 6,
             target_effect_count_multiplier: true,
@@ -7664,6 +7753,51 @@ mod tests {
         assert!(java.contains("new ItemEntity(event.getLevel()"));
         assert!(java.contains("event.getLevel().getRandom().nextInt(35) == 1"));
         assert!(java.contains("ModItems.ITEM_CELESTIAL_DIAMOND.get()"));
+    }
+
+
+    #[test]
+    fn extracts_color_specific_tooltip_damage_thresholds_for_right_click_weapons() {
+        let source = r#"
+            class ItemGalaxyWand {
+                private String wep = "";
+                ItemGalaxyWand(String regName) { this.wep = regName; }
+                void tooltip(List<String> tooltip) {
+                    switch (this.wep) {
+                        case "moonglow_wand":
+                            tooltip.add("While Above 80% Life:");
+                            tooltip.add("Deal 15% Max Health Damage");
+                            break;
+                        case "novacron_wand":
+                            tooltip.add("To Targets Below 50% Health:");
+                            tooltip.add("Deal 10% Max Health Damage");
+                            break;
+                        case "aurorus_wand":
+                            tooltip.add("To Targets Above 50% Health:");
+                            tooltip.add("Deal 10% Max Health Damage");
+                            break;
+                        case "starfire_wand":
+                            tooltip.add("While Below 20% Life:");
+                            tooltip.add("Deal 20% Max Health Damage");
+                    }
+                }
+            }
+        "#;
+        let variants = [
+            ("moonglow_wand", 15.0, Some(0.8), None, None, None),
+            ("novacron_wand", 10.0, None, None, None, Some(0.5)),
+            ("aurorus_wand", 10.0, None, None, Some(0.5), None),
+            ("starfire_wand", 20.0, None, Some(0.2), None, None),
+        ];
+        for (id, percent, attacker_min, attacker_max, target_min, target_max) in variants {
+            let filtered = crate::native_lore::filter_legacy_registry_variant(source, id).unwrap();
+            let (damage, conditions) = source_tooltip_max_health_attack_profile(&filtered).unwrap();
+            assert_eq!(damage, percent);
+            assert_eq!(conditions.attacker_health_min_fraction, attacker_min);
+            assert_eq!(conditions.attacker_health_max_fraction, attacker_max);
+            assert_eq!(conditions.target_health_min_fraction, target_min);
+            assert_eq!(conditions.target_health_max_fraction, target_max);
+        }
     }
 
 }
