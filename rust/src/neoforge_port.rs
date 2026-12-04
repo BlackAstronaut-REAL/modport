@@ -933,8 +933,17 @@ pub fn port_to_neoforge(
                     Err(error) => warnings.push(format!("Could not write legacy biomes: {error:#}")),
                 }
             }
-            let biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
-            let spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
+            let mut biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
+            let mut spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
+            let dimension_spawns = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &crate::legacy_dimension::scan_legacy_dimensions(&index));
+            for rule in &dimension_spawns {
+                for field in &rule.biome_fields {
+                    if let Some(slug) = field.strip_prefix("DIM.") {
+                        biome_fields.insert(field.clone(), format!("dim_{slug}"));
+                    }
+                }
+            }
+            spawn_rules.extend(dimension_spawns);
             if !spawn_rules.is_empty() {
                 let registry_by_class: BTreeMap<String, String> = native_entities.iter()
                     .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
@@ -1086,7 +1095,9 @@ pub fn port_to_neoforge(
                                     flats.len()
                                 ));
                                 let _ = files;
-                                match crate::legacy_bytecode_dimensions::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees) {
+                                match crate::legacy_bytecode_dimensions::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees,
+                                    &crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &dimensions).iter()
+                                        .filter_map(|r| r.biome_fields.first().and_then(|f| f.strip_prefix("DIM.")).map(str::to_owned)).collect()) {
                                     Ok(files) => generated_resource_files.extend(files),
                                     Err(error) => warnings.push(format!("Could not write dimension trees and flowers: {error:#}")),
                                 }

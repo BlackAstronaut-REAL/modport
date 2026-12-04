@@ -195,7 +195,9 @@ pub fn write_spawn_rules(
             }));
         }
         for (n, biomes) in targets.iter().enumerate() {
-            let suffix = if n == 0 { String::new() } else { format!("_{n}") };
+            let mut suffix = if n == 0 { String::new() } else { format!("_{n}") };
+            // The same mob can spawn in several of the mod's own dimensions.
+            if let Some(first) = rule.biome_fields.first().and_then(|f| f.strip_prefix("DIM.")) { suffix = format!("_{first}{suffix}"); }
             let relative = format!("data/{mod_id}/neoforge/biome_modifier/spawn_{registry}{suffix}.json");
             let path = resources_root.join(&relative);
             if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }

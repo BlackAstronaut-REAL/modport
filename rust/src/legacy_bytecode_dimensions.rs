@@ -161,6 +161,7 @@ pub fn write_dimension_content(
     index: &CompiledRegistryIndex,
     dims: &[LegacyDimension],
     trees: &[crate::legacy_code_structures::CodeStructure],
+    explicit_spawns: &BTreeSet<String>,
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
     let mut put = |relative: String, value: serde_json::Value| -> Result<()> {
@@ -181,7 +182,7 @@ pub fn write_dimension_content(
         put(format!("data/{mod_id}/worldgen/biome/dim_{}.json", dim.slug), json!({
             "temperature": 0.7, "downfall": 0.5, "has_precipitation": true,
             "effects": { "sky_color": 7907327, "fog_color": 12638463, "water_color": 4159204, "water_fog_color": 329011 },
-            "spawners": {}, "spawn_costs": {}, "carvers": {}, "features": []
+            "spawners": plains_spawners(explicit_spawns.contains(&dim.slug)), "spawn_costs": {}, "carvers": {}, "features": []
         }))?;
         let feature_type = format!("{mod_id}:code_structure");
         for tree in trees.iter().filter(|t| t.provider.as_deref() == Some(generator) || t.shared_with.iter().any(|p| p == generator)) {
@@ -242,4 +243,63 @@ pub fn write_dimension_content(
         }
     }
     Ok(written)
+}
+
+/// `SpawnListEntry(Class, weight, min, max)` lists built in each provider's `getPossibleCreatures`,
+/// grouped by the `EnumCreatureType` branch they sit in. Enable switches read as on.
+pub fn scan_dimension_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension]) -> Vec<crate::legacy_spawn::SpawnRule> {
+    let mut rules = Vec::new();
+    for dim in dims.iter().filter(|d| !d.void_terrain && d.biome_slug.is_none()) {
+        let Some(generator) = dim.chunk_generator.as_deref() else { continue };
+        let Some(class) = provider_class(index, generator) else { continue };
+        let mut seen = BTreeSet::new();
+        for m in class.methods.iter().filter(|m| m.name == "func_73155_a" || m.name == "getPossibleCreatures") {
+            let Some(code) = &m.code else { continue };
+            let Ok(ins) = decode_instructions(&code.code) else { continue };
+            let mut creature_type = "monster".to_owned();
+            for (n, i) in ins.iter().enumerate() {
+                let reference = (0xb2..=0xb8).contains(&i.opcode)
+                    .then(|| class.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]]))).flatten();
+                let Some((owner, name, _)) = reference else { continue };
+                if i.opcode == 0xb2 && owner.ends_with("EnumCreatureType") { creature_type = name; continue; }
+                if i.opcode != 0xb7 || name != "<init>" || !owner.ends_with("SpawnListEntry") || n < 4 { continue; }
+                let int = |j: &crate::bytecode::Instruction| match j.opcode {
+                    0x02..=0x08 => Some(j.opcode as i32 - 3),
+                    0x10 => j.operands.first().map(|b| *b as i8 as i32),
+                    0x11 => Some(i16::from_be_bytes([j.operands[0], j.operands[1]]) as i32),
+                    _ => None,
+                };
+                let class_const = &ins[n - 4];
+                let idx = match class_const.opcode {
+                    0x12 => class_const.operands.first().map(|b| *b as u16),
+                    0x13 => Some(u16::from_be_bytes([class_const.operands[0], class_const.operands[1]])),
+                    _ => None,
+                };
+                let Some(crate::bytecode::ConstantValue::Class(entity)) = idx.and_then(|i| class.constant(i)) else { continue };
+                let (Some(w), Some(lo), Some(hi)) = (int(&ins[n - 3]), int(&ins[n - 2]), int(&ins[n - 1])) else { continue };
+                let entity = simple(&entity).to_owned();
+                if !seen.insert((entity.clone(), creature_type.clone())) { continue; }
+                rules.push(crate::legacy_spawn::SpawnRule {
+                    entity_class: entity, weight: w, min_count: lo, max_count: hi, creature_type: creature_type.clone(),
+                    biome_types: Vec::new(), biome_fields: vec![format!("DIM.{}", dim.slug)],
+                });
+            }
+        }
+    }
+    rules
+}
+
+/// Vanilla plains spawns, for dimensions whose provider defers to the biome's own list.
+/// Dimensions with an explicit provider list (Extreme) get theirs from `add_spawns` modifiers instead.
+fn plains_spawners(explicit: bool) -> serde_json::Value {
+    if explicit { return json!({}); }
+    let entry = |id: &str, weight: u32, min: u32, max: u32| json!({ "type": id, "weight": weight, "minCount": min, "maxCount": max });
+    json!({
+        "creature": [entry("minecraft:sheep", 12, 4, 4), entry("minecraft:pig", 10, 4, 4), entry("minecraft:chicken", 10, 4, 4),
+                     entry("minecraft:cow", 8, 4, 4), entry("minecraft:horse", 5, 2, 6), entry("minecraft:donkey", 1, 1, 3)],
+        "ambient": [entry("minecraft:bat", 10, 8, 8)],
+        "monster": [entry("minecraft:spider", 100, 4, 4), entry("minecraft:zombie", 95, 4, 4), entry("minecraft:skeleton", 100, 4, 4),
+                    entry("minecraft:creeper", 100, 4, 4), entry("minecraft:slime", 100, 4, 4), entry("minecraft:enderman", 10, 1, 4),
+                    entry("minecraft:witch", 5, 1, 1)]
+    })
 }

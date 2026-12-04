@@ -641,16 +641,25 @@ pub fn write_code_structures(
                 { "type": "minecraft:biome" },
             ]});
             let mut targets: Vec<String> = s.dims.iter().filter_map(|d| dim_biomes.get(d).cloned()).collect();
-            let biomes = if !s.base_world && !targets.is_empty() {
+            if s.base_world || targets.is_empty() {
+                match (&s.biome_tag, s.biomes.is_empty()) {
+                    (Some(tag), _) => targets.push(tag.clone()),
+                    (None, false) => targets.extend(s.biomes.iter().cloned()),
+                    (None, true) => targets.push("#minecraft:is_overworld".to_owned()),
+                }
+            }
+            // A biome list cannot hold tags, so mixed targets go through a biome tag of our own.
+            let biomes = if targets.len() == 1 {
+                json!(targets[0])
+            } else if targets.iter().all(|t| !t.starts_with('#')) {
                 json!(targets)
             } else {
-                let base = match (&s.biome_tag, s.biomes.is_empty()) {
-                    (Some(tag), _) => vec![tag.clone()],
-                    (None, false) => s.biomes.clone(),
-                    (None, true) => vec!["#minecraft:is_overworld".to_owned()],
-                };
-                targets.extend(base);
-                json!(targets)
+                let relative = format!("data/{mod_id}/tags/worldgen/biome/code_{}.json", s.name);
+                let path = resources_root.join(&relative);
+                if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+                fs::write(&path, serde_json::to_vec_pretty(&json!({ "values": targets }))?)?;
+                written.push(relative);
+                json!(format!("#{mod_id}:code_{}", s.name))
             };
             let modifier = json!({ "type": "neoforge:add_features", "biomes": biomes,
                 "features": format!("{mod_id}:code_{}", s.name), "step": "surface_structures" });
