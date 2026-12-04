@@ -850,6 +850,16 @@ pub fn port_to_neoforge(
             ));
         }
         combat.right_click_true_damage_items = right_click_attacks;
+        let right_click_max_health = crate::native_combat::discover_right_click_max_health_items(
+            &held_item_reduction_inputs
+        );
+        if !right_click_max_health.is_empty() {
+            warnings.push(format!(
+                "Recovered {} potion-scaled direct or chained max-health ray attack(s).",
+                right_click_max_health.len()
+            ));
+        }
+        combat.right_click_max_health_items = right_click_max_health;
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",
