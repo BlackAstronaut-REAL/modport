@@ -1377,7 +1377,7 @@ pub fn discover_potion_damage_rules(
         r#"(?is)damageClass\s*\.\s*contains\s*\(\s*["']([^"']+)["']\s*\)"#
     ).unwrap();
     let absolute_assignment = Regex::new(
-        r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*(?:Math\s*\.\s*max\s*\(\s*[^,]+,\s*)?([0-9]+(?:\.[0-9]+)?F?\s*[+-]\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*[0-9]+(?:\.[0-9]+)?F?)"
+        r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*([^;]+);"
     ).unwrap();
     let source_damage_identifier = Regex::new(
         r"(?i)\b(?:damage|effective_damage|originalDamage|original_damage|dmg|amount)\b"
@@ -1551,7 +1551,7 @@ pub fn discover_potion_damage_rules(
 }
 
 fn is_legacy_hit_hook(name: &str) -> bool {
-    matches!(name, "func_77644_a" | "hitEntity" | "hurtEnemy" | "postHit" | "onLeftClickEntity")
+    matches!(name, "func_77644_a" | "hit" | "hitEntity" | "hurtEnemy" | "postHit" | "onLeftClickEntity")
 }
 
 fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
@@ -3068,8 +3068,8 @@ public final class DamagePolicyRegistry {{
         if (biomeKey == null) return true;
         Set<String> allowed = BIOME_ALLOWLISTS.get(biomeKey);
         if (allowed == null) return true;
-        Set<String> kinds = classifications == null ? Set.of() : new LinkedHashSet<>(classifications);
-        return !Collections.disjoint(allowed, kinds);
+        Set<String> classificationSet = classifications == null ? Set.of() : new LinkedHashSet<>(classifications);
+        return !Collections.disjoint(allowed, classificationSet);
     }}
 
     public static DamageDecision evaluate(
