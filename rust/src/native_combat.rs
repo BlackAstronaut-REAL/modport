@@ -826,12 +826,11 @@ fn discover_compiled_legacy_potion_effects(
                         stack.clear();
                         continue;
                     };
-                    if name != "<init>" || descriptor != "(Ljava/lang/String;ZIII)V"
-                        || !owner.rsplit('/').next().unwrap_or(&owner).to_ascii_lowercase().contains("potion")
-                    {
+                    if name != "<init>" || descriptor != "(Ljava/lang/String;ZIII)V" {
                         stack.clear();
                         continue;
                     }
+                    let _constructor_owner = owner;
                     let Some(PotionClassValue::Integer(icon_y)) = stack.pop() else { stack.clear(); continue; };
                     let Some(PotionClassValue::Integer(icon_x)) = stack.pop() else { stack.clear(); continue; };
                     let Some(PotionClassValue::Integer(liquid_color)) = stack.pop() else { stack.clear(); continue; };
@@ -863,10 +862,17 @@ fn discover_compiled_legacy_potion_effects(
                 }
                 0xb3 if instruction.operands.len() >= 2 => {
                     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-                    let Some((_, field_name, _)) = class.member_reference(index) else {
+                    let Some((_, field_name, field_descriptor)) = class.member_reference(index) else {
                         stack.clear();
                         continue;
                     };
+                    if !field_descriptor.contains("Potion")
+                        && !field_descriptor.contains("MobEffect")
+                        && !field_descriptor.contains("Effect")
+                    {
+                        stack.clear();
+                        continue;
+                    }
                     if let Some(PotionClassValue::Object(Some(mut effect))) = stack.pop() {
                         effect.field_name = field_name;
                         effects.entry(effect.registry_name.clone()).or_insert(effect);
@@ -2789,7 +2795,7 @@ mod tests {
         class_utf8(&mut out, "<clinit>");                   // 5
         class_utf8(&mut out, "()V");                        // 6
         class_utf8(&mut out, "Code");                       // 7
-        class_utf8(&mut out, "xol/lostinfinity/util/PotionBasic"); // 8
+        class_utf8(&mut out, "example/StatusDefinition"); // 8
         class_u1(&mut out, 7); class_u2(&mut out, 8);       // 9 Class
         class_utf8(&mut out, "blood_toxin");                // 10
         class_u1(&mut out, 8); class_u2(&mut out, 10);      // 11 String
@@ -2798,7 +2804,7 @@ mod tests {
         class_u1(&mut out, 12); class_u2(&mut out, 12); class_u2(&mut out, 13); // 14 NameAndType
         class_u1(&mut out, 10); class_u2(&mut out, 9); class_u2(&mut out, 14); // 15 Methodref
         class_utf8(&mut out, "BLOOD_TOXIN");                // 16
-        class_utf8(&mut out, "Lnet/minecraft/potion/Potion;"); // 17
+        class_utf8(&mut out, "Lnet/minecraft/world/effect/MobEffect;"); // 17
         class_u1(&mut out, 12); class_u2(&mut out, 16); class_u2(&mut out, 17); // 18 NameAndType
         class_u1(&mut out, 9); class_u2(&mut out, 2); class_u2(&mut out, 18); // 19 Fieldref
         class_u1(&mut out, 3); class_u4(&mut out, 16_711_757); // 20 Integer
