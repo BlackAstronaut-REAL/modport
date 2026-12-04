@@ -152,10 +152,12 @@ pub fn write_native_combat(
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
+    fs::write(java_root.join("DamagePolicyRegistry.java"), generate_damage_policy_registry_java(package))?;
 
     let mut generated_java = vec![
         format!("src/main/java/{}/combat/CombatDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
     ];
     let mut generated_resources = Vec::new();
     let true_damage_enabled = plan.max_health_fraction || plan.fixed_true_damage;
@@ -229,6 +231,111 @@ pub fn write_native_combat(
     Ok((generated_java, generated_resources))
 }
 
+
+pub fn generate_damage_policy_registry_java(package: &str) -> String {
+    format!(r#"package {package}.combat;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.biome.Biome;
+
+/** Runtime policies for conditional targets and biome damage-class allowlists. */
+public final class DamagePolicyRegistry {
+    public record DamageContext(
+        LivingEntity target, Entity attacker, String damageType, Set<String> classifications, float amount
+    ) {}
+
+    public record DamageDecision(boolean allowed, float amount, String reason) {
+        public static DamageDecision allow(float amount) {
+            return new DamageDecision(amount > 0.0F, Math.max(0.0F, amount), "");
+        }
+        public static DamageDecision deny(String reason) {
+            return new DamageDecision(false, 0.0F, reason == null ? "blocked by policy" : reason);
+        }
+    }
+
+    @FunctionalInterface
+    public interface DamagePolicy {
+        DamageDecision evaluate(DamageContext context);
+    }
+
+    private static final Map<ResourceLocation, List<DamagePolicy>> ENTITY_POLICIES = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Biome>, Set<String>> BIOME_ALLOWLISTS = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Biome>, List<DamagePolicy>> BIOME_POLICIES = new ConcurrentHashMap<>();
+
+    private DamagePolicyRegistry() {}
+
+    public static void registerEntityPolicy(ResourceLocation entityType, DamagePolicy policy) {
+        ENTITY_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }
+
+    public static void registerBiomePolicy(ResourceKey<Biome> biome, DamagePolicy policy) {
+        BIOME_POLICIES.computeIfAbsent(biome, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }
+
+    public static void registerBiomeDamageClasses(ResourceKey<Biome> biome, Collection<String> allowedClasses) {
+        BIOME_ALLOWLISTS.put(biome, Set.copyOf(allowedClasses));
+    }
+
+    public static DamageDecision evaluate(
+        LivingEntity target, Entity attacker, String damageType,
+        Collection<String> classifications, float intendedDamage
+    ) {
+        if (target == null) return DamageDecision.deny("missing damage target");
+        Set<String> kinds = new LinkedHashSet<>();
+        if (damageType != null && !damageType.isBlank()) kinds.add(damageType);
+        if (classifications != null) kinds.addAll(classifications);
+
+        ResourceKey<Biome> biomeKey = target.level().getBiome(target.blockPosition()).unwrapKey().orElse(null);
+        if (biomeKey != null) {
+            Set<String> allowed = BIOME_ALLOWLISTS.get(biomeKey);
+            if (allowed != null && Collections.disjoint(allowed, kinds)) {
+                return DamageDecision.deny("damage class is not allowed in this biome");
+            }
+        }
+
+        DamageContext context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), intendedDamage);
+        if (biomeKey != null) {
+            DamageDecision decision = apply(BIOME_POLICIES.get(biomeKey), context);
+            if (!decision.allowed()) return decision;
+            context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+        }
+
+        ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
+        DamageDecision decision = apply(ENTITY_POLICIES.get(entityId), context);
+        return decision;
+    }
+
+    private static DamageDecision apply(List<DamagePolicy> policies, DamageContext context) {
+        float amount = context.amount();
+        if (policies == null) return DamageDecision.allow(amount);
+        for (DamagePolicy policy : policies) {
+            DamageDecision decision = policy.evaluate(new DamageContext(
+                context.target(), context.attacker(), context.damageType(), context.classifications(), amount
+            ));
+            if (decision == null || !decision.allowed()) {
+                return decision == null ? DamageDecision.deny("damage policy returned no decision") : decision;
+            }
+            amount = decision.amount();
+            if (amount <= 0.0F) return DamageDecision.deny("damage reduced to zero by policy");
+        }
+        return DamageDecision.allow(amount);
+    }
+}
+"#)
+}
+
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.combat;
 
@@ -283,6 +390,15 @@ public final class CombatDamage {{
             return result;
         }}
 
+        DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
+            target, attacker, "true_damage", damageClasses, amount
+        );
+        if (!decision.allowed()) {
+            result.markMissed();
+            return result;
+        }
+        amount = decision.amount();
+
         Holder<DamageType> type = target.level().registryAccess()
             .registryOrThrow(Registries.DAMAGE_TYPE)
             .getHolderOrThrow(TRUE_DAMAGE);
@@ -302,6 +418,14 @@ public final class CombatDamage {{
             result.markInvalid();
             return result;
         }}
+        DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
+            target, attacker, damageTypePath, List.of(damageTypePath), amount
+        );
+        if (!decision.allowed()) {
+            result.markMissed();
+            return result;
+        }
+        amount = decision.amount();
         ResourceKey<DamageType> key = ResourceKey.create(
             Registries.DAMAGE_TYPE,
             ResourceLocation.fromNamespaceAndPath("{mod_id}", damageTypePath)
@@ -473,6 +597,12 @@ mod tests {
         assert!(result.contains("getInitialTargetHealth"));
         assert!(result.contains("getTargetEndHealth"));
         assert!(result.contains("damageClassifications"));
+        assert!(java.contains("DamagePolicyRegistry.evaluate"));
+        let policies = generate_damage_policy_registry_java("com.example.ported");
+        assert!(policies.contains("registerEntityPolicy"));
+        assert!(policies.contains("registerBiomeDamageClasses"));
+        assert!(policies.contains("Collections.disjoint"));
+        assert!(policies.contains("can be checked by an entity policy") == false);
         assert!(result.contains("before - after"));
         assert!(result.contains("consumedLife"));
         assert!(result.contains("targetLifeTaken = consumedLife"));
