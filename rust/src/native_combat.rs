@@ -740,8 +740,10 @@ public final class DamagePolicyRegistry {{
 
     private static final List<DamagePolicy> GLOBAL_POLICIES = new CopyOnWriteArrayList<>();
     private static final Map<String, List<DamagePolicy>> DAMAGE_TYPE_POLICIES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<DamagePolicy>> ATTACKER_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, List<DamagePolicy>> ENTITY_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, Set<String>> BIOME_ALLOWLISTS = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Biome>, List<DamagePolicy>> ATTACKER_BIOME_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, List<DamagePolicy>> BIOME_POLICIES = new ConcurrentHashMap<>();
 
     private DamagePolicyRegistry() {{}}
@@ -756,8 +758,18 @@ public final class DamagePolicyRegistry {{
         DAMAGE_TYPE_POLICIES.computeIfAbsent(damageType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
     }}
 
+    /** Apply rules based on the attacking entity (equipment, effects or source state). */
+    public static void registerAttackerPolicy(ResourceLocation entityType, DamagePolicy policy) {{
+        ATTACKER_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }}
+
+    /** Apply rules based on the entity receiving damage. */
     public static void registerEntityPolicy(ResourceLocation entityType, DamagePolicy policy) {{
         ENTITY_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }}
+
+    public static void registerAttackerBiomePolicy(ResourceKey<Biome> biome, DamagePolicy policy) {{
+        ATTACKER_BIOME_POLICIES.computeIfAbsent(biome, ignored -> new CopyOnWriteArrayList<>()).add(policy);
     }}
 
     public static void registerBiomePolicy(ResourceKey<Biome> biome, DamagePolicy policy) {{
@@ -803,6 +815,20 @@ public final class DamagePolicyRegistry {{
 
         if (damageType != null) {{
             decision = apply(DAMAGE_TYPE_POLICIES.get(damageType), context);
+            if (!decision.allowed()) return decision;
+            context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+        }}
+
+        if (attacker != null) {{
+            ResourceKey<Biome> originBiome = attacker.level()
+                .getBiome(attacker.blockPosition()).unwrapKey().orElse(null);
+            if (originBiome != null) {{
+                decision = apply(ATTACKER_BIOME_POLICIES.get(originBiome), context);
+                if (!decision.allowed()) return decision;
+                context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+            }}
+            ResourceLocation attackerId = BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType());
+            decision = apply(ATTACKER_POLICIES.get(attackerId), context);
             if (!decision.allowed()) return decision;
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
         }}
@@ -1225,7 +1251,9 @@ mod tests {
         let policies = generate_damage_policy_registry_java("com.example.ported");
         assert!(policies.contains("registerGlobalPolicy"));
         assert!(policies.contains("registerDamageTypePolicy"));
+        assert!(policies.contains("registerAttackerPolicy"));
         assert!(policies.contains("registerEntityPolicy"));
+        assert!(policies.contains("registerAttackerBiomePolicy"));
         assert!(policies.contains("registerBiomeDamageClasses"));
         assert!(policies.contains("Collections.disjoint"));
         assert!(result.contains("before - after"));
