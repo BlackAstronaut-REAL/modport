@@ -6,8 +6,11 @@ use anyhow::Result;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::bytecode::{decode_instructions, ClassFile};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeCombatPlan {
@@ -225,6 +228,69 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             biome_damage_classes: Vec::new(),
         })
     }
+}
+
+/// Recover health arithmetic from compiled classes when decompiled/source Java is absent.
+pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) -> Option<NativeCombatPlan> {
+    let mut candidates = Vec::new();
+
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let mut max_health_fraction = false;
+        let mut fixed_true_damage = false;
+
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            let mut names = Vec::new();
+            for instruction in &instructions {
+                if !(0xb6..=0xb9).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+                    continue;
+                }
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((_, name, _)) = class.member_reference(index) {
+                    names.push(name);
+                }
+            }
+
+            let reads_maximum = names.iter().any(|name| matches!(name.as_str(), "getMaxHealth" | "func_110138_aP"));
+            let reads_current = names.iter().any(|name| matches!(name.as_str(), "getHealth" | "func_110143_aJ"));
+            let writes_current = names.iter().any(|name| matches!(name.as_str(), "setHealth" | "func_70606_j"));
+            let divides = instructions.iter().any(|instruction| matches!(instruction.opcode, 0x6c | 0x6e | 0x6a));
+            let subtracts = instructions.iter().any(|instruction| matches!(instruction.opcode, 0x64 | 0x66 | 0x68 | 0x6a));
+
+            max_health_fraction |= reads_maximum && divides;
+            fixed_true_damage |= reads_current && writes_current && subtracts;
+        }
+
+        if !max_health_fraction && !fixed_true_damage { continue; }
+        let source_class = class.this_name()
+            .map(|name| name.rsplit('/').next().unwrap_or(name).to_owned())
+            .unwrap_or_else(|| path.file_stem().and_then(|name| name.to_str()).unwrap_or("CompiledCombat").to_owned());
+        let result_tracking = class.methods.iter().any(|method| {
+            matches!(method.name.as_str(), "finishHitData" | "setIntendedDamage")
+        }) || class.constant_pool.iter().enumerate().any(|(index, entry)| {
+            entry.is_some() && class.string_constant(index as u16).is_some_and(|value| {
+                matches!(value, "preTargetHealth" | "postTargetHealth" | "damageDealt")
+            })
+        });
+        let score = (max_health_fraction as usize) * 4
+            + (fixed_true_damage as usize) * 4
+            + (result_tracking as usize);
+        candidates.push((score, NativeCombatPlan {
+            source_class,
+            source_path: path.to_string_lossy().to_string(),
+            max_health_fraction,
+            fixed_true_damage,
+            result_tracking,
+            damage_types: Vec::new(),
+            biome_damage_classes: Vec::new(),
+        }));
+    }
+
+    candidates.sort_by(|left, right| right.0.cmp(&left.0));
+    candidates.into_iter().next().map(|(_, plan)| plan)
 }
 
 /// Write the shared runtime classes and its armor-bypassing damage type.
