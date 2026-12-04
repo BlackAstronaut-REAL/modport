@@ -816,21 +816,30 @@ pub fn port_to_neoforge(
                 combat.effect_damage_rules.len()
             ));
         }
-        combat.equipment_reduction = crate::native_combat::discover_equipment_damage_reduction(
+        let armor_reduction = crate::native_combat::discover_equipment_damage_reduction(
             roots, &graph.class_files, &armor_reduction_inputs
         );
-        if let Some(reduction) = combat.equipment_reduction.as_mut() {
-            reduction.held_item_reductions =
-                crate::native_combat::discover_held_item_reductions(&held_item_reduction_inputs);
-        }
+        let held_item_reductions =
+            crate::native_combat::discover_held_item_reductions(&held_item_reduction_inputs);
+        combat.equipment_reduction = crate::native_combat::merge_held_item_reductions(
+            armor_reduction, held_item_reductions
+        );
         if let Some(reduction) = combat.equipment_reduction.as_ref() {
-            warnings.push(format!(
-                "Recovered generic equipment mitigation: {:.1}% per custom armor piece, {:.1}% for a complete set, {:.1}% for an enhanced set, with a {:.1}% minimum damage multiplier.",
-                reduction.per_piece_reduction * 100.0,
-                reduction.normal_set_bonus * 100.0,
-                reduction.enhanced_set_bonus * 100.0,
-                reduction.minimum_multiplier * 100.0
-            ));
+            if !reduction.armor_piece_ids.is_empty() {
+                warnings.push(format!(
+                    "Recovered generic armor mitigation: {:.1}% per custom armor piece, {:.1}% for a complete set, {:.1}% for an enhanced set, with a {:.1}% minimum damage multiplier.",
+                    reduction.per_piece_reduction * 100.0,
+                    reduction.normal_set_bonus * 100.0,
+                    reduction.enhanced_set_bonus * 100.0,
+                    reduction.minimum_multiplier * 100.0
+                ));
+            }
+            if !reduction.held_item_reductions.is_empty() {
+                warnings.push(format!(
+                    "Recovered {} generic held-item damage mitigation rule(s), including any source-backed health thresholds.",
+                    reduction.held_item_reductions.len()
+                ));
+            }
         }
     }
     if let Some(combat) = native_combat.as_ref() {
