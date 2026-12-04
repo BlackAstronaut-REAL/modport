@@ -795,6 +795,20 @@ pub fn port_to_neoforge(
             piece_classes: armor.pieces.iter().map(|piece| piece.class_name.clone()).collect(),
         }
     }).collect::<Vec<_>>();
+    let armor_aura_inputs = native_armors.iter().map(|armor| {
+        let classes = armor.pieces.iter().map(|piece| piece.class_name.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut source_texts = equipment.iter()
+            .filter(|source| classes.contains(source.class_name.as_str()))
+            .map(|source| source.source_text.clone())
+            .collect::<Vec<_>>();
+        source_texts.sort();
+        source_texts.dedup();
+        crate::native_combat::NativeArmorSetAuraInput {
+            registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
+            source_texts,
+        }
+    }).collect::<Vec<_>>();
     let held_item_reduction_inputs = item_records.iter().map(|item| {
         crate::native_combat::NativeHeldItemReductionInput {
             registry_name: item.id.clone(),
@@ -850,6 +864,16 @@ pub fn port_to_neoforge(
         }
         combat.equipment_reduction = crate::native_combat::merge_held_item_reactions(
             combat.equipment_reduction.take(), held_item_reactions
+        );
+        let armor_auras = crate::native_combat::discover_armor_set_auras(&armor_aura_inputs);
+        if !armor_auras.is_empty() {
+            warnings.push(format!(
+                "Recovered {} generic full-set armor tick aura(s), including health-scaled life-drain behavior.",
+                armor_auras.len()
+            ));
+        }
+        combat.equipment_reduction = crate::native_combat::merge_armor_set_auras(
+            combat.equipment_reduction.take(), armor_auras
         );
         if let Some(reduction) = combat.equipment_reduction.as_ref() {
             if !reduction.armor_piece_ids.is_empty() {
