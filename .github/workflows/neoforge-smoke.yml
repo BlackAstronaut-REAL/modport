@@ -263,6 +263,26 @@ jobs:
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/DamageInit.java")
 
+          @'
+          class PotionInit {
+              static final Potion EXPOSED = new PotionBasic("test_exposed", false);
+              static final Potion IRON_WARD = new PotionBasic("test_iron_ward", false);
+          }
+          class CombatEffectChecks {
+              static float modifyTargetDamage(LivingEntity target, float damage) {
+                  float adjusted = damage;
+                  if (target.hasEffect(PotionInit.EXPOSED)) {
+                      int level = target.getEffect(PotionInit.EXPOSED).getAmplifier();
+                      adjusted = damage * (1.25F + 0.15F * (float)level);
+                  }
+                  if (target.hasEffect(PotionInit.IRON_WARD)) {
+                      adjusted = 0.0F;
+                  }
+                  return adjusted;
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/CombatEffectChecks.java")
+
           $shadowSeaFixture = Join-Path $env:GITHUB_WORKSPACE "rust/tests/fixtures/lost_infinity_shadow_sea"
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "compiled") "*") -Destination $source -Recurse -Force
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "decompiled") "*") -Destination $source -Recurse -Force
@@ -344,6 +364,10 @@ jobs:
           }
           if ((Get-Content -Raw $combatDamage) -notmatch 'EquipmentDamageReduction\.apply\(target, amount, result\)') {
               throw "Max-health damage is not routed through the generated equipment mitigation adapter."
+          }
+          $damagePolicyRegistry = Get-Content -Raw (Join-Path $combatRoot "DamagePolicyRegistry.java")
+          if ($damagePolicyRegistry -notmatch 'registerTargetEffectPolicy' -or $damagePolicyRegistry -notmatch 'test_exposed') {
+              throw "Source-derived effect modifiers were not wired into the generated damage policy registry."
           }
           if ($status.converted.blocks -lt 3) { throw "Smoke port did not register its sample blocks, GUI block, and falling block." }
           if ($status.converted.fluids -lt 1) { throw "Smoke port did not recover the registered legacy acid fluid." }
