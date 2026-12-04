@@ -230,9 +230,15 @@ impl ViewerScene {
 fn parse_animation(value: &Value, node_ids: &HashMap<String, usize>) -> Option<ViewerAnimation> {
     let name = value.get("name")?.as_str()?.to_owned();
     let length = value.get("length").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as f32;
-    let looping = value.get("loop").and_then(Value::as_str)
-        .map(|mode| mode.eq_ignore_ascii_case("loop") || mode.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let looping = match value.get("loop") {
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(Value::String(mode)) => {
+            mode.eq_ignore_ascii_case("loop")
+                || mode.eq_ignore_ascii_case("true")
+                || mode.eq_ignore_ascii_case("yes")
+        }
+        _ => false,
+    };
     let animators = value.get("animators")?.as_object()?;
     let mut tracks = Vec::new();
 
