@@ -193,6 +193,19 @@ fn java_switch_case_labels(body: &str) -> Vec<(usize, usize, Option<String>)> {
     labels
 }
 
+fn legacy_registry_case_matches(case_value: &str, registry_name: &str) -> bool {
+    let case_value = case_value.rsplit(':').next().unwrap_or(case_value)
+        .trim().to_ascii_lowercase();
+    let registry_name = registry_name.rsplit(':').next().unwrap_or(registry_name)
+        .trim().to_ascii_lowercase();
+    if case_value.is_empty() || registry_name.is_empty() { return false; }
+    registry_name == case_value
+        || registry_name.strip_prefix(&case_value)
+            .is_some_and(|suffix| suffix.starts_with('_') || suffix.starts_with('-'))
+        || registry_name.strip_suffix(&case_value)
+            .is_some_and(|prefix| prefix.ends_with('_') || prefix.ends_with('-'))
+}
+
 /// Resolve a shared legacy item class's registry-specific switch branches.
 /// Many mods pass the registry name to a constructor, store it in a field,
 /// and switch on that field for variant stats and tooltip text. Return Some
@@ -212,8 +225,11 @@ pub fn filter_legacy_registry_variant(source_text: &str, registry_name: &str) ->
         let open = matched.end().checked_sub(1)?;
         let (body, end) = crate::source::java::extract_balanced(&filtered, open, '{', '}').ok()?;
         let labels = java_switch_case_labels(&body);
-        let selected_index = labels.iter().position(|(_, _, value)| value.as_deref() == Some(registry))
-            .or_else(|| labels.iter().position(|(_, _, value)| value.is_none()));
+        let selected_index = labels.iter().position(|(_, _, value)| {
+            value.as_deref().is_some_and(|case_value| {
+                legacy_registry_case_matches(case_value, registry)
+            })
+        }).or_else(|| labels.iter().position(|(_, _, value)| value.is_none()));
         let Some(selected_index) = selected_index else {
             cursor = matched.end();
             continue;
@@ -1278,6 +1294,31 @@ fn java_string_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_registry_names_with_shared_variant_suffixes() {
+        let source = r#"
+            class GalaxyVariant {
+                private String variant;
+                GalaxyVariant(String itemName) { this.variant = itemName; }
+                void addInformation(List<String> tooltip) {
+                    switch (this.variant) {
+                        case "novacron":
+                            tooltip.add("Purple-specific lore");
+                            break;
+                        case "aurorus":
+                            tooltip.add("Green-specific lore");
+                            break;
+                    }
+                }
+            }
+        "#;
+        let filtered = filter_legacy_registry_variant(source, "example:novacron_blade");
+        assert!(filtered.is_some());
+        let lore = extract_legacy_lore_for_registry(source, "example:novacron_blade").0;
+        assert!(lore.iter().any(|line| line.contains("Purple-specific lore")));
+        assert!(!lore.iter().any(|line| line.contains("Green-specific lore")));
+    }
 
     #[test]
     fn filters_constructor_selected_registry_variants_for_tooltips() {
