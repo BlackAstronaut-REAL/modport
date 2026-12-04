@@ -1689,7 +1689,7 @@ fn compiled_max_health_attack_parameters(class: &ClassFile) -> Option<(u32, f32)
             if name != "dealMaxHealth" || !argument_descriptor.contains('I') {
                 continue;
             }
-            let preceding = instructions.iter().take(index).rev().take(12);
+            let mut preceding = instructions.iter().take(index).rev().take(12);
             let divisor = preceding.clone()
                 .find_map(|candidate| compiled_attack_integer(class, candidate))
                 .filter(|value| *value > 0)
@@ -2659,7 +2659,7 @@ pub fn generate_damage_policy_registry_java(
             let multiplier = java_float_literal(rule.base_multiplier);
             let duration = rule.lethal_guard_duration_ticks.unwrap_or(72_000);
             format!(
-                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            LivingEntity target = context.target();\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\n                target.setHealth(target.getMaxHealth());\n                target.removeEffect(effect.getEffect());\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\n                return DamageDecision.deny(\"lethal hit absorbed by recovered effect charge\");\n            }\n            return DamageDecision.scale(context, {multiplier});\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            LivingEntity target = context.target();\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\n                target.setHealth(target.getMaxHealth());\n                target.removeEffect(effect.getEffect());\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\n                return DamageDecision.deny(\"lethal hit absorbed by recovered effect charge\");\n            }}\n            return DamageDecision.scale(context, {multiplier});\n        }});"
             )
         } else if rule.deny_damage {
             let consume = if rule.consume_effect {
@@ -4273,9 +4273,9 @@ mod tests {
         assert_eq!(vulnerability.damage_channel, "max_health_damage");
 
         let policies = generate_damage_policy_registry_java("com.example", "ported", &rules);
-        assert!(policies.contains("if (!\\"potion_damage\\".equals(context.damageType()))"));
-        assert!(policies.contains("if (!\\"true_damage\\".equals(context.damageType()))"));
-        assert!(policies.contains("if (!\\"max_health_damage\\".equals(context.damageType()))"));
+        assert!(policies.contains(r#"if (!"potion_damage".equals(context.damageType()))"#));
+        assert!(policies.contains(r#"if (!"true_damage".equals(context.damageType()))"#));
+        assert!(policies.contains(r#"if (!"max_health_damage".equals(context.damageType()))"#));
         assert!(policies.contains("evaluatePotionEffects"));
     }
 
