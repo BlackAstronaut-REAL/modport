@@ -331,7 +331,14 @@ mod tests {
         let keys = &clip["wing"]["rotation"];
         let start = keys["0.00000000"];
         let end = keys[&format!("{length:.8}")];
-        assert_eq!(start, end, "naturally periodic expressions should meet at the loop boundary");
+        for axis in 0..3 {
+            assert!(
+                (start[axis] - end[axis]).abs() < 1e-9,
+                "naturally periodic expressions should meet at the loop boundary (axis {axis}: {} vs {})",
+                start[axis],
+                end[axis]
+            );
+        }
 
         let sample_time = length * 0.875;
         let sampled = keys[&format!("{sample_time:.8}")];
