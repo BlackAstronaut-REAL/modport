@@ -2687,10 +2687,12 @@ pub fn generate_damage_policy_registry_java(
                 "        {method}({key}, (context, effect) -> {{\n{channel_guard}{required_class}{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
             )
         } else {
+            let level_operator = if rule.per_level_multiplier < 0.0 { "-" } else { "+" };
             let expression = format!(
-                "{} + {} * (effect.getAmplifier() + {})",
+                "{} {} {} * (effect.getAmplifier() + {})",
                 java_float_literal(rule.base_multiplier),
-                java_float_literal(rule.per_level_multiplier),
+                level_operator,
+                java_float_literal(rule.per_level_multiplier.abs()),
                 java_float_literal(rule.effect_level_offset)
             );
             let expression = rule.minimum_multiplier
