@@ -4276,6 +4276,11 @@ fn generate_max_health_attack_item_java(
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let multiplier = if multiplier.fract() == 0.0 {
+        format!("{multiplier:.1}F")
+    } else {
+        format!("{multiplier}F")
+    };
     let hit_return_value = hit_return_value.map(|value| value.to_string())
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     format!(r#"package {package}.item;
@@ -4317,6 +4322,11 @@ fn generate_max_health_attack_tool_java(
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let multiplier = if multiplier.fract() == 0.0 {
+        format!("{multiplier:.1}F")
+    } else {
+        format!("{multiplier}F")
+    };
     let hit_return_value = hit_return_value.map(|value| value.to_string())
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     format!(r#"package {package}.item;
