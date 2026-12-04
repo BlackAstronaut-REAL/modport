@@ -1962,7 +1962,7 @@ fn source_right_click_max_health_rule(
     ).ok()?.captures_iter(use_body).find_map(|capture| {
         let name = capture.get(1)?.as_str();
         methods.iter().any(|(method, body)| {
-            method == name && Regex::new(r"(?is)findChainEnemies|chainFrom|entitiesVisited")
+            method == name && Regex::new(r"(?is)func_177982_a|inflate\s*\(")
                 .is_ok_and(|pattern| pattern.is_match(body))
         }).then_some(name)
     });
