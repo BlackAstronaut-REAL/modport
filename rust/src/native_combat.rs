@@ -4726,6 +4726,28 @@ public final class ItemModeToggle {{
 }
 
 
+
+fn native_combat_item_field_name(value: &str) -> String {
+    let registry_path = value.rsplit(':').next().unwrap_or(value);
+    let mut name = String::new();
+    let mut word_start = true;
+    for ch in registry_path.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if word_start && !name.is_empty() {
+                name.push('_');
+            }
+            name.push(ch.to_ascii_uppercase());
+            word_start = false;
+        } else {
+            word_start = true;
+        }
+    }
+    if name.is_empty() || name.as_bytes()[0].is_ascii_digit() {
+        name.insert_str(0, "N_");
+    }
+    format!("ITEM_{name}")
+}
+
 fn generate_mining_bonus_drop_events_java(
     package: &str,
     mod_id: &str,
@@ -4757,7 +4779,7 @@ public final class MiningBonusDrops {{
         let block_condition = rule.block_registry_names.iter()
             .map(|name| format!("\"{}\".equals(blockId)", name.replace('\\', "\\\\").replace('"', "\\\"")))
             .collect::<Vec<_>>().join(" || ");
-        let item_field = java_field_name(&rule.drop_registry_name, "ITEM");
+        let item_field = native_combat_item_field_name(&rule.drop_registry_name);
         java.push_str(&format!(
             r#"        if ("{mod_id}:{tool}".equals(toolId) && ({block_condition})
                 && event.getLevel().getRandom().nextInt({denominator}) == {numerator}) {{
