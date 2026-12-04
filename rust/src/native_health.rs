@@ -319,7 +319,6 @@ pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHe
             decimal_u=plan.decimal_u.unwrap_or(0),
             separator_u=plan.separator_u.unwrap_or(0),
             suffix_u=plan.compact_suffix_u.unwrap_or(0),
-            cell_width=plan.cell_width,
             cell_height=plan.cell_height,
             texture_width=plan.texture_width,
             texture_height=plan.texture_height,
