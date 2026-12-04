@@ -3020,6 +3020,44 @@ mod tests {
     }
 
     #[test]
+    fn writes_legacy_potion_registry_and_hooks_neoforge_entrypoint_idempotently() {
+        let temp = tempdir().unwrap();
+        let java_root = temp.path().join("src/main/java/com/example");
+        fs::create_dir_all(&java_root).unwrap();
+        fs::write(
+            java_root.join("NeoForgeMod.java"),
+            "package com.example;\n\nimport net.neoforged.bus.api.IEventBus;\n\npublic class NeoForgeMod {\n    public NeoForgeMod(IEventBus modEventBus) {\n    }\n}\n",
+        ).unwrap();
+        let effects = vec![NativeLegacyPotionEffect {
+            field_name: "BLOOD_TOXIN".to_owned(),
+            registry_name: "blood_toxin".to_owned(),
+            negative_lost_effect: true,
+            liquid_color: 16_711_757,
+            icon_x: 22,
+            icon_y: 0,
+        }];
+        let generated = write_legacy_potion_effects(
+            temp.path(), "com.example", "ported", &effects
+        ).unwrap();
+        assert_eq!(generated.len(), 2);
+        assert!(temp.path().join("src/main/java/com/example/effect/LegacyMobEffect.java").is_file());
+        let registry = fs::read_to_string(
+            temp.path().join("src/main/java/com/example/registry/ModEffects.java")
+        ).unwrap();
+        assert!(registry.contains("EFFECTS.register(\"blood_toxin\""));
+        let entrypoint = java_root.join("NeoForgeMod.java");
+        let source = fs::read_to_string(&entrypoint).unwrap();
+        assert!(source.contains("import com.example.registry.ModEffects;"));
+        assert!(source.contains("ModEffects.register(modEventBus);"));
+
+        // Re-running the writer must not duplicate the entrypoint registration.
+        write_legacy_potion_effects(temp.path(), "com.example", "ported", &effects).unwrap();
+        let source = fs::read_to_string(entrypoint).unwrap();
+        assert_eq!(source.matches("ModEffects.register(modEventBus);").count(), 1);
+        assert_eq!(source.matches("import com.example.registry.ModEffects;").count(), 1);
+    }
+
+    #[test]
     fn discovers_and_registers_generic_legacy_potion_definitions() {
         let dir = tempdir().unwrap();
         let source = r#"
