@@ -358,8 +358,17 @@ mod tests {
         })];
         let scene = ViewerScene::from_parsed_model(&model).unwrap();
         assert_eq!(scene.animations.len(), 1);
+        assert!(scene.animations[0].looping);
         let pose = scene.sample_pose(0, 1.0);
         assert!((pose[0].rotation[0] - 45.0f32.to_radians()).abs() < 1e-5);
         assert!((pose[0].translation[1] - 26.0).abs() < 1e-5);
+
+        model.blockbench_animations[0]["loop"] = json!(true);
+        let boolean_loop = ViewerScene::from_parsed_model(&model).unwrap();
+        assert!(boolean_loop.animations[0].looping);
+
+        model.blockbench_animations[0]["loop"] = json!(false);
+        let one_shot = ViewerScene::from_parsed_model(&model).unwrap();
+        assert!(!one_shot.animations[0].looping);
     }
 }
