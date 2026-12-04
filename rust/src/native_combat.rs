@@ -2853,7 +2853,7 @@ mod tests {
             source_text: String::new(),
         };
         let class_files = BTreeMap::from([("ItemAbyssalCurse".to_owned(), class_path)]);
-        let rules = discover_max_health_attack_items(&[input], &class_files);
+        let rules = discover_max_health_attack_items(&[input], &class_files, &[]);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].registry_name, "abyssal_curse");
         assert_eq!(rules[0].divisor, 1);
