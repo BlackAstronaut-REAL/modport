@@ -633,6 +633,7 @@ pub fn write_native_combat(
             "bypasses_effects",
             "bypasses_resistance",
             "bypasses_enchantments",
+            "bypasses_wolf_armor",
         ] {
             let relative = format!("data/minecraft/tags/damage_type/{tag}.json");
             let damage_tag = resources_root.join(&relative);
@@ -1136,7 +1137,7 @@ mod tests {
         assert!(generated.iter().any(|path| path == "data/ported/damage_type/true_damage.json"));
         for tag in [
             "bypasses_armor", "bypasses_shield", "bypasses_cooldown",
-            "bypasses_effects", "bypasses_resistance", "bypasses_enchantments",
+            "bypasses_effects", "bypasses_resistance", "bypasses_enchantments", "bypasses_wolf_armor",
         ] {
             let path = format!("data/minecraft/tags/damage_type/{tag}.json");
             assert!(generated.iter().any(|generated_path| generated_path == &path));
