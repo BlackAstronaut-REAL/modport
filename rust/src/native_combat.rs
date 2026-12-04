@@ -1276,7 +1276,7 @@ pub fn discover_hotbar_damage_charge_items(
                     r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*\)"
                 ).unwrap();
                 let bind_target_write = Regex::new(
-                    r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID)\s*\(\s*\)\s*\)"#
+                    r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID|func_110124_au)\s*\(\s*\)\s*\)"#
                 ).unwrap();
                 let name_write = Regex::new(
                     r#"(?is)(?:putString|func_74778_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getDisplayNameString|getName)\s*\(\s*\)\s*(?:\.getString\s*\(\s*\))?\s*\)"#
@@ -4424,10 +4424,10 @@ mod tests {
                         return super.use(world, player, hand);
                     }
                     public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player, Entity entity) {
-                        if (!stack.getTagCompound().hasUUID("bound_player")
+                        if (!stack.getTagCompound().func_186855_b("bound_player")
                                 && stack.getTagCompound().getFloat("stored_charge") == 100.0F) {
-                            stack.getTagCompound().putUUID("bound_player", entity.getUUID());
-                            stack.getTagCompound().putString("bound_name", entity.getName().getString());
+                            stack.getTagCompound().func_186854_a("bound_player", entity.func_110124_au());
+                            stack.getTagCompound().func_74778_a("bound_name", entity.getDisplayNameString());
                             stack.getTagCompound().putFloat("stored_charge", 0.0F);
                             return true;
                         }
