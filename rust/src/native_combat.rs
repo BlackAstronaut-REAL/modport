@@ -3373,6 +3373,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Source-recovered hotbar charge hooks for max-health-scaled damage. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
@@ -3384,17 +3391,17 @@ public final class HotbarDamageCharge {{
      *         also damage the player holding the charged item.
      */
     @SubscribeEvent
-    public static void onChargedItemUse(PlayerInteractEvent.RightClickItem event) {
+    public static void onChargedItemUse(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
         ItemStack stack = player.getItemInHand(event.getHand());
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
         CompoundTag tag = stack.getOrCreateTag();
-{use_handlers}    }
+{use_handlers}    }}
 
     @SubscribeEvent
-    public static void onChargedItemAttack(AttackEntityEvent event) {
+    public static void onChargedItemAttack(AttackEntityEvent event) {{
         Player player = event.getEntity();
         ItemStack stack = player.getMainHandItem();
         if (stack.isEmpty()) return;
@@ -3402,7 +3409,7 @@ public final class HotbarDamageCharge {{
         if (itemId == null) return;
         Entity target = event.getTarget();
         CompoundTag tag = stack.getOrCreateTag();
-{bind_handlers}    }
+{bind_handlers}    }}
 
     public static boolean apply(LivingEntity target, float effectiveDamage) {{
         if (!(target instanceof Player player) || player.level().isClientSide
@@ -4447,6 +4454,12 @@ mod tests {
         assert!(java.contains("getMaxHealth() * 50.0F"));
         assert!(java.contains("tag.hasUUID(\"bound_player\")"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+        assert!(java.contains("player.getBoundingBox().inflate(20.0F, 10.0F, 20.0F)"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, victim, 10, 7.0F)"));
+        assert!(java.contains("tag.putUUID(\"bound_player\", bound.getUUID())"));
     }
 
     #[test]
