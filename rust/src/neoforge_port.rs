@@ -1305,6 +1305,18 @@ pub fn port_to_neoforge(
         ));
     }
 
+    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots);
+    if !legacy_potion_effects.is_empty() {
+        let files = crate::native_combat::write_legacy_potion_effects(
+            output_root, &target_package, &target_mod_id, &legacy_potion_effects
+        )?;
+        generated_java_files.extend(files);
+        warnings.push(format!(
+            "Registered {} custom legacy potion effect(s) with recovered color and category metadata.",
+            legacy_potion_effects.len()
+        ));
+    }
+
     // The first normalization pass only saw copied models. The block and item
     // models generated above also reference legacy `blocks/` and `items/`
     // texture folders, so run it again to point them at the atlas folders.
