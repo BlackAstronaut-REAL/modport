@@ -1348,7 +1348,7 @@ fn compiled_max_health_post_hit_effects(
                         && (descriptor.contains("Potion;II)V")
                             || descriptor.contains("Potion;I)V")
                             || descriptor.contains("MobEffect;II)V")
-                            || descriptor.contains("MobEffect;I)V")
+                            || descriptor.contains("MobEffect;I)V"))
                 })
             }) else { continue; };
 
