@@ -535,6 +535,11 @@ public final class CombatDamage {{
         Entity attacker, LivingEntity target, int divisor, float multiplier, Collection<String> damageClasses
     ) {{
         if (divisor <= 0) throw new IllegalArgumentException("divisor must be positive");
+        if (target == null || target.isRemoved()) {{
+            DamageResult invalid = new DamageResult(attacker, target, 0.0F, damageClasses);
+            invalid.markInvalid();
+            return invalid;
+        }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         return dealTrueDamage(attacker, target, amount, damageClasses);
     }}
@@ -599,7 +604,7 @@ public final class CombatDamage {{
         DamageSource source = new DamageSource(type, attacker, attacker);
         float before = target.getHealth();
         boolean accepted = target.hurt(source, amount);
-        result.finish(before, target.getHealth(), accepted);
+        result.finish(before, target.getHealth(), accepted, amount);
         return result;
     }}
 
