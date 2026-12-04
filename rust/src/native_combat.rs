@@ -619,7 +619,7 @@ fn enhanced_class_returns_true(
 ) -> bool {
     let simple_name = class_name.rsplit('/').next().unwrap_or(class_name);
     let class_decl = Regex::new(&format!(
-        r"(?is)\bclass\s+{}\b[^{]*\{{",
+        r"(?is)\bclass\s+{}\b[^{{]*\{{",
         regex::escape(simple_name)
     )).unwrap();
     let returns_true = Regex::new(r"(?is)\breturn\s+true\s*;").unwrap();
@@ -663,15 +663,18 @@ fn enhanced_class_returns_true(
 /// Recover a source mod's equipment multiplier from a method that iterates armor,
 /// applies a complete-set branch, and clamps the multiplier. No source method,
 /// armor class, registry prefix, or mod namespace is assumed.
+fn simple_java_class_name(value: &str) -> &str {
+    value.rsplit(['/', '.']).next().unwrap_or(value)
+}
+
 fn class_is_derived_from(
     class_name: &str,
     base_class: &str,
     roots: &[PathBuf],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> bool {
-    let simple = |value: &str| value.rsplit(['/', '.']).next().unwrap_or(value);
-    let target = simple(base_class);
-    let child = simple(class_name);
+    let target = simple_java_class_name(base_class);
+    let child = simple_java_class_name(class_name);
     if child == target { return true; }
 
     let declaration = Regex::new(
@@ -689,7 +692,7 @@ fn class_is_derived_from(
                 let (Some(class_name), Some(parent_name)) = (capture.get(1), capture.get(2)) else { continue; };
                 parents.insert(
                     class_name.as_str().to_owned(),
-                    simple(parent_name.as_str()).to_owned(),
+                    simple_java_class_name(parent_name.as_str()).to_owned(),
                 );
             }
         }
@@ -700,7 +703,10 @@ fn class_is_derived_from(
         let Ok(bytes) = fs::read(path) else { continue; };
         let Ok(class) = ClassFile::parse(&bytes) else { continue; };
         let (Some(name), Some(parent)) = (class.this_name(), class.super_name()) else { continue; };
-        parents.insert(simple(name).to_owned(), simple(parent).to_owned());
+        parents.insert(
+            simple_java_class_name(name).to_owned(),
+            simple_java_class_name(parent).to_owned(),
+        );
     }
 
     let mut current = child.to_owned();
