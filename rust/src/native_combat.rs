@@ -3406,6 +3406,131 @@ public final class EquipmentDamageReduction {{
     )
 }
 
+pub fn generate_right_click_max_health_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeRightClickMaxHealthRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let tag = rule.required_stack_boolean_tag.as_deref().unwrap_or("")
+            .replace('"', "").replace('\\', "");
+        let mode_value = rule.required_stack_boolean_value
+            .map(|value| value.to_string()).unwrap_or_else(|| "null".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {})",
+            rule.registry_name.replace('"', "").replace('\\', ""),
+            rule.divisor, rule.range, rule.cooldown_ticks, tag, mode_value,
+            rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import {package}.combat.CombatDamage;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Registry-driven potion-scaled direct and chained ray attacks. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class RightClickMaxHealth {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+
+    private record Rule(ResourceLocation item, int divisor, double range, int cooldownTicks,
+        String modeTag, Boolean modeValue, boolean effectCountMultiplier,
+        double chainRadius, int chainExtraTargets) {{}}
+
+    private RightClickMaxHealth() {{}}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || player.isShiftKeyDown()) return;
+        ItemStack stack = player.getItemInHand(event.getHand());
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (Rule rule : RULES) {{
+            if (!itemId.equals(rule.item())) continue;
+            if (rule.modeValue() != null) {{
+                CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
+            }}
+            event.setCanceled(true);
+            if (rule.cooldownTicks() > 0) {{
+                player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks());
+            }}
+            Vec3 start = player.getEyePosition();
+            Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
+            AABB search = player.getBoundingBox().expandTowards(end.subtract(start)).inflate(1.0D);
+            LivingEntity first = null;
+            double firstDistance = Double.MAX_VALUE;
+            for (LivingEntity candidate : player.level().getEntitiesOfClass(
+                LivingEntity.class, search, target -> target != player
+            )) {{
+                if (candidate.getBoundingBox().inflate(0.3D).clip(start, end).isEmpty()) continue;
+                double distance = candidate.distanceToSqr(player);
+                if (distance < firstDistance) {{
+                    firstDistance = distance;
+                    first = candidate;
+                }}
+            }}
+            if (first == null) return;
+
+            List<LivingEntity> targets = new ArrayList<>();
+            targets.add(first);
+            for (int step = 0; step < rule.chainExtraTargets(); step++) {{
+                LivingEntity from = targets.get(targets.size() - 1);
+                AABB chainBounds = from.getBoundingBox().inflate(rule.chainRadius());
+                LivingEntity closest = null;
+                double closestDistance = Double.MAX_VALUE;
+                for (LivingEntity candidate : player.level().getEntitiesOfClass(
+                    LivingEntity.class, chainBounds,
+                    target -> target != player && !targets.contains(target)
+                )) {{
+                    double distance = candidate.distanceToSqr(from);
+                    if (distance < closestDistance) {{
+                        closestDistance = distance;
+                        closest = candidate;
+                    }}
+                }}
+                if (closest == null) break;
+                targets.add(closest);
+            }}
+
+            for (LivingEntity target : targets) {{
+                int effectCount = target.getActiveEffects().size();
+                if (effectCount <= 0) continue;
+                float multiplier = rule.effectCountMultiplier() ? effectCount : 1.0F;
+                CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier);
+            }}
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed potion-scaled ray attacks were identified.".to_owned()
+        } else {
+            entries
+        }
+    )
+}
+
 pub fn generate_right_click_true_damage_java(
     package: &str,
     mod_id: &str,
@@ -3581,6 +3706,11 @@ pub fn write_native_combat(
     )?;
 
     fs::write(
+        java_root.join("RightClickMaxHealth.java"),
+        generate_right_click_max_health_java(package, mod_id, &plan.right_click_max_health_items),
+    )?;
+
+    fs::write(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
@@ -3599,6 +3729,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/EquipmentDamageReduction.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
@@ -6025,6 +6156,30 @@ mod tests {
         assert!(policies.contains(r#"if (!"true_damage".equals(context.damageType()))"#));
         assert!(policies.contains(r#"if (!"max_health_damage".equals(context.damageType()))"#));
         assert!(policies.contains("evaluatePotionEffects"));
+    }
+
+    #[test]
+    fn generates_registry_driven_potion_scaled_chain_ray_runtime() {
+        let rules = vec![NativeRightClickMaxHealthRule {
+            registry_name: "chain_of_venoms".into(),
+            divisor: 10,
+            range: 45.0,
+            cooldown_ticks: 6,
+            target_effect_count_multiplier: true,
+            required_stack_boolean_tag: None,
+            required_stack_boolean_value: None,
+            chain_extra_targets: 4,
+            chain_radius: 10.0,
+            require_not_sneaking: true,
+        }];
+        let java = generate_right_click_max_health_java("com.example", "example", &rules);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("player.getLookAngle().scale(rule.range())"));
+        assert!(java.contains("for (int step = 0; step < rule.chainExtraTargets(); step++)"));
+        assert!(java.contains("from.getBoundingBox().inflate(rule.chainRadius())"));
+        assert!(java.contains("target.getActiveEffects().size()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier)"));
+        assert!(java.contains("chain_of_venoms"));
     }
 
     #[test]
