@@ -89,8 +89,11 @@ fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<NativeDamage
 /// Find custom damage behavior through health arithmetic and custom DamageSource subclasses.
 pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeCombatPlan> {
     let max_health = Regex::new(r"(?i)(?:getMaxHealth|func_110138_aP)\s*\([^)]*\)\s*/").ok()?;
-    let health_read = Regex::new(r"(?i)(?:getHealth|func_110143_aJ)\s*\([^)]*\)\s*-").ok()?;
+    let health_read = Regex::new(r"(?i)(?:getHealth|func_110143_aJ)\s*\(").ok()?;
     let health_write = Regex::new(r"(?i)(?:setHealth|func_70606_j)\s*\(").ok()?;
+    let health_subtraction = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*"
+    ).ok()?;
     let result_tracking = Regex::new(r"(?i)(?:preTargetHealth|postTargetHealth|damageDealt|setIntendedDamage|finishHitData)").ok()?;
     let damage_types = collect_custom_damage_types(roots);
     let mut candidates = Vec::new();
@@ -102,7 +105,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             { continue; }
             let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
             let max_fraction = max_health.is_match(&source);
-            let fixed_true = health_read.is_match(&source) && health_write.is_match(&source);
+            let fixed_true = health_read.is_match(&source) && health_subtraction.is_match(&source) && health_write.is_match(&source);
             if !max_fraction && !fixed_true { continue; }
 
             let source_class = entry.path().file_stem().and_then(|name| name.to_str())
@@ -575,6 +578,23 @@ mod tests {
         assert!(generated.iter().any(|path| path == "data/ported/damage_type/true_damage.json"));
         assert!(resources.join("data/ported/damage_type/true_damage.json").is_file());
         assert!(resources.join("data/ported/damage_type/elemental_burn.json").is_file());
+    }
+
+    #[test]
+    fn detects_true_damage_when_health_is_read_before_the_subtraction() {
+        let dir = tempdir().unwrap();
+        let source = r#"
+            class GenericVitalDamage {
+                void apply(LivingEntity target, float reducedDamage) {
+                    float oldHealth = target.getHealth();
+                    float newHealth = oldHealth - reducedDamage;
+                    target.setHealth(newHealth);
+                }
+            }
+        "#;
+        fs::write(dir.path().join("GenericVitalDamage.java"), source).unwrap();
+        let plan = discover_combat_system(&[dir.path().to_path_buf()]).unwrap();
+        assert!(plan.fixed_true_damage);
     }
 
     #[test]
