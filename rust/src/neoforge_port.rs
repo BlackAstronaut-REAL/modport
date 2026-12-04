@@ -1052,7 +1052,11 @@ pub fn port_to_neoforge(
             }
             let mut biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
             let mut spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
-            let dimension_spawns = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &crate::legacy_dimension::scan_legacy_dimensions(&index));
+            let scanned_dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+            let mut dimension_spawns = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &scanned_dimensions);
+            let provider_listed: std::collections::BTreeSet<String> = dimension_spawns.iter()
+                .flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned)).collect();
+            dimension_spawns.extend(crate::legacy_bytecode_dimensions::scan_biome_class_spawns(&index, &scanned_dimensions, &provider_listed));
             for rule in &dimension_spawns {
                 for field in &rule.biome_fields {
                     if let Some(slug) = field.strip_prefix("DIM.") {
@@ -1213,8 +1217,14 @@ pub fn port_to_neoforge(
                                 ));
                                 let _ = files;
                                 match crate::legacy_bytecode_dimensions::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees,
-                                    &crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &dimensions).iter()
-                                        .filter_map(|r| r.biome_fields.first().and_then(|f| f.strip_prefix("DIM.")).map(str::to_owned)).collect()) {
+                                    &{
+                                        let mut listed = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &dimensions).iter()
+                                            .flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned).collect::<Vec<_>>())
+                                            .collect::<std::collections::BTreeSet<String>>();
+                                        let rest = crate::legacy_bytecode_dimensions::scan_biome_class_spawns(&index, &dimensions, &listed);
+                                        listed.extend(rest.iter().flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned).collect::<Vec<_>>()));
+                                        listed
+                                    }) {
                                     Ok(files) => generated_resource_files.extend(files),
                                     Err(error) => warnings.push(format!("Could not write dimension trees and flowers: {error:#}")),
                                 }

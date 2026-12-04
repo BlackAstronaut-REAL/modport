@@ -172,7 +172,10 @@ pub fn write_spawn_rules(
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for rule in rules {
-        let Some(registry) = registry_by_class.get(&rule.entity_class) else { continue };
+        let Some(registry) = registry_by_class.get(&rule.entity_class) else {
+            if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("spawn: no entity for {}", rule.entity_class); }
+            continue;
+        };
         let min = rule.min_count.max(1);
         let max = rule.max_count.max(min);
         let mut targets: Vec<Value> = Vec::new();

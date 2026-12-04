@@ -303,3 +303,66 @@ fn plains_spawners(explicit: bool) -> serde_json::Value {
                     entry("minecraft:witch", 5, 1, 1)]
     })
 }
+
+/// Spawn entries the shared custom biome class (`BiomeGenUtopianPlains`) registers in its constructor.
+/// Every OreSpawn biome-backed dimension is an instance of it, so they all share this list; the mod's
+/// `*Enable` config switches read as on.
+pub fn scan_biome_class_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension], explicit: &BTreeSet<String>) -> Vec<crate::legacy_spawn::SpawnRule> {
+    let targets: Vec<String> = dims.iter()
+        .filter(|d| !d.void_terrain && d.biome_slug.is_none() && !explicit.contains(&d.slug))
+        .map(|d| format!("DIM.{}", d.slug)).collect();
+    let Some(class) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| simple(n) == "BiomeGenUtopianPlains")) else {
+        return Vec::new();
+    };
+    if targets.is_empty() { return Vec::new(); }
+    let mut rules = Vec::new();
+    let mut seen = BTreeSet::new();
+    for m in class.methods.iter().filter(|m| m.name == "<init>") {
+        let Some(code) = &m.code else { continue };
+        let Ok(ins) = decode_instructions(&code.code) else { continue };
+        for (n, i) in ins.iter().enumerate() {
+            if i.opcode != 0xb7 || n < 4 { continue; }
+            let Some((owner, name, _)) = class.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) else { continue };
+            if name != "<init>" || !owner.ends_with("SpawnListEntry") { continue; }
+            let int = |j: &crate::bytecode::Instruction| match j.opcode {
+                0x02..=0x08 => Some(j.opcode as i32 - 3),
+                0x10 => j.operands.first().map(|b| *b as i8 as i32),
+                0x11 => Some(i16::from_be_bytes([j.operands[0], j.operands[1]]) as i32),
+                _ => None,
+            };
+            let c = &ins[n - 4];
+            let idx = match c.opcode {
+                0x12 => c.operands.first().map(|b| *b as u16),
+                0x13 => Some(u16::from_be_bytes([c.operands[0], c.operands[1]])),
+                _ => None,
+            };
+            let Some(crate::bytecode::ConstantValue::Class(entity)) = idx.and_then(|i| class.constant(i)) else {
+                if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("biome-class skip: constant op=0x{:02x} idx={idx:?}", c.opcode); }
+                continue;
+            };
+            let (Some(w), Some(lo), Some(hi)) = (int(&ins[n - 3]), int(&ins[n - 2]), int(&ins[n - 1])) else {
+                if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("biome-class skip: ints for {entity}: {:02x} {:02x} {:02x}", ins[n-3].opcode, ins[n-2].opcode, ins[n-1].opcode); }
+                continue;
+            };
+            let entity = simple(&entity).to_owned();
+            // The list is the field read just before `new SpawnListEntry`: aload_0 getfield new dup <args>.
+            let list = (n >= 7 && ins[n - 6].opcode == 0xbb && ins[n - 7].opcode == 0xb4)
+                .then(|| class.member_reference(u16::from_be_bytes([ins[n - 7].operands[0], ins[n - 7].operands[1]])))
+                .flatten().map(|(_, f, _)| f.to_owned()).unwrap_or_default();
+            let creature_type = match list.as_str() {
+                "field_76761_J" => "monster",
+                "field_76762_K" => "creature",
+                "field_76755_L" => "water_creature",
+                "field_82914_M" => "ambient",
+                _ => "creature",
+            };
+            if !seen.insert((entity.clone(), creature_type)) { continue; }
+            if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("biome-class spawn {entity} {w} {lo} {hi} list={list}"); }
+            rules.push(crate::legacy_spawn::SpawnRule {
+                entity_class: entity, weight: w, min_count: lo, max_count: hi, creature_type: creature_type.into(),
+                biome_types: Vec::new(), biome_fields: targets.clone(),
+            });
+        }
+    }
+    rules
+}
