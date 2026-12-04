@@ -3645,52 +3645,54 @@ fn write_native_registries(
         for item in items.iter().filter(|item| {
             !raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id))
                 && (!item.lore.is_empty() || item.projectile_entity.is_some()
-                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()))
+                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
+                || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
+                    .any(|rule| rule.registry_name == item.id)))
         }) {
-            let source;
-            let class_name;
-            if let Some(action) = item_actions.iter().find(|action| {
+            let action = item_actions.iter().find(|action| {
                 action.registry_name == item.id && !action.use_routes.is_empty()
-            }) {
-                class_name = legacy_action_item_class_name(&item.id);
-                source = generate_legacy_action_item_java(
-                    package, &class_name, "Item", "Item.Properties properties", "super(properties);",
+            });
+            let parent_class = if let Some(action) = action {
+                let base_class = legacy_action_item_class_name(&item.id);
+                let source = generate_legacy_action_item_java(
+                    package, &base_class, "Item", "Item.Properties properties", "super(properties);",
                     &item.lore, &action.use_routes
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if let Some(projectile_id) = item.projectile_entity.as_deref()
+                .filter(|projectile_id| projectiles.iter().any(|projectile| projectile.id == *projectile_id))
+            {
+                let projectile = projectiles.iter().find(|projectile| projectile.id == projectile_id).unwrap();
+                let base_class = projectile_launcher_class(&item.id);
+                let source = generate_projectile_launcher_java(package, &base_class, item, projectile);
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if !item.lore.is_empty() {
+                let base_class = lore_class_name(&item.id);
+                let source = generate_lore_item_java(
+                    package, &base_class, "Item", &["net.minecraft.world.item.Item"],
+                    "Item.Properties properties", "super(properties);", &item.lore
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else {
+                "net.minecraft.world.item.Item".to_owned()
+            };
+
+            if let Some(rule) = native_combat.and_then(|combat| combat.max_health_attack_items.iter()
+                .find(|rule| rule.registry_name == item.id))
+            {
+                let class_name = max_health_attack_item_class_name(&item.id);
+                let source = generate_max_health_attack_item_java(
+                    package, &class_name, &parent_class, rule.divisor
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
-                continue;
             }
-            if let Some(projectile_id) = item.projectile_entity.as_deref() {
-                if let Some(projectile) = projectiles.iter().find(|projectile| projectile.id == projectile_id) {
-                    class_name = projectile_launcher_class(&item.id);
-                    source = generate_projectile_launcher_java(package, &class_name, item, projectile);
-                } else {
-                    class_name = lore_class_name(&item.id);
-                    source = generate_lore_item_java(
-                        package,
-                        &class_name,
-                        "Item",
-                        &["net.minecraft.world.item.Item"],
-                        "Item.Properties properties",
-                        "super(properties);",
-                        &item.lore,
-                    );
-                }
-            } else {
-                class_name = lore_class_name(&item.id);
-                source = generate_lore_item_java(
-                    package,
-                    &class_name,
-                    "Item",
-                    &["net.minecraft.world.item.Item"],
-                    "Item.Properties properties",
-                    "super(properties);",
-                    &item.lore,
-                );
-            }
-            fs::write(item_root.join(format!("{class_name}.java")), source)?;
-            generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
         }
 
         for tool in tools.iter().filter(|tool| {
@@ -4219,6 +4221,34 @@ fn max_health_attack_item_class_name(registry_id: &str) -> String {
     format!("MaxHealthAttack{}", java_type_identifier(registry_id))
 }
 
+fn generate_max_health_attack_item_java(
+    package: &str,
+    class_name: &str,
+    parent_class: &str,
+    divisor: u32,
+) -> String {
+    format!(r#"package {package}.item;
+
+import {package}.combat.CombatDamage;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+
+public final class {class_name} extends {parent_class} {{
+    public {class_name}(Item.Properties properties) {{
+        super(properties);
+    }}
+
+    @Override
+    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
+        boolean parentResult = super.hurtEnemy(stack, target, attacker);
+        CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        return parentResult;
+    }}
+}}
+"#)
+}
+
 fn generate_max_health_attack_tool_java(
     package: &str,
     class_name: &str,
@@ -4292,6 +4322,10 @@ fn generate_tool_registration(
         "Fishing Rod" | "Shears" => format!(
             "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(new Item.Properties().stacksTo(1).durability({durability})));\n",
             id = tool.id, durability = tool.durability
+        ),
+        _ if has_max_health_attack => format!(
+            "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(new Item.Properties().stacksTo(1)));\n",
+            id = tool.id
         ),
         _ => format!(
             "    public static final DeferredItem<Item> {field} = ITEMS.registerSimpleItem(\"{id}\", new Item.Properties().stacksTo(1));\n",
@@ -6926,6 +6960,15 @@ public final class ModItems {
             body.push_str(&format!(
                 "    public static final DeferredItem<RawCubeItem> {field} = ITEMS.register(\"{id}\", () -> new RawCubeItem({properties}, \"{id}\", {lore_expression}));\n",
                 id = item.id
+            ));
+            continue;
+        }
+        if let Some(rule) = max_health_attack_items.iter().find(|rule| rule.registry_name == item.id) {
+            let class_name = max_health_attack_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\\n",
+                id = item.id,
+                properties = properties
             ));
             continue;
         }
