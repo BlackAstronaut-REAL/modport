@@ -340,7 +340,9 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         assert_eq!(plan.decimal_u, Some(118));
         assert_eq!(plan.separator_u, Some(109));
         assert_eq!(plan.compact_suffix_u, Some(100));
-        assert_eq!(plan.compact_threshold, 1000);\n        assert_eq!(plan.x_offset, 3);\n        assert_eq!(plan.y_offset, -4);
+        assert_eq!(plan.compact_threshold, 1000);
+        assert_eq!(plan.x_offset, 3);
+        assert_eq!(plan.y_offset, -4);
         assert_eq!(plan.animation_frames, 4);
         assert_eq!(plan.animation_interval_frames, 5);
     }
