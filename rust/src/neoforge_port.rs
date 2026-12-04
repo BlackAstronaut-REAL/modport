@@ -337,6 +337,7 @@ struct ProjectileLaunchProfile {
     velocity: f32,
     inaccuracy: f32,
     cooldown_ticks: u32,
+    weapon_form: Option<u8>,
 }
 
 fn parse_projectile_number(value: &str) -> Option<f32> {
@@ -348,13 +349,14 @@ fn parse_projectile_number(value: &str) -> Option<f32> {
 
 /// Recover generic hand-fired projectile parameters from a legacy item-use
 /// method. Only direct volley, launch-heading and cooldown facts are carried.
-fn projectile_launch_profile(source_text: &str) -> ProjectileLaunchProfile {
+fn projectile_launch_profile(registry_name: &str, source_text: &str) -> ProjectileLaunchProfile {
     let source = crate::source::java::strip_java_comments(source_text);
     let fallback = ProjectileLaunchProfile {
         shot_count: 1,
         velocity: 1.5,
         inaccuracy: 1.0,
-        cooldown_ticks: 10,
+        cooldown_ticks: 0,
+        weapon_form: None,
     };
     let Some(method) = crate::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
@@ -398,6 +400,16 @@ fn projectile_launch_profile(source_text: &str) -> ProjectileLaunchProfile {
                 }
             }
         }
+    }
+
+    let wanted_registry = registry_name.rsplit(':').next().unwrap_or(registry_name);
+    if let Some(form) = crate::regex_cache::cached_regex(
+        r#"(?is)\bcase\s+"([^"]+)"\s*:\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*setForm\s*\(\s*\(byte\)\s*(\d+)\s*\)"#
+    ).ok().and_then(|regex| regex.captures_iter(&body).find(|capture| {
+        capture.get(1).is_some_and(|value| value.as_str() == wanted_registry)
+    })).and_then(|capture| capture.get(2))
+        .and_then(|capture| capture.as_str().parse::<u8>().ok()) {
+        profile.weapon_form = Some(form);
     }
 
     if let Some(cooldown) = crate::regex_cache::cached_regex(
@@ -4325,7 +4337,7 @@ fn generate_projectile_launcher_java(
     let components: Vec<String> = item.lore.iter()
         .flat_map(|line| lore_component_expressions(line))
         .collect();
-    let profile = projectile_launch_profile(&item.source_text);
+    let profile = projectile_launch_profile(&item.id, &item.source_text);
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
@@ -4365,6 +4377,7 @@ public class {class_name} extends Item {{
                 {projectile_class} projectile = new {projectile_class}(
                     ModEntities.{entity_field}.get(), player, level
                 );
+                {form_setup}
                 projectile.shootFromRotation(
                     player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
                 );
@@ -4380,7 +4393,8 @@ public class {class_name} extends Item {{
         shot_count=profile.shot_count,
         velocity=profile.velocity,
         inaccuracy=profile.inaccuracy,
-        cooldown_ticks=profile.cooldown_ticks
+        cooldown_ticks=profile.cooldown_ticks,
+        form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default()
     ));
     if !components.is_empty() {
         source.push_str(r#"
@@ -5161,6 +5175,7 @@ fn collect_native_projectiles(
         // and impact handling) and remain inventoried until their own adapters land.
         if ![
             "entitythrowable",
+            "entitybasethrowable",
             "throwableitemprojectile",
             "throwableprojectile",
             "entitysnowball",
@@ -5517,6 +5532,14 @@ public final class {class_name} extends ThrowableItemProjectile {{
     @Override
     protected Item getDefaultItem() {{
         return {default_item};
+    }}
+
+    public void setWeaponForm(int form) {{
+        this.getPersistentData().putInt("modport_weapon_form", form);
+    }}
+
+    public int getWeaponForm() {{
+        return this.getPersistentData().getInt("modport_weapon_form");
     }}
 }}
 "#)
@@ -10995,6 +11018,31 @@ mod projectile_launcher_profile_tests {
     use super::*;
 
     #[test]
+    fn resolves_color_variant_projectile_forms_from_registration_switches() {
+        let source = r#"
+            public class ItemGalaxyKnife {
+                private String wep;
+                public ItemGalaxyKnife(String regName) { this.wep = regName; }
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityGalaxyKnife shot = new EntityGalaxyKnife(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, 0, 0, 0.0F, 2.0F, 0.0F);
+                    switch (this.wep) {
+                        case "moonglow_throwingknife": shot.setForm((byte)0); break;
+                        case "novacron_throwingknife": shot.setForm((byte)1); break;
+                        case "aurorus_throwingknife": shot.setForm((byte)2); break;
+                        case "starfire_throwingknife": shot.setForm((byte)3);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#;
+        assert_eq!(projectile_launch_profile("moonglow_throwingknife", source).weapon_form, Some(0));
+        assert_eq!(projectile_launch_profile("novacron_throwingknife", source).weapon_form, Some(1));
+        assert_eq!(projectile_launch_profile("aurorus_throwingknife", source).weapon_form, Some(2));
+        assert_eq!(projectile_launch_profile("starfire_throwingknife", source).weapon_form, Some(3));
+    }
+
+    #[test]
     fn extracts_single_and_multishot_projectile_profiles() {
         let ink_gun = r#"
             public class ItemInkGun extends ItemCooldown {
@@ -11033,16 +11081,28 @@ mod projectile_launcher_profile_tests {
                 protected int getCooldown() { return 1000; }
             }
         "#;
-        let gun = projectile_launch_profile(ink_gun);
+        let gun = projectile_launch_profile("ink_gun", ink_gun);
         assert_eq!(gun.shot_count, 1);
         assert_eq!(gun.velocity, 1.0);
         assert_eq!(gun.inaccuracy, 0.0);
         assert_eq!(gun.cooldown_ticks, 16);
-        let spread = projectile_launch_profile(shotgun);
+        let trident = projectile_launch_profile("infinity_trident", r#"
+            public class ItemInfinityTrident {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityInfinityTrident shot = new EntityInfinityTrident(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, 0, 0, 0.0F, 2.0F, 0.0F);
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#);
+        assert_eq!(trident.velocity, 2.0);
+        assert_eq!(trident.inaccuracy, 0.0);
+        assert_eq!(trident.cooldown_ticks, 0);
+        let spread = projectile_launch_profile("ink_shotgun", shotgun);
         assert_eq!(spread.shot_count, 5);
         assert_eq!(spread.inaccuracy, 15.0);
         assert_eq!(spread.cooldown_ticks, 20);
-        let knife = projectile_launch_profile(knives);
+        let knife = projectile_launch_profile("knife_gun", knives);
         assert_eq!(knife.shot_count, 8);
         assert_eq!(knife.velocity, 2.5);
         assert_eq!(knife.inaccuracy, 10.0);
@@ -11057,6 +11117,9 @@ mod projectile_launcher_profile_tests {
                     for (int i = 0; i < 5; ++i) {
                         EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
                         shot.func_184538_a(playerIn, 0, 0, 0, 1.0F, 15.0F);
+                        switch (this.wep) {
+                            case "ink_shotgun": shot.setForm((byte)1);
+                        }
                     }
                     return super.func_77659_a(worldIn, playerIn, handIn);
                 }
@@ -11093,5 +11156,6 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("shot < 5"));
         assert!(java.contains("1F, 15F"));
         assert!(java.contains("addCooldown(this, 20)"));
+        assert!(java.contains("setWeaponForm(1)"));
     }
 }
