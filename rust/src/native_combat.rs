@@ -160,7 +160,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
     ];
     let mut generated_resources = Vec::new();
-    let true_damage_enabled = plan.max_health_fraction || plan.fixed_true_damage;
+    let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
     if true_damage_enabled {
         let damage_type = resources_root.join("data").join(mod_id).join("damage_type/true_damage.json");
         let damage_tag = resources_root.join("data/minecraft/tags/damage_type/bypasses_armor.json");
@@ -549,6 +549,32 @@ mod tests {
         assert!(plan.max_health_fraction);
         assert!(plan.fixed_true_damage);
         assert!(plan.result_tracking);
+    }
+
+    #[test]
+    fn registers_true_damage_even_for_named_damage_only_ports() {
+        let output = tempdir().unwrap();
+        let resources = output.path().join("resources");
+        let plan = NativeCombatPlan {
+            source_class: "DamageSourceAdapter".to_owned(),
+            source_path: "DamageSourceAdapter.java".to_owned(),
+            max_health_fraction: false,
+            fixed_true_damage: false,
+            result_tracking: false,
+            damage_types: vec![NativeDamageTypePlan {
+                registry_name: "elemental_burn".to_owned(),
+                source_class: "SourcedDamage".to_owned(),
+                base_message: "%1$s burned".to_owned(),
+                player_message: "%1$s burned by %2$s".to_owned(),
+            }],
+        };
+        let (java, generated) = write_native_combat(
+            output.path(), &resources, "com.example.ported", "ported", &plan
+        ).unwrap();
+        assert!(java.iter().any(|path| path.ends_with("/DamagePolicyRegistry.java")));
+        assert!(generated.iter().any(|path| path == "data/ported/damage_type/true_damage.json"));
+        assert!(resources.join("data/ported/damage_type/true_damage.json").is_file());
+        assert!(resources.join("data/ported/damage_type/elemental_burn.json").is_file());
     }
 
     #[test]
