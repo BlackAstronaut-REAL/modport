@@ -716,7 +716,7 @@ fn class_is_derived_from(
 
 fn compiled_equipment_reduction_candidate(
     class_files: &BTreeMap<String, PathBuf>,
-) -> Option<(f32, f32, f32, f32, String, Option<String>)> {
+) -> Option<(f32, f32, f32, f32, f32, String, Option<String>)> {
     let mut best = None::<(f32, f32, f32, f32, f32, String, Option<String>)>;
     for path in class_files.values() {
         let Ok(bytes) = fs::read(path) else { continue; };
@@ -807,8 +807,8 @@ fn compiled_equipment_reduction_candidate(
             }
         }
     }
-    best.map(|(_, per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)| {
-        (per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)
+    best.map(|(score, per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)| {
+        (score, per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)
     })
 }
 
@@ -883,7 +883,7 @@ pub fn discover_equipment_damage_reduction(
     }
 
     let candidate = candidate.or_else(|| compiled_equipment_reduction_candidate(class_files));
-    let (per_piece_reduction, normal_set_bonus, enhanced_set_bonus, minimum_multiplier, base_class, enhanced_method) =
+    let (_, per_piece_reduction, normal_set_bonus, enhanced_set_bonus, minimum_multiplier, base_class, enhanced_method) =
         candidate?;
 
     let mut armor_piece_ids = BTreeSet::new();
