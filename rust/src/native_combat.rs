@@ -5273,7 +5273,7 @@ mod tests {
                             if (!(lSqr > (double)250000.0F)) {
                                 AxisAlignedBB box = target.getBoundingBox();
                                 Vec3d tracePoint = eye.add(dir.scale(5.0D));
-                                if (box.contains(tracePoint.x - 0.3, tracePoint.y - 0.3, tracePoint.z - 0.3)) {
+                                if (box.clip(tracePoint.x - 0.3, tracePoint.y - 0.3, tracePoint.z - 0.3)) {
                                     IMaxAttack.dealTrueDamage(player, target, player.getMaxHealth() * 2.0F);
                                 }
                             }
@@ -5304,7 +5304,7 @@ mod tests {
         assert!(java.contains("player.getCooldowns().addCooldown(stack.getItem(), 20)"));
         assert!(java.contains("player.getEyePosition()"));
         assert!(java.contains("player.getLookAngle().scale(500.0D)"));
-        assert!(java.contains("target.getBoundingBox().inflate(0.3F).clip(start, end).isPresent()"));
+        assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()"));
         assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
     }
 
