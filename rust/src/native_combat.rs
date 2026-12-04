@@ -749,7 +749,7 @@ pub fn discover_potion_damage_rules(roots: &[PathBuf]) -> Vec<NativePotionDamage
             let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
             let source = crate::source::java::strip_java_comments(&source);
             for (_, method_body) in source_method_bodies(&source) {
-                if !method_body.contains("PotionInit") || !method_body.to_ascii_lowercase().contains("damage") {
+                if !method_body.to_ascii_lowercase().contains("damage") {
                     continue;
                 }
                 for capture in effect_check.captures_iter(&method_body) {
@@ -969,13 +969,13 @@ fn discover_successful_hit_effects(
         r"(?is)if\s*\([^{}]*\bdidSuccessfulHit\s*\(\s*\)[^{}]*\)\s*\{"
     ).unwrap();
     let effect_check = Regex::new(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).unwrap();
     let effect_apply = Regex::new(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
     ).unwrap();
     let level_increment = Regex::new(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getActivePotionEffect|func_70660_b)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:getAmplifier|func_76458_c)\s*\(\s*\)\s*\+\s*1\b"
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getActivePotionEffect|func_70660_b)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:getAmplifier|func_76458_c)\s*\(\s*\)\s*\+\s*1\b"
     ).unwrap();
     let maximum = Regex::new(
         r"(?is)Math\s*\.\s*min\s*\(\s*(\d+)\s*,\s*(?:level|amplifier)\s*\)"
