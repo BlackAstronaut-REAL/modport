@@ -1176,7 +1176,7 @@ pub fn discover_hotbar_damage_charge_items(
         r#"(?is)(?:putFloat|func_74776_a)\s*\(\s*"([^"]+)"\s*,"#
     ).unwrap();
     let normalized_increment = Regex::new(
-        r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*/\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+        r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*/\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).unwrap();
     let add_existing = Regex::new(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
@@ -1205,8 +1205,7 @@ pub fn discover_hotbar_damage_charge_items(
                 if !hotbar_loop.is_match(&body) { continue; }
                 let Some(increment) = normalized_increment.captures(&body) else { continue; };
                 let Some(percentage_var) = increment.get(1).map(|value| value.as_str()) else { continue; };
-                let Some(damage_var) = increment.get(2).map(|value| value.as_str()) else { continue; };
-                let Some(per_health) = increment.get(3).and_then(|value| value.as_str().parse::<f32>().ok()) else { continue; };
+                let Some(per_health) = increment.get(2).and_then(|value| value.as_str().parse::<f32>().ok()) else { continue; };
                 if !per_health.is_finite() || per_health <= 0.0 || per_health > 10_000.0 { continue; }
                 let Some(maximum_charge) = charge_at_cap.captures_iter(&body)
                     .find_map(|capture| {
@@ -1215,7 +1214,6 @@ pub fn discover_hotbar_damage_charge_items(
                     })
                     .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1_000_000.0)
                 else { continue; };
-
                 let Some(item_field) = item_match.captures(&body)
                     .and_then(|capture| capture.get(1))
                     .map(|value| value.as_str())
@@ -1229,16 +1227,15 @@ pub fn discover_hotbar_damage_charge_items(
                     .trim().to_ascii_lowercase();
                 if id.is_empty() { continue; }
 
-                // Associate the NBT field with the exact local value added to the
-                // computed percentage. This avoids confusing unrelated DamageStored
-                // fields in the same hook with the hotbar item's charge value.
+                // Tie the stored NBT key to the local charge value added to the
+                // computed percentage, avoiding unrelated stored-damage fields.
                 let mut matched_charge = None;
                 for capture in charge_read.captures_iter(&body) {
-                    let Some(value_name) = capture.get(1).map(|value| value.as_str()) else { continue; };
+                    let Some(charge_var) = capture.get(1).map(|value| value.as_str()) else { continue; };
                     let Some(tag_name) = capture.get(2).map(|value| value.as_str()) else { continue; };
                     let is_added_to_percentage = add_existing.captures_iter(&body).any(|addition| {
                         addition.get(1).is_some_and(|value| value.as_str() == percentage_var)
-                            && addition.get(2).is_some_and(|value| value.as_str() == value_name)
+                            && addition.get(2).is_some_and(|value| value.as_str() == charge_var)
                     });
                     if !is_added_to_percentage { continue; }
                     let is_written_back = charge_write.captures_iter(&body)
@@ -1250,45 +1247,6 @@ pub fn discover_hotbar_damage_charge_items(
                     }
                 }
                 let Some(charge_tag) = matched_charge else { continue; };
-                let bound_target_tag = binding_tag.captures(&body)
-                    .and_then(|capture| capture.get(1))
-                    .map(|value| value.as_str().to_owned());
-                discovered.entry(id.clone()).or_insert(NativeHotbarDamageChargeRule {
-                    registry_name: id,
-                    charge_tag,
-                    maximum_charge,
-                    charge_per_max_health_percent: per_health,
-                    bound_target_tag,
-                });
- else { continue; };
-                let Some(percentage_var) = increment.get(1).map(|value| value.as_str()) else { continue; };
-                let Some(damage_var) = increment.get(2).map(|value| value.as_str()) else { continue; };
-                let Some(per_health) = increment.get(3).and_then(|value| value.as_str().parse::<f32>().ok()) else { continue; };
-                if !per_health.is_finite() || per_health <= 0.0 || per_health > 10_000.0 { continue; }
-                if !add_existing.captures_iter(&body).any(|capture| {
-                    capture.get(1).is_some_and(|value| value.as_str() == percentage_var)
-                        && capture.get(2).is_some_and(|value| value.as_str() != damage_var)
-                }) { continue; }
-                let Some(maximum_charge) = charge_at_cap.captures_iter(&body)
-                    .find_map(|capture| {
-                        if capture.get(1)?.as_str() != percentage_var { return None; }
-                        capture.get(2)?.as_str().parse::<f32>().ok()
-                    })
-                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1_000_000.0)
-                else { continue; };
-
-                let Some(item_field) = item_match.captures(&body)
-                    .and_then(|capture| capture.get(1))
-                    .map(|value| value.as_str())
-                else { continue; };
-                let field_key = normalize(item_field);
-                let Some(item) = items.iter().find(|item| {
-                    let id = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name);
-                    normalize(id) == field_key || normalize(&item.class_name) == field_key
-                }) else { continue; };
-                let id = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
-                    .trim().to_ascii_lowercase();
-                if id.is_empty() { continue; }
                 let bound_target_tag = binding_tag.captures(&body)
                     .and_then(|capture| capture.get(1))
                     .map(|value| value.as_str().to_owned());
