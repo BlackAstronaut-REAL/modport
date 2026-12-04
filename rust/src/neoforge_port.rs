@@ -860,6 +860,16 @@ pub fn port_to_neoforge(
             ));
         }
         combat.right_click_max_health_items = right_click_max_health;
+        let mode_switch_melee = crate::native_combat::discover_mode_switch_melee_items(
+            &held_item_reduction_inputs
+        );
+        if !mode_switch_melee.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-driven two-mode melee ability/abilities.",
+                mode_switch_melee.len()
+            ));
+        }
+        combat.mode_switch_melee_items = mode_switch_melee;
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",
