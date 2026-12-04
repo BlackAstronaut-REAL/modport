@@ -1609,16 +1609,17 @@ fn source_max_health_attack_health_conditions(
 ) -> NativeMaxHealthAttackHealthConditions {
     let mut conditions = NativeMaxHealthAttackHealthConditions::default();
     let Ok(pattern) = Regex::new(
-        r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\*\s*)?\(?\s*\1\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\)?"
+        r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\*\s*)?\(?\s*(attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\)?"
     ) else {
         return conditions;
     };
     for capture in pattern.captures_iter(body) {
-        let (Some(subject), Some(operator), Some(divisor)) =
-            (capture.get(1), capture.get(2), capture.get(4))
+        let (Some(subject), Some(operator), Some(max_health_subject), Some(divisor)) =
+            (capture.get(1), capture.get(2), capture.get(4), capture.get(5))
         else {
             continue;
         };
+        if subject.as_str() != max_health_subject.as_str() { continue; }
         let Ok(divisor) = divisor.as_str().parse::<f32>() else { continue; };
         let coefficient = capture.get(3)
             .and_then(|value| value.as_str().parse::<f32>().ok())
