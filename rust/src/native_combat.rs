@@ -891,7 +891,9 @@ public final class DamageResult {{
             : Math.max(0.0F, before - after);
         this.successfulHit = this.validHit && accepted && (this.damageDealt > 0.0F || consumedLife);
         this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
-        this.targetKilled = before > 0.0F && after <= 0.0F && !consumedLife;
+        // A final multi-life death also advances the counter; the zero-health
+        // state, not the counter delta, distinguishes it from a revived life.
+        this.targetKilled = before > 0.0F && after <= 0.0F;
     }}
 
     public LivingEntity getDamageTarget() {{ return this.target; }}
@@ -1081,5 +1083,6 @@ mod tests {
                 assert!(java.contains("result.finish(before, target.getHealth(), accepted, amount);"));
         assert!(result.contains("consumedLife"));
         assert!(result.contains("targetLifeTaken = consumedLife"));
+        assert!(result.contains("targetKilled = before > 0.0F && after <= 0.0F;"));
     }
 }
