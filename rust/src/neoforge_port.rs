@@ -8778,6 +8778,18 @@ mod tests {
         assert!(generated.contains("return true;"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
 
+        let effect_scaled = generate_max_health_attack_item_java(
+            "com.example", "example", "EffectScaledVenomBlade",
+            "net.minecraft.world.item.Item", 5, 1.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            false, false, true, Some("bane_mode")
+        );
+        assert!(effect_scaled.contains("DataComponents.CUSTOM_DATA"));
+        assert!(effect_scaled.contains("stackData.getBoolean(\"bane_mode\")"));
+        assert!(effect_scaled.contains("target.getActiveEffects().size()"));
+        assert!(effect_scaled.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 5, effectCount)"));
+        assert!(effect_scaled.contains("if (effectCount <= 0) return true;"));
+
         let exchanged = generate_max_health_attack_item_java(
             "com.example", "example", "HealthExchangeBlade",
             "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
