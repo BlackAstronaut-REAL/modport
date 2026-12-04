@@ -131,12 +131,13 @@ pub fn scan_noise_plans(
             generator_class: generator.to_owned(),
             west: band.clone(), east: band,
             threshold_block_x: i32::MAX,
-            base_height: 68, height_amplitude: 30.0, noise_scale: 80,
+            base_height: 68, height_amplitude: 12.0, noise_scale: 80,
             sea_level: 63, min_y: 0, world_height: 256,
-            coordinate_scale: 684.412, main_noise_scale_y: 350.0, main_noise_scale_z: 30.0,
+            coordinate_scale: 684.412, main_noise_scale_y: 160.0, main_noise_scale_z: 80.0,
             depth_noise_scale_x: 200.0, depth_noise_scale_z: 200.0,
             base_size: 8.5, lower_limit_scale: 512.0, upper_limit_scale: 512.0,
-            biome_base_height: 0.1, biome_height_variation: 0.2,
+            // These providers use the plains biome's terrain shape (root height 0.125, variation 0.05).
+            biome_base_height: 0.125, biome_height_variation: 0.05,
         });
     }
     plans
