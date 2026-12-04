@@ -749,7 +749,8 @@ pub fn port_to_neoforge(
         warnings.extend(pickup.warnings.iter().cloned());
     }
     let native_entity_model_sources = collect_native_entity_models(
-        &graph, &native_entities, &target_mod_id, &target_package, &mut warnings
+        &graph, &native_entities, &native_raw_cube_pickups,
+        &target_mod_id, &target_package, &mut warnings
     );
     let native_entity_models: Vec<NativeEntityModelPlan> = native_entity_model_sources
         .iter().map(|model| model.plan.clone()).collect();
@@ -4902,7 +4903,7 @@ public final class {class_name} extends PathfinderMob {{
     public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
         super(entityType, level);
         this.setNoAi(true);
-        this.setNoGravity(true);
+        // Keep vanilla gravity so dropped raw cubes fall and settle naturally.
         this.setInvulnerable(true);
     }}
 
@@ -5146,6 +5147,7 @@ public final class ModEntityAttributes {{
 fn collect_native_entity_models(
     graph: &crate::mod_graph::ModGraph,
     entities: &[EntityMetadata],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
     mod_id: &str,
     package: &str,
     warnings: &mut Vec<String>,
@@ -5216,9 +5218,19 @@ fn collect_native_entity_models(
             let legacy_class = if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("class")) {
                 fs::read(source).ok().and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
             } else { None };
-            let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
-                &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
-            ) {
+            let is_raw_cube_pickup = raw_cube_pickups.iter().any(|pickup| {
+                pickup.entity_registry_name == normalized_id(&entity.registry_name)
+            });
+            let generated_result = if is_raw_cube_pickup {
+                crate::mcreator_model::generate_neoforge_static_entity_model_sources(
+                    &parsed, &generated_class, mod_id, package
+                )
+            } else {
+                crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+                    &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
+                )
+            };
+            let generated = match generated_result {
                 Ok(generated) => generated,
                 Err(error) => {
                     warnings.push(format!(
@@ -5229,7 +5241,9 @@ fn collect_native_entity_models(
                 }
             };
             let mut model_warnings = Vec::new();
-            if generated.animation_records.is_empty() {
+            if is_raw_cube_pickup {
+                model_warnings.push("Raw-cube pickup renderer is intentionally static; entity motion is gravity-driven and has no model animation.".to_owned());
+            } else if generated.animation_records.is_empty() {
                 model_warnings.push("No translatable keyframe animation clips were recovered; the generated model retains its recovered bind pose and any procedural root rotations.".to_owned());
             }
             let plan = NativeEntityModelPlan {
@@ -10026,6 +10040,8 @@ mod tests {
 
         let entity_java = generate_raw_cube_entity_java("com.example", &entity, &pickup);
         assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));
+        assert!(entity_java.contains("this.setNoAi(true)"));
+        assert!(!entity_java.contains("setNoGravity(true)"));
         assert!(entity_java.contains("player.getInventory().add(stack)"));
         assert!(entity_java.contains("case \"cube_duality\""));
         assert!(entity_java.contains("case \"cube_aspiration\""));
