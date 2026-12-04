@@ -912,6 +912,16 @@ pub fn port_to_neoforge(
         .map(|block| (block.id.clone(), block.class_name.clone())).collect();
     let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
     if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        for block in &mut block_records {
+            if block.properties.contains_key("model_render_type") { continue; }
+            if let Some((kind, no_occlusion)) = crate::legacy_block_render::render_type(&index, &block.class_name) {
+                block.properties.insert("model_render_type".to_owned(), json!(kind));
+                block.properties.insert("legacy_render_type".to_owned(), json!(kind));
+                if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
+            }
+        }
+    }
+    if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
         let compiled_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
         for gui in compiled_guis {
             if !native_guis.iter().any(|existing| existing.key == gui.key) {
@@ -8040,10 +8050,9 @@ fn write_native_resources(
                     written.push(relative_to(resources_root, &block_state));
                 }
                 if !block_model.exists() {
-                    write_json_file(&block_model, &json!({
-                        "parent":"minecraft:block/cube_all",
-                        "textures":{"all":texture}
-                    }))?;
+                    let mut model = json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}});
+                    if let Some(kind) = block.properties.get("legacy_render_type") { model["render_type"] = kind.clone(); }
+                    write_json_file(&block_model, &model)?;
                     written.push(relative_to(resources_root, &block_model));
                 }
             }
@@ -8053,11 +8062,12 @@ fn write_native_resources(
                     written.push(relative_to(resources_root, &block_state));
                 }
                 if !block_model.exists() {
-                    let model = if block.plant_like || block.shape == "cross" {
-                        json!({"parent":"minecraft:block/cross","textures":{"cross":texture}})
+                    let mut model = if block.plant_like || block.shape == "cross" {
+                        json!({"parent":"minecraft:block/cross","textures":{"cross":texture},"render_type":"minecraft:cutout"})
                     } else {
                         json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}})
                     };
+                    if let Some(kind) = block.properties.get("legacy_render_type") { model["render_type"] = kind.clone(); }
                     write_json_file(&block_model, &model)?;
                     written.push(relative_to(resources_root, &block_model));
                 }
