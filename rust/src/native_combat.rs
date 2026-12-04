@@ -2576,6 +2576,13 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Equipment mitigation recovered from a source mod's custom health-damage routine. */
 public final class EquipmentDamageReduction {{
@@ -3306,6 +3313,56 @@ pub fn generate_hotbar_damage_charge_java(
 "#)
     }).collect::<Vec<_>>().join("\n");
 
+
+    let use_handlers = rules.iter().filter(|rule| {
+        rule.heal_to_full_on_use || (
+            rule.area_attack_divisor.is_some()
+                && rule.area_attack_multiplier.is_some()
+                && rule.area_radius.is_some()
+        )
+    }).map(|rule| {
+        let id = rule.registry_name.replace('"', "").replace('\\', "");
+        let charge_tag = rule.charge_tag.replace('"', "").replace('\\', "");
+        let maximum = java_float_literal(rule.maximum_charge);
+        let area = match (
+            rule.area_attack_divisor,
+            rule.area_attack_multiplier,
+            rule.area_radius,
+        ) {
+            (Some(divisor), Some(multiplier), Some([x, y, z])) => format!(
+                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }\n",
+                java_float_literal(x), java_float_literal(y), java_float_literal(z),
+                divisor, java_float_literal(multiplier), charge_tag
+            ),
+            _ => String::new(),
+        };
+        let heal = if rule.heal_to_full_on_use {
+            format!(
+                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }\n",
+                charge_tag
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "    if (itemId.equals(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\")) && tag.getFloat(\"{charge_tag}\") >= {maximum}) {{\n{area}{heal}    }}\n"
+        )
+    }).collect::<Vec<_>>().join("\n");
+
+    let bind_handlers = rules.iter().filter(|rule| rule.bind_target_on_attack).map(|rule| {
+        let id = rule.registry_name.replace('"', "").replace('\\', "");
+        let charge_tag = rule.charge_tag.replace('"', "").replace('\\', "");
+        let maximum = java_float_literal(rule.maximum_charge);
+        let bound_tag = rule.bound_target_tag.as_deref().unwrap_or("bound_target")
+            .replace('"', "").replace('\\', "");
+        let name_tag = rule.bound_target_name_tag.as_ref().map(|tag| {
+            format!("            tag.putString(\"{}\", bound.getName().getString());\n", tag.replace('"', "").replace('\\', ""))
+        }).unwrap_or_default();
+        format!(
+            "    if (itemId.equals(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\")) && target instanceof Player bound) {{\n        if (!tag.hasUUID(\"{bound_tag}\") && tag.getFloat(\"{charge_tag}\") >= {maximum}) {{\n            if (!player.level().isClientSide) {{\n                tag.putUUID(\"{bound_tag}\", bound.getUUID());\n{name_tag}                tag.putFloat(\"{charge_tag}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            return;\n        }}\n    }}\n"
+        )
+    }).collect::<Vec<_>>().join("\n");
+
     format!(r#"package {package}.combat;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -3318,6 +3375,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
 /** Source-recovered hotbar charge hooks for max-health-scaled damage. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class HotbarDamageCharge {{
     private HotbarDamageCharge() {{}}
 
@@ -3325,6 +3383,27 @@ public final class HotbarDamageCharge {{
      * @return true when this hit was redirected to a bound player and should not
      *         also damage the player holding the charged item.
      */
+    @SubscribeEvent
+    public static void onChargedItemUse(PlayerInteractEvent.RightClickItem event) {
+        Player player = event.getEntity();
+        ItemStack stack = player.getItemInHand(event.getHand());
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        CompoundTag tag = stack.getOrCreateTag();
+{use_handlers}    }
+
+    @SubscribeEvent
+    public static void onChargedItemAttack(AttackEntityEvent event) {
+        Player player = event.getEntity();
+        ItemStack stack = player.getMainHandItem();
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        Entity target = event.getTarget();
+        CompoundTag tag = stack.getOrCreateTag();
+{bind_handlers}    }
+
     public static boolean apply(LivingEntity target, float effectiveDamage) {{
         if (!(target instanceof Player player) || player.level().isClientSide
                 || effectiveDamage <= 0.0F || player.getMaxHealth() <= 0.0F) return false;
