@@ -65,6 +65,14 @@ pub struct NativeEquipmentReductionPlan {
     pub armor_sets: Vec<NativeArmorSetReductionRule>,
     #[serde(default)]
     pub held_item_reductions: Vec<NativeHeldItemReductionRule>,
+    #[serde(default)]
+    pub held_item_reactions: Vec<NativeHeldItemReactionRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHeldItemReactionRule {
+    pub registry_name: String,
+    pub reflected_damage_radius: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1004,6 +1012,78 @@ pub fn discover_held_item_reductions(
 
 /// Keep held-item rules even when the source mod has no recoverable custom armor set.
 /// Some combat systems derive mitigation entirely from the items a player is holding.
+/// Detect IMaxNullable hooks whose only recoverable behavior is reflecting
+/// the mitigated portion of damage to nearby living entities. Stateful hooks
+/// are deliberately excluded until their state transitions can be translated.
+pub fn discover_held_item_reactions(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeHeldItemReactionRule> {
+    let implements_nullable = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\bimplements\b[^{]*\bIMaxNullable\b"
+    ).unwrap();
+    let radius = Regex::new(
+        r"(?is)(?:func_72314_b\s*\(\s*(?:\(double\)\s*)?|inflate\s*\(\s*)(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let delta = Regex::new(
+        r"(?is)\b(?:float|double)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*originalDamage\s*-\s*newDamage"
+    ).unwrap();
+    let excludes_self = Regex::new(
+        r"(?is)(?:func_110124_au|getUUID)\s*\(\s*\)\s*\.equals\s*\("
+    ).unwrap();
+    let living_entities = Regex::new(
+        r"(?is)(?:EntityLivingBase|LivingEntity)\s*\.class"
+    ).unwrap();
+    let returns_new_damage = Regex::new(r"(?is)\breturn\s+newDamage\s*;").unwrap();
+    let reflection_call = Regex::new(
+        r"(?is)\bdealTrueDamage\s*\([^,]+,\s*[A-Za-z_$][A-Za-z0-9_$]*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).unwrap();
+
+    let mut rules = Vec::new();
+    for item in items {
+        if item.source_text.is_empty() || !implements_nullable.is_match(&item.source_text) {
+            continue;
+        }
+        let Some((_, body)) = source_method_bodies(&item.source_text).into_iter()
+            .find(|(name, _)| name == "nullableReaction")
+        else { continue; };
+        if !delta.is_match(&body)
+            || !excludes_self.is_match(&body)
+            || !living_entities.is_match(&body)
+            || !returns_new_damage.is_match(&body)
+            || !reflection_call.is_match(&body)
+        { continue; }
+        let Some(radius) = radius.captures(&body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+        else { continue; };
+        if !radius.is_finite() || radius <= 0.0 || radius > 256.0 {
+            continue;
+        }
+        rules.push(NativeHeldItemReactionRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            reflected_damage_radius: radius,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
+pub fn merge_held_item_reactions(
+    plan: Option<NativeEquipmentReductionPlan>,
+    mut rules: Vec<NativeHeldItemReactionRule>,
+) -> Option<NativeEquipmentReductionPlan> {
+    if rules.is_empty() {
+        return plan;
+    }
+    let mut plan = plan.unwrap_or_default();
+    plan.held_item_reactions.append(&mut rules);
+    plan.held_item_reactions.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    plan.held_item_reactions.dedup_by(|left, right| left.registry_name == right.registry_name);
+    Some(plan)
+}
+
 pub fn merge_held_item_reductions(
     plan: Option<NativeEquipmentReductionPlan>,
     mut rules: Vec<NativeHeldItemReductionRule>,
@@ -1283,6 +1363,7 @@ pub fn discover_equipment_damage_reduction(
         enhanced_piece_ids: enhanced_piece_ids.into_iter().collect(),
         armor_sets,
         held_item_reductions: Vec::new(),
+        held_item_reactions: Vec::new(),
     })
 }
 
@@ -1313,6 +1394,13 @@ pub fn generate_equipment_damage_reduction_java(
     let enhanced_pieces = plan.enhanced_piece_ids.iter()
         .map(|id| format!("        {}", item_location(id)))
         .collect::<Vec<_>>().join(",\n");
+    let reaction_rules = plan.held_item_reactions.iter().map(|rule| {
+        format!(
+            "        new ReactionRule({}, {})",
+            item_location(&rule.registry_name),
+            java_float_literal(rule.reflected_damage_radius)
+        )
+    }).collect::<Vec<_>>().join(",\n");
     let held_rules = plan.held_item_reductions.iter().map(|rule| {
         let threshold = rule.health_threshold_fraction
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
@@ -1361,15 +1449,19 @@ public final class EquipmentDamageReduction {{
     private static final List<HeldRule> HELD_ITEM_RULES = List.of(
 {held_rules}
     );
+    private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
+{reaction_rules}
+    );
 
     private record SetRule(Set<ResourceLocation> pieces) {{}}
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction) {{}}
+    private record ReactionRule(ResourceLocation item, float radius) {{}}
 
     private EquipmentDamageReduction() {{}}
 
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
-            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty())) {{
+            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) {{
             return damage;
         }}
         float multiplier = 1.0F;
@@ -1406,7 +1498,28 @@ public final class EquipmentDamageReduction {{
         float adjusted = damage * multiplier;
         float reduced = damage - adjusted;
         if (reduced > 0.0F) result.addReduction(reduced);
+        applyHeldItemReactions(player, damage, adjusted);
         return adjusted;
+    }}
+
+    private static void applyHeldItemReactions(Player player, float originalDamage, float adjustedDamage) {{
+        if (HELD_ITEM_REACTIONS.isEmpty() || player.level().isClientSide) return;
+        float mitigatedDamage = originalDamage - adjustedDamage;
+        if (mitigatedDamage <= 0.0F) return;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (ReactionRule rule : HELD_ITEM_REACTIONS) {{
+                if (!heldId.equals(rule.item())) continue;
+                for (LivingEntity nearby : player.level().getEntitiesOfClass(
+                    LivingEntity.class, player.getBoundingBox().inflate(rule.radius())
+                )) {{
+                    if (nearby != player) {{
+                        CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
+                    }}
+                }}
+            }}
+        }}
     }}
 }}
 "#,
@@ -1418,6 +1531,7 @@ public final class EquipmentDamageReduction {{
         enhanced_pieces=if enhanced_pieces.is_empty() { "        // No enhanced armor pieces were identified.".to_owned() } else { enhanced_pieces },
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
         held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
+        reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
     )
 }
 
@@ -2492,6 +2606,56 @@ mod tests {
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
+    }
+
+    #[test]
+    fn discovers_reflected_mitigation_from_nullable_item_hooks() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "field_reflector".to_owned(),
+                class_name: "ItemFieldReflector".to_owned(),
+                source_text: r#"
+                    class ItemFieldReflector extends Item implements IMaxNullable {
+                        public float nullableReaction(Player player, boolean isMainHand,
+                            float originalDamage, float newDamage, ItemStack stack) {
+                            float mitigated_damage = originalDamage - newDamage;
+                            for (LivingEntity creature : player.level().getEntitiesOfClass(
+                                LivingEntity.class, player.getBoundingBox().inflate(18.0))) {
+                                if (!creature.getUUID().equals(player.getUUID())) {
+                                    CombatDamage.dealTrueDamage(player, creature, mitigated_damage);
+                                }
+                            }
+                            return newDamage;
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "stored_damage_guard".to_owned(),
+                class_name: "ItemStoredDamageGuard".to_owned(),
+                source_text: r#"
+                    class ItemStoredDamageGuard extends Item implements IMaxNullable {
+                        public float nullableReaction(Player player, boolean isMainHand,
+                            float originalDamage, float newDamage, ItemStack stack) {
+                            float stored = stack.getTag().getFloat("stored_damage");
+                            return Math.max(0.0F, newDamage - stored);
+                        }
+                    }
+                "#.to_owned(),
+            },
+        ];
+        let rules = discover_held_item_reactions(&items);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "field_reflector");
+        assert!((rules[0].reflected_damage_radius - 18.0).abs() < 0.00001);
+        let plan = merge_held_item_reactions(None, rules).unwrap();
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("ReactionRule"));
+        assert!(java.contains("applyHeldItemReactions(player, damage, adjusted)"));
+        assert!(java.contains("player.getBoundingBox().inflate(rule.radius())"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage)"));
     }
 
     #[test]

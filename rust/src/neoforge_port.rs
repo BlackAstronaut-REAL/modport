@@ -832,6 +832,17 @@ pub fn port_to_neoforge(
         combat.equipment_reduction = crate::native_combat::merge_held_item_reductions(
             armor_reduction, held_item_reductions
         );
+        let held_item_reactions =
+            crate::native_combat::discover_held_item_reactions(&held_item_reduction_inputs);
+        if !held_item_reactions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} held-item damage reaction hook(s).",
+                held_item_reactions.len()
+            ));
+        }
+        combat.equipment_reduction = crate::native_combat::merge_held_item_reactions(
+            combat.equipment_reduction.take(), held_item_reactions
+        );
         if let Some(reduction) = combat.equipment_reduction.as_ref() {
             if !reduction.armor_piece_ids.is_empty() {
                 warnings.push(format!(
