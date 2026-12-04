@@ -2534,7 +2534,7 @@ fn source_name_selection_rule(
     })?;
 
     let group_tag = Regex::new(
-        r#"(?is)(?:func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+        r#"(?is)(?:func_74762_e|getInt|getInteger)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(hit_body).and_then(|capture| capture.get(1))?.as_str().to_owned();
     let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut damage_divisor = None;
