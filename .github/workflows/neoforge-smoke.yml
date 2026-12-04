@@ -387,7 +387,7 @@ jobs:
           }
           $maxHealthSwordPath = Join-Path $output "src/main/java/com/modport/smoke_mod/item/MaxHealthAttackCombatSword.java"
           if (!(Test-Path $maxHealthSwordPath)) { throw "Recovered max-health weapon hit hook did not generate an executable item subclass." }
-          if ((Get-Content -Raw $maxHealthSwordPath) -notmatch 'dealMaxHealthDamage\(attacker, target, 4F\)') {
+          if ((Get-Content -Raw $maxHealthSwordPath) -notmatch 'dealMaxHealthDamage\(attacker, target, 4\)') {
               throw "Recovered weapon divisor was not wired to the generated max-health damage API."
           }
           if ((Get-Content -Raw (Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModItems.java")) -notmatch 'MaxHealthAttackCombatSword') {
