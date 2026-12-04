@@ -5144,6 +5144,7 @@ mod tests {
         assert!(java.contains("CustomData.of(tag)"));
         assert!(java.contains("saveCustomData(stack, tag)"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
+        assert!(java.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"example\", \"dimensional_rifle\"), 2F, 500D, 0.3F, 20)"));
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
         assert!(java.contains("PlayerInteractEvent.EntityInteract"));
