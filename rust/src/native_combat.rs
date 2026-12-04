@@ -1148,7 +1148,7 @@ pub fn discover_potion_damage_rules(
         r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*([0-9]+(?:\.[0-9]+)?)F?\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)"
     ).unwrap();
     let linear_b = Regex::new(
-        r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*(?:\(float\)\s*)?level\s*\*\s*([0-9]+(?:\.[0-9]+)?)F?"
+        r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*([0-9]+(?:\.[0-9]+)?)F?"
     ).unwrap();
     let level_offset = Regex::new(r"(?is)\bint\s+(?:level|amp|amplifier)\s*=\s*([0-9]+)\s*\+").unwrap();
     let min_clamp = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*(?:([0-9]+(?:\.[0-9]+)?)F?\s*,|[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?)\s*\)").unwrap();
@@ -1208,7 +1208,7 @@ pub fn discover_potion_damage_rules(
                     let Some(registry_name) = effect_fields.get(field) else { continue; };
                     let open = full.end().saturating_sub(1);
                     let Ok((block, _)) = crate::source::java::extract_balanced(&method_body, open, '{', '}') else { continue; };
-                    let condition_and_block = format!("{}\\n{}", full.as_str(), block);
+                    let condition_and_block = format!("{}\n{}", full.as_str(), block);
                     let lethal_guard = guard_health_check.is_match(&condition_and_block)
                         && guard_charge_check.is_match(&condition_and_block)
                         && guard_restore.is_match(&condition_and_block)
@@ -1235,7 +1235,7 @@ pub fn discover_potion_damage_rules(
                         let inclusive_offset = if inclusive { 1.0 } else { 0.0 };
                         Some(((threshold + inclusive_offset) / maximum * 100.0, per_level / maximum * 100.0))
                     }).or_else(|| random_boolean.is_match(policy_source).then_some((50.0, 0.0)));
-                    let required_attacker = required_attacker_effect.captures(policy_source).and_then(|capture| {
+                    let required_attacker = required_attacker_effect.captures_iter(policy_source).find_map(|capture| {
                         let entity = capture.get(1)?.as_str().to_ascii_lowercase();
                         if !entity.contains("attacker") && !entity.contains("source") { return None; }
                         effect_fields.get(capture.get(2)?.as_str()).cloned()
@@ -2583,7 +2583,29 @@ pub fn generate_damage_policy_registry_java(
         let key = format!(
             "ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"
         );
-        if rule.lethal_guard {
+        if let Some(base_chance) = rule.random_block_chance {
+            let per_level = rule.random_block_per_level.unwrap_or(0.0);
+            let chance = format!(
+                "Math.min(100.0F, {} + {} * effect.getAmplifier())",
+                java_float_literal(base_chance),
+                java_float_literal(per_level)
+            );
+            let required_effect = rule.required_attacker_effect.as_ref().map(|required| {
+                let required = required.replace('"', "").replace('\\', "");
+                format!(
+                    "            var prerequisite = BuiltInRegistries.MOB_EFFECT.getHolder(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{required}\"));\n            if (!(context.attacker() instanceof LivingEntity livingAttacker) || prerequisite.isEmpty() || !livingAttacker.hasEffect(prerequisite.get())) return DamageDecision.allow(context.amount());\n"
+                )
+            }).unwrap_or_default();
+            let required_class = rule.required_damage_class.as_ref().map(|required| {
+                format!(
+                    "            if (context.classifications().contains(\"{}\")) return DamageDecision.allow(context.amount());\n",
+                    required.replace('"', "").replace('\\', "")
+                )
+            }).unwrap_or_default();
+            format!(
+                "        {method}({key}, (context, effect) -> {{\n{required_class}{required_effect}            float chance = {chance};\n            if (context.target().getRandom().nextFloat() * 100.0F < chance) return DamageDecision.deny(\"randomly blocked by recovered effect policy\");\n            return DamageDecision.allow(context.amount());\n        }});"
+            )
+        } else if rule.lethal_guard {
             let multiplier = java_float_literal(rule.base_multiplier);
             let duration = rule.lethal_guard_duration_ticks.unwrap_or(72_000);
             format!(
@@ -2597,6 +2619,12 @@ pub fn generate_damage_policy_registry_java(
                     "            context.target().removeEffect(effect.getEffect());\n"
                 }
             } else { "" };
+            let required_class = rule.required_damage_class.as_ref().map(|required| {
+                format!(
+                    "            if (context.classifications().contains(\"{}\")) return DamageDecision.allow(context.amount());\n",
+                    required.replace('"', "").replace('\\', "")
+                )
+            }).unwrap_or_default();
             let secondary = match (rule.secondary_true_damage_base, rule.secondary_true_damage_per_level) {
                 (Some(base), Some(per_level)) => format!(
                     "            float secondaryMultiplier = {} + {} * effect.getAmplifier();\n            CombatDamage.dealTrueDamage(context.attacker(), context.target(), context.amount() * secondaryMultiplier);",
@@ -2606,7 +2634,7 @@ pub fn generate_damage_policy_registry_java(
                 _ => String::new(),
             };
             format!(
-                "        {method}({key}, (context, effect) -> {{\n{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{required_class}{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
             )
         } else {
             let expression = format!(
@@ -4048,6 +4076,67 @@ mod tests {
         assert!(java.contains("List.copyOf(entity.getActiveEffects())"));
         assert!(java.contains("boolean allowed = true"));
         assert!(java.contains("float currentAmount = targetDecision.amount()"));
+    }
+
+    #[test]
+    fn discovers_affinity_chance_dodges_and_damage_class_gates_generically() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                static final Potion AFFINITY = new PotionBasic("affinity", false);
+                static final Potion PLANE_SPLIT = new PotionBasic("plane_split", false);
+                static final Potion FEARED = new PotionBasic("feared", false);
+                static final Potion TERRIFIED = new PotionBasic("terrified", false);
+                static final Potion OTHERWORLDLY = new PotionBasic("otherworldly", false);
+            }
+        "#).unwrap();
+        fs::write(dir.path().join("CombatMath.java"), r#"
+            class CombatMath {
+                float applyEffects(Entity attacker, EntityLivingBase target, float damage, List<String> damageClass) {
+                    float newDamage = damage;
+                    if (target.hasEffect(PotionInit.AFFINITY)) {
+                        int amp = target.getEffect(PotionInit.AFFINITY).getAmplifier();
+                        newDamage = Math.max(0.0F, 0.9F - 0.1F * (float)amp);
+                    }
+                    if (target.hasEffect(PotionInit.PLANE_SPLIT)) {
+                        int level = target.getEffect(PotionInit.PLANE_SPLIT).getAmplifier();
+                        int roll = target.getRandom().nextInt(100);
+                        if (roll <= 10 + 10 * level) postReducedDamage = 0.0F;
+                    }
+                    if (target.hasEffect(PotionInit.FEARED) && attacker.hasEffect(PotionInit.TERRIFIED)
+                            && target.getRandom().nextBoolean()) {
+                        postReducedDamage = 0.0F;
+                    }
+                    if (target.hasEffect(PotionInit.OTHERWORLDLY)
+                            && (damageClass == null || !damageClass.contains("Darkborn"))) {
+                        postReducedDamage = 0.0F;
+                    }
+                    return newDamage;
+                }
+            }
+        "#).unwrap();
+        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()], &BTreeMap::new());
+        let affinity = rules.iter().find(|rule| rule.effect_registry_name == "affinity").unwrap();
+        assert!((affinity.base_multiplier - 0.9).abs() < 0.0001);
+        assert!((affinity.per_level_multiplier + 0.1).abs() < 0.0001);
+        assert_eq!(affinity.minimum_multiplier, Some(0.0));
+
+        let plane_split = rules.iter().find(|rule| rule.effect_registry_name == "plane_split").unwrap();
+        assert!((plane_split.random_block_chance.unwrap() - 11.0).abs() < 0.0001);
+        assert!((plane_split.random_block_per_level.unwrap() - 10.0).abs() < 0.0001);
+
+        let feared = rules.iter().find(|rule| rule.effect_registry_name == "feared").unwrap();
+        assert_eq!(feared.random_block_chance, Some(50.0));
+        assert_eq!(feared.required_attacker_effect.as_deref(), Some("terrified"));
+
+        let otherworldly = rules.iter().find(|rule| rule.effect_registry_name == "otherworldly").unwrap();
+        assert!(otherworldly.deny_damage);
+        assert_eq!(otherworldly.required_damage_class.as_deref(), Some("Darkborn"));
+
+        let java = generate_damage_policy_registry_java("com.example", "ported", &rules);
+        assert!(java.contains("target.getRandom().nextFloat()"));
+        assert!(java.contains("livingAttacker.hasEffect(prerequisite.get())"));
+        assert!(java.contains("context.classifications().contains(\"Darkborn\")"));
     }
 
     #[test]
