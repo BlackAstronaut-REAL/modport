@@ -393,10 +393,10 @@ public final class CombatDamage {{
         DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
             target, attacker, "true_damage", damageClasses, amount
         );
-        if (!decision.allowed()) {
+        if (!decision.allowed()) {{
             result.markMissed();
             return result;
-        }
+        }}
         amount = decision.amount();
 
         Holder<DamageType> type = target.level().registryAccess()
@@ -421,10 +421,10 @@ public final class CombatDamage {{
         DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
             target, attacker, damageTypePath, List.of(damageTypePath), amount
         );
-        if (!decision.allowed()) {
+        if (!decision.allowed()) {{
             result.markMissed();
             return result;
-        }
+        }}
         amount = decision.amount();
         ResourceKey<DamageType> key = ResourceKey.create(
             Registries.DAMAGE_TYPE,
