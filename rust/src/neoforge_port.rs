@@ -817,7 +817,7 @@ pub fn port_to_neoforge(
                 combat.max_health_attack_items.len()
             ));
         }
-        combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots);
+        combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots, &graph.class_files);
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",
@@ -1305,7 +1305,7 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots);
+    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
     if !legacy_potion_effects.is_empty() {
         let files = crate::native_combat::write_legacy_potion_effects(
             output_root, &target_package, &target_mod_id, &legacy_potion_effects
