@@ -4180,6 +4180,57 @@ mod tests {
     }
 
     #[test]
+    fn keeps_potion_true_and_max_health_effects_in_their_original_pipelines() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                static final Potion AFFINITY = new PotionBasic("affinity", false);
+                static final Potion PROTECTED = new PotionBasic("protected", false);
+                static final Potion VULNERABILITY = new PotionBasic("vulnerability", false);
+            }
+        "#).unwrap();
+        fs::write(dir.path().join("Combat.java"), r#"
+            class Combat {
+                float dealPotionDamage(EntityLivingBase target, float damage) {
+                    float newDamage = damage;
+                    if (target.hasEffect(PotionInit.AFFINITY)) {
+                        int amp = target.getEffect(PotionInit.AFFINITY).getAmplifier();
+                        newDamage = Math.max(0.0F, 0.9F - 0.1F * (float)amp);
+                    }
+                    return newDamage;
+                }
+                float dealTrueDamage(Entity attacker, EntityLivingBase target, float damage) {
+                    float postReducedDamage = damage;
+                    if (target.hasEffect(PotionInit.PROTECTED)) postReducedDamage = 0.0F;
+                    return postReducedDamage;
+                }
+                float performTargetPotionChecks(Entity attacker, EntityLivingBase target, float damage) {
+                    float newDmg = damage;
+                    if (target.hasEffect(PotionInit.VULNERABILITY)) {
+                        int level = target.getEffect(PotionInit.VULNERABILITY).getAmplifier();
+                        newDmg = damage * (1.2F + 0.2F * (float)level);
+                    }
+                    return newDmg;
+                }
+            }
+        "#).unwrap();
+
+        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()], &BTreeMap::new());
+        let affinity = rules.iter().find(|rule| rule.effect_registry_name == "affinity").unwrap();
+        let protected = rules.iter().find(|rule| rule.effect_registry_name == "protected").unwrap();
+        let vulnerability = rules.iter().find(|rule| rule.effect_registry_name == "vulnerability").unwrap();
+        assert_eq!(affinity.damage_channel, "potion_damage");
+        assert_eq!(protected.damage_channel, "true_damage");
+        assert_eq!(vulnerability.damage_channel, "max_health_damage");
+
+        let policies = generate_damage_policy_registry_java("com.example", "ported", &rules);
+        assert!(policies.contains("if (!\\"potion_damage\\".equals(context.damageType()))"));
+        assert!(policies.contains("if (!\\"true_damage\\".equals(context.damageType()))"));
+        assert!(policies.contains("if (!\\"max_health_damage\\".equals(context.damageType()))"));
+        assert!(policies.contains("evaluatePotionEffects"));
+    }
+
+    #[test]
     fn generates_separate_fixed_and_max_health_apis() {
         let java = generate_combat_damage_java("com.example.ported", "ported");
         assert!(java.contains("dealMaxHealthDamage"));
@@ -4193,6 +4244,7 @@ mod tests {
         assert!(result.contains("getTargetEndHealth"));
         assert!(result.contains("damageClassifications"));
         assert!(java.contains("DamagePolicyRegistry.evaluate"));
+        assert!(java.contains("DamagePolicyRegistry.evaluatePotionEffects"));
         let policies = generate_damage_policy_registry_java("com.example.ported", "ported", &[]);
         assert!(policies.contains("DamageDecision scale(DamageContext context, float multiplier)"));
         assert!(policies.contains("totalReduction += decision.reductionAmount()"));
