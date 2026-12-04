@@ -1318,7 +1318,7 @@ fn compiled_max_health_post_hit_effects(
             })
         });
 
-        for (apply_index, apply) in instructions.iter().enumerate().filter(|(_, instruction)| {
+        for (apply_index, _apply) in instructions.iter().enumerate().filter(|(_, instruction)| {
             if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
                 return false;
             }
@@ -1625,7 +1625,7 @@ pub fn discover_max_health_attack_items(
         let mut post_hit_effects = source_hit_hook.as_ref()
             .map(|(_, body)| discover_successful_hit_effects(body, &effect_fields))
             .unwrap_or_default();
-        if post_hit_effects.is_empty() && source_hit_hook.is_none() {
+        if post_hit_effects.is_empty() {
             post_hit_effects = compiled_max_health_post_hit_effects_in_hierarchy(
                 &item.class_name, class_files, &effect_fields
             );
