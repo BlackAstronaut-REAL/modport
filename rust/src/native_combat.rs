@@ -296,12 +296,12 @@ public final class CombatDamage {{
 
     public static DamageResult dealDamageWithType(
         Entity attacker, LivingEntity target, float amount, String damageTypePath
-    ) {
+    ) {{
         DamageResult result = new DamageResult(attacker, target, amount, List.of(damageTypePath));
-        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {
+        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {{
             result.markInvalid();
             return result;
-        }
+        }}
         ResourceKey<DamageType> key = ResourceKey.create(
             Registries.DAMAGE_TYPE,
             ResourceLocation.fromNamespaceAndPath("{mod_id}", damageTypePath)
@@ -314,7 +314,7 @@ public final class CombatDamage {{
         boolean accepted = target.hurt(source, amount);
         result.finish(before, target.getHealth(), accepted);
         return result;
-    }
+    }}
 
     /** Potion-driven fixed damage uses the same true-damage channel by default. */
     public static DamageResult dealPotionDamage(LivingEntity target, float amount) {{
