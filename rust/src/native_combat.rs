@@ -4252,7 +4252,9 @@ mod tests {
                 }
                 float dealTrueDamage(Entity attacker, EntityLivingBase target, float damage) {
                     float postReducedDamage = damage;
-                    if (target.hasEffect(PotionInit.PROTECTED)) postReducedDamage = 0.0F;
+                    if (target.hasEffect(PotionInit.PROTECTED)) {
+                        postReducedDamage = 0.0F;
+                    }
                     return postReducedDamage;
                 }
                 float performTargetPotionChecks(Entity attacker, EntityLivingBase target, float damage) {
