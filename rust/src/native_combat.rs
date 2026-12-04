@@ -138,6 +138,61 @@ pub fn discover_biome_damage_classes(
     plans
 }
 
+/// Recover biome damage allowlists from compiled return-value methods.
+pub fn discover_compiled_biome_damage_classes(
+    class_files: &BTreeMap<String, PathBuf>,
+    biomes: &[crate::legacy_biome::LegacyBiome],
+) -> Vec<NativeBiomeDamageClassPlan> {
+    let mut parsed = Vec::new();
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let Some(name) = class.this_name().map(str::to_owned) else { continue; };
+        parsed.push((name, path.clone(), class));
+    }
+
+    let mut plans = Vec::new();
+    for biome in biomes {
+        let Some((name, _, class)) = parsed.iter().find(|(name, _, _)| {
+            name.rsplit('/').next() == Some(biome.class_name.as_str())
+        }) else { continue; };
+
+        let mut allowed_classes = Vec::new();
+        for method in &class.methods {
+            let lower_name = method.name.to_ascii_lowercase();
+            let semantic_name = matches!(
+                lower_name.as_str(),
+                "allowedtypes" | "getallowedtypes" | "getalloweddamageTypes"
+                    | "getalloweddamagetypes" | "damageclasses" | "getdamageclasses"
+            ) || ((lower_name.contains("damage") || lower_name.contains("type"))
+                && (method.descriptor.contains("Ljava/util/Set;")
+                    || method.descriptor.contains("Ljava/util/List;")
+                    || method.descriptor.contains("[Ljava/lang/String;")));
+            if !semantic_name { continue; }
+
+            for value in compiled_method_strings(class, method) {
+                allowed_classes.extend(value.split([',', ';', '|'])
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .map(str::to_owned));
+            }
+        }
+
+        allowed_classes.sort();
+        allowed_classes.dedup();
+        if allowed_classes.is_empty() { continue; }
+        plans.push(NativeBiomeDamageClassPlan {
+            biome_slug: biome.slug.clone(),
+            source_class: name.rsplit('/').next().unwrap_or(name).to_owned(),
+            allowed_classes,
+        });
+    }
+
+    plans.sort_by(|left, right| left.biome_slug.cmp(&right.biome_slug));
+    plans.dedup_by(|left, right| left.biome_slug == right.biome_slug);
+    plans
+}
+
 pub fn generate_damage_policy_bootstrap_java(
     package: &str,
     mod_id: &str,
