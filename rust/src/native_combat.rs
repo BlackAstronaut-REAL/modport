@@ -738,11 +738,23 @@ public final class DamagePolicyRegistry {{
         DamageDecision evaluate(DamageContext context);
     }}
 
+    private static final List<DamagePolicy> GLOBAL_POLICIES = new CopyOnWriteArrayList<>();
+    private static final Map<String, List<DamagePolicy>> DAMAGE_TYPE_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, List<DamagePolicy>> ENTITY_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, Set<String>> BIOME_ALLOWLISTS = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, List<DamagePolicy>> BIOME_POLICIES = new ConcurrentHashMap<>();
 
     private DamagePolicyRegistry() {{}}
+
+    /** Apply a modifier or validation rule to every custom damage application. */
+    public static void registerGlobalPolicy(DamagePolicy policy) {{
+        GLOBAL_POLICIES.add(policy);
+    }}
+
+    /** Apply a modifier or validation rule only to the named damage type. */
+    public static void registerDamageTypePolicy(String damageType, DamagePolicy policy) {{
+        DAMAGE_TYPE_POLICIES.computeIfAbsent(damageType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }}
 
     public static void registerEntityPolicy(ResourceLocation entityType, DamagePolicy policy) {{
         ENTITY_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
@@ -785,15 +797,24 @@ public final class DamagePolicyRegistry {{
         }}
 
         DamageContext context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), intendedDamage);
+        DamageDecision decision = apply(GLOBAL_POLICIES, context);
+        if (!decision.allowed()) return decision;
+        context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+
+        if (damageType != null) {{
+            decision = apply(DAMAGE_TYPE_POLICIES.get(damageType), context);
+            if (!decision.allowed()) return decision;
+            context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+        }}
+
         if (biomeKey != null) {{
-            DamageDecision decision = apply(BIOME_POLICIES.get(biomeKey), context);
+            decision = apply(BIOME_POLICIES.get(biomeKey), context);
             if (!decision.allowed()) return decision;
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
         }}
 
         ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
-        DamageDecision decision = apply(ENTITY_POLICIES.get(entityId), context);
-        return decision;
+        return apply(ENTITY_POLICIES.get(entityId), context);
     }}
 
     private static DamageDecision apply(List<DamagePolicy> policies, DamageContext context) {{
@@ -934,6 +955,13 @@ public final class CombatDamage {{
     /** Potion-driven fixed damage uses the same true-damage channel by default. */
     public static DamageResult dealPotionDamage(LivingEntity target, float amount) {{
         return dealTrueDamage(null, target, amount);
+    }}
+
+    /** Variant for potion systems that need an attacker and explicit damage classifications. */
+    public static DamageResult dealPotionDamage(
+        Entity attacker, LivingEntity target, float amount, Collection<String> classifications
+    ) {{
+        return dealTrueDamage(attacker, target, amount, classifications);
     }}
 }}
 "#)
@@ -1195,6 +1223,8 @@ mod tests {
         assert!(result.contains("damageClassifications"));
         assert!(java.contains("DamagePolicyRegistry.evaluate"));
         let policies = generate_damage_policy_registry_java("com.example.ported");
+        assert!(policies.contains("registerGlobalPolicy"));
+        assert!(policies.contains("registerDamageTypePolicy"));
         assert!(policies.contains("registerEntityPolicy"));
         assert!(policies.contains("registerBiomeDamageClasses"));
         assert!(policies.contains("Collections.disjoint"));
