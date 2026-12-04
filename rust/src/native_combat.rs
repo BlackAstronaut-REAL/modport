@@ -788,13 +788,13 @@ fn is_legacy_hit_hook(name: &str) -> bool {
 }
 
 fn source_max_health_attack_divisor(body: &str) -> Option<u32> {
-    let call = Regex::new(r"\\bdealMaxHealth\\s*\\(").ok()?;
+    let call = Regex::new(r"\bdealMaxHealth\s*\(").ok()?;
     for matched in call.find_iter(body) {
         let open = matched.end().checked_sub(1)?;
         let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
         let arguments = crate::source::java::split_top_level(&arguments, ',');
         let divisor = arguments.last()?.trim();
-        let literal = Regex::new(r"(?is)^\\(?\\s*(\\d+)\\s*\\)?[lLfFdD]?$").ok()?;
+        let literal = Regex::new(r"(?is)^\(?\s*(\d+)\s*\)?[lLfFdD]?$").ok()?;
         let value = literal.captures(divisor)?.get(1)?.as_str().parse::<u32>().ok()?;
         if value > 0 { return Some(value); }
     }
@@ -834,8 +834,8 @@ fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
     for method in class.methods.iter().filter(|method| {
         is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
     }) {
-        let code = method.code.as_ref()?;
-        let instructions = decode_instructions(&code.code).ok()?;
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
             if instruction.opcode != 0xb8 || instruction.operands.len() < 2 {
                 continue;
@@ -845,8 +845,8 @@ fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
             if name != "dealMaxHealth" || !descriptor.contains("I)") {
                 continue;
             }
-            let divisor = instructions.iter().take(index).rev().take(6)
-                .find_map(|candidate| compiled_attack_integer(class, candidate))?;
+            let Some(divisor) = instructions.iter().take(index).rev().take(6)
+                .find_map(|candidate| compiled_attack_integer(class, candidate)) else { continue; };
             if divisor > 0 { return Some(divisor as u32); }
         }
     }
