@@ -1705,8 +1705,8 @@ fn source_stack_boolean_tag(source: &str, hit_body: &str) -> Option<String> {
 fn source_mode_toggle_tag(source: &str) -> Option<String> {
     let methods = source_method_bodies(source);
     let mode_update = methods.iter().find(|(name, _)| name == "modeUpdate")?;
-    let calls_toggle = Regex::new(
-        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack\s*\)"
+    let calls_with_stack = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack(?:\s*,|\s*\))"
     ).ok()?;
     let setter_pattern = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
@@ -1714,26 +1714,31 @@ fn source_mode_toggle_tag(source: &str) -> Option<String> {
     let getter_pattern = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
-    let mut setter_name = None;
-    for call in calls_toggle.captures_iter(&mode_update.1) {
-        let Some(name) = call.get(1).map(|value| value.as_str()) else { continue; };
-        if methods.iter().any(|(method, body)| method == name && setter_pattern.is_match(body)) {
-            setter_name = Some(name.to_owned());
-            break;
+
+    let mut queue = calls_with_stack.captures_iter(&mode_update.1)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let mut visited = BTreeSet::new();
+    for _depth in 0..4 {
+        let mut next = Vec::new();
+        for method_name in queue {
+            if !visited.insert(method_name.clone()) { continue; }
+            let Some((_, body)) = methods.iter().find(|(name, _)| name == &method_name) else {
+                continue;
+            };
+            if let Some(tag) = setter_pattern.captures(body).and_then(|capture| capture.get(1)) {
+                let tag = tag.as_str();
+                let has_reader = methods.iter().any(|(_, method_body)| {
+                    getter_pattern.captures_iter(method_body)
+                        .any(|capture| capture.get(1).is_some_and(|read| read.as_str() == tag))
+                });
+                if has_reader { return Some(tag.to_owned()); }
+            }
+            next.extend(calls_with_stack.captures_iter(body)
+                .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
         }
-    }
-    let setter_name = setter_name?;
-    for (name, body) in &methods {
-        if name != &setter_name { continue; }
-        let tag = setter_pattern.captures(body).and_then(|capture| capture.get(1))?.as_str();
-        // Only treat a writer as a mode toggle when the same class also reads
-        // that exact boolean key through a stack-backed getter.
-        let has_reader = methods.iter().any(|(_, method_body)| {
-            getter_pattern.captures(method_body)
-                .and_then(|capture| capture.get(1))
-                .is_some_and(|read_tag| read_tag.as_str() == tag)
-        });
-        if has_reader { return Some(tag.to_owned()); }
+        queue = next;
+        if queue.is_empty() { break; }
     }
     None
 }
@@ -3336,6 +3341,74 @@ public final class RightClickTrueDamage {{
     )
 }
 
+pub fn generate_item_mode_toggle_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeMaxHealthAttackItemRule],
+) -> String {
+    let entries = rules.iter().filter_map(|rule| {
+        let tag = rule.mode_toggle_tag.as_ref()?;
+        let id = rule.registry_name.replace('"', "").replace('\\', "");
+        let tag = tag.replace('"', "").replace('\\', "");
+        Some(format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\"), \"{tag}\")"
+        ))
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Registry-driven NBT mode toggles recovered from legacy item source. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ItemModeToggle {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, String tag) {{}}
+
+    private ItemModeToggle() {{}}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (!player.isShiftKeyDown()) return;
+        ItemStack stack = player.getItemInHand(event.getHand());
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (Rule rule : RULES) {{
+            if (!itemId.equals(rule.item())) continue;
+            if (!player.level().isClientSide()) {{
+                CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                tag.putBoolean(rule.tag(), !tag.getBoolean(rule.tag()));
+                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            }}
+            event.setCanceled(true);
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed item mode toggles were identified.".to_owned()
+        } else {
+            entries
+        }
+    )
+}
+
 /// Write the shared runtime classes and its armor-bypassing damage type.
 pub fn write_native_combat(
     output_root: &Path,
@@ -3366,6 +3439,11 @@ pub fn write_native_combat(
         generate_right_click_true_damage_java(package, mod_id, &plan.right_click_true_damage_items),
     )?;
 
+    fs::write(
+        java_root.join("ItemModeToggle.java"),
+        generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
+    )?;
+
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
             java_root.join("DamagePolicyBootstrap.java"),
@@ -3380,6 +3458,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/EquipmentDamageReduction.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
@@ -5721,6 +5800,32 @@ mod tests {
         assert!(policies.contains(r#"if (!"true_damage".equals(context.damageType()))"#));
         assert!(policies.contains(r#"if (!"max_health_damage".equals(context.damageType()))"#));
         assert!(policies.contains("evaluatePotionEffects"));
+    }
+
+    #[test]
+    fn generates_shift_right_click_mode_toggle_for_item_nbt_flag() {
+        let mut rule = NativeMaxHealthAttackItemRule {
+            registry_name: "cane_of_venoms".into(),
+            divisor: 5,
+            multiplier: 1.0,
+            hit_return_value: Some(true),
+            post_hit_effects: Vec::new(),
+            health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+            health_exchange: false,
+            health_exchange_target_players_only: false,
+            target_effect_count_multiplier: true,
+            required_stack_boolean_tag: Some("bane_mode".into()),
+            mode_toggle_tag: Some("bane_mode".into()),
+        };
+        let java = generate_item_mode_toggle_java("com.example", "example", &[rule.clone()]);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("player.isShiftKeyDown()"));
+        assert!(java.contains("tag.putBoolean(rule.tag(), !tag.getBoolean(rule.tag()))"));
+        assert!(java.contains("CustomData.of(tag)"));
+        assert!(java.contains("cane_of_venoms"));
+        rule.mode_toggle_tag = None;
+        let empty = generate_item_mode_toggle_java("com.example", "example", &[rule]);
+        assert!(empty.contains("No source-backed item mode toggles"));
     }
 
     #[test]
