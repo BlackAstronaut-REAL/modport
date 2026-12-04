@@ -405,7 +405,7 @@ public final class CombatDamage {{
         DamageSource source = new DamageSource(type, attacker, attacker);
         float before = target.getHealth();
         boolean accepted = target.hurt(source, amount);
-        result.finish(before, target.getHealth(), accepted);
+        result.finish(before, target.getHealth(), accepted, amount);
         return result;
     }}
 
@@ -489,12 +489,12 @@ public final class DamageResult {{
     public void addReduction(float amount) {{ this.damageReductions.add(amount); }}
     public void addAmplification(float amount) {{ this.damageAmplifications.add(amount); }}
 
-    public void finish(float before, float after, boolean accepted) {{
+    public void finish(float before, float after, boolean accepted, float appliedAmount) {{
         this.postTargetHealth = after;
         int livesUsed = this.target == null ? this.initialLivesUsed : this.target.getPersistentData().getInt("modport_lives_used");
         boolean consumedLife = livesUsed > this.initialLivesUsed;
         this.damageDealt = !accepted ? 0.0F : consumedLife
-            ? Math.max(0.0F, Math.min(this.intendedDamage, before))
+            ? Math.max(0.0F, Math.min(appliedAmount, before))
             : Math.max(0.0F, before - after);
         this.successfulHit = this.validHit && accepted && (this.damageDealt > 0.0F || consumedLife);
         this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
@@ -603,6 +603,8 @@ mod tests {
         assert!(policies.contains("registerBiomeDamageClasses"));
         assert!(policies.contains("Collections.disjoint"));
 assert!(result.contains("before - after"));
+        assert!(result.contains("Math.min(appliedAmount, before)"));
+        assert!(s.contains("result.finish(before, target.getHealth(), accepted, amount);"));
         assert!(result.contains("consumedLife"));
         assert!(result.contains("targetLifeTaken = consumedLife"));
     }
