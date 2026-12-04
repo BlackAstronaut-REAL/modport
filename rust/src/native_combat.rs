@@ -3203,7 +3203,7 @@ public final class RightClickTrueDamage {{
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
         if (player.level().isClientSide()) return;
-        ItemStack stack = event.getItemStack();
+        ItemStack stack = player.getItemInHand(event.getHand());
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
@@ -5301,9 +5301,9 @@ mod tests {
 
         let java = generate_right_click_true_damage_java("com.example","example",&rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
-        assert!(java.contains("player.getCooldowns().addCooldown(stack.getItem(), 20)"));
+        assert!(java.contains("player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks())"));
         assert!(java.contains("player.getEyePosition()"));
-        assert!(java.contains("player.getLookAngle().scale(500.0D)"));
+        assert!(java.contains("player.getLookAngle().scale(rule.range())"));
         assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()"));
         assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
     }
