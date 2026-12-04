@@ -3672,6 +3672,122 @@ public final class EquipmentDamageReduction {{
     )
 }
 
+fn java_string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+}
+
+pub fn generate_name_selection_ability_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeNameSelectionRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let patterns = rule.group_patterns.iter().map(|pattern| java_string_literal(pattern))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), \"{}\", \"{}\", {}, {}, {}F, List.of({}))",
+            rule.registry_name.replace('"', "").replace('\\', ""),
+            rule.group_tag.replace('"', "").replace('\\', ""),
+            rule.cycling_tag.replace('"', "").replace('\\', ""),
+            rule.cycle_interval_ticks, rule.damage_divisor, rule.damage_multiplier, patterns
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import java.util.Locale;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+/** Dynamic name-prefix group selection attacks recovered from legacy item source. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class NameSelectionAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, String groupTag, String cyclingTag, int interval,
+        int divisor, float multiplier, List<String> patterns) {{}}
+
+    private NameSelectionAbility() {{}}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return null;
+        for (Rule rule : RULES) if (id.equals(rule.item())) return rule;
+        return null;
+    }}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        ItemStack stack = event.getEntity().getItemInHand(event.getHand());
+        Rule rule = matchingRule(stack);
+        if (rule == null) return;
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (!data.contains(rule.groupTag())) {{
+            data.putBoolean(rule.cyclingTag(), true);
+            data.putInt(rule.groupTag(), 0);
+        }} else {{
+            data.putBoolean(rule.cyclingTag(), !data.getBoolean(rule.cyclingTag()));
+        }}
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        tickHeldStack(player, player.getMainHandItem());
+        tickHeldStack(player, player.getOffhandItem());
+    }}
+
+    private static void tickHeldStack(Player player, ItemStack stack) {{
+        Rule rule = matchingRule(stack);
+        if (rule == null || player.tickCount % rule.interval() != 0) return;
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (!data.contains(rule.groupTag()) || !data.getBoolean(rule.cyclingTag())) return;
+        int group = data.getInt(rule.groupTag());
+        data.putInt(rule.groupTag(), (group + 1) % rule.patterns().size());
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }}
+
+    @SubscribeEvent
+    public static void onAttack(AttackEntityEvent event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || !(event.getTarget() instanceof LivingEntity target)) return;
+        ItemStack stack = player.getMainHandItem();
+        Rule rule = matchingRule(stack);
+        if (rule == null) return;
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (!data.contains(rule.groupTag())) return;
+        String name = target.getName().getString().toLowerCase(Locale.ROOT);
+        if (name.isEmpty()) return;
+        int group = data.getInt(rule.groupTag());
+        if (group < 0 || group >= rule.patterns().size()) return;
+        if (name.substring(0, 1).matches(rule.patterns().get(group))) {{
+            CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed dynamic name-selection weapons were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_mode_switch_melee_java(
     package: &str,
     mod_id: &str,
@@ -4086,6 +4202,11 @@ pub fn write_native_combat(
     )?;
 
     fs::write(
+        java_root.join("NameSelectionAbility.java"),
+        generate_name_selection_ability_java(package, mod_id, &plan.name_selection_items),
+    )?;
+
+    fs::write(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
@@ -4106,6 +4227,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
@@ -6534,6 +6656,74 @@ mod tests {
         assert!(policies.contains(r#"if (!"true_damage".equals(context.damageType()))"#));
         assert!(policies.contains(r#"if (!"max_health_damage".equals(context.damageType()))"#));
         assert!(policies.contains("evaluatePotionEffects"));
+    }
+
+    #[test]
+    fn discovers_sword_of_selection_style_name_group_cycle_and_damage() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "sword_of_selection".into(),
+            class_name: "ItemSwordOfSelection".into(),
+            source_text: r#"
+                class ItemSwordOfSelection {
+                    private static Pattern pattern_ah = Pattern.compile("[a-h]");
+                    private static Pattern pattern_io = Pattern.compile("[i-o]");
+                    private static Pattern pattern_pz = Pattern.compile("[p-z]");
+                    private static Pattern pattern_09 = Pattern.compile("[0-9]");
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!stack.hasTagCompound()) {
+                            stack.func_77982_d(new NBTTagCompound());
+                            stack.func_77978_p().func_74757_a("cycling_style", true);
+                            stack.func_77978_p().func_74768_a("characters_data", 0);
+                        } else {
+                            stack.func_77978_p().func_74757_a("cycling_style", !stack.func_77978_p().func_74767_n("cycling_style"));
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        String hit_name = target.getName().toLowerCase();
+                        if (!hit_name.isEmpty() && this.regexMatch(stack.getTagCompound().getInteger("characters_data"), hit_name.substring(0, 1))) {
+                            IMaxAttack.dealMaxHealth(attacker, target, 2, 3.0F);
+                        }
+                        return true;
+                    }
+                    private boolean regexMatch(int selection, String ch) {
+                        switch (selection) {
+                            case 0: return pattern_ah.matcher(ch).matches();
+                            case 1: return pattern_io.matcher(ch).matches();
+                            case 2: return pattern_pz.matcher(ch).matches();
+                            case 3: return pattern_09.matcher(ch).matches();
+                            default: return false;
+                        }
+                    }
+                    public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                        if (stack.getTagCompound().hasKey("cycling_style") && player.ticksExisted % 5 == 0 && stack.getTagCompound().getBoolean("cycling_style")) {
+                            int data = stack.getTagCompound().getInteger("characters_data");
+                            if (data < 3) ++data; else data = 0;
+                            stack.getTagCompound().setInteger("characters_data", data);
+                        }
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_name_selection_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "sword_of_selection");
+        assert_eq!(rule.group_tag, "characters_data");
+        assert_eq!(rule.cycling_tag, "cycling_style");
+        assert_eq!(rule.cycle_interval_ticks, 5);
+        assert_eq!(rule.damage_divisor, 2);
+        assert_eq!(rule.damage_multiplier, 3.0);
+        assert_eq!(rule.group_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
+
+        let java = generate_name_selection_ability_java("com.example", "example", &rules);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("PlayerTickEvent.Post"));
+        assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("(group + 1) % rule.patterns().size()"));
+        assert!(java.contains("name.substring(0, 1).matches(rule.patterns().get(group))"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
     }
 
     #[test]
