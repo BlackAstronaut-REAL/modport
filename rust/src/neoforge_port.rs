@@ -8570,7 +8570,9 @@ mod tests {
         assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
         assert!(!registry.contains("\\n"), "generated registry must not contain escaped newline text");
-        assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade(new Item.Properties().stacksTo(1));\n"));
+        assert!(registry.contains(
+            "ITEMS.register(\"echo_blade\", () -> new com.example.item.MaxHealthAttackEchoBlade(new Item.Properties().stacksTo(1)));"
+        ));
 
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
