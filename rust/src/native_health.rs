@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use walkdir::WalkDir;
 
-use crate::bytecode::{ClassFile, ConstantPoolEntry};
+use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue, Instruction};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeHealthOverlayPlan {
@@ -168,6 +168,189 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
     candidates.into_iter().next().map(|(_, plan)| plan)
 }
 
+fn compiled_health_integer(class: &ClassFile, instruction: &Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some((instruction.opcode - 0x03) as i32),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]) as i32),
+        0x12 => {
+            let index = *instruction.operands.first()? as u16;
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_switch_glyph_values(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> BTreeMap<char, u32> {
+    let Some(code) = method.code.as_ref() else { return BTreeMap::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return BTreeMap::new(); };
+    let mut mappings = BTreeMap::new();
+    for switch in instructions.iter().filter(|instruction| matches!(instruction.opcode, 0xaa | 0xab)) {
+        let mut cursor = switch.offset + 1;
+        while cursor % 4 != 0 { cursor += 1; }
+        let read_i32 = |at: usize| -> Option<i32> {
+            Some(i32::from_be_bytes(code.code.get(at..at + 4)?.try_into().ok()?))
+        };
+        let pairs = if switch.opcode == 0xab {
+            let Some(count) = read_i32(cursor + 4) else { continue; };
+            if count < 0 || count > 4096 { continue; }
+            (0..count as usize).filter_map(|index| {
+                let at = cursor + 8 + index * 8;
+                Some((read_i32(at)?, read_i32(at + 4)?))
+            }).collect::<Vec<_>>()
+        } else {
+            let (Some(low), Some(high)) = (read_i32(cursor + 4), read_i32(cursor + 8)) else { continue; };
+            if high < low || high as i64 - low as i64 > 4096 { continue; }
+            (low..=high).filter_map(|key| {
+                Some((key, read_i32(cursor + 12 + (key - low) as usize * 4)?))
+            }).collect::<Vec<_>>()
+        };
+        for (key, branch) in pairs {
+            let target = switch.offset as i64 + branch as i64;
+            if target < 0 { continue; }
+            let Some(index) = instructions.iter().position(|candidate| candidate.offset == target as usize) else { continue; };
+            let value = instructions.iter().skip(index).take(4).find_map(|candidate| {
+                if candidate.opcode == 0xac { return None; }
+                compiled_health_integer(class, candidate)
+            });
+            let Some(character) = char::from_u32(key as u32) else { continue; };
+            if let Some(value) = value.filter(|value| (0..=512).contains(value)) {
+                mappings.insert(character, value as u32);
+            }
+        }
+    }
+    mappings
+}
+
+fn compiled_health_method_references(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> Vec<String> {
+    let Some(code) = method.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new(); };
+    instructions.into_iter().filter_map(|instruction| {
+        if !(0xb2..=0xb9).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+            return None;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(index).map(|(_, name, _)| name)
+    }).collect()
+}
+
+fn compiled_health_method_integers(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> Vec<i32> {
+    let Some(code) = method.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new(); };
+    instructions.iter().filter_map(|instruction| compiled_health_integer(class, instruction)).collect()
+}
+
+fn compiled_health_constant_before(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    method_name: &str,
+) -> Option<i32> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !(0xb6..=0xb9).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        if class.member_reference(reference).is_some_and(|(_, name, _)| name == method_name) {
+            return instructions.iter().take(index).rev().take(5)
+                .find_map(|candidate| compiled_health_integer(class, candidate));
+        }
+    }
+    None
+}
+
+fn compiled_health_atlas(class: &ClassFile) -> (Option<u32>, u32, Option<u32>, Option<u32>, Option<u32>, u32, u32, u32, u32, u32) {
+    let mut digit_start = None;
+    let mut digit_step = 9;
+    let mut decimal = None;
+    let mut separator = None;
+    let mut compact_suffix = None;
+    let mut cell_width = 9;
+    let mut cell_height = 9;
+    let mut animation_frames = 1;
+    let mut animation_interval = 1;
+    let mut compact_threshold = 1000;
+
+    for method in &class.methods {
+        let references = compiled_health_method_references(class, method);
+        let integers = compiled_health_method_integers(class, method);
+        if references.iter().any(|name| name == "getNumericValue") {
+            if integers.contains(&10) && integers.contains(&9) {
+                digit_start = Some(10);
+                digit_step = 9;
+            }
+            for (glyph, value) in compiled_switch_glyph_values(class, method) {
+                match glyph {
+                    '.' => decimal = Some(value),
+                    '/' => separator = Some(value),
+                    'k' | 'K' => compact_suffix = Some(value),
+                    _ => {}
+                }
+            }
+        }
+        if references.iter().any(|name| name == "floorDiv") {
+            animation_frames = compiled_health_constant_before(class, method, "floorDiv")
+                .filter(|value| (1..=16).contains(value))
+                .unwrap_or(animation_frames as i32) as u32;
+        }
+        if references.iter().any(|name| name == "toString") {
+            if let Some(value) = integers.iter().copied().filter(|value| (100..=100_000).contains(value)).max() {
+                compact_threshold = value as u32;
+            }
+        }
+        if references.iter().any(|name| matches!(
+            name.as_str(), "drawTexturedModalRect" | "func_73729_b" | "blit"
+        )) {
+            let mut frequencies = BTreeMap::<i32, usize>::new();
+            for value in integers.iter().copied().filter(|value| (1..=32).contains(value)) {
+                *frequencies.entry(value).or_default() += 1;
+            }
+            if let Some((dimension, _)) = frequencies.into_iter().max_by_key(|(value, count)| (*count, *value)) {
+                cell_width = dimension as u32;
+                cell_height = dimension as u32;
+            }
+        }
+        if method.code.as_ref().is_some_and(|code| {
+            decode_instructions(&code.code).ok().is_some_and(|instructions| {
+                instructions.iter().any(|instruction| instruction.opcode == 0x70)
+            })
+        }) {
+            animation_interval = compiled_health_constant_before_opcode(class, method, 0x70)
+                .filter(|value| (1..=30).contains(value))
+                .unwrap_or(animation_interval as i32) as u32;
+        }
+    }
+
+    (digit_start, digit_step, decimal, separator, compact_suffix,
+        cell_width, cell_height, animation_frames, animation_interval, compact_threshold)
+}
+
+fn compiled_health_constant_before_opcode(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    opcode: u8,
+) -> Option<i32> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let (index, _) = instructions.iter().enumerate().find(|(_, instruction)| instruction.opcode == opcode)?;
+    instructions.iter().take(index).rev().take(5)
+        .find_map(|candidate| compiled_health_integer(class, candidate))
+}
+
 /// Recover the current/max-health counter from compiled listener classes.
 pub fn discover_compiled_health_overlay(
     class_files: &BTreeMap<String, PathBuf>,
@@ -183,6 +366,7 @@ pub fn discover_compiled_health_overlay(
         draws_hud: bool,
         ratio_separator: bool,
         texture_path: Option<String>,
+        atlas: (Option<u32>, u32, Option<u32>, Option<u32>, Option<u32>, u32, u32, u32, u32, u32),
     }
 
     let mut scanned = Vec::new();
@@ -251,6 +435,7 @@ pub fn discover_compiled_health_overlay(
             draws_hud,
             ratio_separator,
             texture_path,
+            atlas: compiled_health_atlas(&class),
         });
     }
 
@@ -278,21 +463,18 @@ pub fn discover_compiled_health_overlay(
             source_class,
             source_path: class.path.to_string_lossy().to_string(),
             texture_path: class.texture_path,
-            // Compiled switch/atlas coordinate recovery is intentionally conservative.
-            // Until every glyph's UV can be proven, retain the original ratio using
-            // the target font rather than guessing at an incorrect texture region.
-            digit_start_u: None,
-            digit_step: 9,
-            decimal_u: None,
-            separator_u: None,
-            compact_suffix_u: None,
-            cell_width: 9,
-            cell_height: 9,
+            digit_start_u: class.atlas.0,
+            digit_step: class.atlas.1,
+            decimal_u: class.atlas.2,
+            separator_u: class.atlas.3,
+            compact_suffix_u: class.atlas.4,
+            cell_width: class.atlas.5,
+            cell_height: class.atlas.6,
             texture_width,
             texture_height,
-            animation_frames: 1,
-            animation_interval_frames: 1,
-            compact_threshold: 1000,
+            animation_frames: class.atlas.7,
+            animation_interval_frames: class.atlas.8,
+            compact_threshold: class.atlas.9,
             x_offset: 0,
             y_offset: 0,
         };
