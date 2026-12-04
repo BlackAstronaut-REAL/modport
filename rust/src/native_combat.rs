@@ -483,7 +483,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
-            right_click_true_damage_items: Vec::new(),
+
         })
     }
 }
@@ -750,7 +750,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
-            right_click_true_damage_items: Vec::new(),
+
         }));
     }
 
@@ -772,7 +772,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
-            right_click_true_damage_items: Vec::new(),
+
         })
     } else {
         None
@@ -4333,7 +4333,7 @@ mod tests {
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
-            right_click_true_damage_items: Vec::new(),
+
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
