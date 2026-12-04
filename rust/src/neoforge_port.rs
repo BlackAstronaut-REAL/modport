@@ -4337,7 +4337,7 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});
         if (result.didSuccessfulHit()) {{
 {effect_code}        }}
         return {hit_return_value};
