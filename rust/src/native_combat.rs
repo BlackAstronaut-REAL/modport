@@ -33,6 +33,8 @@ pub struct NativeCombatPlan {
 pub struct NativePotionDamageRule {
     pub effect_registry_name: String,
     pub applies_to_attacker: bool,
+    /// Damage entry point that owns this recovered legacy potion check.
+    pub damage_channel: String,
     pub base_multiplier: f32,
     pub per_level_multiplier: f32,
     pub effect_level_offset: f32,
@@ -1197,10 +1199,18 @@ pub fn discover_potion_damage_rules(
             { continue; }
             let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
             let source = crate::source::java::strip_java_comments(&source);
-            for (_, method_body) in source_method_bodies(&source) {
+            for (method_name, method_body) in source_method_bodies(&source) {
                 if !method_body.to_ascii_lowercase().contains("damage") {
                     continue;
                 }
+                let method_name_lower = method_name.to_ascii_lowercase();
+                let damage_channel = if method_name_lower.contains("potion") {
+                    "potion_damage"
+                } else if method_name_lower.contains("true") {
+                    "true_damage"
+                } else {
+                    "max_health_damage"
+                };
                 for capture in effect_check.captures_iter(&method_body) {
                     let Some(full) = capture.get(0) else { continue; };
                     let Some(entity_var) = capture.get(1).map(|v| v.as_str().to_ascii_lowercase()) else { continue; };
@@ -1266,6 +1276,7 @@ pub fn discover_potion_damage_rules(
                     rules.push(NativePotionDamageRule {
                         effect_registry_name: registry_name.clone(),
                         applies_to_attacker,
+                        damage_channel: damage_channel.to_owned(),
                         base_multiplier,
                         per_level_multiplier,
                         effect_level_offset: offset,
@@ -2583,6 +2594,14 @@ pub fn generate_damage_policy_registry_java(
         let key = format!(
             "ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"
         );
+        let channel = match rule.damage_channel.as_str() {
+            "potion_damage" => "potion_damage",
+            "true_damage" => "true_damage",
+            _ => "max_health_damage",
+        };
+        let channel_guard = format!(
+            "            if (!\"{channel}\".equals(context.damageType())) return DamageDecision.allow(context.amount());\n"
+        );
         if let Some(base_chance) = rule.random_block_chance {
             let per_level = rule.random_block_per_level.unwrap_or(0.0);
             let chance = format!(
@@ -2603,13 +2622,13 @@ pub fn generate_damage_policy_registry_java(
                 )
             }).unwrap_or_default();
             format!(
-                "        {method}({key}, (context, effect) -> {{\n{required_class}{required_effect}            float chance = {chance};\n            if (context.target().getRandom().nextFloat() * 100.0F < chance) return DamageDecision.deny(\"randomly blocked by recovered effect policy\");\n            return DamageDecision.allow(context.amount());\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}{required_class}{required_effect}            float chance = {chance};\n            if (context.target().getRandom().nextFloat() * 100.0F < chance) return DamageDecision.deny(\"randomly blocked by recovered effect policy\");\n            return DamageDecision.allow(context.amount());\n        }});"
             )
         } else if rule.lethal_guard {
             let multiplier = java_float_literal(rule.base_multiplier);
             let duration = rule.lethal_guard_duration_ticks.unwrap_or(72_000);
             format!(
-                "        {method}({key}, (context, effect) -> {{\n            LivingEntity target = context.target();\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\n                target.setHealth(target.getMaxHealth());\n                target.removeEffect(effect.getEffect());\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\n                return DamageDecision.deny(\"lethal hit absorbed by recovered effect charge\");\n            }}\n            return DamageDecision.scale(context, {multiplier});\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            LivingEntity target = context.target();\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\n                target.setHealth(target.getMaxHealth());\n                target.removeEffect(effect.getEffect());\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\n                return DamageDecision.deny(\"lethal hit absorbed by recovered effect charge\");\n            }\n            return DamageDecision.scale(context, {multiplier});\n        }});"
             )
         } else if rule.deny_damage {
             let consume = if rule.consume_effect {
@@ -2634,7 +2653,7 @@ pub fn generate_damage_policy_registry_java(
                 _ => String::new(),
             };
             format!(
-                "        {method}({key}, (context, effect) -> {{\n{required_class}{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}{required_class}{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
             )
         } else {
             let expression = format!(
@@ -2647,10 +2666,11 @@ pub fn generate_damage_policy_registry_java(
                 .map(|minimum| format!("Math.max({}, {})", java_float_literal(minimum), expression))
                 .unwrap_or(expression);
             format!(
-                "        {method}({key}, (context, effect) -> DamageDecision.scale(context, {expression}));"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            return DamageDecision.scale(context, {expression});\n        }});"
             )
         }
     }).collect::<Vec<_>>().join("\n");
+
     format!(r#"package {package}.combat;
 
 import java.util.Collection;
@@ -2856,13 +2876,10 @@ public final class DamagePolicyRegistry {{
         totalAmplification += decision.amplificationAmount();
         context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
 
-        if (!"true_damage".equals(damageType)) {{
-            decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
-            if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
-            return new DamageDecision(true, decision.amount(), "",
-                totalReduction + decision.reductionAmount(), totalAmplification + decision.amplificationAmount());
-        }}
-        return new DamageDecision(true, context.amount(), "", totalReduction, totalAmplification);
+        decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
+        if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
+        return new DamageDecision(true, decision.amount(), "",
+            totalReduction + decision.reductionAmount(), totalAmplification + decision.amplificationAmount());
     }}
 
     private static DamageDecision applyEffectPolicies(
@@ -2904,6 +2921,16 @@ public final class DamagePolicyRegistry {{
             }}
         }}
         return new DamageDecision(allowed, amount, reason, totalReduction, totalAmplification);
+    }}
+
+    /** Potion-specific effect policies are evaluated before the true-damage pipeline. */
+    public static DamageDecision evaluatePotionEffects(
+        LivingEntity target, Entity attacker, Collection<String> classifications, float amount
+    ) {{
+        if (target == null) return DamageDecision.deny("missing target");
+        Set<String> kinds = classifications == null ? Set.of() : new LinkedHashSet<>(classifications);
+        DamageContext context = new DamageContext(target, attacker, "potion_damage", Set.copyOf(kinds), amount);
+        return applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
     }}
 
     /** Target effects run before attacker effects for max-health damage. */
@@ -3111,14 +3138,27 @@ public final class CombatDamage {{
 
     /** Potion-driven fixed damage uses the same true-damage channel by default. */
     public static DamageResult dealPotionDamage(LivingEntity target, float amount) {{
-        return dealTrueDamage(null, target, amount);
+        return dealPotionDamage(null, target, amount, List.of());
     }}
 
-    /** Variant for potion systems that need an attacker and explicit damage classifications. */
+    /** Apply potion-only reductions, then pass the result through true-damage defenses. */
     public static DamageResult dealPotionDamage(
         Entity attacker, LivingEntity target, float amount, Collection<String> classifications
     ) {{
-        return dealTrueDamage(attacker, target, amount, classifications);
+        DamageResult result = new DamageResult(attacker, target, amount, classifications);
+        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {{
+            result.markInvalid();
+            return result;
+        }}
+        DamagePolicyRegistry.DamageDecision potionDecision =
+            DamagePolicyRegistry.evaluatePotionEffects(target, attacker, classifications, amount);
+        if (potionDecision.reductionAmount() > 0.0F) result.addReduction(potionDecision.reductionAmount());
+        if (potionDecision.amplificationAmount() > 0.0F) result.addAmplification(potionDecision.amplificationAmount());
+        if (!potionDecision.allowed()) {{
+            result.markMissed();
+            return result;
+        }}
+        return dealTrueDamage(result, attacker, target, potionDecision.amount(), classifications);
     }}
 }}
 "#)
