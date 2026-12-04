@@ -94,9 +94,11 @@ jobs:
           public class ModItems {
               public static final Item RUBY = new RubyItem();
               public static final Item ROAST = new ItemFoodRoast();
+              public static final Item COMBAT_SWORD = new TestMaxHealthSword();
               public static void register() {
                   GameRegistry.registerItem(RUBY, "ruby");
                   GameRegistry.registerItem(ROAST, "roast");
+                  GameRegistry.registerItem(COMBAT_SWORD, "combat_sword");
               }
           }
           class RubyItem extends Item {
@@ -115,6 +117,24 @@ jobs:
                   setAlwaysEdible();
                   setPotionEffect(new PotionEffect(Potion.getPotionById(10), 120, 1), 0.25F);
               }
+          }
+          class TestMaxHealthSword extends ItemSword implements IMaxAttack {
+              public TestMaxHealthSword() {
+                  super(ToolMaterial.IRON);
+                  setUnlocalizedName("combatSword");
+              }
+              public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                  CustomDamageResult result = IMaxAttack.dealMaxHealth(attacker, target, 4);
+                  return result.didSuccessfulHit();
+              }
+          }
+          interface IMaxAttack {
+              static CustomDamageResult dealMaxHealth(Entity attacker, EntityLivingBase target, int divisor) {
+                  return new CustomDamageResult();
+              }
+          }
+          class CustomDamageResult {
+              public boolean didSuccessfulHit() { return true; }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModItems.java")
 
@@ -364,6 +384,14 @@ jobs:
           }
           if ((Get-Content -Raw $combatDamage) -notmatch 'EquipmentDamageReduction\.apply\(target, amount, result\)') {
               throw "Max-health damage is not routed through the generated equipment mitigation adapter."
+          }
+          $maxHealthSwordPath = Join-Path $output "src/main/java/com/modport/smoke_mod/item/MaxHealthAttackCombatSword.java"
+          if (!(Test-Path $maxHealthSwordPath)) { throw "Recovered max-health weapon hit hook did not generate an executable item subclass." }
+          if ((Get-Content -Raw $maxHealthSwordPath) -notmatch 'dealMaxHealthDamage\(attacker, target, 4\)') {
+              throw "Recovered weapon divisor was not wired to the generated max-health damage API."
+          }
+          if ((Get-Content -Raw (Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModItems.java")) -notmatch 'MaxHealthAttackCombatSword') {
+              throw "Recovered max-health weapon subclass was not registered as the combat sword."
           }
           $damagePolicyRegistry = Get-Content -Raw (Join-Path $combatRoot "DamagePolicyRegistry.java")
           if ($damagePolicyRegistry -notmatch 'registerTargetEffectPolicy' -or $damagePolicyRegistry -notmatch 'test_exposed') {
