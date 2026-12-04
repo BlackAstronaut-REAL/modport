@@ -93,6 +93,10 @@ pub struct NativeMaxHealthAttackItemRule {
     pub post_hit_effects: Vec<NativeMaxHealthAttackPostEffect>,
     #[serde(default)]
     pub health_conditions: NativeMaxHealthAttackHealthConditions,
+    #[serde(default)]
+    pub health_exchange: bool,
+    #[serde(default)]
+    pub health_exchange_target_players_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1658,6 +1662,44 @@ fn source_max_health_attack_health_conditions(
     conditions
 }
 
+fn source_health_exchange_parameters(body: &str) -> Option<bool> {
+    let rounded_health = Regex::new(
+        r"(?is)Math\s*\.\s*round\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*/\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*100(?:\.0)?[fFdD]?\s*\)"
+    ).ok()?;
+    let mut has_attacker_fraction = false;
+    let mut has_target_fraction = false;
+    for capture in rounded_health.captures_iter(body) {
+        let (Some(health_subject), Some(maximum_subject)) = (capture.get(1), capture.get(2)) else {
+            continue;
+        };
+        if health_subject.as_str() != maximum_subject.as_str() { continue; }
+        match health_subject.as_str() {
+            "attacker" => has_attacker_fraction = true,
+            "target" => has_target_fraction = true,
+            _ => {}
+        }
+    }
+    if !has_attacker_fraction || !has_target_fraction { return None; }
+
+    // A percentage exchange writes both participants' health from the other
+    // participant's saved percentage. Require two health mutations in the
+    // same hit hook so ordinary health snapshots are not misclassified.
+    let health_writes = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:setHealth|func_70606_j)\s*\("
+    ).ok()?;
+    let maximum_health_reads = Regex::new(
+        r"(?is)\b(?:func_110138_aP|getMaxHealth)\s*\("
+    ).ok()?;
+    if health_writes.find_iter(body).count() < 2
+        || maximum_health_reads.find_iter(body).count() < 4 {
+        return None;
+    }
+    let player_only = Regex::new(
+        r"(?is)\btarget\s+instanceof\s+(?:EntityPlayer|ServerPlayer|Player)\b"
+    ).ok()?.is_match(body);
+    Some(player_only)
+}
+
 fn source_hit_hook_constant_return(body: &str) -> Option<bool> {
     let returns = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
     returns.captures_iter(body).last()
@@ -2085,8 +2127,25 @@ pub fn discover_max_health_attack_items(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant_source);
-        let source_hit_hook = source_method_bodies(&source).into_iter()
+        let hit_hooks = source_method_bodies(&source).into_iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
+            .collect::<Vec<_>>();
+        if let Some((_, player_only)) = hit_hooks.iter()
+            .find_map(|(_, body)| source_health_exchange_parameters(body).map(|player_only| (body, player_only))) {
+            rules.push(NativeMaxHealthAttackItemRule {
+                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                    .trim().to_ascii_lowercase(),
+                divisor: 1,
+                multiplier: 0.0,
+                hit_return_value: Some(true),
+                post_hit_effects: Vec::new(),
+                health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+                health_exchange: true,
+                health_exchange_target_players_only: player_only,
+            });
+            continue;
+        }
+        let source_hit_hook = hit_hooks.into_iter()
             .find_map(|(_, body)| source_max_health_attack_parameters(&body).map(|parameters| (parameters, body)));
         let health_conditions = source_hit_hook.as_ref()
             .map(|(_, body)| source_max_health_attack_health_conditions(body))
@@ -2123,6 +2182,8 @@ pub fn discover_max_health_attack_items(
             hit_return_value: source_return_value.or(compiled_return_value),
             post_hit_effects,
             health_conditions,
+            health_exchange: false,
+            health_exchange_target_players_only: false,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -4702,6 +4763,34 @@ mod tests {
         let moonglow = rules.iter().find(|rule| rule.registry_name == "moonglow_blade").unwrap();
         assert_eq!(moonglow.divisor, 3);
         assert_eq!(moonglow.health_conditions.attacker_health_min_fraction, Some(0.8));
+    }
+
+    #[test]
+    fn recognizes_player_health_percentage_exchange_without_item_name_checks() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "vital_exchange".to_owned(),
+            class_name: "ItemVitalExchange".to_owned(),
+            source_text: r#"
+                class ItemVitalExchange {
+                    public boolean hit(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (target instanceof EntityPlayer && !attacker.world.isClientSide()) {
+                            int target_percentage = Math.round(
+                                target.func_110143_aJ() / target.func_110138_aP() * 100.0F);
+                            int attacker_percentage = Math.round(
+                                attacker.func_110143_aJ() / attacker.func_110138_aP() * 100.0F);
+                            target.func_70606_j(target.func_110138_aP() * attacker_percentage / 100.0F);
+                            attacker.func_70606_j(attacker.func_110138_aP() * target_percentage / 100.0F);
+                        }
+                        return true;
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].health_exchange);
+        assert!(rules[0].health_exchange_target_players_only);
+        assert_eq!(rules[0].hit_return_value, Some(true));
     }
 
     #[test]
