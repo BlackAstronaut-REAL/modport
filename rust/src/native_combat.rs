@@ -1003,6 +1003,7 @@ pub fn discover_equipment_damage_reduction(
         armor_piece_ids: armor_piece_ids.into_iter().collect(),
         enhanced_piece_ids: enhanced_piece_ids.into_iter().collect(),
         armor_sets,
+        held_item_reductions: Vec::new(),
     })
 }
 
@@ -1043,7 +1044,7 @@ pub fn generate_equipment_damage_reduction_java(
             java_float_literal(rule.above_threshold_reduction),
             java_float_literal(rule.at_or_below_threshold_reduction)
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
         let ids = set.registry_names.iter().map(|id| item_location(id))
             .collect::<Vec<_>>().join(", ");
