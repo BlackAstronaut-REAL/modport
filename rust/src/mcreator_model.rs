@@ -17,6 +17,7 @@ pub struct McreatorAnimationRecord {
     pub channel_count: usize,
     pub helper_count: usize,
     pub walking: bool,
+    pub looping: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +30,70 @@ pub struct ModelSourceExport {
     pub cube_count: usize,
     pub animations: Vec<McreatorAnimationRecord>,
     pub warnings: Vec<String>,
+}
+
+fn animation_name_tokens(value: &str) -> HashSet<String> {
+    let chars: Vec<char> = value.chars().collect();
+    let mut tokens = HashSet::new();
+    let mut current = String::new();
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() {
+                tokens.insert(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        let previous = index.checked_sub(1).map(|i| chars[i]);
+        let next = chars.get(index + 1).copied();
+        let camel_boundary = ch.is_ascii_uppercase()
+            && previous.is_some_and(|prev| {
+                prev.is_ascii_lowercase()
+                    || (prev.is_ascii_uppercase() && next.is_some_and(|next| next.is_ascii_lowercase()))
+            });
+        if camel_boundary && !current.is_empty() {
+            tokens.insert(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        tokens.insert(current);
+    }
+    tokens
+}
+
+fn animation_name_has_any_token(name: &str, candidates: &[&str]) -> bool {
+    let tokens = animation_name_tokens(name);
+    candidates.iter().any(|candidate| tokens.contains(*candidate))
+}
+
+fn animation_is_walking(name: &str) -> bool {
+    animation_name_has_any_token(name, &["walk", "run"])
+}
+
+fn animation_is_idle(name: &str) -> bool {
+    animation_name_has_any_token(name, &["idle", "stand", "rest", "hover", "fly", "swim", "flap"])
+}
+
+fn animation_should_loop(clip: &Value, name: &str) -> bool {
+    let explicit = match clip.get("loop") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::String(value)) => {
+            let mode = value.trim().to_ascii_lowercase();
+            if mode.is_empty() { None }
+            else { Some(matches!(mode.as_str(), "loop" | "true" | "yes")) }
+        }
+        _ => None,
+    };
+    explicit.unwrap_or_else(|| {
+        let one_shot = animation_name_has_any_token(
+            name,
+            &["attack", "hurt", "death", "die", "hit", "spawn", "bite", "swing", "interact", "cast"],
+        );
+        !one_shot && animation_name_has_any_token(
+            name,
+            &["walk", "run", "idle", "stand", "rest", "hover", "fly", "swim", "flap"],
+        )
+    })
 }
 
 fn java_identifier(value: &str, fallback: &str) -> String {
@@ -704,18 +769,7 @@ fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> 
         if additions.is_empty() { continue; }
         let field_name = animation_field_name(&class_name, animation_name, &mut used_fields);
         let length = max_time.max(0.05);
-        let lower_name = animation_name.to_ascii_lowercase();
-        let one_shot = ["attack", "hurt", "death", "die", "hit", "spawn", "bite", "swing", "interact", "cast"]
-            .iter().any(|m| lower_name.contains(m));
-        let cyclic = ["walk", "run", "idle", "stand", "rest", "hover", "fly", "swim", "flap"]
-            .iter().any(|m| lower_name.contains(m));
-        let looped = if cyclic { true } else if one_shot { false } else {
-            match clip.get("loop") {
-                Some(Value::String(value)) => value.eq_ignore_ascii_case("loop"),
-                Some(Value::Bool(value)) => *value,
-                _ => false,
-            }
-        };
+        let looped = animation_should_loop(clip, animation_name);
         declarations.push(format!("\tpublic static final AnimationDefinition {field_name} = build{field_name}();"));
         let chunks: Vec<Vec<String>> = additions.chunks(channel_limit).map(|chunk| chunk.to_vec()).collect();
         let mut build = vec![
@@ -734,14 +788,14 @@ fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> 
                 index + 1, chunk.join("\n")
             ));
         }
-        let lower = animation_name.to_ascii_lowercase();
         records.push(McreatorAnimationRecord {
             field: field_name,
             source_name: animation_name.to_owned(),
             length,
             channel_count: additions.len(),
             helper_count: chunks.len(),
-            walking: lower.contains("walk") || lower.contains("run"),
+            walking: animation_is_walking(animation_name),
+            looping: looped,
         });
     }
 
@@ -977,31 +1031,28 @@ pub fn generate_neoforge_entity_model_sources_with_motion(
     if let Some(animation) = generated_animation.as_ref() {
         let animation_class = format!("{class_name}Animation");
         for record in &animation.records {
-            let lower = record.source_name.to_ascii_lowercase();
+            if !record.looping {
+                continue;
+            }
             if record.walking {
                 animation_calls.push_str(&format!(
                     "\t\tif (limbSwingAmount > 0.0001F) KeyframeAnimations.animate(this, {animation_class}.{field}, (long) (limbSwing * 50.0F), limbSwingAmount, new Vector3f());\n",
                     field = record.field
                 ));
-            } else if ["idle", "stand", "rest", "hover", "fly", "swim", "flap"].iter()
-                .any(|marker| lower.contains(marker)) {
+            } else if animation_is_idle(&record.source_name) {
                 animation_calls.push_str(&format!(
                     "\t\tKeyframeAnimations.animate(this, {animation_class}.{field}, (long) (ageInTicks * 50.0F), 1.0F, new Vector3f());\n",
                     field = record.field
                 ));
             }
-            // One-shot clips (attack, hurt, death, interact, etc.) are still
-            // emitted as AnimationDefinitions, but are intentionally not
-            // auto-played continuously. They need an entity-state trigger.
+            // Non-looping clips remain definitions for later event/state triggers.
+        }
         }
     }
     let has_walk_clip = generated_animation.as_ref()
         .is_some_and(|animation| animation.records.iter().any(|record| record.walking));
     let has_idle_clip = generated_animation.as_ref().is_some_and(|animation| {
-        animation.records.iter().any(|record| {
-            let lower = record.source_name.to_ascii_lowercase();
-            ["idle", "stand", "rest", "hover", "fly", "swim", "flap"].iter().any(|marker| lower.contains(marker))
-        })
+        animation.records.iter().any(|record| animation_is_idle(&record.source_name))
     });
     if let Some(motion) = motion.as_ref() {
         // The original model's own rotation code replaces generic name-based motion.
@@ -1418,6 +1469,33 @@ mod tests {
         assert_eq!(generated.animation_records.len(), 1);
         assert_eq!(generated.part_count, 2);
         assert_eq!(generated.cube_count, 2);
+    }
+
+    #[test]
+    fn explicit_once_setting_overrides_cycle_name_and_preserves_clip() {
+        let mut model = model();
+        model.blockbench_animations[0]["loop"] = serde_json::json!(false);
+        let generated = generate_neoforge_entity_model_sources(
+            &model, "ConvertedWingModel", "demo_mod", "demo"
+        ).unwrap();
+
+        assert!(!generated.animation_source.unwrap().contains(".looping()"));
+        assert!(!generated.source.contains("KeyframeAnimations.animate(this, ConvertedWingModelAnimation.ConvertedWingModelWalk"));
+        assert!(generated.animation_records[0].walking);
+        assert!(!generated.animation_records[0].looping);
+    }
+
+    #[test]
+    fn infers_looping_for_cycle_names_but_not_one_shot_or_substring_matches() {
+        let mut model = model();
+        model.blockbench_animations[0]["name"] = serde_json::json!("animation.model.runCycle");
+        model.blockbench_animations[0].as_object_mut().unwrap().remove("loop");
+        let looped = generate_animation_definition_java(&model, "ModelWing").unwrap().unwrap();
+        assert!(looped.source.contains(".withLength(1.0F).looping()"));
+
+        model.blockbench_animations[0]["name"] = serde_json::json!("animation.model.white");
+        let not_guessed = generate_animation_definition_java(&model, "ModelWing").unwrap().unwrap();
+        assert!(!not_guessed.source.contains(".looping()"));
     }
 
     #[test]
