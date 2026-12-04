@@ -3410,7 +3410,7 @@ mod tests {
                 }
             }
         "#).unwrap();
-        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()]);
+        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()], &BTreeMap::new());
         assert_eq!(rules.len(), 4);
         let vulnerability = rules.iter().find(|rule| rule.effect_registry_name == "vulnerability").unwrap();
         assert!(!vulnerability.applies_to_attacker);
