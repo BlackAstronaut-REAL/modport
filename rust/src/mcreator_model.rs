@@ -967,8 +967,6 @@ pub fn generate_neoforge_entity_model_sources(
     generate_neoforge_entity_model_sources_with_motion(model, class_name, modid, package, None)
 }
 
-/// Like [`generate_neoforge_entity_model_sources`], but when the original compiled model class is
-/// supplied its hand-written rotation code is translated and used instead of name-based guessing.
 /// Produce a static native entity model with no recovered keyframe or
 /// name-inferred procedural animation. Used for entities that represent
 /// stationary visual pickups rather than living animated mobs.
@@ -986,6 +984,8 @@ pub fn generate_neoforge_static_entity_model_sources(
     )
 }
 
+/// Like [`generate_neoforge_entity_model_sources`], but when the original compiled model class is
+/// supplied its hand-written rotation code is translated and used instead of name-based guessing.
 pub fn generate_neoforge_entity_model_sources_with_motion(
     model: &ParsedModel,
     class_name: &str,
@@ -1080,7 +1080,6 @@ fn generate_neoforge_entity_model_sources_internal(
                 ));
             }
             // Non-looping clips remain definitions for later event/state triggers.
-        }
         }
     }
     let has_walk_clip = generated_animation.as_ref()
