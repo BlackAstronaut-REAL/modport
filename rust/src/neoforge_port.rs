@@ -809,6 +809,14 @@ pub fn port_to_neoforge(
         }
     })).collect::<Vec<_>>();
     if let Some(combat) = native_combat.as_mut() {
+        combat.hotbar_damage_charge_items =
+            crate::native_combat::discover_hotbar_damage_charge_items(&held_item_reduction_inputs, roots);
+        if !combat.hotbar_damage_charge_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} generic hotbar max-health damage charge hook(s).",
+                combat.hotbar_damage_charge_items.len()
+            ));
+        }
         combat.max_health_attack_items =
             crate::native_combat::discover_max_health_attack_items(&held_item_reduction_inputs, &graph.class_files, roots);
         if !combat.max_health_attack_items.is_empty() {
