@@ -676,11 +676,13 @@ import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 
 /** Runtime policies for conditional targets and biome damage-class allowlists. */
@@ -719,6 +721,16 @@ public final class DamagePolicyRegistry {{
 
     public static void registerBiomeDamageClasses(ResourceKey<Biome> biome, Collection<String> allowedClasses) {{
         BIOME_ALLOWLISTS.put(biome, Set.copyOf(allowedClasses));
+    }}
+
+    public static boolean isBiomeDamageAllowed(Level level, BlockPos position, Collection<String> classifications) {{
+        if (level == null || position == null) return true;
+        ResourceKey<Biome> biomeKey = level.getBiome(position).unwrapKey().orElse(null);
+        if (biomeKey == null) return true;
+        Set<String> allowed = BIOME_ALLOWLISTS.get(biomeKey);
+        if (allowed == null) return true;
+        Set<String> kinds = classifications == null ? Set.of() : new LinkedHashSet<>(classifications);
+        return !Collections.disjoint(allowed, kinds);
     }}
 
     public static DamageDecision evaluate(
@@ -811,6 +823,13 @@ public final class CombatDamage {{
             return invalid;
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
+        if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
+            attacker.level(), attacker.blockPosition(), damageClasses
+        )) {{
+            DamageResult denied = new DamageResult(attacker, target, amount, damageClasses);
+            denied.markMissed();
+            return denied;
+        }}
         return dealTrueDamage(attacker, target, amount, damageClasses);
     }}
 
@@ -1105,6 +1124,16 @@ mod tests {
         assert_eq!(plan.damage_types[0].base_message, "%1$s was scorched");
         assert_eq!(plan.damage_types[0].player_message, "%1$s was scorched, while fleeing %2$s");
         assert_eq!(plan.damage_types[1].registry_name, "void_touch");
+    }
+
+    #[test]
+    fn biome_damage_policy_checks_origin_and_target_independently() {
+        let registry = generate_damage_policy_registry_java("com.example.ported");
+        let damage = generate_combat_damage_java("com.example.ported", "ported");
+        assert!(registry.contains("isBiomeDamageAllowed(Level level, BlockPos position"));
+        assert!(registry.contains("BIOME_ALLOWLISTS.get(biomeKey)"));
+        assert!(damage.contains("attacker.level(), attacker.blockPosition(), damageClasses"));
+        assert!(damage.contains("denied.markMissed();"));
     }
 
     #[test]
