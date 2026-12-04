@@ -4111,7 +4111,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-public final class {class_name} extends Item {{
+public class {class_name} extends Item {{
 "#);
     if !components.is_empty() {
         source.push_str("    private static final List<Component> LEGACY_LORE = List.of(\n");
