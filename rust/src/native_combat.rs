@@ -1273,7 +1273,7 @@ pub fn discover_hotbar_damage_charge_items(
                     r"(?is)(?:setHealth|func_70606_j)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\("
                 ).unwrap();
                 let radius_pattern = Regex::new(
-                    r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*\)"
+                    r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
                 ).unwrap();
                 let bind_target_write = Regex::new(
                     r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID|func_110124_au)\s*\(\s*\)\s*\)"#
