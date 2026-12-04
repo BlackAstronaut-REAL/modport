@@ -173,45 +173,63 @@ pub fn discover_compiled_health_overlay(
     class_files: &BTreeMap<String, PathBuf>,
     roots: &[PathBuf],
 ) -> Option<NativeHealthOverlayPlan> {
-    let mut candidates = Vec::new();
+    struct CompiledHudClass {
+        name: String,
+        path: PathBuf,
+        event_listener: bool,
+        referenced_classes: Vec<String>,
+        reads_current: bool,
+        reads_maximum: bool,
+        draws_hud: bool,
+        ratio_separator: bool,
+        texture_path: Option<String>,
+    }
 
+    let mut scanned = Vec::new();
     for path in class_files.values() {
         let Ok(bytes) = fs::read(path) else { continue; };
         let Ok(class) = ClassFile::parse(&bytes) else { continue; };
         let mut methods = Vec::new();
+        let mut referenced_classes = Vec::new();
         let mut event_listener = false;
+
         for (index, entry) in class.constant_pool.iter().enumerate() {
             match entry {
                 Some(ConstantPoolEntry::Class { .. }) => {
-                    if class.class_name(index as u16).is_some_and(|name| {
-                        name.contains("RenderGameOverlayEvent")
+                    if let Some(name) = class.class_name(index as u16) {
+                        if name.contains("RenderGameOverlayEvent")
                             || name.contains("RegisterGuiLayersEvent")
                             || name.contains("RenderGuiLayerEvent")
-                    }) {
-                        event_listener = true;
+                        {
+                            event_listener = true;
+                        }
                     }
                 }
                 _ => {}
             }
             if entry.is_some() {
-                if let Some((_, name, _)) = class.member_reference(index as u16) {
+                if let Some((owner, name, _)) = class.member_reference(index as u16) {
+                    referenced_classes.push(owner);
                     methods.push(name);
                 }
             }
         }
-        let reads_current = methods.iter().any(|name| matches!(name.as_str(), "getHealth" | "func_110143_aJ"));
-        let reads_maximum = methods.iter().any(|name| matches!(name.as_str(), "getMaxHealth" | "func_110138_aP"));
-        let draws_hud = methods.iter().any(|name| matches!(name.as_str(),
+
+        let reads_current = methods.iter().any(|name| matches!(
+            name.as_str(), "getHealth" | "func_110143_aJ"
+        ));
+        let reads_maximum = methods.iter().any(|name| matches!(
+            name.as_str(), "getMaxHealth" | "func_110138_aP"
+        ));
+        let draws_hud = methods.iter().any(|name| matches!(
+            name.as_str(),
             "func_73729_b" | "func_78276_b" | "func_78261_a" | "func_175065_a"
-                | "drawTexturedModalRect" | "blit" | "drawString"
+                | "drawTexturedModalRect" | "drawStringWithShadow" | "drawString"
+                | "blit" | "drawString"
         ));
         let ratio_separator = class.constant_pool.iter().enumerate().any(|(index, entry)| {
             entry.is_some() && class.string_constant(index as u16).is_some_and(|value| value == "/")
         });
-        if !reads_current || !reads_maximum || !draws_hud || !event_listener || !ratio_separator {
-            continue;
-        }
-
         let texture_path = class.constant_pool.iter().enumerate().find_map(|(index, entry)| {
             if entry.is_none() { return None; }
             let raw = class.string_constant(index as u16)?.replace('\\', "/");
@@ -219,16 +237,47 @@ pub fn discover_compiled_health_overlay(
             let start = lower.find("textures/gui/")?;
             Some(raw[start..].to_owned())
         });
-        let (texture_width, texture_height) = texture_path.as_deref()
-            .and_then(|wanted| texture_dimensions(roots, wanted)).unwrap_or((256, 256));
-        let source_class = class.this_name()
-            .map(|name| name.rsplit('/').next().unwrap_or(name).to_owned())
-            .unwrap_or_else(|| path.file_stem().and_then(|name| name.to_str()).unwrap_or("HealthOverlay").to_owned());
+        let name = class.this_name()
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.file_stem().and_then(|value| value.to_str()).unwrap_or("HealthOverlay").to_owned());
 
+        scanned.push(CompiledHudClass {
+            name,
+            path: path.clone(),
+            event_listener,
+            referenced_classes,
+            reads_current,
+            reads_maximum,
+            draws_hud,
+            ratio_separator,
+            texture_path,
+        });
+    }
+
+    // Legacy clients commonly split a HUD into a drawing helper and a separate
+    // event subscriber. Connect those pieces through actual bytecode method/field
+    // references rather than requiring them to be implemented in one class.
+    let listener_targets: Vec<String> = scanned.iter()
+        .filter(|class| class.event_listener)
+        .flat_map(|class| class.referenced_classes.iter().cloned())
+        .collect();
+
+    let mut candidates = Vec::new();
+    for class in scanned {
+        let event_bound = class.event_listener || listener_targets.iter().any(|target| target == &class.name);
+        if !class.reads_current || !class.reads_maximum || !class.draws_hud
+            || !class.ratio_separator || !event_bound
+        {
+            continue;
+        }
+
+        let (texture_width, texture_height) = class.texture_path.as_deref()
+            .and_then(|wanted| texture_dimensions(roots, wanted)).unwrap_or((256, 256));
+        let source_class = class.name.rsplit('/').next().unwrap_or(&class.name).to_owned();
         let plan = NativeHealthOverlayPlan {
             source_class,
-            source_path: path.to_string_lossy().to_string(),
-            texture_path,
+            source_path: class.path.to_string_lossy().to_string(),
+            texture_path: class.texture_path,
             // Compiled switch/atlas coordinate recovery is intentionally conservative.
             // Until every glyph's UV can be proven, retain the original ratio using
             // the target font rather than guessing at an incorrect texture region.
@@ -247,7 +296,9 @@ pub fn discover_compiled_health_overlay(
             x_offset: 0,
             y_offset: 0,
         };
-        let score = (plan.texture_path.is_some() as usize) * 2 + (draws_hud as usize);
+        let score = (plan.texture_path.is_some() as usize) * 2
+            + (class.event_listener as usize) * 4
+            + (class.draws_hud as usize);
         candidates.push((score, plan));
     }
 
