@@ -1669,7 +1669,7 @@ fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
         let arguments = crate::source::java::split_top_level(&arguments, ',');
         let Some(multiplier) = arguments.get(3).map(|value| value.trim()) else { continue; };
         let variable = Regex::new(
-            r"(?is)^\\s*\\(?\\s*(?:float|double|int)?\\s*\\)?\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)?\\s*$"
+            r"(?is)^\s*\(?\s*(?:float|double|int)?\s*\)?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)?\s*$"
         ).ok().and_then(|pattern| pattern.captures(multiplier))
             .and_then(|capture| capture.get(1)).map(|value| value.as_str());
         if let Some(variable) = variable {
