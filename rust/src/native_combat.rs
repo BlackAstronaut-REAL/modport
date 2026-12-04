@@ -16,13 +16,83 @@ pub struct NativeCombatPlan {
     pub max_health_fraction: bool,
     pub fixed_true_damage: bool,
     pub result_tracking: bool,
+    pub damage_types: Vec<NativeDamageTypePlan>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeDamageTypePlan {
+    pub registry_name: String,
+    pub source_class: String,
+    pub base_message: String,
+    pub player_message: String,
+}
+
+fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<NativeDamageTypePlan> {
+    let class_decl = Regex::new(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+DamageSource\b").unwrap();
+    let dynamic_id = Regex::new(r#"(?is)super\s*\(\s*["']([^"']*\.)["']\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"#).unwrap();
+    let base_message = Regex::new(r#"(?is)\bbaseMsg\s*=\s*["']([^"']+)["']"#).unwrap();
+    let player_suffix = Regex::new(r#"(?is)baseMsg\s*\+\s*["']([^"']*)["']"#).unwrap();
+    let mut files = Vec::new();
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            {
+                if let Ok(source) = fs::read_to_string(entry.path()) {
+                    files.push((entry.path().to_path_buf(), source));
+                }
+            }
+        }
+    }
+
+    let mut results = Vec::new();
+    for (path, source) in &files {
+        let Some(class_match) = class_decl.captures(source) else { continue; };
+        if dynamic_id.captures(source).is_none() { continue; }
+        let class_name = class_match.get(1).map(|value| value.as_str()).unwrap_or("CustomDamageSource");
+        let base = base_message.captures(source)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().replace("%l$s", "%1$s"))
+            .unwrap_or_else(|| "%1$s was killed by a custom damage source".to_owned());
+        let suffix = player_suffix.captures(source)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())
+            .unwrap_or_else(|| ", caused by %2$s".to_owned());
+        let player = format!("{base}{suffix}");
+
+        let instantiation = Regex::new(&format!(
+            r#"(?is)new\s+{}\s*\(\s*["']([A-Za-z0-9_.-]+)["']"#,
+            regex::escape(class_name)
+        )).unwrap();
+        for (_, caller) in &files {
+            for capture in instantiation.captures_iter(caller) {
+                let Some(id) = capture.get(1).map(|value| value.as_str()) else { continue; };
+                let path_id = id.rsplit('.').next().unwrap_or(id).to_ascii_lowercase();
+                if path_id.is_empty() || !path_id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '/') {
+                    continue;
+                }
+                if results.iter().any(|entry: &NativeDamageTypePlan| entry.registry_name == path_id) { continue; }
+                results.push(NativeDamageTypePlan {
+                    registry_name: path_id,
+                    source_class: class_name.to_owned(),
+                    base_message: base.clone(),
+                    player_message: player.clone(),
+                });
+            }
+        }
+        let _ = path;
+    }
+    results.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    results
+}
+
+/// Find custom damage behavior through health arithmetic and custom DamageSource subclasses.
 pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeCombatPlan> {
     let max_health = Regex::new(r"(?i)(?:getMaxHealth|func_110138_aP)\s*\([^)]*\)\s*/").ok()?;
     let health_read = Regex::new(r"(?i)(?:getHealth|func_110143_aJ)\s*\([^)]*\)\s*-").ok()?;
     let health_write = Regex::new(r"(?i)(?:setHealth|func_70606_j)\s*\(").ok()?;
     let result_tracking = Regex::new(r"(?i)(?:preTargetHealth|postTargetHealth|damageDealt|setIntendedDamage|finishHitData)").ok()?;
+    let damage_types = collect_custom_damage_types(roots);
     let mut candidates = Vec::new();
 
     for root in roots {
@@ -43,6 +113,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 max_health_fraction: max_fraction,
                 fixed_true_damage: fixed_true,
                 result_tracking: result_tracking.is_match(&source),
+                damage_types: damage_types.clone(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -50,8 +121,23 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             candidates.push((score, plan));
         }
     }
+
+    if candidates.is_empty() && damage_types.is_empty() { return None; }
     candidates.sort_by(|left, right| right.0.cmp(&left.0));
-    candidates.into_iter().next().map(|(_, plan)| plan)
+    if let Some((_, mut plan)) = candidates.into_iter().next() {
+        plan.damage_types = damage_types;
+        Some(plan)
+    } else {
+        let first = damage_types.first()?;
+        Some(NativeCombatPlan {
+            source_class: first.source_class.clone(),
+            source_path: String::new(),
+            max_health_fraction: false,
+            fixed_true_damage: false,
+            result_tracking: false,
+            damage_types,
+        })
+    }
 }
 
 /// Write the shared runtime classes and its armor-bypassing damage type.
@@ -60,67 +146,87 @@ pub fn write_native_combat(
     resources_root: &Path,
     package: &str,
     mod_id: &str,
+    plan: &NativeCombatPlan,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
 
-    let damage_type = resources_root.join("data").join(mod_id).join("damage_type/true_damage.json");
-    let damage_tag = resources_root.join("data/minecraft/tags/damage_type/bypasses_armor.json");
-    if let Some(parent) = damage_type.parent() { fs::create_dir_all(parent)?; }
-    if let Some(parent) = damage_tag.parent() { fs::create_dir_all(parent)?; }
-    fs::write(&damage_type, format!("{}\n", serde_json::to_string_pretty(&json!({
-        "message_id": format!("{mod_id}.true_damage"),
-        "exhaustion": 0.0,
-        "scaling": "never"
-    }))?))?;
+    let mut generated_java = vec![
+        format!("src/main/java/{}/combat/CombatDamage.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
+    ];
+    let mut generated_resources = Vec::new();
+    let true_damage_enabled = plan.max_health_fraction || plan.fixed_true_damage;
+    if true_damage_enabled {
+        let damage_type = resources_root.join("data").join(mod_id).join("damage_type/true_damage.json");
+        let damage_tag = resources_root.join("data/minecraft/tags/damage_type/bypasses_armor.json");
+        if let Some(parent) = damage_type.parent() { fs::create_dir_all(parent)?; }
+        if let Some(parent) = damage_tag.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&damage_type, format!("{}\n", serde_json::to_string_pretty(&json!({
+            "message_id": format!("{mod_id}.true_damage"),
+            "exhaustion": 0.0,
+            "scaling": "never"
+        }))?))?;
 
-    let mut tag_values = vec![json!(format!("{mod_id}:true_damage"))];
-    if damage_tag.is_file() {
-        if let Ok(existing) = serde_json::from_slice::<Value>(&fs::read(&damage_tag)?) {
-            if let Some(values) = existing.get("values").and_then(Value::as_array) {
-                tag_values.extend(values.iter().cloned());
+        let mut tag_values = vec![json!(format!("{mod_id}:true_damage"))];
+        if damage_tag.is_file() {
+            if let Ok(existing) = serde_json::from_slice::<Value>(&fs::read(&damage_tag)?) {
+                if let Some(values) = existing.get("values").and_then(Value::as_array) {
+                    tag_values.extend(values.iter().cloned());
+                }
             }
         }
+        let mut unique = Vec::<Value>::new();
+        for value in tag_values {
+            if !unique.contains(&value) { unique.push(value); }
+        }
+        fs::write(&damage_tag, format!("{}\n", serde_json::to_string_pretty(&json!({
+            "replace": false,
+            "values": unique
+        }))?))?;
+        generated_resources.push(format!("data/{mod_id}/damage_type/true_damage.json"));
+        generated_resources.push("data/minecraft/tags/damage_type/bypasses_armor.json".to_owned());
     }
-    let mut unique = Vec::<Value>::new();
-    for value in tag_values {
-        if !unique.contains(&value) { unique.push(value); }
-    }
-    fs::write(&damage_tag, format!("{}\n", serde_json::to_string_pretty(&json!({
-        "replace": false,
-        "values": unique
-    }))?))?;
 
-    // Merge rather than replace an existing language file from the source mod.
     let lang = resources_root.join("assets").join(mod_id).join("lang/en_us.json");
-    if let Some(parent) = lang.parent() { fs::create_dir_all(parent)?; }
-    let mut entries = if lang.is_file() {
-        serde_json::from_slice::<Value>(&fs::read(&lang)?).ok()
-            .and_then(|value| value.as_object().cloned()).unwrap_or_default()
-    } else { Map::new() };
-    entries.insert(
-        format!("death.attack.{mod_id}.true_damage"),
-        json!("%1$s was struck by true damage")
-    );
-    entries.insert(
-        format!("death.attack.{mod_id}.true_damage.player"),
-        json!("%1$s was struck by true damage while fighting %2$s")
-    );
-    fs::write(&lang, format!("{}\n", serde_json::to_string_pretty(&Value::Object(entries))?))?;
+    if !plan.damage_types.is_empty() || true_damage_enabled {
+        if let Some(parent) = lang.parent() { fs::create_dir_all(parent)?; }
+        let mut entries = if lang.is_file() {
+            serde_json::from_slice::<Value>(&fs::read(&lang)?).ok()
+                .and_then(|value| value.as_object().cloned()).unwrap_or_default()
+        } else { Map::new() };
 
-    Ok((
-        vec![
-            format!("src/main/java/{}/combat/CombatDamage.java", package.replace('.', "/")),
-            format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
-        ],
-        vec![
-            format!("data/{mod_id}/damage_type/true_damage.json"),
-            "data/minecraft/tags/damage_type/bypasses_armor.json".to_owned(),
-            format!("assets/{mod_id}/lang/en_us.json"),
-        ],
-    ))
+        if true_damage_enabled {
+            entries.insert(format!("death.attack.{mod_id}.true_damage"), json!("%1$s was struck by true damage"));
+            entries.insert(format!("death.attack.{mod_id}.true_damage.player"), json!("%1$s was struck by true damage while fighting %2$s"));
+        }
+
+        for damage in &plan.damage_types {
+            let damage_path = format!("data/{mod_id}/damage_type/{}.json", damage.registry_name);
+            let damage_file = resources_root.join(&damage_path);
+            if let Some(parent) = damage_file.parent() { fs::create_dir_all(parent)?; }
+            fs::write(&damage_file, format!("{}\n", serde_json::to_string_pretty(&json!({
+                "message_id": format!("{mod_id}.{}", damage.registry_name),
+                "exhaustion": 0.0,
+                "scaling": "never"
+            }))?))?;
+            entries.insert(
+                format!("death.attack.{mod_id}.{}", damage.registry_name),
+                json!(damage.base_message)
+            );
+            entries.insert(
+                format!("death.attack.{mod_id}.{}.player", damage.registry_name),
+                json!(damage.player_message)
+            );
+            generated_resources.push(damage_path);
+        }
+        fs::write(&lang, format!("{}\n", serde_json::to_string_pretty(&Value::Object(entries))?))?;
+        generated_resources.push(format!("assets/{mod_id}/lang/en_us.json"));
+    }
+
+    Ok((generated_java, generated_resources))
 }
 
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
@@ -186,6 +292,29 @@ public final class CombatDamage {{
         result.finish(before, target.getHealth(), accepted);
         return result;
     }}
+
+
+    public static DamageResult dealDamageWithType(
+        Entity attacker, LivingEntity target, float amount, String damageTypePath
+    ) {
+        DamageResult result = new DamageResult(attacker, target, amount, List.of(damageTypePath));
+        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {
+            result.markInvalid();
+            return result;
+        }
+        ResourceKey<DamageType> key = ResourceKey.create(
+            Registries.DAMAGE_TYPE,
+            ResourceLocation.fromNamespaceAndPath("{mod_id}", damageTypePath)
+        );
+        Holder<DamageType> type = target.level().registryAccess()
+            .registryOrThrow(Registries.DAMAGE_TYPE)
+            .getHolderOrThrow(key);
+        DamageSource source = new DamageSource(type, attacker, attacker);
+        float before = target.getHealth();
+        boolean accepted = target.hurt(source, amount);
+        result.finish(before, target.getHealth(), accepted);
+        return result;
+    }
 
     /** Potion-driven fixed damage uses the same true-damage channel by default. */
     public static DamageResult dealPotionDamage(LivingEntity target, float amount) {{

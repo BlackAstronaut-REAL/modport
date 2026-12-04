@@ -890,7 +890,7 @@ pub fn port_to_neoforge(
     generated_resource_files.extend(fluid_texture_files);
     if let Some(combat) = native_combat.as_ref() {
         let (java_files, resource_files) = crate::native_combat::write_native_combat(
-            output_root, &resources_root, &target_package, &target_mod_id
+            output_root, &resources_root, &target_package, &target_mod_id, combat
         )?;
         generated_java_files.extend(java_files);
         generated_resource_files.extend(resource_files);
