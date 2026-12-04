@@ -213,7 +213,7 @@ pub fn discover_compiled_health_overlay(
 
         let texture_path = class.constant_pool.iter().enumerate().find_map(|(index, entry)| {
             if entry.is_none() { return None; }
-            let raw = class.string_constant(index as u16)?.replace('\\\\', "/");
+            let raw = class.string_constant(index as u16)?.replace('\\', "/");
             let lower = raw.to_ascii_lowercase();
             let start = lower.find("textures/gui/")?;
             Some(raw[start..].to_owned())
