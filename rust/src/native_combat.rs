@@ -922,6 +922,19 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn compiled_damage_source_ids_use_semantics_not_mod_specific_names() {
+        assert_eq!(
+            normalize_compiled_damage_identifier(Some("legacy:acidicGel"), "UnusedSource"),
+            "acidic_gel"
+        );
+        assert_eq!(
+            normalize_compiled_damage_identifier(None, "ConcentratedAcidSource"),
+            "concentrated_acid"
+        );
+        assert!(!is_damage_identifier_candidate("%1$s was burned"));
+    }
+
+    #[test]
     fn detects_max_fraction_and_true_damage_without_legacy_names() {
         let dir = tempdir().unwrap();
         let source = r#"
