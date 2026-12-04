@@ -619,7 +619,7 @@ fn enhanced_class_returns_true(
 ) -> bool {
     let simple_name = class_name.rsplit('/').next().unwrap_or(class_name);
     let class_decl = Regex::new(&format!(
-        r"(?is)\bclass\s+{}\b",
+        r"(?is)\bclass\s+{}\b[^{]*\{{",
         regex::escape(simple_name)
     )).unwrap();
     let returns_true = Regex::new(r"(?is)\breturn\s+true\s*;").unwrap();
@@ -630,9 +630,11 @@ fn enhanced_class_returns_true(
                 || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
             { continue; }
             let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
-            let file_matches = entry.path().file_stem().and_then(|value| value.to_str()) == Some(simple_name);
-            if !file_matches && !class_decl.is_match(&source) { continue; }
-            if source_method_bodies(&source).iter().any(|(name, body)| {
+            let source = crate::source::java::strip_java_comments(&source);
+            let Some(class_match) = class_decl.find(&source) else { continue; };
+            let open = class_match.end().saturating_sub(1);
+            let Ok((class_body, _)) = crate::source::java::extract_balanced(&source, open, '{', '}') else { continue; };
+            if source_method_bodies(&class_body).iter().any(|(name, body)| {
                 name == method_name && returns_true.is_match(body)
             }) {
                 return true;
