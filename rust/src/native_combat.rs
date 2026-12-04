@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::bytecode::{decode_instructions, ClassFile};
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeCombatPlan {
@@ -230,8 +230,144 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
     }
 }
 
+fn snake_case_damage_identifier(value: &str) -> String {
+    let simple = value.rsplit('/').next().unwrap_or(value);
+    let simple = simple.strip_suffix("Source").unwrap_or(simple);
+    let mut result = String::new();
+    let chars: Vec<char> = simple.chars().collect();
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && index > 0 {
+                let previous = chars[index - 1];
+                let next_is_lower = chars.get(index + 1).is_some_and(|next| next.is_ascii_lowercase());
+                if (previous.is_ascii_lowercase() || previous.is_ascii_digit())
+                    || (previous.is_ascii_uppercase() && next_is_lower)
+                {
+                    if !result.ends_with('_') { result.push('_'); }
+                }
+            }
+            result.push(ch.to_ascii_lowercase());
+        } else if !result.is_empty() && !result.ends_with('_') {
+            result.push('_');
+        }
+    }
+    result.trim_matches('_').to_owned()
+}
+
+fn compiled_method_strings(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> Vec<String> {
+    let Some(code) = method.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new(); };
+    let mut values = Vec::new();
+    for instruction in instructions {
+        let index = match instruction.opcode {
+            0x12 => instruction.operands.first().copied().map(u16::from),
+            0x13 if instruction.operands.len() >= 2 => {
+                Some(u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]))
+            }
+            _ => None,
+        };
+        let Some(index) = index else { continue; };
+        if let Some(ConstantValue::String(value)) = class.constant(index) {
+            if !values.contains(&value) { values.push(value); }
+        }
+    }
+    values
+}
+
+fn is_damage_identifier_candidate(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && value.len() <= 96
+        && !value.chars().any(char::is_whitespace)
+        && !value.starts_with('%')
+        && !value.to_ascii_lowercase().contains("texture")
+        && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':' | '.' | '/'))
+}
+
+fn normalize_compiled_damage_identifier(value: Option<&str>, source_class: &str) -> String {
+    let candidate = value.filter(|value| is_damage_identifier_candidate(value));
+    if let Some(candidate) = candidate {
+        let tail = candidate.rsplit([':', '.', '/']).next().unwrap_or(candidate);
+        let normalized = snake_case_damage_identifier(tail);
+        if !normalized.is_empty() { return normalized; }
+    }
+    snake_case_damage_identifier(source_class)
+}
+
+/// Recover concrete DamageSource subclasses from bytecode without assuming a
+/// mod namespace or a particular catalog/helper class name.
+fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Vec<NativeDamageTypePlan> {
+    let mut parsed = Vec::new();
+    let mut superclasses = BTreeMap::new();
+
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let Some(name) = class.this_name().map(str::to_owned) else { continue; };
+        superclasses.insert(name.clone(), class.super_name().map(str::to_owned));
+        parsed.push((name, path.clone(), class));
+    }
+
+    let mut results = Vec::new();
+    for (name, path, class) in &parsed {
+        let mut parent = class.super_name().map(str::to_owned);
+        let mut inherits_damage_source = false;
+        for _ in 0..16 {
+            let Some(super_name) = parent else { break; };
+            if super_name.contains("DamageSource") {
+                inherits_damage_source = true;
+                break;
+            }
+            parent = superclasses.get(&super_name).cloned().flatten();
+        }
+        if !inherits_damage_source { continue; }
+
+        let source_class = name.rsplit('/').next().unwrap_or(name).to_owned();
+        let mut constructor_strings = Vec::new();
+        let mut death_message = None;
+        for method in &class.methods {
+            let strings = compiled_method_strings(class, method);
+            if method.name == "<init>" {
+                constructor_strings.extend(strings.iter().cloned());
+            }
+            let is_message_method = method.name.to_ascii_lowercase().contains("deathmessage")
+                || method.name.to_ascii_lowercase().contains("death_message");
+            if is_message_method {
+                death_message = strings.into_iter().find(|value| value.contains('%'));
+            }
+        }
+
+        let id_literal = constructor_strings.iter().find(|value| is_damage_identifier_candidate(value));
+        let registry_name = normalize_compiled_damage_identifier(id_literal.map(String::as_str), &source_class);
+        if registry_name.is_empty() || results.iter().any(|item: &NativeDamageTypePlan| item.registry_name == registry_name) {
+            continue;
+        }
+
+        let default_message = format!("%1$s was killed by {}", registry_name.replace('_', " "));
+        let base_message = death_message.as_deref()
+            .map(|message| message.replace("%s", "%1$s").replace("%l$s", "%1$s"))
+            .unwrap_or(default_message);
+        let player_message = if base_message.contains("%2$s") {
+            base_message.clone()
+        } else {
+            format!("{base_message}, caused by %2$s")
+        };
+        results.push(NativeDamageTypePlan {
+            registry_name,
+            source_class,
+            base_message,
+            player_message,
+        });
+        let _ = path;
+    }
+
+    results.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    results
+}
+
 /// Recover health arithmetic from compiled classes when decompiled/source Java is absent.
 pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) -> Option<NativeCombatPlan> {
+    let damage_types = discover_compiled_damage_types(class_files);
     let mut candidates = Vec::new();
 
     for path in class_files.values() {
@@ -290,7 +426,22 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
     }
 
     candidates.sort_by(|left, right| right.0.cmp(&left.0));
-    candidates.into_iter().next().map(|(_, plan)| plan)
+    if let Some((_, mut plan)) = candidates.into_iter().next() {
+        plan.damage_types = damage_types;
+        Some(plan)
+    } else if let Some(first) = damage_types.first() {
+        Some(NativeCombatPlan {
+            source_class: first.source_class.clone(),
+            source_path: String::new(),
+            max_health_fraction: false,
+            fixed_true_damage: false,
+            result_tracking: false,
+            damage_types,
+            biome_damage_classes: Vec::new(),
+        })
+    } else {
+        None
+    }
 }
 
 /// Write the shared runtime classes and its armor-bypassing damage type.
