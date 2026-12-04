@@ -3163,6 +3163,82 @@ public final class EquipmentDamageReduction {{
     )
 }
 
+pub fn generate_right_click_true_damage_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeRightClickTrueDamageRule],
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {})",
+        rule.registry_name.replace('"', "").replace('\\', ""),
+        rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Source-recovered ranged true-damage item abilities. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class RightClickTrueDamage {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+
+    private record Rule(ResourceLocation item, float multiplier, double range,
+        float tolerance, int cooldownTicks) {{}}
+
+    private RightClickTrueDamage() {{}}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (Rule rule : RULES) {{
+            if (!itemId.equals(rule.item())) continue;
+            if (rule.cooldownTicks() > 0) {{
+                if (player.getCooldowns().isOnCooldown(stack.getItem())) return;
+                player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks());
+            }}
+            Vec3 start = player.getEyePosition();
+            Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
+            AABB searchBounds = player.getBoundingBox()
+                .expandTowards(end.subtract(start)).inflate(rule.tolerance());
+            for (Player target : player.level().getEntitiesOfClass(
+                Player.class, searchBounds, candidate -> candidate != player
+            )) {{
+                if (target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()) {{
+                    CombatDamage.dealTrueDamage(
+                        player, target, target.getMaxHealth() * rule.multiplier()
+                    );
+                }}
+            }}
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed right-click true-damage attacks were identified.".to_owned()
+        } else {
+            entries
+        }
+    )
+}
+
 /// Write the shared runtime classes and its armor-bypassing damage type.
 pub fn write_native_combat(
     output_root: &Path,
@@ -3188,6 +3264,11 @@ pub fn write_native_combat(
         generate_hotbar_damage_charge_java(package, mod_id, &plan.hotbar_damage_charge_items),
     )?;
 
+    fs::write(
+        java_root.join("RightClickTrueDamage.java"),
+        generate_right_click_true_damage_java(package, mod_id, &plan.right_click_true_damage_items),
+    )?;
+
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
             java_root.join("DamagePolicyBootstrap.java"),
@@ -3201,6 +3282,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/EquipmentDamageReduction.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
