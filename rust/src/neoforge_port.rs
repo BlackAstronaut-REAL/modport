@@ -1430,7 +1430,7 @@ pub fn port_to_neoforge(
             "entity_models": report.entity_models.len(),
             "entity_animation_clips": report.entity_models.iter().map(|model| model.animation_count).sum::<usize>(),
             "custom_guis": report.custom_guis.len(),
-            "health_overlays": usize::from(report.health_overlay.is_some()),
+            "health_overlays": report.health_overlay.is_some() as usize,
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
             "recipes": report.native_recipes.generated.len(),
