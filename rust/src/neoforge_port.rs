@@ -4277,11 +4277,10 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        boolean parentResult = super.hurtEnemy(stack, target, attacker);
         var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}F);
         if (result.didSuccessfulHit()) {{
 {effect_code}        }}
-        return parentResult;
+        return result.didSuccessfulHit();
     }}
 }}
 "#)
@@ -8539,7 +8538,7 @@ mod tests {
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4F)"));
-        assert!(generated.contains("result.didSuccessfulHit()"));
+        assert!(generated.contains("return result.didSuccessfulHit();"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
     }
 
