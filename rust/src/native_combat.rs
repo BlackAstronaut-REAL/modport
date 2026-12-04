@@ -3376,6 +3376,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import {package}.NeoForgeMod;
@@ -4488,6 +4489,9 @@ mod tests {
         assert!(java.contains("tag.hasUUID(\"bound_player\")"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
+        assert!(java.contains("PlayerInteractEvent.EntityInteract"));
+        assert!(java.contains("PlayerInteractEvent.EntityInteractSpecific"));
         assert!(java.contains("AttackEntityEvent"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
         assert!(java.contains("player.getBoundingBox().inflate(20.0F, 10.0F, 20.0F)"));
