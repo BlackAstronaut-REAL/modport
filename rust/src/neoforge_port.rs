@@ -5689,7 +5689,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
             .unwrap_or_else(|| "null".to_owned());
         let classes = rule.damage_classes.iter()
-            .map(|class| format!("\\\"{}\\\"", class.replace('\\', "").replace('"', "")))
+            .map(|class| format!("\"{}\"", class.replace('\\', "").replace('"', "")))
             .collect::<Vec<_>>().join(", ");
         format!(
             "        new ImpactRule({}, {}, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {})",
@@ -11636,6 +11636,15 @@ mod projectile_launcher_profile_tests {
         let profile = projectile_impact_profile(mk2).unwrap();
         assert_eq!(profile.rules[0].true_damage_multiplier, Some(1.0));
         assert_eq!(profile.rules[0].damage_classes, vec!["Aquatic"]);
+        let upgraded_source = r#"
+            class ItemInfinityTridentMK2 {
+                void use() {
+                    EntityInfinityTrident shot = new EntityInfinityTrident(world, player);
+                    shot.setUpgraded();
+                }
+            }
+        "#;
+        assert!(projectile_launch_profile("infinity_trident_mk2", upgraded_source).upgraded);
         let projectile = ProjectileRecord {
             id: "infinity_trident".into(),
             class_name: "EntityInfinityTrident".into(),
