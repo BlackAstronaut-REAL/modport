@@ -120,6 +120,12 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
     }.and_then(|value| match value {
         ConstantValue::Integer(number) => Some(number),
         _ => None,
+    }).or_else(|| match instruction.opcode {
+        0x12 | 0x13 => None,
+        _ => match instruction.opcode {
+            0x02..=0x08 | 0x10 | 0x11 => None,
+            _ => None,
+        },
     })
 }
 
