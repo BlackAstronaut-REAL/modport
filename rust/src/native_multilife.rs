@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue};
 use crate::mod_graph::{EntityMetadata, ModGraph};
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,6 +27,7 @@ struct SourceClass {
     superclass: Option<String>,
     has_multi_life_state: bool,
     persistent_fields: BTreeMap<String, String>,
+    compiled_max_lives: Option<u32>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -102,6 +104,49 @@ fn lives_expression(source: &str, persistent_fields: &BTreeMap<String, String>) 
     if allowed && !expression.is_empty() { Some(expression) } else { None }
 }
 
+fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some((instruction.opcode - 0x03) as i32),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]) as i32),
+        0x12 => instruction.operands.first().and_then(|index| class.constant(*index as u16)),
+        0x13 if instruction.operands.len() >= 2 => class.constant(u16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ])),
+        _ => None,
+    }.and_then(|value| match value {
+        ConstantValue::Integer(number) => Some(number),
+        _ => None,
+    })
+}
+
+fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
+    let method = class.methods.iter().find(|method| method.name == "numberOfLives")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    instructions.iter()
+        .filter_map(|instruction| compiled_integer_constant(class, instruction))
+        .filter(|value| *value > 0)
+        .map(|value| value as u32)
+        .max()
+}
+
+fn is_compiled_multi_life_base(class: &ClassFile) -> bool {
+    let has_method = |name: &str| class.methods.iter().any(|method| method.name == name);
+    let has_persistence_key = class.constant_pool.iter().enumerate().any(|(index, entry)| {
+        entry.is_some() && class.string_constant(index as u16) == Some("LivesUsed")
+    });
+    has_method("getLivesCount")
+        && has_method("setLivesCount")
+        && has_method("takewayLife")
+        && has_method("onFinalLife")
+        && has_method("numberOfLives")
+        && has_persistence_key
+}
+
 fn entity_field(registry_name: &str) -> String {
     let id = registry_name.rsplit(':').next().unwrap_or(registry_name);
     let mut field = String::from("ENTITY_");
@@ -129,7 +174,23 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             superclass: superclass(&source),
             has_multi_life_state: is_multi_life_base(&source),
             persistent_fields: persistent_getter_fields(&source),
+            compiled_max_lives: None,
             source,
+        });
+    }
+    // Compiled classes are required for jar-only inputs. Keep source-backed entries
+    // when both forms exist, because they also retain recoverable conditional logic.
+    for (class_name, path) in &graph.class_files {
+        let key = simple_name(class_name).to_owned();
+        if sources.contains_key(&key) { continue; }
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        sources.insert(key, SourceClass {
+            superclass: class.super_name().map(simple_name).map(str::to_owned),
+            has_multi_life_state: is_compiled_multi_life_base(&class),
+            persistent_fields: BTreeMap::new(),
+            compiled_max_lives: compiled_lives_limit(&class),
+            source: String::new(),
         });
     }
 
@@ -151,7 +212,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         while !current.is_empty() && seen.insert(current.clone()) {
             let Some(class) = sources.get(&current) else { break; };
             if maximum.is_none() {
-                maximum = lives_limit(&class.source);
+                maximum = lives_limit(&class.source).or(class.compiled_max_lives);
                 maximum_expression = lives_expression(&class.source, &class.persistent_fields);
             }
             if class.has_multi_life_state {
@@ -235,6 +296,52 @@ mod tests {
             fire_immune: false, water_mob: false, flying_mob: false,
             ai_classes: Vec::new(), warnings: Vec::new(), behavior: EntityBehavior::default(),
         }
+    }
+
+    #[test]
+    fn recognizes_compiled_multi_life_contract_and_numeric_cap() {
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("LivesUsed".to_owned())),
+                Some(ConstantPoolEntry::String { string_index: 1 }),
+            ],
+            fields: Vec::new(),
+            methods: ["getLivesCount", "setLivesCount", "takewayLife", "onFinalLife"]
+                .into_iter()
+                .map(|name| crate::bytecode::MemberInfo {
+                    access_flags: 0,
+                    name: name.to_owned(),
+                    descriptor: "()V".to_owned(),
+                    attributes: Vec::new(),
+                    code: None,
+                })
+                .chain(std::iter::once(crate::bytecode::MemberInfo {
+                    access_flags: 0,
+                    name: "numberOfLives".to_owned(),
+                    descriptor: "()I".to_owned(),
+                    attributes: Vec::new(),
+                    code: Some(crate::bytecode::CodeAttribute {
+                        max_stack: 1,
+                        max_locals: 1,
+                        code: vec![0x08, 0xac], // iconst_5; ireturn
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }))
+                .collect(),
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert!(is_compiled_multi_life_base(&class));
+        assert_eq!(compiled_lives_limit(&class), Some(5));
     }
 
     #[test]
