@@ -112,21 +112,22 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
         0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
             instruction.operands[0], instruction.operands[1]
         ]) as i32),
-        0x12 => instruction.operands.first().and_then(|index| class.constant(*index as u16)),
-        0x13 if instruction.operands.len() >= 2 => class.constant(u16::from_be_bytes([
-            instruction.operands[0], instruction.operands[1]
-        ])),
+        0x12 => {
+            let index = *instruction.operands.first()? as u16;
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
         _ => None,
-    }.and_then(|value| match value {
-        ConstantValue::Integer(number) => Some(number),
-        _ => None,
-    }).or_else(|| match instruction.opcode {
-        0x12 | 0x13 => None,
-        _ => match instruction.opcode {
-            0x02..=0x08 | 0x10 | 0x11 => None,
-            _ => None,
-        },
-    })
+    }
 }
 
 fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
