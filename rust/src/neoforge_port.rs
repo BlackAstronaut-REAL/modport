@@ -880,6 +880,16 @@ pub fn port_to_neoforge(
             ));
         }
         combat.name_selection_items = name_selection;
+        let phantom_blade_items = crate::native_combat::discover_phantom_blade_items(
+            &held_item_reduction_inputs
+        );
+        if !phantom_blade_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-driven teleport-and-harmful-effect-transfer weapon ability/abilities.",
+                phantom_blade_items.len()
+            ));
+        }
+        combat.phantom_blade_items = phantom_blade_items;
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",

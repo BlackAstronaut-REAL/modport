@@ -37,6 +37,8 @@ pub struct NativeCombatPlan {
     pub mode_switch_melee_items: Vec<NativeModeSwitchMeleeRule>,
     #[serde(default)]
     pub name_selection_items: Vec<NativeNameSelectionRule>,
+    #[serde(default)]
+    pub phantom_blade_items: Vec<NativePhantomBladeRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,6 +124,15 @@ pub struct NativeNameSelectionRule {
     pub damage_divisor: u32,
     pub damage_multiplier: f32,
     pub group_patterns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativePhantomBladeRule {
+    pub registry_name: String,
+    pub range: f32,
+    pub ray_tolerance: f32,
+    pub cooldown_ticks: u32,
+    pub damage_divisor: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -511,6 +522,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
+                phantom_blade_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -542,6 +554,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
+                phantom_blade_items: Vec::new(),
 
         })
     }
@@ -812,6 +825,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
+                phantom_blade_items: Vec::new(),
 
         }));
     }
@@ -837,6 +851,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
+                phantom_blade_items: Vec::new(),
 
         })
     } else {
@@ -2058,6 +2073,89 @@ pub fn discover_right_click_max_health_items(
 ) -> Vec<NativeRightClickMaxHealthRule> {
     let mut rules = items.iter().filter_map(source_right_click_max_health_rule)
         .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
+fn source_phantom_blade_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativePhantomBladeRule> {
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, use_body) = methods.iter()
+        .find(|(name, _)| is_legacy_item_use_hook(name))?;
+
+    let trace_call = Regex::new(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
+    let trace_open = trace_call.end().checked_sub(1)?;
+    let (trace_args, _) = crate::source::java::extract_balanced(use_body, trace_open, '(', ')').ok()?;
+    let trace_args = crate::source::java::split_top_level(&trace_args, ',');
+    let range = trace_args.get(2)?.trim().trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+        .parse::<f32>().ok()?;
+    if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
+    let tolerance = trace_args.last()
+        .and_then(|value| value.trim().trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D')).parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)
+        .unwrap_or(0.3);
+
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let mut divisor = None;
+    let mut effect_count_variable = None;
+    for call in damage_call.find_iter(use_body) {
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        divisor = arguments.get(2).and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|value| *value > 0);
+        effect_count_variable = arguments.get(3).and_then(|value| {
+            Regex::new(r"(?is)\(\s*float\s*\)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*size\s*\(\s*\)")
+                .ok()?.captures(value).and_then(|capture| capture.get(1))
+                .map(|capture| capture.as_str().to_owned())
+        });
+        if divisor.is_some() && effect_count_variable.is_some() { break; }
+    }
+    let divisor = divisor?;
+    let effect_count_variable = effect_count_variable?;
+    let list_declaration = Regex::new(&format!(
+        r"(?is)\bList\s*<\s*PotionEffect\s*>\s*{}\s*=\s*new\s+ArrayList",
+        regex::escape(&effect_count_variable)
+    )).ok()?;
+    let effect_iteration = Regex::new(r"(?is)\bfor\s*\(\s*PotionEffect\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:").ok()?;
+    let negative_effect = Regex::new(r"(?is)(?:isBadEffect|negativeLostEffect|func_76398_f)\s*\(").ok()?;
+    let effect_transfer = Regex::new(r"(?is)(?:addPotionEffect|addEffect|func_70690_d)\s*\(").ok()?;
+    let player_teleport = Regex::new(r"(?is)(?:func_70634_a|teleportTo|teleportTowards)\s*\(").ok()?;
+    if !list_declaration.is_match(use_body)
+        || !effect_iteration.is_match(use_body)
+        || !negative_effect.is_match(use_body)
+        || !effect_transfer.is_match(use_body)
+        || !player_teleport.is_match(use_body)
+    {
+        return None;
+    }
+
+    let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
+        .and_then(|(_, body)| Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+            .captures(body)?.get(1)?.as_str().parse::<u32>().ok())
+        .unwrap_or(0);
+    Some(NativePhantomBladeRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        range,
+        ray_tolerance: tolerance,
+        cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
+        damage_divisor: divisor,
+    })
+}
+
+/// Recover entity-targeted teleport-and-effect-transfer abilities from a use
+/// hook. All values are read from source; the generated adapter is not item-name keyed.
+pub fn discover_phantom_blade_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativePhantomBladeRule> {
+    let mut rules = items.iter().filter_map(source_phantom_blade_rule).collect::<Vec<_>>();
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     rules.dedup_by(|left, right| left.registry_name == right.registry_name);
     rules
@@ -4104,6 +4202,109 @@ public final class RightClickTrueDamage {{
     )
 }
 
+pub fn generate_phantom_blade_ability_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativePhantomBladeRule],
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        r#"        new Rule(ResourceLocation.fromNamespaceAndPath("{mod_id}", "{}"), {}D, {}F, {}, {})"#,
+        rule.registry_name.replace('\\', "").replace('"', ""),
+        rule.range, java_float_literal(rule.ray_tolerance), rule.cooldown_ticks, rule.damage_divisor
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Source-recovered teleport, harmful-effect transfer and max-health damage ability. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class PhantomBladeAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+
+    private record Rule(ResourceLocation item, double range, float tolerance,
+        int cooldownTicks, int damageDivisor) {{}}
+
+    private PhantomBladeAbility() {{}}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        ItemStack stack = player.getItemInHand(event.getHand());
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (Rule rule : RULES) {{
+            if (!itemId.equals(rule.item())) continue;
+            if (player.getCooldowns().isOnCooldown(stack.getItem())) return;
+
+            event.setCanceled(true);
+            if (rule.cooldownTicks() > 0) {{
+                player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks());
+            }}
+
+            Vec3 start = player.getEyePosition();
+            Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
+            AABB search = player.getBoundingBox().expandTowards(end.subtract(start)).inflate(rule.tolerance());
+            LivingEntity traced = null;
+            double nearest = Double.MAX_VALUE;
+            for (LivingEntity candidate : player.level().getEntitiesOfClass(
+                LivingEntity.class, search, target -> target != player
+            )) {{
+                if (candidate.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isEmpty()) continue;
+                double distance = candidate.distanceToSqr(player);
+                if (distance < nearest) {{
+                    nearest = distance;
+                    traced = candidate;
+                }}
+            }}
+            if (traced == null) return;
+
+            player.teleportTo(traced.getX(), traced.getY(), traced.getZ());
+            List<MobEffectInstance> transfer = new ArrayList<>();
+            for (MobEffectInstance effect : player.getActiveEffects()) {{
+                if (effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL) {{
+                    transfer.add(effect);
+                }}
+            }}
+            if (transfer.isEmpty()) return;
+
+            DamageResult result = CombatDamage.dealMaxHealthDamage(
+                player, traced, rule.damageDivisor(), (float)transfer.size()
+            );
+            if (result.didSuccessfulHit()) {{
+                for (MobEffectInstance effect : transfer) {{
+                    traced.addEffect(new MobEffectInstance(effect));
+                    player.removeEffect(effect.getEffect());
+                }}
+            }}
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed teleport-and-effect-transfer abilities were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_item_mode_toggle_java(
     package: &str,
     mod_id: &str,
@@ -4218,6 +4419,11 @@ pub fn write_native_combat(
     )?;
 
     fs::write(
+        java_root.join("PhantomBladeAbility.java"),
+        generate_phantom_blade_ability_java(package, mod_id, &plan.phantom_blade_items),
+    )?;
+
+    fs::write(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
@@ -4240,6 +4446,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
@@ -5375,6 +5582,7 @@ mod tests {
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
+                phantom_blade_items: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
@@ -6365,6 +6573,67 @@ mod tests {
         assert_eq!(chain.chain_extra_targets, 4);
         assert_eq!(chain.chain_radius, 10.0);
         assert!(chain.require_not_sneaking);
+    }
+
+    #[test]
+    fn discovers_phantom_style_teleport_and_negative_effect_transfer() {
+        let source = r#"
+            class PhaseDagger {
+                ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    CustomRayTraceResult trace = complexTrace(world, player, 25,
+                        null, 0, 0, false, EntityLivingBase.class, 1, 0.3F);
+                    if (trace != null) {
+                        EntityLivingBase target = trace.getResultEntity();
+                        player.func_70634_a(target.posX, target.posY, target.posZ);
+                        List<PotionEffect> effectsToAdd = new ArrayList();
+                        for (PotionEffect effect : player.func_70651_bq()) {
+                            Potion potion = effect.func_188419_a();
+                            if (potion.func_76398_f()) effectsToAdd.add(effect);
+                            else if (potion instanceof PotionBasic
+                                && ((PotionBasic)potion).negativeLostEffect()) effectsToAdd.add(effect);
+                        }
+                        if (effectsToAdd.size() > 0 && IMaxAttack.dealMaxHealth(
+                            player, target, 10, (float)effectsToAdd.size()).didSuccessfulHit()) {
+                            for (PotionEffect effect : effectsToAdd) target.func_70690_d(effect);
+                        }
+                        player.func_70674_bp();
+                    }
+                    return super.func_77659_a(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let input = NativeHeldItemReductionInput {
+            registry_name: "phase_dagger".into(),
+            class_name: "PhaseDagger".into(),
+            source_text: source.into(),
+        };
+        let rules = discover_phantom_blade_items(&[input]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "phase_dagger");
+        assert_eq!(rules[0].range, 25.0);
+        assert_eq!(rules[0].ray_tolerance, 0.3);
+        assert_eq!(rules[0].cooldown_ticks, 10);
+        assert_eq!(rules[0].damage_divisor, 10);
+    }
+
+    #[test]
+    fn generates_registry_driven_teleport_and_effect_transfer_runtime() {
+        let rules = vec![NativePhantomBladeRule {
+            registry_name: "phase_dagger".into(),
+            range: 25.0,
+            ray_tolerance: 0.3,
+            cooldown_ticks: 10,
+            damage_divisor: 10,
+        }];
+        let java = generate_phantom_blade_ability_java("com.example", "example", &rules);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("player.teleportTo(traced.getX(), traced.getY(), traced.getZ())"));
+        assert!(java.contains("MobEffectCategory.HARMFUL"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage("));
+        assert!(java.contains("(float)transfer.size()"));
+        assert!(java.contains("traced.addEffect(new MobEffectInstance(effect))"));
+        assert!(java.contains("phase_dagger"));
     }
 
     #[test]
