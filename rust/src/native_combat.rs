@@ -27,6 +27,8 @@ pub struct NativeCombatPlan {
     pub effect_damage_rules: Vec<NativePotionDamageRule>,
     #[serde(default)]
     pub max_health_attack_items: Vec<NativeMaxHealthAttackItemRule>,
+    #[serde(default)]
+    pub hotbar_damage_charge_items: Vec<NativeHotbarDamageChargeRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,6 +79,17 @@ pub struct NativeMaxHealthAttackItemRule {
     pub hit_return_value: Option<bool>,
     #[serde(default)]
     pub post_hit_effects: Vec<NativeMaxHealthAttackPostEffect>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHotbarDamageChargeRule {
+    pub registry_name: String,
+    pub charge_tag: String,
+    pub maximum_charge: f32,
+    /// Charge percentage gained per one full maximum-health bar of damage.
+    pub charge_per_max_health_percent: f32,
+    #[serde(default)]
+    pub bound_target_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -373,6 +386,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+            hotbar_damage_charge_items: Vec::new(),
+                hotbar_damage_charge_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -1139,6 +1154,106 @@ fn discover_potion_field_registry_names(
 
 /// Recover target/attacker effect multipliers from source damage routines without
 /// assuming a particular mod namespace, potion class, effect name, or multiplier.
+/// Recover hotbar items which accumulate charge from max-health-scaled hits.
+/// The resolver is based on inventory iteration, an item registry field, an NBT
+/// float read/write pair, and a max-health-normalized damage increment.
+pub fn discover_hotbar_damage_charge_items(
+    items: &[NativeHeldItemReductionInput],
+    roots: &[PathBuf],
+) -> Vec<NativeHotbarDamageChargeRule> {
+    let hotbar_loop = Regex::new(
+        r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<=\s*8|<\s*9)\s*;"
+    ).unwrap();
+    let item_match = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_77973_b|getItem)\s*\(\s*\)\s*\.equals\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+    ).unwrap();
+    let charge_read = Regex::new(
+        r#"(?is)(?:getFloat|func_74760_g)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let charge_write = Regex::new(
+        r#"(?is)(?:putFloat|func_74776_a)\s*\(\s*"([^"]+)"\s*,"#
+    ).unwrap();
+    let normalized_increment = Regex::new(
+        r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*/\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+    ).unwrap();
+    let add_existing = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).unwrap();
+    let charge_at_cap = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*>=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+    ).unwrap();
+    let binding_tag = Regex::new(
+        r#"(?is)(?:hasUniqueId|hasUUID|func_186855_b)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+
+    let normalize = |value: &str| -> String {
+        value.chars().filter(|ch| ch.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase).collect()
+    };
+    let mut discovered = BTreeMap::<String, NativeHotbarDamageChargeRule>::new();
+
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            let source = crate::source::java::strip_java_comments(&source);
+            for (_, body) in source_method_bodies(&source) {
+                if !hotbar_loop.is_match(&body) { continue; }
+                let Some(read_capture) = charge_read.captures(&body) else { continue; };
+                let Some(charge_tag) = read_capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+                if !charge_write.captures_iter(&body)
+                    .filter_map(|capture| capture.get(1))
+                    .any(|tag| tag.as_str() == charge_tag)
+                { continue; }
+
+                let Some(increment) = normalized_increment.captures(&body) else { continue; };
+                let Some(percentage_var) = increment.get(1).map(|value| value.as_str()) else { continue; };
+                let Some(damage_var) = increment.get(2).map(|value| value.as_str()) else { continue; };
+                let Some(per_health) = increment.get(3).and_then(|value| value.as_str().parse::<f32>().ok()) else { continue; };
+                if !per_health.is_finite() || per_health <= 0.0 || per_health > 10_000.0 { continue; }
+                if !add_existing.captures_iter(&body).any(|capture| {
+                    capture.get(1).is_some_and(|value| value.as_str() == percentage_var)
+                        && capture.get(2).is_some_and(|value| value.as_str() != damage_var)
+                }) { continue; }
+                let Some(maximum_charge) = charge_at_cap.captures_iter(&body)
+                    .find_map(|capture| {
+                        if capture.get(1)?.as_str() != percentage_var { return None; }
+                        capture.get(2)?.as_str().parse::<f32>().ok()
+                    })
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1_000_000.0)
+                else { continue; };
+
+                let Some(item_field) = item_match.captures(&body)
+                    .and_then(|capture| capture.get(1))
+                    .map(|value| value.as_str())
+                else { continue; };
+                let field_key = normalize(item_field);
+                let Some(item) = items.iter().find(|item| {
+                    let id = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name);
+                    normalize(id) == field_key || normalize(&item.class_name) == field_key
+                }) else { continue; };
+                let id = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                    .trim().to_ascii_lowercase();
+                if id.is_empty() { continue; }
+                let bound_target_tag = binding_tag.captures(&body)
+                    .and_then(|capture| capture.get(1))
+                    .map(|value| value.as_str().to_owned());
+                discovered.entry(id.clone()).or_insert(NativeHotbarDamageChargeRule {
+                    registry_name: id,
+                    charge_tag,
+                    maximum_charge,
+                    charge_per_max_health_percent: per_health,
+                    bound_target_tag,
+                });
+            }
+        }
+    }
+
+    discovered.into_values().collect()
+}
+
 pub fn discover_potion_damage_rules(
     roots: &[PathBuf],
     class_files: &BTreeMap<String, PathBuf>,
@@ -2490,6 +2605,10 @@ pub fn write_native_combat(
         java_root.join("EquipmentDamageReduction.java"),
         generate_equipment_damage_reduction_java(package, mod_id, plan.equipment_reduction.as_ref()),
     )?;
+    fs::write(
+        java_root.join("HotbarDamageCharge.java"),
+        generate_hotbar_damage_charge_java(package, mod_id, &plan.hotbar_damage_charge_items),
+    )?;
 
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
@@ -2503,6 +2622,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/EquipmentDamageReduction.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
@@ -3053,6 +3173,77 @@ public final class DamagePolicyRegistry {{
 "#, effect_registrations=effect_registrations)
 }
 
+pub fn generate_hotbar_damage_charge_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeHotbarDamageChargeRule],
+) -> String {
+    let handlers = rules.iter().map(|rule| {
+        let id = rule.registry_name.replace('"', "").replace('\\', "");
+        let charge_tag = rule.charge_tag.replace('"', "").replace('\\', "");
+        let maximum = java_float_literal(rule.maximum_charge);
+        let per_health = java_float_literal(rule.charge_per_max_health_percent);
+        let binding = rule.bound_target_tag.as_ref().map(|tag| {
+            let tag = tag.replace('"', "").replace('\\', "");
+            format!(r#"            if (tag.hasUUID("{tag}")) {{
+                if (player.level() instanceof ServerLevel serverLevel) {{
+                    ServerPlayer bound = serverLevel.getServer().getPlayerList().getPlayer(tag.getUUID("{tag}"));
+                    if (bound != null && !bound.isRemoved()) {{
+                        if (bound.getHealth() - effectiveDamage <= 0.0F) tag.remove("{tag}");
+                        CombatDamage.dealTrueDamage(player, bound, effectiveDamage);
+                        return true;
+                    }}
+                }}
+                tag.remove("{tag}");
+                return false;
+            }}
+"#)
+        }).unwrap_or_default();
+        format!(r#"            if (itemId.equals(ResourceLocation.fromNamespaceAndPath("{mod_id}", "{id}"))) {{
+                CompoundTag tag = stack.getOrCreateTag();
+                float charge = tag.getFloat("{charge_tag}");
+                if (charge >= {maximum}) return false;
+{binding}                float increment = effectiveDamage / player.getMaxHealth() * {per_health};
+                tag.putFloat("{charge_tag}", Math.min({maximum}, charge + increment));
+                return false;
+            }}
+"#)
+    }).collect::<Vec<_>>().join("\n");
+
+    format!(r#"package {package}.combat;
+
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+
+/** Source-recovered hotbar charge hooks for max-health-scaled damage. */
+public final class HotbarDamageCharge {{
+    private HotbarDamageCharge() {{}}
+
+    /**
+     * @return true when this hit was redirected to a bound player and should not
+     *         also damage the player holding the charged item.
+     */
+    public static boolean apply(LivingEntity target, float effectiveDamage) {{
+        if (!(target instanceof Player player) || player.level().isClientSide
+                || effectiveDamage <= 0.0F || player.getMaxHealth() <= 0.0F) return false;
+        for (int slot = 0; slot < Math.min(9, player.getInventory().getContainerSize()); slot++) {{
+            ItemStack stack = player.getInventory().getItem(slot);
+            if (stack.isEmpty()) continue;
+            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (itemId == null) continue;
+{handlers}        }}
+        return false;
+    }}
+}}
+"#)
+}
+
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.combat;
 
@@ -3112,6 +3303,10 @@ public final class CombatDamage {{
             return result;
         }}
         amount = effects.amount();
+        if (HotbarDamageCharge.apply(target, amount)) {{
+            result.markMissed();
+            return result;
+        }}
         return dealTrueDamage(result, attacker, target, amount, damageClasses);
     }}
 
@@ -4000,6 +4195,52 @@ mod tests {
         let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].hit_return_value, Some(true));
+    }
+
+    #[test]
+    fn discovers_generic_hotbar_damage_charge_and_bound_target_keys() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("CombatHooks.java"), r#"
+            class CombatHooks {
+                void onPlayerHit(Player targeted, float effective_damage) {
+                    for (int slot = 0; slot <= 8; ++slot) {
+                        ItemStack stack = targeted.inventory.getStackInSlot(slot);
+                        if (stack.getItem().equals(ItemInit.echoVessel)) {
+                            if (!stack.hasTagCompound()) stack.setTagCompound(new NBTTagCompound());
+                            float charge = stack.getTagCompound().getFloat("stored_charge");
+                            if (charge != 100.0F) {
+                                if (stack.getTagCompound().hasUniqueId("bound_player")) {
+                                    EntityPlayer bound = findPlayer(stack.getTagCompound().getUniqueId("bound_player"));
+                                    if (bound != null) dealTrueDamage(targeted, bound, effective_damage);
+                                } else {
+                                    float gain = effective_damage / targeted.getMaxHealth() * 50.0F;
+                                    gain += charge;
+                                    if (gain >= 100.0F) gain = 100.0F;
+                                    stack.getTagCompound().setFloat("stored_charge", gain);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        "#).unwrap();
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "echo_vessel".to_owned(),
+            class_name: "ItemEchoVessel".to_owned(),
+            source_text: String::new(),
+        }];
+        let rules = discover_hotbar_damage_charge_items(&items, &[dir.path().to_path_buf()]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "echo_vessel");
+        assert_eq!(rules[0].charge_tag, "stored_charge");
+        assert_eq!(rules[0].maximum_charge, 100.0);
+        assert_eq!(rules[0].charge_per_max_health_percent, 50.0);
+        assert_eq!(rules[0].bound_target_tag.as_deref(), Some("bound_player"));
+
+        let java = generate_hotbar_damage_charge_java("com.example.ported", "ported", &rules);
+        assert!(java.contains("getMaxHealth() * 50.0F"));
+        assert!(java.contains("tag.hasUUID(\"bound_player\")"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
     }
 
     #[test]
