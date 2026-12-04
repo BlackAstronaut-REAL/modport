@@ -380,16 +380,18 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
         let maximum_health = crate::regex_cache::cached_regex(
             r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
         ).ok()?.captures(amount)?;
-        let fallback_multiplier = maximum_health.get(1)?.as_str().parse::<f32>().ok()
-            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
-        let upgraded_multiplier = if amount.contains('?') {
-            crate::regex_cache::cached_regex(
+        let (fallback_value, upgraded_value) = if amount.contains('?') {
+            let captures = crate::regex_cache::cached_regex(
                 r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
-            ).ok().and_then(|regex| regex.captures(amount))
-                .and_then(|capture| capture.get(1))
-                .and_then(|value| value.as_str().parse::<f32>().ok())
-                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)
-        } else { None };
+            ).ok()?.captures(amount)?;
+            (captures.get(2)?.as_str(), Some(captures.get(1)?.as_str()))
+        } else {
+            (maximum_health.get(1)?.as_str(), None)
+        };
+        let fallback_multiplier = fallback_value.parse::<f32>().ok()
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
+        let upgraded_multiplier = upgraded_value.and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0);
         let damage_classes = arguments.get(3).map(|value| {
             crate::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
                 .map(|regex| regex.captures_iter(value)
