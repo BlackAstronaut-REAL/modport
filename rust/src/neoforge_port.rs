@@ -6966,7 +6966,7 @@ public final class ModItems {
         if let Some(rule) = max_health_attack_items.iter().find(|rule| rule.registry_name == item.id) {
             let class_name = max_health_attack_item_class_name(&item.id);
             body.push_str(&format!(
-                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\\n",
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
                 id = item.id,
                 properties = properties
             ));
@@ -8482,6 +8482,8 @@ mod tests {
         );
         assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
+        assert!(!registry.contains("\\n"), "generated registry must not contain escaped newline text");
+        assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade(new Item.Properties().stacksTo(1));\n"));
 
         let generated = generate_max_health_attack_item_java(
             "com.example", "MaxHealthAttackEchoBlade", "net.minecraft.world.item.Item", 4
