@@ -762,11 +762,6 @@ pub fn port_to_neoforge(
         plan.source_path = prepared.display_source_path(&plan.source_path);
         plan
     });
-    if let Some(life) = native_multi_life.as_ref() {
-        generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
-            output_root, &target_package, life
-        )?);
-    }
     if let Some(combat) = native_combat.as_ref() {
         warnings.push(format!(
             "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",
@@ -884,6 +879,11 @@ pub fn port_to_neoforge(
         &native_armor_models,
         &legacy_item_actions,
     )?;
+    if let Some(life) = native_multi_life.as_ref() {
+        generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
+            output_root, &target_package, life
+        )?);
+    }
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
