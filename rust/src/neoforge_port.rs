@@ -1532,6 +1532,7 @@ pub fn port_to_neoforge(
                     }
                 }
 
+                crate::legacy_code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
                 let mut code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
                 let provider_trees = crate::legacy_code_structures::recover_provider_trees(&index, &target_mod_id);
                 code_structures.extend(provider_trees.iter().cloned());

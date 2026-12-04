@@ -463,7 +463,11 @@ impl<'a> Machine<'a> {
                     let b = pop!();
                     let a = pop!();
                     let same = match (&a, &b) {
-                        (V::Obj(x), V::Obj(y)) => Rc::ptr_eq(x, y),
+                        (V::Obj(x), V::Obj(y)) => {
+                            // Block objects are made per read, so blocks compare by the field they stand for.
+                            let (tx, ty) = (x.borrow().text.clone(), y.borrow().text.clone());
+                            match (tx, ty) { (Some(tx), Some(ty)) => tx == ty, _ => Rc::ptr_eq(x, y) }
+                        }
                         (V::Null, V::Null) => true,
                         (V::Null, V::Obj(_)) | (V::Obj(_), V::Null) => false,
                         _ => return Err(Abort),

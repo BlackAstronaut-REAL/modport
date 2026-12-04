@@ -211,6 +211,27 @@ fn os_state(index: &CompiledRegistryIndex, field: &str) -> String {
     }
 }
 
+/// The legacy generators rolled once per chunk with their whole chance table active; as independent
+/// features that is far denser and overlaps, so every structure chance is stretched by this factor.
+const STRUCTURE_RARITY: i32 = 4;
+
+static ENTITY_IDS: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+
+fn compact_name(name: &str) -> String {
+    name.rsplit(['.', ':', '/']).next().unwrap_or(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+/// Registers the ported entities (class simple name or registry id, plus the registry id) so spawner
+/// names recorded from bytecode resolve to the ids that were actually registered.
+pub fn set_entity_ids(entities: impl IntoIterator<Item = (String, String)>) {
+    let mut map = ENTITY_IDS.lock().unwrap();
+    map.clear();
+    for (class, registry) in entities {
+        map.insert(compact_name(&class), registry.clone());
+        map.insert(compact_name(&registry), registry);
+    }
+}
+
 fn legacy_entity_id(mod_id: &str, name: &str) -> String {
     let vanilla = match name {
         "Zombie" => "zombie", "Skeleton" => "skeleton", "Spider" => "spider", "CaveSpider" => "cave_spider",
@@ -221,8 +242,8 @@ fn legacy_entity_id(mod_id: &str, name: &str) -> String {
         _ => "",
     };
     if !vanilla.is_empty() { return format!("minecraft:{vanilla}"); }
-    let compact: String = name.rsplit(['.', ':']).next().unwrap_or(name).chars()
-        .filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let compact = compact_name(name);
+    if let Some(registry) = ENTITY_IDS.lock().unwrap().get(&compact) { return format!("{mod_id}:{registry}"); }
     format!("{mod_id}:{compact}")
 }
 
@@ -471,7 +492,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
                 // A first `nextInt(2..8)` is a sub-roll rather than the chunk gate; keep those rare.
                 // Non-overworld builders (Ruby, Nightmare) wait for their dimension's own generator.
                 chance: if class != "GenericDungeon" && rule.map(|r| r.dims.is_empty()).unwrap_or(true) { 0 } else {
-                    rule.map(|r| if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
+                    rule.map(|r| STRUCTURE_RARITY * if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
                 },
                 biomes, biome_tag: tag, size, origin_offset, provider: None, dims: rule.map(|r| r.dims.iter().cloned().collect()).unwrap_or_default(), base_world: rule.map(|r| r.base_world).unwrap_or(true), shared_with: Vec::new(), nbt: vec![nbt],
             });

@@ -142,7 +142,10 @@ pub fn write_skylands(output_root: &Path, resources_root: &Path, package: &str, 
         { "type": "minecraft:rarity_filter", "chance": 10 },
         { "type": "minecraft:in_square" },
         { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
-        { "type": "minecraft:random_offset", "xz_spread": 0, "y_spread": { "type": "minecraft:uniform", "min_inclusive": 20, "max_inclusive": 45 } },
+        // random_offset caps each spread at 16, so three offsets stack to a 21-45 block rise.
+        { "type": "minecraft:random_offset", "xz_spread": 0, "y_spread": { "type": "minecraft:uniform", "min_inclusive": 7, "max_inclusive": 15 } },
+        { "type": "minecraft:random_offset", "xz_spread": 0, "y_spread": { "type": "minecraft:uniform", "min_inclusive": 7, "max_inclusive": 15 } },
+        { "type": "minecraft:random_offset", "xz_spread": 0, "y_spread": { "type": "minecraft:uniform", "min_inclusive": 7, "max_inclusive": 15 } },
         { "type": "minecraft:biome" },
     ]});
     let modifier = json!({ "type": "neoforge:add_features", "biomes": biome,
