@@ -248,16 +248,20 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
 pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
     let mut java = format!(r#"package {package}.combat;
 
+import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class MultiLifeEvents {{
     public static final String LIVES_USED_KEY = "modport_lives_used";
     private MultiLifeEvents() {{}}
 
     public static void onLivingDeath(LivingDeathEvent event) {{
         LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide) return;
 "#);
     for entry in &plan.entities {
         let field = entity_field(&entry.registry_name);
@@ -445,5 +449,7 @@ mod tests {
         assert!(java.contains("if (nextUsed < maxLives)"));
         assert!(!java.contains("if (used < maxLives)"));
         assert!(java.contains("event.setCanceled(true)"));
+        assert!(java.contains("@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)"));
+        assert!(java.contains("if (entity.level().isClientSide) return;"));
     }
 }
