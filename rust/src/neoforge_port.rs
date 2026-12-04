@@ -747,13 +747,36 @@ pub fn port_to_neoforge(
     let native_armor_models = collect_native_armor_models(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
-    let native_health_overlay = crate::native_health::discover_health_overlay(roots)
+    let mut native_health_overlay = crate::native_health::discover_health_overlay(roots)
         .or_else(|| crate::native_health::discover_compiled_health_overlay(&graph.class_files, roots))
         .map(|mut plan| {
             plan.source_path = prepared.display_source_path(&plan.source_path);
             plan
         });
-    if let Some(overlay) = native_health_overlay.as_ref() {
+    let mut health_overlay_texture = None;
+    if let Some(overlay) = native_health_overlay.as_mut() {
+        match crate::native_health::copy_health_overlay_texture(roots, &resources_root, &target_mod_id, overlay) {
+            Ok(Some(path)) => health_overlay_texture = Some(path),
+            Ok(None) => {
+                overlay.texture_path = None;
+                overlay.digit_start_u = None;
+                overlay.decimal_u = None;
+                overlay.separator_u = None;
+                overlay.compact_suffix_u = None;
+                warnings.push(format!(
+                    "Recovered the current/max-health HUD from '{}', but its atlas texture could not be located; emitted the readable font-based counter fallback.",
+                    overlay.source_class
+                ));
+            }
+            Err(error) => {
+                overlay.texture_path = None;
+                overlay.digit_start_u = None;
+                overlay.decimal_u = None;
+                overlay.separator_u = None;
+                overlay.compact_suffix_u = None;
+                warnings.push(format!("Could not copy the health HUD atlas: {error:#}; emitted the readable font-based counter fallback."));
+            }
+        }
         warnings.push(format!(
             "Recovered a generic current/max-health HUD from '{}'; it will be emitted as a native NeoForge GUI layer.",
             overlay.source_class
@@ -892,6 +915,11 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
+    if let Some(path) = health_overlay_texture {
+        if !generated_resource_files.contains(&path) {
+            generated_resource_files.push(path);
+        }
+    }
     generated_resource_files.extend(fluid_texture_files);
     match write_machine_recipe_resources(&resources_root, &target_mod_id, &native_machine_recipes) {
         Ok(files) => generated_resource_files.extend(files),
