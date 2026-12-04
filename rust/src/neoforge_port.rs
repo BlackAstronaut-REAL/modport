@@ -8455,6 +8455,43 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn ordinary_items_can_register_max_health_hit_hook_wrappers() {
+        let item = ItemRecord {
+            id: "echo_blade".to_owned(),
+            class_name: "EchoBlade".to_owned(),
+            source_path: "EchoBlade.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
+            registry_name: "echo_blade".to_owned(),
+            divisor: 4,
+        }];
+        let registry = generate_items_java(
+            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
+        );
+        assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
+        assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
+
+        let generated = generate_max_health_attack_item_java(
+            "com.example", "MaxHealthAttackEchoBlade", "net.minecraft.world.item.Item", 4
+        );
+        assert!(generated.contains("public final class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4)"));
+        assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
+    }
+
+    #[test]
     fn custom_armor_adapter_uses_the_neo_forge_humanoid_pose_copy_contract() {
         let source = generate_custom_armor_item_java(
             "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165,
