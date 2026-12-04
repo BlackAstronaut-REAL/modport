@@ -2856,6 +2856,25 @@ pub fn generate_equipment_damage_reduction_java(
             java_float_literal(rule.at_or_below_threshold_reduction)
         )
     }).collect::<Vec<_>>().join(",\n");
+    let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
+        if rule.registry_names.len() != 4 { return None; }
+        let ids = rule.registry_names.iter().map(|id| item_location(id))
+            .collect::<Vec<_>>().join(", ");
+        let below_divisor = rule.damage_divisor_below_threshold.unwrap_or(0);
+        let threshold = rule.health_threshold_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        let heal_below = rule.heal_per_target_below_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        let cap_below = rule.heal_cap_below_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        Some(format!(
+            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {})",
+            rule.interval_ticks, rule.radius_x, rule.radius_y, rule.radius_z,
+            rule.target_players_only, rule.damage_divisor_above_threshold, below_divisor,
+            threshold, java_float_literal(rule.heal_per_target_above_fraction), heal_below,
+            java_float_literal(rule.heal_cap_above_fraction), cap_below
+        ))
+    }).collect::<Vec<_>>().join(",\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
         let ids = set.registry_names.iter().map(|id| item_location(id))
             .collect::<Vec<_>>().join(", ");
@@ -2874,6 +2893,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -2883,7 +2904,8 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
-/** Equipment mitigation recovered from a source mod's custom health-damage routine. */
+/** Equipment mitigation and armor auras recovered from legacy source behavior. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class EquipmentDamageReduction {{
     private static final float PER_PIECE = {per_piece};
     private static final float NORMAL_SET_BONUS = {normal_bonus};
@@ -2904,12 +2926,52 @@ public final class EquipmentDamageReduction {{
     private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
 {reaction_rules}
     );
+    private static final List<AuraRule> ARMOR_AURAS = List.of(
+{aura_rules}
+    );
 
     private record SetRule(Set<ResourceLocation> pieces) {{}}
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction) {{}}
     private record ReactionRule(ResourceLocation item, float radius) {{}}
+    private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
+        double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
+        float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
 
     private EquipmentDamageReduction() {{}}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide || ARMOR_AURAS.isEmpty()) return;
+        for (AuraRule rule : ARMOR_AURAS) {{
+            if (player.tickCount % rule.interval() != 0) continue;
+            Set<ResourceLocation> worn = new HashSet<>();
+            for (ItemStack stack : player.getArmorSlots()) {{
+                if (!stack.isEmpty()) worn.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+            }}
+            if (!worn.containsAll(rule.pieces())) continue;
+            boolean below = rule.healthThreshold() >= 0.0F
+                && player.getHealth() <= player.getMaxHealth() * rule.healthThreshold();
+            int divisor = below && rule.damageBelow() > 0 ? rule.damageBelow() : rule.damageAbove();
+            AABB bounds = player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ());
+            List<? extends LivingEntity> targets = rule.playersOnly()
+                ? player.level().getEntitiesOfClass(Player.class, bounds, target -> target != player)
+                : player.level().getEntitiesOfClass(LivingEntity.class, bounds, target -> target != player);
+            int drained = 0;
+            for (LivingEntity target : targets) {{
+                drained++;
+                CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F);
+            }}
+            if (drained > 0) {{
+                float perTarget = below && rule.healPerTargetBelow() >= 0.0F
+                    ? rule.healPerTargetBelow() : rule.healPerTargetAbove();
+                float cap = below && rule.healCapBelow() >= 0.0F
+                    ? rule.healCapBelow() : rule.healCapAbove();
+                player.heal(Math.min(drained * player.getMaxHealth() * perTarget,
+                    player.getMaxHealth() * cap));
+            }}
+        }}
+    }}
 
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
@@ -2984,6 +3046,7 @@ public final class EquipmentDamageReduction {{
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
         held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
         reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
+        aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
 }
 
