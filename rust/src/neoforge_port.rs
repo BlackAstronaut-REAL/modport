@@ -331,6 +331,9 @@ struct ProjectileImpactRule {
     form: u8,
     divisor: u32,
     multiplier: f32,
+    true_damage_multiplier: Option<f32>,
+    upgraded_true_damage_multiplier: Option<f32>,
+    damage_classes: Vec<String>,
     attacker_min_fraction: Option<f32>,
     attacker_max_fraction: Option<f32>,
     target_min_fraction: Option<f32>,
@@ -367,6 +370,47 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
     let (body, _) = crate::source::java::extract_balanced(
         &source, body_open, '{', '}'
     ).ok()?;
+    if body.contains("dealTrueDamage") && !body.contains("getForm") {
+        let call_pattern = crate::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+        let call = call_pattern.find(&body)?;
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let amount = arguments.get(2)?;
+        let maximum_health = crate::regex_cache::cached_regex(
+            r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+        ).ok()?.captures(amount)?;
+        let fallback_multiplier = maximum_health.get(1)?.as_str().parse::<f32>().ok()
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
+        let upgraded_multiplier = if amount.contains('?') {
+            crate::regex_cache::cached_regex(
+                r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
+            ).ok().and_then(|regex| regex.captures(amount))
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)
+        } else { None };
+        let damage_classes = arguments.get(3).map(|value| {
+            crate::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
+                .map(|regex| regex.captures_iter(value)
+                    .filter_map(|capture| capture.get(1).map(|part| part.as_str().to_owned()))
+                    .collect::<Vec<_>>())
+                .unwrap_or_default()
+        }).unwrap_or_default();
+        let rule = ProjectileImpactRule {
+            form: 0,
+            divisor: 1,
+            multiplier: 1.0,
+            true_damage_multiplier: Some(fallback_multiplier),
+            upgraded_true_damage_multiplier: upgraded_multiplier,
+            damage_classes,
+            attacker_min_fraction: None,
+            attacker_max_fraction: None,
+            target_min_fraction: None,
+            target_max_fraction: None,
+        };
+        return Some(ProjectileImpactProfile { area_radius: None, rules: vec![rule] });
+    }
     if !body.contains("getForm") || !body.contains("dealMaxHealth") {
         return None;
     }
@@ -410,6 +454,9 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
         }).unwrap_or(1.0);
         let mut rule = ProjectileImpactRule {
             form, divisor, multiplier,
+            true_damage_multiplier: None,
+            upgraded_true_damage_multiplier: None,
+            damage_classes: Vec::new(),
             attacker_min_fraction: None, attacker_max_fraction: None,
             target_min_fraction: None, target_max_fraction: None,
         };
@@ -444,6 +491,7 @@ struct ProjectileLaunchProfile {
     inaccuracy: f32,
     cooldown_ticks: u32,
     weapon_form: Option<u8>,
+    upgraded: bool,
 }
 
 fn parse_projectile_number(value: &str) -> Option<f32> {
@@ -463,6 +511,7 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
         inaccuracy: 1.0,
         cooldown_ticks: 0,
         weapon_form: None,
+        upgraded: false,
     };
     let Some(method) = crate::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
@@ -507,6 +556,10 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
             }
         }
     }
+
+    profile.upgraded = crate::regex_cache::cached_regex(
+        r"(?is)\.setUpgraded\s*\(\s*\)"
+    ).ok().is_some_and(|regex| regex.is_match(&body));
 
     let wanted_registry = registry_name.rsplit(':').next().unwrap_or(registry_name);
     if let Some(form) = crate::regex_cache::cached_regex(
@@ -4503,6 +4556,7 @@ public class {class_name} extends Item {{
                     ModEntities.{entity_field}.get(), player, level
                 );
                 {form_setup}
+                {upgrade_setup}
                 projectile.shootFromRotation(
                     player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
                 );
@@ -4519,7 +4573,8 @@ public class {class_name} extends Item {{
         velocity=profile.velocity,
         inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
-        form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default()
+        form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default(),
+        upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
     if !components.is_empty() {
         source.push_str(r#"
@@ -5628,16 +5683,26 @@ public final class ModEntities {{
 
 fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
-    let rules = profile.rules.iter().map(|rule| format!(
-        "        new ImpactRule({}, {}, {}F, {}, {}, {}, {})",
-        rule.form,
-        rule.divisor,
-        rule.multiplier,
-        rule.attacker_min_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
-        rule.attacker_max_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
-        rule.target_min_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
-        rule.target_max_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned())
-    )).collect::<Vec<_>>().join(",\n");
+    let rules = profile.rules.iter().map(|rule| {
+        let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
+            .unwrap_or_else(|| "null".to_owned());
+        let classes = rule.damage_classes.iter()
+            .map(|class| format!("\\\"{}\\\"", class.replace('\\', "").replace('"', "")))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new ImpactRule({}, {}, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {})",
+            rule.form,
+            rule.divisor,
+            rule.multiplier,
+            nullable(rule.true_damage_multiplier),
+            nullable(rule.upgraded_true_damage_multiplier),
+            classes,
+            nullable(rule.attacker_min_fraction),
+            nullable(rule.attacker_max_fraction),
+            nullable(rule.target_min_fraction),
+            nullable(rule.target_max_fraction)
+        )
+    }).collect::<Vec<_>>().join(",\n");
     let on_hit = if let Some(radius) = profile.area_radius {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
@@ -5668,6 +5733,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
 "#.to_owned()
     };
     format!(r#"    private record ImpactRule(int form, int divisor, float multiplier,
+        Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
         Float attackerMin, Float attackerMax, Float targetMin, Float targetMax) {{}}
 
     private static final java.util.List<ImpactRule> IMPACT_RULES = java.util.List.of(
@@ -5685,7 +5751,13 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             if (rule.attackerMax() != null && attackerRatio > rule.attackerMax()) continue;
             if (rule.targetMin() != null && targetRatio < rule.targetMin()) continue;
             if (rule.targetMax() != null && targetRatio > rule.targetMax()) continue;
-            CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());
+            if (rule.trueDamageMultiplier() != null) {{
+                float fraction = rule.upgradedTrueDamageMultiplier() != null && this.getUpgraded()
+                    ? rule.upgradedTrueDamageMultiplier() : rule.trueDamageMultiplier();
+                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());
+            }} else {{
+                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());
+            }}
         }}
     }}
 
@@ -5743,6 +5815,14 @@ public final class {class_name} extends ThrowableItemProjectile {{
 
     public int getWeaponForm() {{
         return this.getPersistentData().getInt("modport_weapon_form");
+    }}
+
+    public void setUpgraded() {{
+        this.getPersistentData().putBoolean("modport_upgraded", true);
+    }}
+
+    public boolean getUpgraded() {{
+        return this.getPersistentData().getBoolean("modport_upgraded");
     }}
 
 {impact_methods}
@@ -11522,4 +11602,50 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("addCooldown(this, 20)"));
         assert!(java.contains("setWeaponForm(1)"));
     }
+
+    #[test]
+    fn discovers_true_damage_projectile_impacts_and_upgrade_scaling() {
+        let mk1 = r#"
+            class EntityInfinityTrident {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null) {
+                        IMaxAttack.dealTrueDamage(this, (EntityLivingBase)result.entityHit,
+                            ((EntityLivingBase)result.entityHit).getMaxHealth()
+                                * (this.getUpgraded() ? 1.0F : 0.9F));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(mk1).unwrap();
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.9));
+        assert_eq!(profile.rules[0].upgraded_true_damage_multiplier, Some(1.0));
+        let mk2 = r#"
+            class EntityInfinityTridentMK2 {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null) {
+                        IMaxAttack.dealTrueDamage(this, (EntityLivingBase)result.entityHit,
+                            ((EntityLivingBase)result.entityHit).getMaxHealth() * 1.0F,
+                            Arrays.asList("Aquatic"));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(mk2).unwrap();
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(1.0));
+        assert_eq!(profile.rules[0].damage_classes, vec!["Aquatic"]);
+        let projectile = ProjectileRecord {
+            id: "infinity_trident".into(),
+            class_name: "EntityInfinityTrident".into(),
+            source_path: "EntityInfinityTrident.java".into(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses())"));
+        assert!(java.contains("public void setUpgraded()"));
+        assert!(java.contains("public boolean getUpgraded()"));
+    }
+
 }
