@@ -172,6 +172,8 @@ pub struct NativeProjectilePlan {
     pub registry_name: String,
     pub source_class: String,
     pub bound_item: Option<String>,
+    #[serde(default)]
+    pub bound_items: Vec<String>,
     pub generated_as: String,
     pub warnings: Vec<String>,
 }
@@ -326,6 +328,98 @@ struct ProjectileRecord {
     class_name: String,
     source_path: String,
     bound_item: Option<String>,
+    bound_items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProjectileLaunchProfile {
+    shot_count: u32,
+    velocity: f32,
+    inaccuracy: f32,
+    cooldown_ticks: u32,
+}
+
+fn parse_projectile_number(value: &str) -> Option<f32> {
+    value.trim()
+        .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+        .parse::<f32>().ok()
+        .filter(|number| number.is_finite() && *number >= 0.0 && *number <= 1024.0)
+}
+
+/// Recover generic hand-fired projectile parameters from a legacy item-use
+/// method. Only direct volley, launch-heading and cooldown facts are carried.
+fn projectile_launch_profile(source_text: &str) -> ProjectileLaunchProfile {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let fallback = ProjectileLaunchProfile {
+        shot_count: 1,
+        velocity: 1.5,
+        inaccuracy: 1.0,
+        cooldown_ticks: 10,
+    };
+    let Some(method) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
+    ).ok().and_then(|regex| regex.find(&source)) else {
+        return fallback;
+    };
+    let Some(signature_open) = method.end().checked_sub(1) else { return fallback; };
+    let Ok((_, signature_end)) = crate::source::java::extract_balanced(
+        &source, signature_open, '(', ')'
+    ) else { return fallback; };
+    let Some(body_open) = source[signature_end..].find('{').map(|offset| signature_end + offset) else {
+        return fallback;
+    };
+    let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}') else {
+        return fallback;
+    };
+
+    let mut profile = fallback;
+    if let Some(count) = crate::regex_cache::cached_regex(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok().and_then(|regex| regex.captures(&body))
+        .and_then(|capture| capture.get(1))
+        .and_then(|capture| capture.as_str().parse::<u32>().ok())
+        .filter(|count| (1..=128).contains(count)) {
+        profile.shot_count = count;
+    }
+
+    if let Some(heading) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_184538_a|shootFromRotation)\s*\("
+    ).ok().and_then(|regex| regex.find(&body)) {
+        if let Some(open) = heading.end().checked_sub(1) {
+            if let Ok((arguments, _)) = crate::source::java::extract_balanced(
+                &body, open, '(', ')'
+            ) {
+                let arguments = crate::source::java::split_top_level(&arguments, ',');
+                if let Some(value) = arguments.get(4).and_then(|value| parse_projectile_number(value)) {
+                    profile.velocity = value.clamp(0.05, 16.0);
+                }
+                if let Some(value) = arguments.get(5).and_then(|value| parse_projectile_number(value)) {
+                    profile.inaccuracy = value.clamp(0.0, 64.0);
+                }
+            }
+        }
+    }
+
+    if let Some(cooldown) = crate::regex_cache::cached_regex(
+        r"(?is)\bgetCooldown\s*\([^)]*\)\s*\{"
+    ).ok().and_then(|regex| regex.find(&source)) {
+        if let Some(open) = source[cooldown.start()..cooldown.end()].rfind('{')
+            .map(|offset| cooldown.start() + offset) {
+            if let Ok((cooldown_body, _)) = crate::source::java::extract_balanced(
+                &source, open, '{', '}'
+            ) {
+                if let Some(milliseconds) = crate::regex_cache::cached_regex(
+                    r"(?is)\breturn\s+(\d+)\s*;"
+                ).ok().and_then(|regex| regex.captures(&cooldown_body))
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|capture| capture.as_str().parse::<u32>().ok())
+                    .filter(|value| *value <= 600_000) {
+                    profile.cooldown_ticks = milliseconds.saturating_add(49) / 50;
+                }
+            }
+        }
+    }
+    profile
 }
 
 fn generated_projectile_class(projectile: &ProjectileRecord) -> String {
@@ -991,7 +1085,7 @@ pub fn port_to_neoforge(
     }
     for item in &mut item_records {
         item.projectile_entity = native_projectile_records.iter()
-            .find(|projectile| projectile.bound_item.as_deref() == Some(item.id.as_str()))
+            .find(|projectile| projectile.bound_items.iter().any(|item_id| item_id == &item.id))
             .map(|projectile| projectile.id.clone());
     }
     let creative_tab_catalog = CreativeTabCatalog::load(roots);
@@ -1032,7 +1126,8 @@ pub fn port_to_neoforge(
             registry_name: projectile.id.clone(),
             source_class: projectile.class_name.clone(),
             bound_item: projectile.bound_item.clone(),
-            generated_as: "native ThrowableItemProjectile with ThrownItemRenderer and generated launcher for a linked registered item".to_owned(),
+            bound_items: projectile.bound_items.clone(),
+            generated_as: "native ThrowableItemProjectile with ThrownItemRenderer and source-configured launchers for linked registered items".to_owned(),
             warnings,
         }
     }).collect();
@@ -4230,6 +4325,7 @@ fn generate_projectile_launcher_java(
     let components: Vec<String> = item.lore.iter()
         .flat_map(|line| lore_component_expressions(line))
         .collect();
+    let profile = projectile_launch_profile(&item.source_text);
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
@@ -4265,16 +4361,27 @@ public class {class_name} extends Item {{
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
         if (!level.isClientSide) {{
-            {projectile_class} projectile = new {projectile_class}(
-                ModEntities.{entity_field}.get(), player, level
-            );
-            projectile.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.5F, 1.0F);
-            level.addFreshEntity(projectile);
-            player.getCooldowns().addCooldown(this, 10);
+            for (int shot = 0; shot < {shot_count}; shot++) {{
+                {projectile_class} projectile = new {projectile_class}(
+                    ModEntities.{entity_field}.get(), player, level
+                );
+                projectile.shootFromRotation(
+                    player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
+                );
+                level.addFreshEntity(projectile);
+            }}
+            if ({cooldown_ticks} > 0) {{
+                player.getCooldowns().addCooldown(this, {cooldown_ticks});
+            }}
         }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
-"#));
+"#,
+        shot_count=profile.shot_count,
+        velocity=profile.velocity,
+        inaccuracy=profile.inaccuracy,
+        cooldown_ticks=profile.cooldown_ticks
+    ));
     if !components.is_empty() {
         source.push_str(r#"
     @Override
@@ -5080,11 +5187,15 @@ fn collect_native_projectiles(
         candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         candidates.dedup_by(|a, b| a.1 == b.1);
 
+        let bound_items = candidates.iter()
+            .map(|(_, item_id)| item_id.clone())
+            .collect::<Vec<_>>();
         records.push(ProjectileRecord {
             id,
             class_name: source.class_name.clone(),
             source_path: source.source_path.clone(),
-            bound_item: candidates.first().map(|(_, item_id)| item_id.clone()),
+            bound_item: bound_items.first().cloned(),
+            bound_items,
         });
     }
     records.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
@@ -10878,3 +10989,109 @@ mod sequence_gui_tests {
     }
 }
 
+
+#[cfg(test)]
+mod projectile_launcher_profile_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_single_and_multishot_projectile_profiles() {
+        let ink_gun = r#"
+            public class ItemInkGun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                        playerIn.field_70177_z, 0.0F, 1.0F, 0.0F);
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 800; }
+            }
+        "#;
+        let shotgun = r#"
+            public class ItemInkShotgun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 5; ++i) {
+                        EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                            playerIn.field_70177_z, 0.0F, 1.0F, 15.0F);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let knives = r#"
+            public class ItemKnifeGun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 8; ++i) {
+                        EntityLaunchedKnife shot = new EntityLaunchedKnife(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                            playerIn.field_70177_z, 0.0F, 2.5F, 10.0F);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let gun = projectile_launch_profile(ink_gun);
+        assert_eq!(gun.shot_count, 1);
+        assert_eq!(gun.velocity, 1.0);
+        assert_eq!(gun.inaccuracy, 0.0);
+        assert_eq!(gun.cooldown_ticks, 16);
+        let spread = projectile_launch_profile(shotgun);
+        assert_eq!(spread.shot_count, 5);
+        assert_eq!(spread.inaccuracy, 15.0);
+        assert_eq!(spread.cooldown_ticks, 20);
+        let knife = projectile_launch_profile(knives);
+        assert_eq!(knife.shot_count, 8);
+        assert_eq!(knife.velocity, 2.5);
+        assert_eq!(knife.inaccuracy, 10.0);
+        assert_eq!(knife.cooldown_ticks, 20);
+    }
+
+    #[test]
+    fn generated_launcher_uses_source_recovered_multishot_and_cooldown() {
+        let source = r#"
+            public class ItemInkShotgun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 5; ++i) {
+                        EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, 0, 0, 0, 1.0F, 15.0F);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let item = ItemRecord {
+            id: "ink_shotgun".into(),
+            class_name: "ItemInkShotgun".into(),
+            source_path: "ItemInkShotgun.java".into(),
+            source_text: source.into(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: vec![],
+            projectile_entity: Some("ink_shot".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: vec![],
+        };
+        let projectile = ProjectileRecord {
+            id: "ink_shot".into(),
+            class_name: "EntityInkShot".into(),
+            source_path: "EntityInkShot.java".into(),
+            bound_item: Some("ink_gun".into()),
+            bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
+        };
+        let java = generate_projectile_launcher_java(
+            "com.example", "ProjectileLauncherInkShotgun", &item, &projectile
+        );
+        assert!(java.contains("shot < 5"));
+        assert!(java.contains("1F, 15F"));
+        assert!(java.contains("addCooldown(this, 20)"));
+    }
+}
