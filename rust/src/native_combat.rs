@@ -39,6 +39,8 @@ pub struct NativePotionDamageRule {
     pub minimum_multiplier: Option<f32>,
     pub deny_damage: bool,
     pub consume_effect: bool,
+    pub lethal_guard: bool,
+    pub lethal_guard_duration_ticks: Option<u32>,
     pub secondary_true_damage_base: Option<f32>,
     pub secondary_true_damage_per_level: Option<f32>,
 }
@@ -1145,6 +1147,16 @@ pub fn discover_potion_damage_rules(
     let zero_damage = Regex::new(r"(?is)(?:newDmg|newDamage)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
     let secondary_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").unwrap();
     let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184596_c)\s*\(").unwrap();
+    let guard_health_check = Regex::new(
+        r"(?is)damages*/s*2(?:.0)?F?s*>s*[A-Za-z_$][A-Za-z0-9_$]*s*.s*(?:getHealth|func_110143_aJ)s*("
+    ).unwrap();
+    let guard_charge_check = Regex::new(r"(?is)amps*>s*0").unwrap();
+    let guard_restore = Regex::new(
+        r"(?is)(?:setHealth|func_70606_j)s*([^;]*(?:getMaxHealth|func_110138_aP)s*("
+    ).unwrap();
+    let guard_reapply = Regex::new(
+        r"(?is)news+PotionEffects*([^,]+,s*(d+)s*,s*amps*-s*1s*)"
+    ).unwrap();
 
     let parse_a = |block: &str| -> Option<(f32, f32)> {
         linear_a.captures(block).and_then(|m| Some((
@@ -1178,23 +1190,32 @@ pub fn discover_potion_damage_rules(
                     let Some(entity_var) = capture.get(1).map(|v| v.as_str().to_ascii_lowercase()) else { continue; };
                     let Some(field) = capture.get(2).map(|v| v.as_str()) else { continue; };
                     let Some(registry_name) = effect_fields.get(field) else { continue; };
-                    let applies_to_attacker = entity_var.contains("attacker") || entity_var.contains("source");
-                    let applies_to_target = entity_var.contains("target") || entity_var.contains("victim");
-                    if !applies_to_attacker && !applies_to_target { continue; }
-
                     let open = full.end().saturating_sub(1);
                     let Ok((block, _)) = crate::source::java::extract_balanced(&method_body, open, '{', '}') else { continue; };
+                    let lethal_guard = guard_health_check.is_match(&block)
+                        && guard_charge_check.is_match(&block)
+                        && guard_restore.is_match(&block)
+                        && consume.is_match(&block)
+                        && guard_reapply.is_match(&block);
+                    let applies_to_attacker = entity_var.contains("attacker") || entity_var.contains("source");
+                    let applies_to_target = entity_var.contains("target") || entity_var.contains("victim")
+                        || (lethal_guard && entity_var.contains("player"));
+                    if !applies_to_attacker && !applies_to_target { continue; }
                     let offset = level_offset.captures(&block)
                         .and_then(|m| m.get(1))
                         .and_then(|v| v.as_str().parse::<f32>().ok())
                         .unwrap_or(0.0);
                     let linear = parse_a(&block).or_else(|| parse_b(&block));
-                    let deny_damage = zero_damage.is_match(&block);
+                    let deny_damage = zero_damage.is_match(&block) && !lethal_guard;
                     let has_secondary_damage = secondary_call.is_match(&block);
-                    if !deny_damage && linear.is_none() { continue; }
+                    if !deny_damage && linear.is_none() && !lethal_guard { continue; }
                     if has_secondary_damage && !deny_damage { continue; }
 
-                    let (base_multiplier, per_level_multiplier) = linear.unwrap_or((0.0, 0.0));
+                    let (base_multiplier, per_level_multiplier) = linear
+                        .unwrap_or(if lethal_guard { (0.5, 0.0) } else { (0.0, 0.0) });
+                    let lethal_guard_duration_ticks = guard_reapply.captures(&block)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<u32>().ok());
                     let minimum_multiplier = min_clamp.captures(&block)
                         .and_then(|m| m.get(1))
                         .and_then(|v| v.as_str().parse::<f32>().ok());
@@ -1208,6 +1229,8 @@ pub fn discover_potion_damage_rules(
                         minimum_multiplier,
                         deny_damage,
                         consume_effect: consume.is_match(&block),
+                        lethal_guard,
+                        lethal_guard_duration_ticks,
                         secondary_true_damage_base: secondary.map(|v| v.0),
                         secondary_true_damage_per_level: secondary.map(|v| v.1),
                     });
@@ -3675,6 +3698,51 @@ mod tests {
         assert_eq!(effects[0].duration_ticks, 200);
         assert!(effects[0].increment_existing);
         assert_eq!(effects[0].maximum_amplifier, Some(9));
+    }
+
+    #[test]
+    fn recovers_health_restoring_effect_charge_as_a_lethal_damage_guard() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                static Potion SUPERCHARGED = new PotionBasic("supercharged", true, 0xFFFFFF, 0, 0);
+            }
+        "#).unwrap();
+        fs::write(dir.path().join("Combat.java"), r#"
+            class Combat {
+                float performTrueReduction(Player playerIn, float damage) {
+                    float newDamage = damage;
+                    if (playerIn.func_70644_a(PotionInit.SUPERCHARGED)) {
+                        int amp = playerIn.func_70660_b(PotionInit.SUPERCHARGED).func_76458_c();
+                        if (damage / 2.0F > playerIn.func_110143_aJ() && amp > 0) {
+                            newDamage = 0.0F;
+                            playerIn.func_70606_j(playerIn.func_110138_aP());
+                            playerIn.func_184589_d(PotionInit.SUPERCHARGED);
+                            playerIn.func_70690_d(new PotionEffect(PotionInit.SUPERCHARGED, 72000, amp - 1));
+                        } else {
+                            newDamage = damage / 2.0F;
+                        }
+                    }
+                    return newDamage;
+                }
+            }
+        "#).unwrap();
+
+        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()], &BTreeMap::new());
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.effect_registry_name, "supercharged");
+        assert!(!rule.applies_to_attacker);
+        assert!(rule.lethal_guard);
+        assert!(!rule.deny_damage);
+        assert_eq!(rule.base_multiplier, 0.5);
+        assert_eq!(rule.lethal_guard_duration_ticks, Some(72000));
+
+        let java = generate_damage_policy_registry_java("com.example", "ported", &rules);
+        assert!(java.contains("context.amount() * 0.5F > target.getHealth()"));
+        assert!(java.contains("target.setHealth(target.getMaxHealth())"));
+        assert!(java.contains("target.removeEffect(effect.getEffect())"));
+        assert!(java.contains("new MobEffectInstance(effect.getEffect(), 72000, effect.getAmplifier() - 1)"));
     }
 
     #[test]
