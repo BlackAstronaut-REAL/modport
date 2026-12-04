@@ -912,11 +912,20 @@ pub fn port_to_neoforge(
         Ok(index) => {
             let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
             if let Some(combat) = native_combat.as_mut() {
-                combat.biome_damage_classes =
+                let mut biome_damage_classes =
                     crate::native_combat::discover_biome_damage_classes(roots, &biomes);
+                let compiled_biome_damage_classes =
+                    crate::native_combat::discover_compiled_biome_damage_classes(&graph.class_files, &biomes);
+                for recovered in compiled_biome_damage_classes {
+                    if !biome_damage_classes.iter().any(|existing| existing.biome_slug == recovered.biome_slug) {
+                        biome_damage_classes.push(recovered);
+                    }
+                }
+                biome_damage_classes.sort_by(|left, right| left.biome_slug.cmp(&right.biome_slug));
+                combat.biome_damage_classes = biome_damage_classes;
                 if !combat.biome_damage_classes.is_empty() {
                     warnings.push(format!(
-                        "Recovered damage-class allowlists for {} biome(s) from source-backed allowedTypes() behavior.",
+                        "Recovered damage-class allowlists for {} biome(s) from source and compiled return-value behavior.",
                         combat.biome_damage_classes.len()
                     ));
                 }
