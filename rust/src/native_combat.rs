@@ -90,6 +90,18 @@ pub struct NativeHotbarDamageChargeRule {
     pub charge_per_max_health_percent: f32,
     #[serde(default)]
     pub bound_target_tag: Option<String>,
+    #[serde(default)]
+    pub bound_target_name_tag: Option<String>,
+    #[serde(default)]
+    pub heal_to_full_on_use: bool,
+    #[serde(default)]
+    pub area_attack_divisor: Option<u32>,
+    #[serde(default)]
+    pub area_attack_multiplier: Option<f32>,
+    #[serde(default)]
+    pub area_radius: Option<[f32; 3]>,
+    #[serde(default)]
+    pub bind_target_on_attack: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1250,12 +1262,86 @@ pub fn discover_hotbar_damage_charge_items(
                 let bound_target_tag = binding_tag.captures(&body)
                     .and_then(|capture| capture.get(1))
                     .map(|value| value.as_str().to_owned());
+
+                let charge_key_pattern = regex::escape(&charge_tag);
+                let maximum_literal = java_float_literal(maximum_charge);
+                let full_charge_check = Regex::new(&format!(
+                    r#"(?is)(?:getFloat|func_74760_g)\s*\(\s*"{charge_key_pattern}"\s*\)\s*==\s*{}[fF]?"#,
+                    regex::escape(maximum_literal.trim_end_matches('F'))
+                )).unwrap();
+                let heal_pattern = Regex::new(
+                    r"(?is)(?:setHealth|func_70606_j)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\("
+                ).unwrap();
+                let radius_pattern = Regex::new(
+                    r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*\)"
+                ).unwrap();
+                let bind_target_write = Regex::new(
+                    r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID)\s*\(\s*\)\s*\)"#
+                ).unwrap();
+                let name_write = Regex::new(
+                    r#"(?is)(?:putString|func_74778_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getDisplayNameString|getName)\s*\(\s*\)\s*(?:\.getString\s*\(\s*\))?\s*\)"#
+                ).unwrap();
+                let mut heal_to_full_on_use = false;
+                let mut area_attack = None;
+                let mut bind_target_on_attack = false;
+                let mut bound_target_name_tag = None;
+                for (method_name, method_body) in source_method_bodies(&item.source_text) {
+                    let method_name_lower = method_name.to_ascii_lowercase();
+                    if !full_charge_check.is_match(&method_body) { continue; }
+                    let use_method = method_name_lower.contains("77659")
+                        || method_name_lower == "use"
+                        || method_name_lower.contains("itemuse");
+                    if use_method {
+                        if heal_pattern.is_match(&method_body) {
+                            heal_to_full_on_use = true;
+                        }
+                        if method_body.contains("func_70093_af") || method_body.contains("isShiftKeyDown") {
+                            if let (Some((divisor, multiplier)), Some(radius)) = (
+                                source_max_health_attack_parameters(&method_body),
+                                radius_pattern.captures(&method_body),
+                            ) {
+                                let parsed_radius = [
+                                    radius.get(1).and_then(|value| value.as_str().parse::<f32>().ok()),
+                                    radius.get(2).and_then(|value| value.as_str().parse::<f32>().ok()),
+                                    radius.get(3).and_then(|value| value.as_str().parse::<f32>().ok()),
+                                ];
+                                if let [Some(x), Some(y), Some(z)] = parsed_radius {
+                                    if [x, y, z].iter().all(|value| value.is_finite() && *value >= 0.0 && *value <= 256.0) {
+                                        area_attack = Some((divisor, multiplier, [x, y, z]));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if method_name_lower.contains("leftclickentity")
+                        || (bind_target_write.is_match(&method_body)
+                            && (method_body.contains("hasUniqueId") || method_body.contains("hasUUID"))
+                            && method_body.contains(&charge_tag))
+                    {
+                        if let Some(capture) = bind_target_write.captures(&method_body) {
+                            let key = capture.get(1).map(|value| value.as_str().to_owned());
+                            if key.as_deref() == bound_target_tag.as_deref() {
+                                bind_target_on_attack = true;
+                                bound_target_name_tag = name_write.captures(&method_body)
+                                    .and_then(|capture| capture.get(1))
+                                    .map(|value| value.as_str().to_owned());
+                            }
+                        }
+                    }
+                }
+
                 discovered.entry(id.clone()).or_insert(NativeHotbarDamageChargeRule {
                     registry_name: id,
                     charge_tag,
                     maximum_charge,
                     charge_per_max_health_percent: per_health,
                     bound_target_tag,
+                    bound_target_name_tag,
+                    heal_to_full_on_use,
+                    area_attack_divisor: area_attack.map(|action| action.0),
+                    area_attack_multiplier: area_attack.map(|action| action.1),
+                    area_radius: area_attack.map(|action| action.2),
+                    bind_target_on_attack,
                 });
             }
         }
@@ -4238,7 +4324,31 @@ mod tests {
         let items = vec![NativeHeldItemReductionInput {
             registry_name: "echo_vessel".to_owned(),
             class_name: "ItemEchoVessel".to_owned(),
-            source_text: String::new(),
+            source_text: r#"
+                class ItemEchoVessel {
+                    public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        if (player.getHeldItem(hand).getTagCompound().getFloat("stored_charge") == 100.0F) {
+                            if (player.isSneaking()) {
+                                for (EntityLivingBase found : world.getEntitiesWithinAABB(EntityLivingBase.class,
+                                        player.getBoundingBox().inflate(20.0F, 10.0F, 20.0F))) {
+                                    if (found != player) IMaxAttack.dealMaxHealth(player, found, 10, 7.0F);
+                                }
+                            } else player.setHealth(player.getMaxHealth());
+                        }
+                        return super.use(world, player, hand);
+                    }
+                    public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player, Entity entity) {
+                        if (!stack.getTagCompound().hasUUID("bound_player")
+                                && stack.getTagCompound().getFloat("stored_charge") == 100.0F) {
+                            stack.getTagCompound().putUUID("bound_player", entity.getUUID());
+                            stack.getTagCompound().putString("bound_name", entity.getName().getString());
+                            stack.getTagCompound().putFloat("stored_charge", 0.0F);
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            "#.to_owned(),
         }];
         let rules = discover_hotbar_damage_charge_items(&items, &[dir.path().to_path_buf()]);
         assert_eq!(rules.len(), 1);
@@ -4247,6 +4357,12 @@ mod tests {
         assert_eq!(rules[0].maximum_charge, 100.0);
         assert_eq!(rules[0].charge_per_max_health_percent, 50.0);
         assert_eq!(rules[0].bound_target_tag.as_deref(), Some("bound_player"));
+        assert_eq!(rules[0].bound_target_name_tag.as_deref(), Some("bound_name"));
+        assert!(rules[0].heal_to_full_on_use);
+        assert_eq!(rules[0].area_attack_divisor, Some(10));
+        assert_eq!(rules[0].area_attack_multiplier, Some(7.0));
+        assert_eq!(rules[0].area_radius, Some([20.0, 10.0, 20.0]));
+        assert!(rules[0].bind_target_on_attack);
 
         let java = generate_hotbar_damage_charge_java("com.example.ported", "ported", &rules);
         assert!(java.contains("getMaxHealth() * 50.0F"));
