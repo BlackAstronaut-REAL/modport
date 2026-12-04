@@ -321,6 +321,25 @@ pub fn write_native_combat(
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
+
+        // The registry generator runs before compiled biome allowlists are discovered.
+        // Wire the bootstrap here as well so late-recovered policies are not inert.
+        let entrypoint = output_root.join("src/main/java").join(package.replace('.', "/")).join("NeoForgeMod.java");
+        if entrypoint.is_file() {
+            let mut source = fs::read_to_string(&entrypoint)?;
+            let import = format!("import {package}.combat.DamagePolicyBootstrap;\\n");
+            if !source.contains(&import) {
+                let package_line = format!("package {package};\\n");
+                source = source.replacen(&package_line, &format!("{package_line}\\n{import}"), 1);
+            }
+            if !source.contains("DamagePolicyBootstrap.register();") {
+                let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
+                let position = source.find(constructor)
+                    .ok_or_else(|| anyhow::anyhow!("Could not locate NeoForgeMod constructor for damage policy registration"))?;
+                source.insert_str(position + constructor.len(), "\\n        DamagePolicyBootstrap.register();");
+            }
+            fs::write(&entrypoint, source)?;
+        }
     }
     let mut generated_resources = Vec::new();
     let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
