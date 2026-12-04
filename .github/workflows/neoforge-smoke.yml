@@ -252,6 +252,17 @@ jobs:
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/EntityRegistry.java")
 
+          @'
+          class SmokeDamageSource extends DamageSource {
+              public SmokeDamageSource(String type) {
+                  super("smoke_mod." + type);
+              }
+          }
+          class DamageInit {
+              public static final DamageSource TEST = new SmokeDamageSource("test_damage");
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/DamageInit.java")
+
           $shadowSeaFixture = Join-Path $env:GITHUB_WORKSPACE "rust/tests/fixtures/lost_infinity_shadow_sea"
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "compiled") "*") -Destination $source -Recurse -Force
           Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "decompiled") "*") -Destination $source -Recurse -Force
@@ -325,6 +336,15 @@ jobs:
           if (!(Test-Path $statusPath)) { throw "The converter did not write modport/port-status.json." }
           $status = Get-Content -Raw $statusPath | ConvertFrom-Json
           if ($status.converted.items -lt 1) { throw "Smoke port did not register its sample item." }
+          $combatRoot = Join-Path $output "src/main/java/com/modport/smoke_mod/combat"
+          $combatDamage = Join-Path $combatRoot "CombatDamage.java"
+          $equipmentDamage = Join-Path $combatRoot "EquipmentDamageReduction.java"
+          if (!(Test-Path $combatDamage) -or !(Test-Path $equipmentDamage)) {
+              throw "Named custom damage did not generate the shared combat runtime and equipment adapter."
+          }
+          if ((Get-Content -Raw $combatDamage) -notmatch 'EquipmentDamageReduction\.apply\(target, amount, result\)') {
+              throw "Max-health damage is not routed through the generated equipment mitigation adapter."
+          }
           if ($status.converted.blocks -lt 3) { throw "Smoke port did not register its sample blocks, GUI block, and falling block." }
           if ($status.converted.fluids -lt 1) { throw "Smoke port did not recover the registered legacy acid fluid." }
           $nativeBlocksPath = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java"
