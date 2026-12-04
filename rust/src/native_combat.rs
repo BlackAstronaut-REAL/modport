@@ -725,12 +725,24 @@ public final class DamagePolicyRegistry {{
         LivingEntity target, Entity attacker, String damageType, Set<String> classifications, float amount
     ) {{}}
 
-    public record DamageDecision(boolean allowed, float amount, String reason) {{
+    public record DamageDecision(
+        boolean allowed, float amount, String reason, float reductionAmount, float amplificationAmount
+    ) {{
         public static DamageDecision allow(float amount) {{
-            return new DamageDecision(amount > 0.0F, Math.max(0.0F, amount), "");
+            return new DamageDecision(amount > 0.0F, Math.max(0.0F, amount), "", 0.0F, 0.0F);
         }}
         public static DamageDecision deny(String reason) {{
-            return new DamageDecision(false, 0.0F, reason == null ? "blocked by policy" : reason);
+            return new DamageDecision(false, 0.0F, reason == null ? "blocked by policy" : reason, 0.0F, 0.0F);
+        }}
+        /** Scale the amount while recording how much was reduced or amplified. */
+        public static DamageDecision scale(DamageContext context, float multiplier) {{
+            if (context == null || !Float.isFinite(multiplier) || multiplier < 0.0F) {{
+                return deny("invalid damage multiplier");
+            }}
+            float before = Math.max(0.0F, context.amount());
+            float after = Math.max(0.0F, before * multiplier);
+            return new DamageDecision(after > 0.0F, after, after > 0.0F ? "" : "damage reduced to zero",
+                Math.max(0.0F, before - after), Math.max(0.0F, after - before));
         }}
     }}
 
@@ -810,13 +822,19 @@ public final class DamagePolicyRegistry {{
         }}
 
         DamageContext context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), intendedDamage);
+        float totalReduction = 0.0F;
+        float totalAmplification = 0.0F;
         DamageDecision decision = apply(GLOBAL_POLICIES, context);
         if (!decision.allowed()) return decision;
+        totalReduction += decision.reductionAmount();
+        totalAmplification += decision.amplificationAmount();
         context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
 
         if (damageType != null) {{
             decision = apply(DAMAGE_TYPE_POLICIES.get(damageType), context);
             if (!decision.allowed()) return decision;
+            totalReduction += decision.reductionAmount();
+            totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
         }}
 
@@ -826,26 +844,37 @@ public final class DamagePolicyRegistry {{
             if (originBiome != null) {{
                 decision = apply(ATTACKER_BIOME_POLICIES.get(originBiome), context);
                 if (!decision.allowed()) return decision;
+                totalReduction += decision.reductionAmount();
+                totalAmplification += decision.amplificationAmount();
                 context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
             }}
             ResourceLocation attackerId = BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType());
             decision = apply(ATTACKER_POLICIES.get(attackerId), context);
             if (!decision.allowed()) return decision;
+            totalReduction += decision.reductionAmount();
+            totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
         }}
 
         if (biomeKey != null) {{
             decision = apply(BIOME_POLICIES.get(biomeKey), context);
             if (!decision.allowed()) return decision;
+            totalReduction += decision.reductionAmount();
+            totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
         }}
 
         ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
-        return apply(ENTITY_POLICIES.get(entityId), context);
+        decision = apply(ENTITY_POLICIES.get(entityId), context);
+        if (!decision.allowed()) return decision;
+        return new DamageDecision(true, decision.amount(), "", totalReduction + decision.reductionAmount(),
+            totalAmplification + decision.amplificationAmount());
     }}
 
     private static DamageDecision apply(List<DamagePolicy> policies, DamageContext context) {{
         float amount = context.amount();
+        float totalReduction = 0.0F;
+        float totalAmplification = 0.0F;
         if (policies == null) return DamageDecision.allow(amount);
         for (DamagePolicy policy : policies) {{
             DamageDecision decision = policy.evaluate(new DamageContext(
@@ -855,9 +884,11 @@ public final class DamagePolicyRegistry {{
                 return decision == null ? DamageDecision.deny("damage policy returned no decision") : decision;
             }}
             amount = decision.amount();
+            totalReduction += decision.reductionAmount();
+            totalAmplification += decision.amplificationAmount();
             if (amount <= 0.0F) return DamageDecision.deny("damage reduced to zero by policy");
         }}
-        return DamageDecision.allow(amount);
+        return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
     }}
 }}
 "#)
@@ -936,6 +967,8 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
+        result.addReduction(decision.reductionAmount());
+        result.addAmplification(decision.amplificationAmount());
         amount = decision.amount();
 
         Holder<DamageType> type = target.level().registryAccess()
@@ -964,6 +997,8 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
+        result.addReduction(decision.reductionAmount());
+        result.addAmplification(decision.amplificationAmount());
         amount = decision.amount();
         ResourceKey<DamageType> key = ResourceKey.create(
             Registries.DAMAGE_TYPE,
@@ -1250,6 +1285,10 @@ mod tests {
         assert!(result.contains("damageClassifications"));
         assert!(java.contains("DamagePolicyRegistry.evaluate"));
         let policies = generate_damage_policy_registry_java("com.example.ported");
+        assert!(policies.contains("DamageDecision scale(DamageContext context, float multiplier)"));
+        assert!(policies.contains("totalReduction += decision.reductionAmount()"));
+        assert!(policies.contains("result.addReduction(decision.reductionAmount())"));
+        assert!(policies.contains("result.addAmplification(decision.amplificationAmount())"));
         assert!(policies.contains("registerGlobalPolicy"));
         assert!(policies.contains("registerDamageTypePolicy"));
         assert!(policies.contains("registerAttackerPolicy"));
