@@ -3741,7 +3741,8 @@ fn write_native_registries(
                 let class_name = max_health_attack_item_class_name(&item.id);
                 let source = generate_max_health_attack_item_java(
                     package, mod_id, &class_name, &parent_class, rule.divisor, rule.multiplier,
-                    rule.hit_return_value, &rule.post_hit_effects, &rule.health_conditions
+                    rule.hit_return_value, &rule.post_hit_effects, &rule.health_conditions,
+                    rule.health_exchange, rule.health_exchange_target_players_only
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -3796,7 +3797,8 @@ fn write_native_registries(
                 let source = generate_max_health_attack_tool_java(
                     package, mod_id, &class_name, &parent_class, parameters, super_call,
                     rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects,
-                    &rule.health_conditions
+                    &rule.health_conditions, rule.health_exchange,
+                    rule.health_exchange_target_players_only
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4348,6 +4350,8 @@ fn generate_max_health_attack_item_java(
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
     health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    health_exchange: bool,
+    health_exchange_target_players_only: bool,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4359,7 +4363,16 @@ fn generate_max_health_attack_item_java(
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     let condition = max_health_attack_condition_java(health_conditions);
     let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
-    let method_body = if let Some(condition) = condition {
+    let method_body = if health_exchange {
+        let player_guard = if health_exchange_target_players_only {
+            "target instanceof Player"
+        } else {
+            "true"
+        };
+        format!(
+            "        if ({player_guard} && !attacker.level().isClientSide) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+        )
+    } else if let Some(condition) = condition {
         format!(
             "        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
         )
@@ -4374,6 +4387,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import {package}.combat.CombatDamage;
@@ -4403,6 +4417,8 @@ fn generate_max_health_attack_tool_java(
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
     health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    health_exchange: bool,
+    health_exchange_target_players_only: bool,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4414,7 +4430,16 @@ fn generate_max_health_attack_tool_java(
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     let condition = max_health_attack_condition_java(health_conditions);
     let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
-    let method_body = if let Some(condition) = condition {
+    let method_body = if health_exchange {
+        let player_guard = if health_exchange_target_players_only {
+            "target instanceof Player"
+        } else {
+            "true"
+        };
+        format!(
+            "        if ({player_guard} && !attacker.level().isClientSide) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+        )
+    } else if let Some(condition) = condition {
         format!(
             "        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
         )
@@ -4429,6 +4454,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Tier;
 import net.minecraft.world.item.Item;
@@ -4725,6 +4751,7 @@ import net.minecraft.resources.ResourceLocation;
 {formatting_import}import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
 import net.minecraft.world.item.Item;
@@ -5247,6 +5274,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
 
 {item_import}import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -8647,6 +8675,8 @@ mod tests {
             hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
             health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            health_exchange: false,
+            health_exchange_target_players_only: false,
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
@@ -8664,7 +8694,8 @@ mod tests {
             &crate::native_combat::NativeMaxHealthAttackHealthConditions {
                 target_health_max_fraction: Some(0.5),
                 ..Default::default()
-            }
+            },
+            false, false
         );
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
