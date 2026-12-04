@@ -3701,7 +3701,7 @@ fn write_native_registries(
             {
                 let class_name = max_health_attack_item_class_name(&item.id);
                 let source = generate_max_health_attack_item_java(
-                    package, mod_id, &class_name, &parent_class, rule.divisor,
+                    package, mod_id, &class_name, &parent_class, rule.divisor, rule.multiplier,
                     rule.hit_return_value, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
@@ -3756,7 +3756,7 @@ fn write_native_registries(
                 let class_name = max_health_attack_item_class_name(&tool.id);
                 let source = generate_max_health_attack_tool_java(
                     package, mod_id, &class_name, &parent_class, parameters, super_call,
-                    rule.divisor, rule.hit_return_value, &rule.post_hit_effects
+                    rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4271,6 +4271,7 @@ fn generate_max_health_attack_item_java(
     class_name: &str,
     parent_class: &str,
     divisor: u32,
+    multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
@@ -4294,7 +4295,7 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});
         if (result.didSuccessfulHit()) {{
 {effect_code}        }}
         return {hit_return_value};
@@ -4311,6 +4312,7 @@ fn generate_max_health_attack_tool_java(
     parameters: &str,
     super_call: &str,
     divisor: u32,
+    multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
@@ -8553,11 +8555,11 @@ mod tests {
 
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
-            "net.minecraft.world.item.Item", 4, Some(true), &[]
+            "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[]
         );
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
-        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4)"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4, 1.0F)"));
         assert!(generated.contains("return true;"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
     }
