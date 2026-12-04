@@ -2131,9 +2131,12 @@ pub fn discover_mining_bonus_drops(
     let resolve_item = |field: &str| -> Option<String> {
         let key = compact_legacy_identifier(field);
         registered_items.iter()
-            .find(|item| compact_legacy_identifier(&item.registry_name) == key
-                || compact_legacy_identifier(item.class_name.strip_prefix("Item").unwrap_or(&item.class_name)) == key)
-            .map(|item| item.registry_name.clone())
+            .find(|item| {
+                let registry_path = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name);
+                compact_legacy_identifier(registry_path) == key
+                    || compact_legacy_identifier(item.class_name.strip_prefix("Item").unwrap_or(&item.class_name)) == key
+            })
+            .map(|item| item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned())
     };
 
     let mut rules = Vec::new();
@@ -7635,7 +7638,7 @@ mod tests {
         "#;
         fs::write(dir.path().join("HarvestHooks.java"), source).unwrap();
         let registered_items = vec![
-            NativeHeldItemReductionInput { registry_name: "celestial_miners_pickaxe".into(), class_name: "ItemCelestialMinersPickaxe".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "lostinfinity:celestial_miners_pickaxe".into(), class_name: "ItemCelestialMinersPickaxe".into(), source_text: String::new() },
             NativeHeldItemReductionInput { registry_name: "celestial_diamond".into(), class_name: "ItemCelestialDiamond".into(), source_text: String::new() },
             NativeHeldItemReductionInput { registry_name: "celestial_emerald".into(), class_name: "ItemCelestialEmerald".into(), source_text: String::new() },
             NativeHeldItemReductionInput { registry_name: "celestial_quartz".into(), class_name: "ItemCelestialQuartz".into(), source_text: String::new() },
