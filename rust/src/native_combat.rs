@@ -1315,7 +1315,9 @@ pub fn discover_hotbar_damage_charge_items(
                     }
                     if method_name_lower.contains("leftclickentity")
                         || (bind_target_write.is_match(&method_body)
-                            && (method_body.contains("hasUniqueId") || method_body.contains("hasUUID"))
+                            && (method_body.contains("hasUniqueId")
+                                || method_body.contains("hasUUID")
+                                || method_body.contains("func_186855_b"))
                             && method_body.contains(&charge_tag))
                     {
                         if let Some(capture) = bind_target_write.captures(&method_body) {
