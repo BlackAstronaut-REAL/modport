@@ -824,7 +824,7 @@ fn source_max_health_attack_divisor(body: &str) -> Option<u32> {
 }
 
 fn source_hit_hook_constant_return(body: &str) -> Option<bool> {
-    let returns = Regex::new(r"(?is)\\breturn\\s+(true|false)\\s*;").ok()?;
+    let returns = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
     returns.captures_iter(body).last()
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().eq_ignore_ascii_case("true"))
