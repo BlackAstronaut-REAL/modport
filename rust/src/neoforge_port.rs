@@ -3741,7 +3741,7 @@ fn write_native_registries(
                 let class_name = max_health_attack_item_class_name(&item.id);
                 let source = generate_max_health_attack_item_java(
                     package, mod_id, &class_name, &parent_class, rule.divisor, rule.multiplier,
-                    rule.hit_return_value, &rule.post_hit_effects
+                    rule.hit_return_value, &rule.post_hit_effects, &rule.health_conditions
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -3795,7 +3795,8 @@ fn write_native_registries(
                 let class_name = max_health_attack_item_class_name(&tool.id);
                 let source = generate_max_health_attack_tool_java(
                     package, mod_id, &class_name, &parent_class, parameters, super_call,
-                    rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects
+                    rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects,
+                    &rule.health_conditions
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4304,6 +4305,39 @@ fn generate_max_health_post_hit_effect_java(
     }).collect::<Vec<_>>().join("")
 }
 
+fn java_health_fraction(value: f32) -> String {
+    let mut rendered = format!("{value:.6}");
+    while rendered.contains('.') && rendered.ends_with('0') { rendered.pop(); }
+    if rendered.ends_with('.') { rendered.push('0'); }
+    format!("{rendered}F")
+}
+
+fn max_health_attack_condition_java(
+    conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+) -> Option<String> {
+    let mut predicates = Vec::new();
+    if let Some(value) = conditions.attacker_health_min_fraction {
+        predicates.push(format!("attacker.getHealth() >= attacker.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.attacker_health_max_fraction {
+        predicates.push(format!("attacker.getHealth() <= attacker.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.target_health_min_fraction {
+        predicates.push(format!("target.getHealth() >= target.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.target_health_max_fraction {
+        predicates.push(format!("target.getHealth() <= target.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    (!predicates.is_empty()).then(|| predicates.join(" && "))
+}
+
+fn hit_return_value_value_for_fallback(value: &str) -> String {
+    match value {
+        "true" | "false" => value.to_owned(),
+        _ => "false".to_owned(),
+    }
+}
+
 fn generate_max_health_attack_item_java(
     package: &str,
     mod_id: &str,
@@ -4313,6 +4347,7 @@ fn generate_max_health_attack_item_java(
     multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4322,6 +4357,17 @@ fn generate_max_health_attack_item_java(
     };
     let hit_return_value = hit_return_value.map(|value| value.to_string())
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
+    let condition = max_health_attack_condition_java(health_conditions);
+    let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let method_body = if let Some(condition) = condition {
+        format!(
+            "        if ({condition}) {{\\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n            if (result.didSuccessfulHit()) {{\\n{effect_code}            }}\\n            return {hit_return_value};\\n        }}\\n        return {fallback_return};"
+        )
+    } else {
+        format!(
+            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n        if (result.didSuccessfulHit()) {{\\n{effect_code}        }}\\n        return {hit_return_value};"
+        )
+    };
     format!(r#"package {package}.item;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -4339,10 +4385,7 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});
-        if (result.didSuccessfulHit()) {{
-{effect_code}        }}
-        return {hit_return_value};
+{method_body}
     }}
 }}
 "#)
@@ -4359,6 +4402,7 @@ fn generate_max_health_attack_tool_java(
     multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4368,6 +4412,17 @@ fn generate_max_health_attack_tool_java(
     };
     let hit_return_value = hit_return_value.map(|value| value.to_string())
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
+    let condition = max_health_attack_condition_java(health_conditions);
+    let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let method_body = if let Some(condition) = condition {
+        format!(
+            "        if ({condition}) {{\\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n            if (result.didSuccessfulHit()) {{\\n{effect_code}            }}\\n            return {hit_return_value};\\n        }}\\n        return {fallback_return};"
+        )
+    } else {
+        format!(
+            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\\n        if (result.didSuccessfulHit()) {{\\n{effect_code}        }}\\n        return {hit_return_value};"
+        )
+    };
     format!(r#"package {package}.item;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -4386,10 +4441,7 @@ public class {class_name} extends {parent_class} {{
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
-        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});
-        if (result.didSuccessfulHit()) {{
-{effect_code}        }}
-        return {hit_return_value};
+{method_body}
     }}
 }}
 "#)
@@ -8594,6 +8646,7 @@ mod tests {
             multiplier: 1.0,
             hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
+            health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
@@ -8607,11 +8660,16 @@ mod tests {
 
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
-            "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[]
+            "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions {
+                target_health_max_fraction: Some(0.5),
+                ..Default::default()
+            }
         );
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4, 1.0F)"));
+        assert!(generated.contains("target.getHealth() <= target.getMaxHealth() * 0.5F"));
         assert!(generated.contains("return true;"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
     }
