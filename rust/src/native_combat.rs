@@ -31,6 +31,8 @@ pub struct NativeCombatPlan {
     pub hotbar_damage_charge_items: Vec<NativeHotbarDamageChargeRule>,
     #[serde(default)]
     pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
+    #[serde(default)]
+    pub right_click_max_health_items: Vec<NativeRightClickMaxHealthRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,6 +107,22 @@ pub struct NativeMaxHealthAttackItemRule {
     pub required_stack_boolean_tag: Option<String>,
     #[serde(default)]
     pub mode_toggle_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeRightClickMaxHealthRule {
+    pub registry_name: String,
+    pub divisor: u32,
+    pub range: f32,
+    pub cooldown_ticks: u32,
+    pub target_effect_count_multiplier: bool,
+    #[serde(default)]
+    pub required_stack_boolean_tag: Option<String>,
+    #[serde(default)]
+    pub required_stack_boolean_value: Option<bool>,
+    pub chain_extra_targets: u32,
+    pub chain_radius: f32,
+    pub require_not_sneaking: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -461,6 +479,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 max_health_attack_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
             right_click_true_damage_items: Vec::new(),
+                right_click_max_health_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -489,6 +508,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                right_click_max_health_items: Vec::new(),
 
         })
     }
@@ -756,6 +776,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                right_click_max_health_items: Vec::new(),
 
         }));
     }
@@ -778,6 +799,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                right_click_max_health_items: Vec::new(),
 
         })
     } else {
@@ -1877,6 +1899,125 @@ fn source_right_click_true_damage_rule(
         });
     }
     None
+}
+
+fn source_right_click_max_health_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeRightClickMaxHealthRule> {
+    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let methods = source_method_bodies(&source);
+    let (_, use_body) = methods.iter()
+        .find(|(name, _)| is_legacy_item_use_hook(name))?;
+    let trace_pattern = Regex::new(r"(?is)\bstandardFXTrace\s*\(").ok()?;
+    let trace = trace_pattern.find(use_body)?;
+    let open = trace.end().checked_sub(1)?;
+    let (trace_args, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
+    let trace_args = crate::source::java::split_top_level(&trace_args, ',');
+    let range = trace_args.get(2)?.trim().parse::<f32>().ok()?;
+    if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
+
+    let damage_source = if Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?.is_match(use_body) {
+        use_body.as_str()
+    } else {
+        let helper_name = Regex::new(
+            r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
+        ).ok()?.captures_iter(use_body).find_map(|capture| {
+            let name = capture.get(1)?.as_str();
+            methods.iter().any(|(method, body)| {
+                method == name && Regex::new(r"(?is)\bdealMaxHealth\s*\(")
+                    .is_ok_and(|pattern| pattern.is_match(body))
+            }).then_some(name)
+        })?;
+        methods.iter().find(|(name, _)| name == helper_name)?.1.as_str()
+    };
+
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let mut divisor = None;
+    for call in damage_call.find_iter(damage_source) {
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(damage_source, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        divisor = arguments.get(2).and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|value| *value > 0);
+        if divisor.is_some() { break; }
+    }
+    let divisor = divisor?;
+    let target_effect_count_multiplier = source_max_health_attack_uses_target_effect_count(damage_source);
+
+    let mode_tag = source_stack_boolean_tag(&source, use_body);
+    let required_stack_boolean_value = mode_tag.as_ref().and_then(|_| {
+        let negated = Regex::new(
+            r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)"
+        ).ok()?;
+        let positive = Regex::new(
+            r"(?is)(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)"
+        ).ok()?;
+        if negated.is_match(use_body) { Some(false) }
+        else if positive.is_match(use_body) { Some(true) }
+        else { None }
+    });
+
+    let chain_helper = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;]*\)"
+    ).ok()?.captures_iter(use_body).find_map(|capture| {
+        let name = capture.get(1)?.as_str();
+        methods.iter().any(|(method, body)| {
+            method == name && Regex::new(r"(?is)findChainEnemies|chainFrom|entitiesVisited")
+                .is_ok_and(|pattern| pattern.is_match(body))
+        }).then_some(name)
+    });
+    let (chain_extra_targets, chain_radius) = if let Some(helper) = chain_helper {
+        let body = methods.iter().find(|(name, _)| name == helper)?.1.as_str();
+        let count = Regex::new(r"(?is)<\s*(\d+)\s*;\s*\+\+")
+            .ok()?.captures(body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0 && *value <= 32)?;
+        let radius = Regex::new(
+            r"(?is)func_177982_a\s*\(\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*\)"
+        ).ok()?.captures(body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)
+            .unwrap_or(10.0);
+        (count, radius)
+    } else {
+        (0, 0.0)
+    };
+
+    let cooldown_millis = Regex::new(
+        r"(?is)\bprotected\s+int\s+getCooldown\s*\(\s*\)\s*\{"
+    ).ok()?.captures(&source).and_then(|capture| {
+        let full = capture.get(0)?;
+        let open = full.end().checked_sub(1)?;
+        let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
+        Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+            .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
+    }).unwrap_or(0);
+    let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+    Some(NativeRightClickMaxHealthRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        divisor,
+        range,
+        cooldown_ticks,
+        target_effect_count_multiplier,
+        required_stack_boolean_tag: mode_tag,
+        required_stack_boolean_value,
+        chain_extra_targets,
+        chain_radius,
+        require_not_sneaking: use_body.contains("func_70093_af") || use_body.contains("isShiftKeyDown"),
+    })
+}
+
+/// Recover direct and chained potion-scaled max-health attacks from legacy use
+/// handlers. Chain target limits and stack mode gates remain portable rule data.
+pub fn discover_right_click_max_health_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeRightClickMaxHealthRule> {
+    let mut rules = items.iter().filter_map(source_right_click_max_health_rule)
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
 }
 
 /// Recover player-targeted true-damage ray attacks from legacy right-click
@@ -4591,6 +4732,7 @@ mod tests {
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                right_click_max_health_items: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
@@ -5489,6 +5631,89 @@ mod tests {
             }
         "#;
         assert!(source_max_health_attack_uses_target_effect_count(source));
+    }
+
+    #[test]
+    fn discovers_direct_and_chained_potion_scaled_right_click_weapons() {
+        let cane = NativeHeldItemReductionInput {
+            registry_name: "cane_of_venoms".into(),
+            class_name: "ItemCaneOfVenoms".into(),
+            source_text: r#"
+                class ItemCaneOfVenoms {
+                    ActionResult use(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.getHeldItem(handIn);
+                        if (!this.showDurabilityBar(stack) && !this.isBaneMode(stack)) {
+                            CustomRayTraceResult trace_result = this.standardFXTrace(
+                                worldIn, playerIn, 45, EnumParticleTypes.SMOKE_NORMAL, EntityLivingBase.class);
+                            if (trace_result != null) {
+                                EntityLivingBase target = (EntityLivingBase)trace_result.getResultEntity();
+                                int potion_count = target.getActivePotionEffects().size();
+                                if (potion_count > 0) {
+                                    IMaxAttack.dealMaxHealth(playerIn, target, 10, (float)potion_count);
+                                }
+                            }
+                        }
+                        return super.use(worldIn, playerIn, handIn);
+                    }
+                    private boolean isBaneMode(ItemStack stack) {
+                        return stack.getTagCompound().getBoolean("bane_mode");
+                    }
+                    protected int getCooldown() { return 100; }
+                }
+            "#.into(),
+        };
+        let chain = NativeHeldItemReductionInput {
+            registry_name: "chain_of_venoms".into(),
+            class_name: "ItemChainOfVenoms".into(),
+            source_text: r#"
+                class ItemChainOfVenoms {
+                    private ArrayList<EntityLivingBase> findChainEnemies(EntityLivingBase target, EntityPlayer player, World world) {
+                        ArrayList<EntityLivingBase> hits = new ArrayList();
+                        for (int count = 0; count < 4; ++count) {
+                            AxisAlignedBB box = new AxisAlignedBB(pos.func_177982_a(-10,-10,-10), pos.func_177982_a(10,10,10));
+                        }
+                        return hits;
+                    }
+                    private void dealChainDamage(EntityPlayer player, ArrayList<EntityLivingBase> targets) {
+                        for (EntityLivingBase target : targets) {
+                            int potion_count = target.func_70651_bq().size();
+                            if (potion_count > 0) IMaxAttack.dealMaxHealth(player, target, 10, (float)potion_count);
+                        }
+                    }
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        if (!this.showDurabilityBar(stack) && !playerIn.func_70093_af()) {
+                            CustomRayTraceResult trace = this.standardFXTrace(worldIn, playerIn, 45,
+                                EnumParticleTypes.SMOKE_NORMAL, EntityLivingBase.class);
+                            if (trace != null) {
+                                ArrayList<EntityLivingBase> targets = this.findChainEnemies(trace.getResultEntity(), playerIn, worldIn);
+                                this.dealChainDamage(playerIn, targets);
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    protected int getCooldown() { return 300; }
+                }
+            "#.into(),
+        };
+        let rules = discover_right_click_max_health_items(&[cane, chain]);
+        assert_eq!(rules.len(), 2);
+        let cane = rules.iter().find(|rule| rule.registry_name == "cane_of_venoms").unwrap();
+        assert_eq!(cane.divisor, 10);
+        assert_eq!(cane.range, 45.0);
+        assert_eq!(cane.cooldown_ticks, 2);
+        assert!(cane.target_effect_count_multiplier);
+        assert_eq!(cane.required_stack_boolean_tag.as_deref(), Some("bane_mode"));
+        assert_eq!(cane.required_stack_boolean_value, Some(false));
+        assert_eq!(cane.chain_extra_targets, 0);
+
+        let chain = rules.iter().find(|rule| rule.registry_name == "chain_of_venoms").unwrap();
+        assert_eq!(chain.divisor, 10);
+        assert_eq!(chain.range, 45.0);
+        assert_eq!(chain.cooldown_ticks, 6);
+        assert!(chain.target_effect_count_multiplier);
+        assert_eq!(chain.chain_extra_targets, 4);
+        assert_eq!(chain.chain_radius, 10.0);
+        assert!(chain.require_not_sneaking);
     }
 
     #[test]
