@@ -195,9 +195,10 @@ public final class MultiLifeEvents {{
         let field = entity_field(&entry.registry_name);
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
+            int nextUsed = used + 1;
             int maxLives = {max_lives_expression};
-            if (used < maxLives) {{
-                entity.getPersistentData().putInt(LIVES_USED_KEY, used + 1);
+            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
+            if (nextUsed < maxLives) {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
@@ -325,7 +326,10 @@ mod tests {
         let java = generate_multi_life_events_java("com.example.ported", &plan);
         assert!(java.contains("ModEntities.ENTITY_ANCIENT_GUARDIAN.get()"));
         assert!(java.contains("int maxLives = entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7;"));
-        assert!(java.contains("used < maxLives"));
+        assert!(java.contains("int nextUsed = used + 1;"));
+        assert!(java.contains("putInt(LIVES_USED_KEY, nextUsed)"));
+        assert!(java.contains("if (nextUsed < maxLives)"));
+        assert!(!java.contains("if (used < maxLives)"));
         assert!(java.contains("event.setCanceled(true)"));
     }
 }
