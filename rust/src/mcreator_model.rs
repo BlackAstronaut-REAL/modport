@@ -969,6 +969,23 @@ pub fn generate_neoforge_entity_model_sources(
 
 /// Like [`generate_neoforge_entity_model_sources`], but when the original compiled model class is
 /// supplied its hand-written rotation code is translated and used instead of name-based guessing.
+/// Produce a static native entity model with no recovered keyframe or
+/// name-inferred procedural animation. Used for entities that represent
+/// stationary visual pickups rather than living animated mobs.
+pub fn generate_neoforge_static_entity_model_sources(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+) -> Result<NeoForgeEntityModelExport> {
+    let mut static_model = model.clone();
+    static_model.blockbench_animations.clear();
+    static_model.render_runtime_rotations.clear();
+    generate_neoforge_entity_model_sources_internal(
+        &static_model, class_name, modid, package, None, false
+    )
+}
+
 pub fn generate_neoforge_entity_model_sources_with_motion(
     model: &ParsedModel,
     class_name: &str,
@@ -976,14 +993,31 @@ pub fn generate_neoforge_entity_model_sources_with_motion(
     package: &str,
     legacy_class: Option<&crate::bytecode::ClassFile>,
 ) -> Result<NeoForgeEntityModelExport> {
+    generate_neoforge_entity_model_sources_internal(
+        model, class_name, modid, package, legacy_class, true
+    )
+}
+
+fn generate_neoforge_entity_model_sources_internal(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+    legacy_class: Option<&crate::bytecode::ClassFile>,
+    animate: bool,
+) -> Result<NeoForgeEntityModelExport> {
     let identifiers = part_identifiers(&model.parts);
-    let motion = legacy_class.and_then(|class| {
+    let motion = if animate { legacy_class.and_then(|class| {
         let by_variable: HashMap<&str, &String> = model.parts.iter().zip(identifiers.iter())
             .map(|(part, identifier)| (part.variable.as_str(), identifier)).collect();
         crate::legacy_model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
-    });
+    }) } else { None };
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
-    let generated_animation = generate_animation_definition_java(model, &class_name)?;
+    let generated_animation = if animate {
+        generate_animation_definition_java(model, &class_name)?
+    } else {
+        None
+    };
     let mut source = generate_mojmap_model_java(model, &class_name, modid)?;
     // The shared MCreator writer retains its historical imports and color
     // arguments. A native 1.21.1 HierarchicalModel uses ModelPart's
@@ -1054,14 +1088,16 @@ pub fn generate_neoforge_entity_model_sources_with_motion(
     let has_idle_clip = generated_animation.as_ref().is_some_and(|animation| {
         animation.records.iter().any(|record| animation_is_idle(&record.source_name))
     });
-    if let Some(motion) = motion.as_ref() {
-        // The original model's own rotation code replaces generic name-based motion.
-        animation_calls = format!(
-            "\t\tthis.root.getAllParts().forEach(ModelPart::resetPose);\n{}",
-            motion.entry_call
-        );
-    } else {
-        animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
+    if animate {
+        if let Some(motion) = motion.as_ref() {
+            // The original model's own rotation code replaces generic name-based motion.
+            animation_calls = format!(
+                "\t\tthis.root.getAllParts().forEach(ModelPart::resetPose);\n{}",
+                motion.entry_call
+            );
+        } else {
+            animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
+        }
     }
     let old_setup = format!(
         "\tpublic void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {{\n\t\tthis.bridgeAgeInTicks = ageInTicks;\n\t\t// AnimationDefinition clips are linked by the generated MCreator living-entity element.\n\t}}"
@@ -1496,6 +1532,23 @@ mod tests {
         model.blockbench_animations[0]["name"] = serde_json::json!("animation.model.white");
         let not_guessed = generate_animation_definition_java(&model, "ModelWing").unwrap().unwrap();
         assert!(!not_guessed.source.contains(".looping()"));
+    }
+
+    #[test]
+    fn generates_static_entity_model_without_any_animation_driver() {
+        let mut parsed = model();
+        parsed.render_runtime_rotations.push(serde_json::json!({
+            "axis": "Y", "degrees": true, "speed": 90.0, "parts": ["body"]
+        }));
+        let generated = generate_neoforge_static_entity_model_sources(
+            &parsed, "ConvertedPickupCube", "demo_mod", "demo"
+        ).unwrap();
+
+        assert!(generated.animation_source.is_none());
+        assert!(generated.animation_records.is_empty());
+        assert!(!generated.source.contains("KeyframeAnimations.animate"));
+        assert!(!generated.source.contains("bridgeAgeInTicks *"));
+        assert!(generated.source.contains("ModelPart::resetPose"));
     }
 
     #[test]
