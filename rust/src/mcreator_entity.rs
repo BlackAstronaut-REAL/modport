@@ -276,7 +276,7 @@ mod tests {
     fn builds_entity_element_from_recovered_stats_and_animations() {
         let animations = vec![McreatorAnimationRecord {
             field:"ModelDragonWalk".into(),source_name:"animation.model.walk".into(),
-            length:1.2,channel_count:4,helper_count:1,walking:true
+            length:1.2,channel_count:4,helper_count:1,walking:true,looping:true
         }];
         let element = build_living_entity_element(None,&metadata(),&registration(),
             "ModelDragon","dragon_skin.png",&animations);
