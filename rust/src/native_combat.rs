@@ -92,7 +92,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
     let health_read = Regex::new(r"(?i)(?:getHealth|func_110143_aJ)\s*\(").ok()?;
     let health_write = Regex::new(r"(?i)(?:setHealth|func_70606_j)\s*\(").ok()?;
     let health_subtraction = Regex::new(
-        r"(?is)(?:\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*|(?:getHealth|func_110143_aJ)\s*\([^)]*\)\s*-) "
+        r"(?is)(?:\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*|(?:getHealth|func_110143_aJ)\s*\([^)]*\)\s*-)"
     ).ok()?;
     let result_tracking = Regex::new(r"(?i)(?:preTargetHealth|postTargetHealth|damageDealt|setIntendedDamage|finishHitData)").ok()?;
     let damage_types = collect_custom_damage_types(roots);
