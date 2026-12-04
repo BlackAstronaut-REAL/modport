@@ -99,6 +99,12 @@ pub struct NativeMaxHealthAttackItemRule {
     pub health_exchange: bool,
     #[serde(default)]
     pub health_exchange_target_players_only: bool,
+    #[serde(default)]
+    pub target_effect_count_multiplier: bool,
+    #[serde(default)]
+    pub required_stack_boolean_tag: Option<String>,
+    #[serde(default)]
+    pub mode_toggle_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1652,6 +1658,80 @@ fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
     None
 }
 
+fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
+    let Ok(call) = Regex::new(r"(?is)\bdealMaxHealth\s*\(") else { return false; };
+    let Ok(effect_count) = Regex::new(
+        r"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70651_bq|getActiveEffects)\s*\(\s*\)\s*\.\s*size\s*\(\s*\)"
+    ) else { return false; };
+    for matched in call.find_iter(body) {
+        let Some(open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(multiplier) = arguments.get(3).map(|value| value.trim()) else { continue; };
+        if effect_count.captures_iter(body).any(|capture| {
+            capture.get(1).is_some_and(|name| name.as_str() == multiplier)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn source_stack_boolean_tag(source: &str, hit_body: &str) -> Option<String> {
+    let called_method = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack\s*\)"
+    ).ok()?;
+    let is_boolean_getter = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    for call in called_method.captures_iter(hit_body) {
+        let method_name = call.get(1)?.as_str();
+        for (name, body) in source_method_bodies(source) {
+            if name != method_name { continue; }
+            if let Some(tag) = is_boolean_getter.captures(&body).and_then(|value| value.get(1)) {
+                return Some(tag.as_str().to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn source_mode_toggle_tag(source: &str) -> Option<String> {
+    let methods = source_method_bodies(source);
+    let mode_update = methods.iter().find(|(name, _)| name == "modeUpdate")?;
+    let calls_toggle = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack\s*\)"
+    ).ok()?;
+    let setter_pattern = Regex::new(
+        r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok()?;
+    let getter_pattern = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let mut setter_name = None;
+    for call in calls_toggle.captures_iter(&mode_update.1) {
+        let Some(name) = call.get(1).map(|value| value.as_str()) else { continue; };
+        if methods.iter().any(|(method, body)| method == name && setter_pattern.is_match(body)) {
+            setter_name = Some(name.to_owned());
+            break;
+        }
+    }
+    let setter_name = setter_name?;
+    for (name, body) in &methods {
+        if name != &setter_name { continue; }
+        let tag = setter_pattern.captures(body).and_then(|capture| capture.get(1))?.as_str();
+        // Only treat a writer as a mode toggle when the same class also reads
+        // that exact boolean key through a stack-backed getter.
+        let has_reader = methods.iter().any(|(_, method_body)| {
+            getter_pattern.captures(method_body)
+                .and_then(|capture| capture.get(1))
+                .is_some_and(|read_tag| read_tag.as_str() == tag)
+        });
+        if has_reader { return Some(tag.to_owned()); }
+    }
+    None
+}
+
 fn source_max_health_attack_health_conditions(
     body: &str,
 ) -> NativeMaxHealthAttackHealthConditions {
@@ -2280,6 +2360,9 @@ pub fn discover_max_health_attack_items(
                 health_conditions: NativeMaxHealthAttackHealthConditions::default(),
                 health_exchange: true,
                 health_exchange_target_players_only: player_only,
+                target_effect_count_multiplier: false,
+                required_stack_boolean_tag: None,
+                mode_toggle_tag: None,
             });
             continue;
         }
@@ -2288,6 +2371,11 @@ pub fn discover_max_health_attack_items(
         let health_conditions = source_hit_hook.as_ref()
             .map(|(_, body)| source_max_health_attack_health_conditions(body))
             .unwrap_or_default();
+        let target_effect_count_multiplier = source_hit_hook.as_ref()
+            .is_some_and(|(_, body)| source_max_health_attack_uses_target_effect_count(body));
+        let required_stack_boolean_tag = source_hit_hook.as_ref()
+            .and_then(|(_, body)| source_stack_boolean_tag(&source, body));
+        let mode_toggle_tag = source_mode_toggle_tag(&source);
         let source_parameters = source_hit_hook.as_ref().map(|(parameters, _)| *parameters);
         let source_divisor = source_parameters.map(|(divisor, _)| divisor);
         let mut post_hit_effects = source_hit_hook.as_ref()
@@ -2322,6 +2410,9 @@ pub fn discover_max_health_attack_items(
             health_conditions,
             health_exchange: false,
             health_exchange_target_players_only: false,
+            target_effect_count_multiplier,
+            required_stack_boolean_tag,
+            mode_toggle_tag,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -5204,6 +5295,45 @@ mod tests {
         assert_eq!(scaled_rules.len(), 1);
         assert_eq!(scaled_rules[0].divisor, 10);
         assert!((scaled_rules[0].multiplier - 7.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn discovers_effect_scaled_mode_gated_melee_ability_and_mode_toggle() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "cane_of_venoms".into(),
+            class_name: "ItemCaneOfVenoms".into(),
+            source_text: r#"
+                class ItemCaneOfVenoms implements IModeSelect {
+                    public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isBaneMode(stack)) {
+                            int potion_count = target.func_70651_bq().size();
+                            if (potion_count > 0) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 5, (float)potion_count);
+                            }
+                        }
+                        return true;
+                    }
+                    private void toggleBaneMode(ItemStack stack) {
+                        this.setBaneMode(stack, !this.isBaneMode(stack));
+                    }
+                    private void setBaneMode(ItemStack stack, boolean flag) {
+                        stack.func_77978_p().func_74757_a("bane_mode", flag);
+                    }
+                    private boolean isBaneMode(ItemStack stack) {
+                        return stack.func_77978_p().func_74767_n("bane_mode");
+                    }
+                    public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                        this.toggleBaneMode(stack);
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_max_health_attack_items(&[item], &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].divisor, 5);
+        assert!(rules[0].target_effect_count_multiplier);
+        assert_eq!(rules[0].required_stack_boolean_tag.as_deref(), Some("bane_mode"));
+        assert_eq!(rules[0].mode_toggle_tag.as_deref(), Some("bane_mode"));
     }
 
     #[test]
