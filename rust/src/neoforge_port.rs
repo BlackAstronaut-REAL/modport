@@ -1102,6 +1102,15 @@ pub fn port_to_neoforge(
             ));
         }
         combat.phantom_blade_items = phantom_blade_items;
+
+        combat.mining_bonus_drops =
+            crate::native_combat::discover_mining_bonus_drops(roots, &held_item_reduction_inputs);
+        if !combat.mining_bonus_drops.is_empty() {
+            warnings.push(format!(
+                "Recovered {} generic tool-specific block-harvest bonus drop rule(s).",
+                combat.mining_bonus_drops.len()
+            ));
+        }
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",

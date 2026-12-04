@@ -39,6 +39,8 @@ pub struct NativeCombatPlan {
     pub name_selection_items: Vec<NativeNameSelectionRule>,
     #[serde(default)]
     pub phantom_blade_items: Vec<NativePhantomBladeRule>,
+    #[serde(default)]
+    pub mining_bonus_drops: Vec<NativeMiningBonusDropRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,6 +135,16 @@ pub struct NativePhantomBladeRule {
     pub ray_tolerance: f32,
     pub cooldown_ticks: u32,
     pub damage_divisor: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMiningBonusDropRule {
+    pub tool_registry_name: String,
+    pub block_registry_names: Vec<String>,
+    pub drop_registry_name: String,
+    pub chance_denominator: u32,
+    pub chance_numerator: u32,
+    pub quantity: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -527,6 +539,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
+                mining_bonus_drops: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -559,6 +572,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
+                mining_bonus_drops: Vec::new(),
 
         })
     }
@@ -830,6 +844,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
+                mining_bonus_drops: Vec::new(),
 
         }));
     }
@@ -856,6 +871,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
+                mining_bonus_drops: Vec::new(),
 
         })
     } else {
@@ -2070,6 +2086,144 @@ fn source_right_click_max_health_rule(
         require_block_target: false,
         area_radius: 0.0,
     })
+}
+
+
+fn compact_legacy_identifier(value: &str) -> String {
+    value.chars().filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase()).collect()
+}
+
+fn legacy_vanilla_block_registry_id(field: &str) -> Option<&'static str> {
+    match field {
+        "field_150482_ag" | "DIAMOND_ORE" => Some("diamond_ore"),
+        "field_150412_bA" | "EMERALD_ORE" => Some("emerald_ore"),
+        "field_150449_bY" | "QUARTZ_ORE" => Some("nether_quartz_ore"),
+        "field_150366_p" | "IRON_ORE" => Some("iron_ore"),
+        "field_150450_ax" | "field_150439_ay" | "REDSTONE_ORE" | "LIT_REDSTONE_ORE" => Some("redstone_ore"),
+        _ => None,
+    }
+}
+
+/// Recover tool-specific extra drops from legacy global harvest event handlers.
+/// Item/tool/block IDs, random chance and stack quantity are extracted from the
+/// handler; the algorithm does not depend on a particular mod's names.
+pub fn discover_mining_bonus_drops(
+    roots: &[PathBuf],
+    registered_items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeMiningBonusDropRule> {
+    let Ok(drop_pattern) = Regex::new(
+        r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ) else { return Vec::new(); };
+    let Ok(tool_pattern) = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ) else { return Vec::new(); };
+    let Ok(chance_pattern) = Regex::new(
+        r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*==\s*(\d+)"
+    ) else { return Vec::new(); };
+    let Ok(block_pattern) = Regex::new(
+        r"(?is)\bgetState\s*\(\s*\)\s*\.\s*(?:func_177230_c|getBlock)\s*\(\s*\)\s*(==|!=)\s*Blocks\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ) else { return Vec::new(); };
+    let Ok(quantity_pattern) = Regex::new(
+        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(\d+)"
+    ) else { return Vec::new(); };
+
+    let resolve_item = |field: &str| -> Option<String> {
+        let key = compact_legacy_identifier(field);
+        registered_items.iter()
+            .find(|item| compact_legacy_identifier(&item.registry_name) == key
+                || compact_legacy_identifier(item.class_name.strip_prefix("Item").unwrap_or(&item.class_name)) == key)
+            .map(|item| item.registry_name.clone())
+    };
+
+    let mut rules = Vec::new();
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            {
+                continue;
+            }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            if !source.contains("HarvestDropsEvent") { continue; }
+            let source = crate::source::java::strip_java_comments(&source);
+
+            for (_method_name, body) in source_method_bodies(&source) {
+                if !body.contains("getDrops") { continue; }
+                let drops = drop_pattern.captures_iter(&body).collect::<Vec<_>>();
+                for (index, drop_match) in drops.iter().enumerate() {
+                    let Some(drop_field) = drop_match.get(1).map(|value| value.as_str()) else { continue; };
+                    let Some(drop_id) = resolve_item(drop_field) else { continue; };
+                    let Some(drop_match_text) = drop_match.get(0).map(|value| value.as_str()) else { continue; };
+                    let Some(drop_start) = drop_match.get(0).map(|value| value.start()) else { continue; };
+                    let previous_drop_end = if index == 0 { 0 } else {
+                        drops[index - 1].get(0).map(|value| value.end()).unwrap_or(0)
+                    };
+                    let segment = &body[previous_drop_end.min(drop_start)..drop_start];
+
+                    let Some(tool_field) = tool_pattern.captures_iter(segment)
+                        .last().and_then(|capture| capture.get(1))
+                        .map(|value| value.as_str()) else { continue; };
+                    let Some(tool_id) = resolve_item(tool_field) else { continue; };
+
+                    let Some((denominator, numerator)) = chance_pattern.captures_iter(segment)
+                        .last().and_then(|capture| {
+                            let denominator = capture.get(1)?.as_str().parse::<u32>().ok()?;
+                            let numerator = capture.get(2)?.as_str().parse::<u32>().ok()?;
+                            (denominator > 0 && numerator < denominator).then_some((denominator, numerator))
+                        }) else { continue; };
+
+                    let mut block_names = block_pattern.captures_iter(segment)
+                        .filter_map(|capture| {
+                            if capture.get(1)?.as_str() != "==" { return None; }
+                            legacy_vanilla_block_registry_id(capture.get(2)?.as_str())
+                                .map(|name| format!("minecraft:{name}"))
+                        })
+                        .collect::<Vec<_>>();
+                    // A final else branch often represents the complement of
+                    // explicit != block exclusions (such as normal and lit ore).
+                    if block_names.is_empty() {
+                        block_names = block_pattern.captures_iter(&body[..drop_start])
+                            .filter_map(|capture| {
+                                if capture.get(1)?.as_str() != "!=" { return None; }
+                                legacy_vanilla_block_registry_id(capture.get(2)?.as_str())
+                                    .map(|name| format!("minecraft:{name}"))
+                            })
+                            .collect::<Vec<_>>();
+                    }
+                    block_names.sort();
+                    block_names.dedup();
+                    if block_names.is_empty() { continue; }
+
+                    let quantity = quantity_pattern.captures(drop_match_text)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<u32>().ok())
+                        .filter(|value| *value > 0)
+                        .unwrap_or(1);
+
+                    rules.push(NativeMiningBonusDropRule {
+                        tool_registry_name: tool_id,
+                        block_registry_names: block_names,
+                        drop_registry_name: drop_id,
+                        chance_denominator: denominator,
+                        chance_numerator: numerator,
+                        quantity,
+                    });
+                }
+            }
+        }
+    }
+    rules.sort_by(|left, right| {
+        left.tool_registry_name.cmp(&right.tool_registry_name)
+            .then_with(|| left.drop_registry_name.cmp(&right.drop_registry_name))
+            .then_with(|| left.block_registry_names.cmp(&right.block_registry_names))
+    });
+    rules.dedup_by(|left, right| {
+        left.tool_registry_name == right.tool_registry_name
+            && left.drop_registry_name == right.drop_registry_name
+            && left.block_registry_names == right.block_registry_names
+    });
+    rules
 }
 
 /// Recover direct and chained potion-scaled max-health attacks from legacy use
@@ -4481,6 +4635,59 @@ public final class ItemModeToggle {{
     )
 }
 
+
+fn generate_mining_bonus_drop_events_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeMiningBonusDropRule],
+) -> String {
+    let mut java = format!(r#"package {package}.combat;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModItems;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.BlockDropsEvent;
+
+/** Adds source-recovered bonus drops for the matching tool and block. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class MiningBonusDrops {{
+    private MiningBonusDrops() {{}}
+
+    @SubscribeEvent
+    public static void onBlockDrops(BlockDropsEvent event) {{
+        if (event.getBreaker() == null || event.getTool().isEmpty()) return;
+        String toolId = BuiltInRegistries.ITEM.getKey(event.getTool().getItem()).toString();
+        String blockId = BuiltInRegistries.BLOCK.getKey(event.getState().getBlock()).toString();
+"#);
+    for rule in rules {
+        let block_condition = rule.block_registry_names.iter()
+            .map(|name| format!("\"{}\".equals(blockId)", name.replace('\\', "\\\\").replace('"', "\\\"")))
+            .collect::<Vec<_>>().join(" || ");
+        let item_field = java_field_name(&rule.drop_registry_name, "ITEM");
+        java.push_str(&format!(
+            r#"        if ("{mod_id}:{tool}".equals(toolId) && ({block_condition})
+                && event.getLevel().getRandom().nextInt({denominator}) == {numerator}) {{
+            event.getDrops().add(new ItemEntity(event.getLevel(),
+                event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
+                new ItemStack(ModItems.{item_field}.get(), {quantity})));
+        }}
+"#,
+            mod_id = mod_id,
+            tool = rule.tool_registry_name.replace('\\', "\\\\").replace('"', "\\\""),
+            block_condition = block_condition,
+            denominator = rule.chance_denominator,
+            numerator = rule.chance_numerator,
+            quantity = rule.quantity,
+        ));
+    }
+    java.push_str("    }\n}\n");
+    java
+}
+
 /// Write the shared runtime classes and its armor-bypassing damage type.
 pub fn write_native_combat(
     output_root: &Path,
@@ -4531,6 +4738,13 @@ pub fn write_native_combat(
         generate_phantom_blade_ability_java(package, mod_id, &plan.phantom_blade_items),
     )?;
 
+    if !plan.mining_bonus_drops.is_empty() {
+        fs::write(
+            java_root.join("MiningBonusDrops.java"),
+            generate_mining_bonus_drop_events_java(package, mod_id, &plan.mining_bonus_drops),
+        )?;
+    }
+
     fs::write(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
@@ -4556,6 +4770,9 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.mining_bonus_drops.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/MiningBonusDrops.java", package.replace('.', "/")));
+    }
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
 
@@ -5691,6 +5908,7 @@ mod tests {
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
+                mining_bonus_drops: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
@@ -7382,4 +7600,67 @@ mod tests {
         assert!(result.contains("targetLifeTaken = consumedLife"));
         assert!(result.contains("targetKilled = before > 0.0F && after <= 0.0F;"));
     }
+
+    #[test]
+    fn recovers_generic_mining_bonus_drops_from_harvest_events() {
+        let dir = tempdir().unwrap();
+        let source = r#"
+            class HarvestHooks {
+                void onHarvestBlock(BlockEvent.HarvestDropsEvent event) {
+                    if (event.getState().func_177230_c() == Blocks.field_150482_ag) {
+                        Item held = player.getHeldItem();
+                        if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(25) == 1) {
+                            event.getDrops().add(new ItemStack(ItemInit.celestialDiamond));
+                        }
+                    } else if (event.getState().func_177230_c() == Blocks.field_150412_bA) {
+                        if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(15) == 1) {
+                            event.getDrops().add(new ItemStack(ItemInit.celestialEmerald));
+                        }
+                    } else if (event.getState().func_177230_c() != Blocks.field_150450_ax
+                            && event.getState().func_177230_c() != Blocks.field_150439_ay) {
+                        if (event.getState().func_177230_c() == Blocks.field_150449_bY) {
+                            if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(35) == 1) {
+                                event.getDrops().add(new ItemStack(ItemInit.celestialQuartz));
+                            }
+                        } else if (event.getState().func_177230_c() == Blocks.field_150366_p) {
+                            if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(25) == 1) {
+                                event.getDrops().add(new ItemStack(ItemInit.celestialIron));
+                            }
+                        }
+                    } else if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(35) == 1) {
+                        event.getDrops().add(new ItemStack(ItemInit.celestialRedstone));
+                    }
+                }
+            }
+        "#;
+        fs::write(dir.path().join("HarvestHooks.java"), source).unwrap();
+        let registered_items = vec![
+            NativeHeldItemReductionInput { registry_name: "celestial_miners_pickaxe".into(), class_name: "ItemCelestialMinersPickaxe".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "celestial_diamond".into(), class_name: "ItemCelestialDiamond".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "celestial_emerald".into(), class_name: "ItemCelestialEmerald".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "celestial_quartz".into(), class_name: "ItemCelestialQuartz".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "celestial_iron".into(), class_name: "ItemCelestialIron".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "celestial_redstone".into(), class_name: "ItemCelestialRedstone".into(), source_text: String::new() },
+        ];
+        let rules = discover_mining_bonus_drops(&[dir.path().to_path_buf()], &registered_items);
+        assert_eq!(rules.len(), 5);
+        let lookup = |id: &str| rules.iter().find(|rule| rule.drop_registry_name == id).unwrap();
+        assert_eq!(lookup("celestial_diamond").block_registry_names, vec!["minecraft:diamond_ore"]);
+        assert_eq!(lookup("celestial_diamond").chance_denominator, 25);
+        assert_eq!(lookup("celestial_emerald").block_registry_names, vec!["minecraft:emerald_ore"]);
+        assert_eq!(lookup("celestial_emerald").chance_denominator, 15);
+        assert_eq!(lookup("celestial_quartz").block_registry_names, vec!["minecraft:nether_quartz_ore"]);
+        assert_eq!(lookup("celestial_iron").block_registry_names, vec!["minecraft:iron_ore"]);
+        assert_eq!(lookup("celestial_redstone").block_registry_names, vec!["minecraft:redstone_ore"]);
+        assert_eq!(lookup("celestial_redstone").chance_denominator, 35);
+
+        let java = generate_mining_bonus_drop_events_java("com.example", "example", &rules);
+        assert!(java.contains("BlockDropsEvent"));
+        assert!(java.contains("BuiltInRegistries.ITEM.getKey(event.getTool().getItem())"));
+        assert!(java.contains("BuiltInRegistries.BLOCK.getKey(event.getState().getBlock())"));
+        assert!(java.contains("new ItemEntity(event.getLevel()"));
+        assert!(java.contains("event.getLevel().getRandom().nextInt(35) == 1"));
+        assert!(java.contains("ModItems.CELESTIAL_DIAMOND_ITEM.get()"));
+    }
+
 }
