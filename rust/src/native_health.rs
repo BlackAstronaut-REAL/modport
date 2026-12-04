@@ -244,12 +244,17 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.entity.player.Player;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 {atlas_import}
+@EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class HealthValueOverlay {{
     private static final int COMPACT_THRESHOLD = {threshold};
     private HealthValueOverlay() {{}}
 
+    @SubscribeEvent
     public static void registerGuiLayers(RegisterGuiLayersEvent event) {{
         event.registerAboveAll(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", "health_counter"), HealthValueOverlay::render);
     }}
@@ -345,6 +350,35 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         assert_eq!(plan.y_offset, -4);
         assert_eq!(plan.animation_frames, 4);
         assert_eq!(plan.animation_interval_frames, 5);
+    }
+
+    #[test]
+    fn generated_overlay_registers_only_on_the_client_mod_bus() {
+        let plan = NativeHealthOverlayPlan {
+            source_class: "NumericVitals".to_owned(),
+            source_path: "NumericVitals.java".to_owned(),
+            texture_path: None,
+            digit_start_u: None,
+            digit_step: 9,
+            decimal_u: None,
+            separator_u: None,
+            compact_suffix_u: None,
+            cell_width: 9,
+            cell_height: 9,
+            texture_width: 256,
+            texture_height: 256,
+            animation_frames: 1,
+            animation_interval_frames: 1,
+            compact_threshold: 1000,
+            x_offset: 0,
+            y_offset: 0,
+        };
+        let java = generate_health_overlay_java("com.example.ported", "ported", &plan);
+        assert!(java.contains("@EventBusSubscriber(modid = \"ported\""));
+        assert!(java.contains("bus = EventBusSubscriber.Bus.MOD"));
+        assert!(java.contains("value = Dist.CLIENT"));
+        assert!(java.contains("@SubscribeEvent"));
+        assert!(java.contains("RegisterGuiLayersEvent event"));
     }
 
     #[test]

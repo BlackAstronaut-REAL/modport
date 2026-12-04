@@ -3470,7 +3470,6 @@ fn write_native_registries(
             !active_block_entities.is_empty(),
             !guis.is_empty(),
             !fluids.is_empty(),
-            health_overlay.is_some(),
             multi_life.is_some(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
@@ -5579,7 +5578,6 @@ fn generate_mod_entrypoint(
     has_block_entities: bool,
     has_guis: bool,
     has_fluids: bool,
-    has_health_overlay: bool,
     has_multi_life: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
@@ -5606,9 +5604,6 @@ import net.neoforged.fml.common.Mod;
     }
     if has_fluids {
         body.push_str(&format!("import {package}.registry.ModFluids;\n"));
-    }
-    if has_health_overlay {
-        body.push_str(&format!("import {package}.client.HealthValueOverlay;\n"));
     }
     if has_multi_life {
         body.push_str(&format!("import {package}.combat.MultiLifeEvents;\n"));
@@ -5639,9 +5634,6 @@ public final class NeoForgeMod {{
     }
     if has_guis {
         body.push_str("        ModMenus.register(modEventBus);\n");
-    }
-    if has_health_overlay {
-        body.push_str("        modEventBus.addListener(HealthValueOverlay::registerGuiLayers);\n");
     }
     if has_multi_life {
         body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MultiLifeEvents::onLivingDeath);\n");
