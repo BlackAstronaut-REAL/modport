@@ -31,6 +31,7 @@ use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, Nati
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
 use crate::native_health::NativeHealthOverlayPlan;
 use crate::native_combat::NativeCombatPlan;
+use crate::native_multilife::NativeMultiLifePlan;
 use crate::native_machine_recipes::{discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
@@ -213,6 +214,7 @@ pub struct NeoForgePortReport {
     pub custom_guis: Vec<NativeGuiPlan>,
     pub health_overlay: Option<NativeHealthOverlayPlan>,
     pub native_combat: Option<NativeCombatPlan>,
+    pub multi_life: Option<NativeMultiLifePlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
     pub raw_cube_pickups: Vec<NativeRawCubePickupPlan>,
@@ -760,6 +762,11 @@ pub fn port_to_neoforge(
         plan.source_path = prepared.display_source_path(&plan.source_path);
         plan
     });
+    if let Some(life) = native_multi_life.as_ref() {
+        generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
+            output_root, &target_package, life
+        )?);
+    }
     if let Some(combat) = native_combat.as_ref() {
         warnings.push(format!(
             "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",
@@ -768,6 +775,14 @@ pub fn port_to_neoforge(
     }
 
     let native_entities = collect_native_entities(&graph.entities);
+    let native_multi_life = crate::native_multilife::discover_multi_life_entities(&graph, &native_entities);
+    if let Some(life) = native_multi_life.as_ref() {
+        warnings.push(format!(
+            "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
+            life.entities.len(), life.detected_base_classes.len()
+        ));
+    }
+
     let native_raw_cube_pickups = collect_native_raw_cube_pickups(
         &graph, &native_entities, &equipment, &item_records
     );
@@ -864,6 +879,7 @@ pub fn port_to_neoforge(
         &creative_tab_assignments,
         &native_guis,
         native_health_overlay.as_ref(),
+        native_multi_life.as_ref(),
         &native_entity_model_sources,
         &native_armor_models,
         &legacy_item_actions,
@@ -1391,6 +1407,7 @@ pub fn port_to_neoforge(
         custom_guis: native_guis,
         health_overlay: native_health_overlay.clone(),
         native_combat: native_combat.clone(),
+        multi_life: native_multi_life.clone(),
         entities,
         entity_models: native_entity_models,
         raw_cube_pickups: native_raw_cube_pickups,
@@ -1457,6 +1474,7 @@ pub fn port_to_neoforge(
             "custom_guis": report.custom_guis.len(),
             "health_overlays": report.health_overlay.is_some() as usize,
             "custom_combat_systems": report.native_combat.is_some() as usize,
+            "multi_life_entity_types": report.multi_life.as_ref().map_or(0, |life| life.entities.len()),
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
             "recipes": report.native_recipes.generated.len(),
@@ -1471,6 +1489,7 @@ pub fn port_to_neoforge(
             "custom_entity_ai_and_models": report.entities.len(),
             "custom_gui_button_and_machine_logic": report.custom_guis.len(),
             "custom_combat_damage_logic": report.native_combat.is_some() as usize,
+            "custom_multi_life_logic": report.multi_life.as_ref().map_or(0, |life| life.entities.len()),
             "block_entity_storage_ticking_menus_and_logic": report.block_entities.iter().filter(|entity| !entity.associated_blocks.is_empty()).count(),
             "custom_armor_repair_and_effects": report.armor_sets.len(),
             "custom_projectile_impact_logic": report.native_projectiles.len(),
@@ -3230,6 +3249,7 @@ fn write_native_registries(
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
     guis: &[NativeGuiPlan],
     health_overlay: Option<&NativeHealthOverlayPlan>,
+    multi_life: Option<&NativeMultiLifePlan>,
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
@@ -3440,7 +3460,7 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() {
+    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
             mod_id,
@@ -3451,6 +3471,7 @@ fn write_native_registries(
             !guis.is_empty(),
             !fluids.is_empty(),
             health_overlay.is_some(),
+            multi_life.is_some(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -5559,6 +5580,7 @@ fn generate_mod_entrypoint(
     has_guis: bool,
     has_fluids: bool,
     has_health_overlay: bool,
+    has_multi_life: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -5587,6 +5609,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_health_overlay {
         body.push_str(&format!("import {package}.client.HealthValueOverlay;\n"));
+    }
+    if has_multi_life {
+        body.push_str(&format!("import {package}.combat.MultiLifeEvents;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -5617,6 +5642,9 @@ public final class NeoForgeMod {{
     }
     if has_health_overlay {
         body.push_str("        modEventBus.addListener(HealthValueOverlay::registerGuiLayers);\n");
+    }
+    if has_multi_life {
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MultiLifeEvents::onLivingDeath);\n");
     }
     body.push_str("    }\n}\n");
     body
