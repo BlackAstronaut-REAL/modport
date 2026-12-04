@@ -2229,11 +2229,17 @@ fn collect_source_lore(
     language_lore: &LegacyLanguageLoreIndex,
     registry: &str,
 ) -> Vec<String> {
-    let mut lore = extract_legacy_lore(source_text);
-    let compiled_lore = crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
-    for line in compiled_lore {
-        if !lore.contains(&line) {
-            lore.push(line);
+    let (mut lore, has_registry_variant) =
+        crate::native_lore::extract_legacy_lore_for_registry(source_text, registry);
+    // A shared item class may hold four color/variant branches in one tooltip
+    // method. Its source-selected branch is authoritative; compiled string
+    // constants contain every branch and would reintroduce the other variants.
+    if !has_registry_variant {
+        let compiled_lore = crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
+        for line in compiled_lore {
+            if !lore.contains(&line) {
+                lore.push(line);
+            }
         }
     }
     for line in language_lore.for_registry(registry) {
