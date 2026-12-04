@@ -789,6 +789,26 @@ pub fn port_to_neoforge(
             plan.source_path = prepared.display_source_path(&plan.source_path);
             plan
         });
+    let armor_reduction_inputs = native_armors.iter().map(|armor| {
+        crate::native_combat::NativeArmorSetReductionInput {
+            registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
+            piece_classes: armor.pieces.iter().map(|piece| piece.class_name.clone()).collect(),
+        }
+    }).collect::<Vec<_>>();
+    if let Some(combat) = native_combat.as_mut() {
+        combat.equipment_reduction = crate::native_combat::discover_equipment_damage_reduction(
+            roots, &graph.class_files, &armor_reduction_inputs
+        );
+        if let Some(reduction) = combat.equipment_reduction.as_ref() {
+            warnings.push(format!(
+                "Recovered generic equipment mitigation: {:.1}% per custom armor piece, {:.1}% for a complete set, {:.1}% for an enhanced set, with a {:.1}% minimum damage multiplier.",
+                reduction.per_piece_reduction * 100.0,
+                reduction.normal_set_bonus * 100.0,
+                reduction.enhanced_set_bonus * 100.0,
+                reduction.minimum_multiplier * 100.0
+            ));
+        }
+    }
     if let Some(combat) = native_combat.as_ref() {
         warnings.push(format!(
             "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",

@@ -21,6 +21,30 @@ pub struct NativeCombatPlan {
     pub result_tracking: bool,
     pub damage_types: Vec<NativeDamageTypePlan>,
     pub biome_damage_classes: Vec<NativeBiomeDamageClassPlan>,
+    #[serde(default)]
+    pub equipment_reduction: Option<NativeEquipmentReductionPlan>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeArmorSetReductionRule {
+    pub registry_names: Vec<String>,
+    pub enhanced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct NativeEquipmentReductionPlan {
+    pub per_piece_reduction: f32,
+    pub normal_set_bonus: f32,
+    pub enhanced_set_bonus: f32,
+    pub minimum_multiplier: f32,
+    pub armor_piece_ids: Vec<String>,
+    pub armor_sets: Vec<NativeArmorSetReductionRule>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeArmorSetReductionInput {
+    pub registry_names: Vec<String>,
+    pub piece_classes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -258,6 +282,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 result_tracking: result_tracking.is_match(&source),
                 damage_types: damage_types.clone(),
                 biome_damage_classes: Vec::new(),
+            equipment_reduction: None,
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -281,6 +306,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             result_tracking: false,
             damage_types,
             biome_damage_classes: Vec::new(),
+            equipment_reduction: None,
         })
     }
 }
@@ -542,6 +568,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             result_tracking,
             damage_types: Vec::new(),
             biome_damage_classes: Vec::new(),
+            equipment_reduction: None,
         }));
     }
 
@@ -558,6 +585,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             result_tracking: false,
             damage_types,
             biome_damage_classes: Vec::new(),
+            equipment_reduction: None,
         })
     } else {
         None
@@ -577,6 +605,10 @@ pub fn write_native_combat(
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
     fs::write(java_root.join("DamagePolicyRegistry.java"), generate_damage_policy_registry_java(package))?;
+    fs::write(
+        java_root.join("EquipmentDamageReduction.java"),
+        generate_equipment_damage_reduction_java(package, mod_id, plan.equipment_reduction.as_ref()),
+    )?;
 
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
@@ -589,6 +621,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/CombatDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/EquipmentDamageReduction.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
@@ -1019,14 +1052,15 @@ public final class CombatDamage {{
             return invalid;
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
+        DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
         if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
             attacker.level(), attacker.blockPosition(), damageClasses
         )) {{
-            DamageResult denied = new DamageResult(attacker, target, amount, damageClasses);
-            denied.markMissed();
-            return denied;
+            result.markMissed();
+            return result;
         }}
-        return dealTrueDamage(attacker, target, amount, damageClasses);
+        amount = EquipmentDamageReduction.apply(target, amount, result);
+        return dealTrueDamage(result, attacker, target, amount, damageClasses);
     }}
 
     /** Deal a fixed health-point amount using a damage type tagged to bypass armor. */
@@ -1037,7 +1071,12 @@ public final class CombatDamage {{
     public static DamageResult dealTrueDamage(
         Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
-        DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
+        return dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses), attacker, target, amount, damageClasses);
+    }}
+
+    private static DamageResult dealTrueDamage(
+        DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
+    ) {{
         if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {{
             result.markInvalid();
             return result;
@@ -1241,6 +1280,7 @@ mod tests {
             fixed_true_damage: false,
             result_tracking: false,
             biome_damage_classes: Vec::new(),
+            equipment_reduction: None,
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
@@ -1252,6 +1292,7 @@ mod tests {
             output.path(), &resources, "com.example.ported", "ported", &plan
         ).unwrap();
         assert!(java.iter().any(|path| path.ends_with("/DamagePolicyRegistry.java")));
+        assert!(java.iter().any(|path| path.ends_with("/EquipmentDamageReduction.java")));
         assert!(generated.iter().any(|path| path == "data/ported/damage_type/true_damage.json"));
         for tag in [
             "bypasses_armor", "bypasses_shield", "bypasses_cooldown",
@@ -1356,11 +1397,81 @@ mod tests {
     }
 
     #[test]
+    fn recovers_equipment_reduction_and_full_set_bonuses_from_generic_source() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("VitalityResolver.java"), r#"
+            class VitalityResolver {
+                float scaleIncomingStrike(Player target, float damage) {
+                    float multiplier = 1.0F;
+                    boolean enhanced = false;
+                    for (ItemStack stack : target.getArmorInventoryList()) {
+                        if (stack.getItem() instanceof CustomArmorPiece) {
+                            multiplier -= 0.02F;
+                            if (((CustomArmorPiece) stack.getItem()).isEnhancedSet()) {
+                                enhanced = true;
+                            }
+                        }
+                    }
+                    if (ArmorCatalog.hasCompleteSet(target)) {
+                        if (enhanced) multiplier -= 0.22F;
+                        else multiplier -= 0.07F;
+                    }
+                    multiplier = Math.max(multiplier, 0.2F);
+                    return damage * multiplier;
+                }
+            }
+            class EnhancedArmorPiece {
+                public boolean isEnhancedSet() { return true; }
+            }
+            class StandardArmorPiece {
+                public boolean isEnhancedSet() { return false; }
+            }
+        "#).unwrap();
+
+        let sets = vec![
+            NativeArmorSetReductionInput {
+                registry_names: vec![
+                    "enhanced_helmet".into(), "enhanced_chestplate".into(),
+                    "enhanced_leggings".into(), "enhanced_boots".into(),
+                ],
+                piece_classes: vec!["EnhancedArmorPiece".into()],
+            },
+            NativeArmorSetReductionInput {
+                registry_names: vec![
+                    "standard_helmet".into(), "standard_chestplate".into(),
+                    "standard_leggings".into(), "standard_boots".into(),
+                ],
+                piece_classes: vec!["StandardArmorPiece".into()],
+            },
+        ];
+        let plan = discover_equipment_damage_reduction(&[dir.path().to_path_buf()], &BTreeMap::new(), &sets)
+            .expect("source-backed armor reducer should be discovered");
+        assert!((plan.per_piece_reduction - 0.02).abs() < 0.00001);
+        assert!((plan.normal_set_bonus - 0.07).abs() < 0.00001);
+        assert!((plan.enhanced_set_bonus - 0.22).abs() < 0.00001);
+        assert!((plan.minimum_multiplier - 0.2).abs() < 0.00001);
+        assert_eq!(plan.armor_piece_ids.len(), 8);
+        assert!(plan.armor_sets.iter().any(|set| set.enhanced));
+        assert!(plan.armor_sets.iter().any(|set| !set.enhanced));
+
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("PER_PIECE = 0.02F"));
+        assert!(java.contains("NORMAL_SET_BONUS = 0.07F"));
+        assert!(java.contains("ENHANCED_SET_BONUS = 0.22F"));
+        assert!(java.contains("MINIMUM_MULTIPLIER = 0.2F"));
+        assert!(java.contains("worn.containsAll(rule.pieces())"));
+    }
+
+    #[test]
     fn generates_separate_fixed_and_max_health_apis() {
         let java = generate_combat_damage_java("com.example.ported", "ported");
         assert!(java.contains("dealMaxHealthDamage"));
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
+        assert!(java.contains("EquipmentDamageReduction.apply(target, amount, result)"));
+        assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
         let result = generate_damage_result_java("com.example.ported");
         assert!(result.contains("getInitialTargetHealth"));
