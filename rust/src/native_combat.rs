@@ -367,10 +367,12 @@ public final class DamageResult {{
 
     public void finish(float before, float after, boolean accepted) {{
         this.postTargetHealth = after;
-        this.damageDealt = accepted ? Math.max(0.0F, Math.min(this.intendedDamage, before)) : 0.0F;
-        this.successfulHit = this.validHit && accepted;
         int livesUsed = this.target == null ? this.initialLivesUsed : this.target.getPersistentData().getInt("modport_lives_used");
         boolean consumedLife = livesUsed > this.initialLivesUsed;
+        this.damageDealt = !accepted ? 0.0F : consumedLife
+            ? Math.max(0.0F, Math.min(this.intendedDamage, before))
+            : Math.max(0.0F, before - after);
+        this.successfulHit = this.validHit && accepted && (this.damageDealt > 0.0F || consumedLife);
         this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
         this.targetKilled = before > 0.0F && after <= 0.0F && !consumedLife;
     }}
@@ -471,5 +473,8 @@ mod tests {
         assert!(result.contains("getInitialTargetHealth"));
         assert!(result.contains("getTargetEndHealth"));
         assert!(result.contains("damageClassifications"));
+        assert!(result.contains("before - after"));
+        assert!(result.contains("consumedLife"));
+        assert!(result.contains("targetLifeTaken = consumedLife"));
     }
 }
