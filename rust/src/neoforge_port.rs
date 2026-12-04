@@ -870,6 +870,16 @@ pub fn port_to_neoforge(
             ));
         }
         combat.mode_switch_melee_items = mode_switch_melee;
+        let name_selection = crate::native_combat::discover_name_selection_items(
+            &held_item_reduction_inputs
+        );
+        if !name_selection.is_empty() {
+            warnings.push(format!(
+                "Recovered {} dynamic name-group selection weapon ability/abilities.",
+                name_selection.len()
+            ));
+        }
+        combat.name_selection_items = name_selection;
         if !combat.effect_damage_rules.is_empty() {
             warnings.push(format!(
                 "Recovered {} source-driven combat effect policy/policies for max-health damage.",
