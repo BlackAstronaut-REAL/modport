@@ -1166,7 +1166,7 @@ pub fn discover_potion_damage_rules(
         r#"(?is)damageClass\s*\.\s*contains\s*\(\s*["']([^"']+)["']\s*\)"#
     ).unwrap();
     let absolute_assignment = Regex::new(
-        r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*(?:Math\s*\.\s*max\s*\()?\s*([0-9]+(?:\.[0-9]+)?F?\s*[+-]\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*[0-9]+(?:\.[0-9]+)?F?)"
+        r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*(?:Math\s*\.\s*max\s*\(\s*[^,]+,\s*)?([0-9]+(?:\.[0-9]+)?F?\s*[+-]\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*[0-9]+(?:\.[0-9]+)?F?)"
     ).unwrap();
     let source_damage_identifier = Regex::new(
         r"(?i)\b(?:damage|effective_damage|originalDamage|original_damage|dmg|amount)\b"
@@ -1261,7 +1261,7 @@ pub fn discover_potion_damage_rules(
                         let maximum = roll.get(2)?.as_str().parse::<f32>().ok()?;
                         if maximum <= 0.0 { return None; }
                         let comparison = Regex::new(&format!(
-                            r"(?is)\\b{variable}\\s*(<=|<)\\s*(\\d+)\\s*\\+\\s*(\\d+)\\s*\\*\\s*(?:\\(float\\)\\s*)?(?:level|amp|amplifier)"
+                            r"(?is)\b{variable}\s*(<=|<)\s*(\d+)\s*\+\s*(\d+)\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)"
                         )).ok()?;
                         let capture = comparison.captures(policy_source)?;
                         let inclusive = capture.get(1)?.as_str() == "<=";
