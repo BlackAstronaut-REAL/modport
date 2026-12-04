@@ -1146,16 +1146,16 @@ pub fn discover_potion_damage_rules(
     let min_clamp = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?\s*\)").unwrap();
     let zero_damage = Regex::new(r"(?is)(?:newDmg|newDamage)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
     let secondary_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").unwrap();
-    let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184596_c)\s*\(").unwrap();
+    let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184589_d|func_184596_c)\s*\(").unwrap();
     let guard_health_check = Regex::new(
-        r"(?is)damages*/s*2(?:.0)?F?s*>s*[A-Za-z_$][A-Za-z0-9_$]*s*.s*(?:getHealth|func_110143_aJ)s*("
+        r"(?is)\bdamage\s*/\s*2(?:\.0)?F?\s*>\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getHealth|func_110143_aJ)\s*\("
     ).unwrap();
-    let guard_charge_check = Regex::new(r"(?is)amps*>s*0").unwrap();
+    let guard_charge_check = Regex::new(r"(?is)\bamp\s*>\s*0\b").unwrap();
     let guard_restore = Regex::new(
-        r"(?is)(?:setHealth|func_70606_j)s*([^;]*(?:getMaxHealth|func_110138_aP)s*("
+        r"(?is)\b(?:setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
     ).unwrap();
     let guard_reapply = Regex::new(
-        r"(?is)news+PotionEffects*([^,]+,s*(d+)s*,s*amps*-s*1s*)"
+        r"(?is)new\s+PotionEffect\s*\([^,]+,\s*(\d+)\s*,\s*amp\s*-\s*1\s*\)"
     ).unwrap();
 
     let parse_a = |block: &str| -> Option<(f32, f32)> {
