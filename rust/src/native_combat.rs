@@ -2692,7 +2692,7 @@ fn aura_health_fractions(expression: &str) -> Option<(f32, Option<f32>)> {
     if let (Some(low), Some(high)) = (capture.get(1), capture.get(2)) {
         let low = low.as_str().parse::<f32>().ok()?;
         let high = high.as_str().parse::<f32>().ok()?;
-        (low > 0.0 && high > 0.0).then_some((1.0 / low, Some(1.0 / high)))
+        (low > 0.0 && high > 0.0).then_some((1.0 / high, Some(1.0 / low)))
     } else {
         let value = capture.get(3)?.as_str().parse::<f32>().ok()?;
         (value > 0.0).then_some((1.0 / value, None))
@@ -2755,8 +2755,8 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
         let (heal_body,_) = crate::source::java::extract_balanced(&body,open,'(',')').ok()?;
         let args = crate::source::java::split_top_level(&heal_body,',');
         if args.len() != 2 { continue; }
-        let Some((heal_low,heal_high)) = aura_health_fractions(&args[0]) else { continue; };
-        let Some((cap_low,cap_high)) = aura_health_fractions(&args[1]) else { continue; };
+        let Some((heal_high,heal_low)) = aura_health_fractions(&args[0]) else { continue; };
+        let Some((cap_high,cap_low)) = aura_health_fractions(&args[1]) else { continue; };
         if heal_low.is_some() != threshold.is_some() || cap_low.is_some() != threshold.is_some() { continue; }
 
         let mut ids = registry_names.iter().map(|v| v.rsplit(':').next().unwrap_or(v).trim().to_ascii_lowercase())
