@@ -10502,7 +10502,7 @@ mod tests {
         assert!(entity_java.contains("tag.putString(\"RawCubeItem\""));
 
         let items_java = generate_items_java(
-            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()]
+            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[]
         );
         assert!(items_java.contains("RawCubeItem"));
         assert!(items_java.contains("cube_duality"));
