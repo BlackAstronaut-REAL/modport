@@ -8703,6 +8703,19 @@ mod tests {
         assert!(generated.contains("target.getHealth() <= target.getMaxHealth() * 0.5F"));
         assert!(generated.contains("return true;"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
+
+        let exchanged = generate_max_health_attack_item_java(
+            "com.example", "example", "HealthExchangeBlade",
+            "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            true, true
+        );
+        assert!(exchanged.contains("target instanceof Player"));
+        assert!(exchanged.contains("targetFraction = Math.round(target.getHealth() / target.getMaxHealth()"));
+        assert!(exchanged.contains("attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth()"));
+        assert!(exchanged.contains("target.setHealth(target.getMaxHealth() * attackerFraction)"));
+        assert!(exchanged.contains("attacker.setHealth(attacker.getMaxHealth() * targetFraction)"));
+        assert!(!exchanged.contains("CombatDamage.dealMaxHealthDamage"));
     }
 
     #[test]
