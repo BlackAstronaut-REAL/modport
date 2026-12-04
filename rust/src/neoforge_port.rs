@@ -3393,7 +3393,8 @@ fn write_native_registries(
 
     fs::write(registry_root.join("ModBlocks.java"), generate_blocks_java(package, mod_id, blocks, block_entities))?;
     fs::write(registry_root.join("ModItems.java"), generate_items_java(
-        package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups
+        package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
+        native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])
     ))?;
 
     let mut generated = vec![
@@ -3613,6 +3614,7 @@ fn write_native_registries(
         || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
         || tools.iter().any(|tool| !tool.lore.is_empty())
         || item_actions.iter().any(|action| !action.use_routes.is_empty())
+        || native_combat.is_some_and(|combat| !combat.max_health_attack_items.is_empty())
         || armors.iter().flat_map(|armor| &armor.pieces).any(|piece| !piece.lore.is_empty());
     if has_generated_item_classes {
         let item_root = java_base.join("item");
@@ -3683,36 +3685,54 @@ fn write_native_registries(
         for tool in tools.iter().filter(|tool| {
             !tool.lore.is_empty()
                 || item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty())
+                || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
+                    .any(|rule| rule.registry_name == tool.id))
         }) {
-            let parent = generated_tool_item_type(tool);
+            let builtin_parent = generated_tool_item_type(tool);
             let (parameters, super_call) = if matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe") {
                 ("Tier tier, Item.Properties properties", "super(tier, properties);")
             } else {
                 ("Item.Properties properties", "super(properties);")
             };
-            let class_name;
-            let source;
-            if let Some(action) = item_actions.iter().find(|action| {
+            let action = item_actions.iter().find(|action| {
                 action.registry_name == tool.id && !action.use_routes.is_empty()
-            }) {
-                class_name = legacy_action_item_class_name(&tool.id);
-                source = generate_legacy_action_item_java(
-                    package, &class_name, parent, parameters, super_call, &tool.lore, &action.use_routes
+            });
+            let parent_class = if let Some(action) = action {
+                let base_class = legacy_action_item_class_name(&tool.id);
+                let source = generate_legacy_action_item_java(
+                    package, &base_class, builtin_parent, parameters, super_call, &tool.lore, &action.use_routes
                 );
-            } else {
-                let mut imports = vec![format!("net.minecraft.world.item.{parent}")];
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if !tool.lore.is_empty() {
+                let base_class = lore_class_name(&tool.id);
+                let mut imports = vec![format!("net.minecraft.world.item.{builtin_parent}")];
                 if parameters.contains("Tier") {
                     imports.push("net.minecraft.world.item.Tier".to_owned());
                 }
                 imports.push("net.minecraft.world.item.Item".to_owned());
-                class_name = lore_class_name(&tool.id);
                 let import_refs: Vec<&str> = imports.iter().map(String::as_str).collect();
-                source = generate_lore_item_java(
-                    package, &class_name, parent, &import_refs, parameters, super_call, &tool.lore
+                let source = generate_lore_item_java(
+                    package, &base_class, builtin_parent, &import_refs, parameters, super_call, &tool.lore
                 );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else {
+                format!("net.minecraft.world.item.{builtin_parent}")
+            };
+
+            if let Some(rule) = native_combat.and_then(|combat| combat.max_health_attack_items.iter()
+                .find(|rule| rule.registry_name == tool.id))
+            {
+                let class_name = max_health_attack_item_class_name(&tool.id);
+                let source = generate_max_health_attack_tool_java(
+                    package, &class_name, &parent_class, parameters, super_call, rule.divisor
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
             }
-            fs::write(item_root.join(format!("{class_name}.java")), source)?;
-            generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
         }
 
         for armor in armors {
@@ -3875,7 +3895,7 @@ import net.minecraft.world.level.Level;
         source.push_str("import net.minecraft.world.item.Tier;\n");
     }
     source.push_str(&format!(r#"
-public final class {class_name} extends {parent_class} {{
+public class {class_name} extends {parent_class} {{
     private static final List<Component> LEGACY_LORE = List.of(
 "#));
     for (index, component) in components.iter().enumerate() {
@@ -4020,7 +4040,7 @@ import net.minecraft.world.item.TooltipFlag;
         source.push_str(&format!("import {import};\n"));
     }
     source.push_str(&format!(r#"
-public final class {class_name} extends {parent_class} {{
+public class {class_name} extends {parent_class} {{
     private static final List<Component> LEGACY_LORE = List.of(
 "#));
     let components: Vec<String> = lore.iter()
@@ -4184,9 +4204,53 @@ fn generated_tool_item_type(tool: &ToolRecord) -> &'static str {
     }
 }
 
-fn generate_tool_registration(tool: &ToolRecord, package: &str, item_actions: &[LegacyItemActionPlan]) -> String {
+fn max_health_attack_item_class_name(registry_id: &str) -> String {
+    format!("MaxHealthAttack{}", java_type_identifier(registry_id))
+}
+
+fn generate_max_health_attack_tool_java(
+    package: &str,
+    class_name: &str,
+    parent_class: &str,
+    constructor_parameters: &str,
+    super_call: &str,
+    divisor: u32,
+) -> String {
+    format!(r#"package {package}.item;
+
+import {package}.combat.CombatDamage;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Tier;
+
+public final class {class_name} extends {parent_class} {{
+    public {class_name}({constructor_parameters}) {{
+        {super_call}
+    }}
+
+    @Override
+    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
+        boolean parentResult = super.hurtEnemy(stack, target, attacker);
+        CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        return parentResult;
+    }}
+}}
+"#)
+}
+
+fn generate_tool_registration(
+    tool: &ToolRecord,
+    package: &str,
+    item_actions: &[LegacyItemActionPlan],
+    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+) -> String {
     let field = java_field_name(&tool.id, "ITEM");
-    let item_type = if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
+    let has_max_health_attack = max_health_attack_items.iter()
+        .any(|rule| rule.registry_name == tool.id);
+    let item_type = if has_max_health_attack {
+        format!("{package}.item.{}", max_health_attack_item_class_name(&tool.id))
+    } else if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
         format!("{package}.item.{}", legacy_action_item_class_name(&tool.id))
     } else if tool.lore.is_empty() {
         generated_tool_item_type(tool).to_owned()
@@ -6775,6 +6839,7 @@ fn generate_items_java(
     projectiles: &[ProjectileRecord],
     item_actions: &[LegacyItemActionPlan],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
+    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -6888,7 +6953,7 @@ public final class ModItems {
         }
     }
     for tool in tools {
-        body.push_str(&generate_tool_registration(tool, package, item_actions));
+        body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items));
     }
     for block in blocks {
         let field = java_field_name(&block.id, "BLOCK_ITEM");
