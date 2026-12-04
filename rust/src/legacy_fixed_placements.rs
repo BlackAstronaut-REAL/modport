@@ -27,7 +27,7 @@ pub struct FixedPlacement {
 const SCAN_RADIUS: i32 = 128;
 const MAX_PLACEMENTS: usize = 256;
 const STEP_LIMIT: usize = 40_000;
-const BUILD_STEP_LIMIT: usize = 4_000_000;
+const BUILD_STEP_LIMIT: usize = 40_000_000;
 const DEPTH_LIMIT: usize = 24;
 
 #[derive(Clone)]
@@ -78,6 +78,7 @@ struct Machine<'a> {
     steps: usize,
     step_limit: usize,
     fail: String,
+    last: (usize, u8),
     rec: Rec,
 }
 
@@ -338,7 +339,7 @@ impl<'a> Machine<'a> {
 
     fn call(&mut self, class: &'a ClassFile, method: &'a MemberInfo, args: Vec<V>, depth: usize) -> Res<Option<V>> {
         let result = self.call_inner(class, method, args, depth);
-        if result.is_err() && self.fail.is_empty() { self.fail = format!("{}.{}", class.this_name().unwrap_or("?"), method.name); }
+        if result.is_err() && self.fail.is_empty() { self.fail = format!("{}.{} @{} op=0x{:02x}", class.this_name().unwrap_or("?"), method.name, self.last.0, self.last.1); }
         result
     }
 
@@ -366,6 +367,7 @@ impl<'a> Machine<'a> {
             if self.steps > self.step_limit { return Err(Abort); }
             let i = &decoded.instructions[pc];
             pc += 1;
+            self.last = (i.offset, i.opcode);
             let op = i.opcode;
             match op {
                 0x00 => {}
@@ -590,7 +592,7 @@ impl<'a> Machine<'a> {
                 }
                 0xc6 | 0xc7 => {
                     let v = pop!();
-                    let null = match v { V::Null => true, V::Obj(_) | V::Arr(_) => false, _ => return Err(Abort) };
+                    let null = match v { V::Null => true, V::Obj(_) | V::Arr(_) | V::Unk => false, _ => return Err(Abort) };
                     if null == (op == 0xc6) { jump!(i); }
                 }
                 _ => { if self.fail.is_empty() { self.fail = format!("op 0x{op:02x} in {}.{}", class.this_name().unwrap_or("?"), method.name); } return Err(Abort) },
@@ -670,7 +672,7 @@ pub fn recover_fixed_placements(index: &CompiledRegistryIndex, generator_class: 
         return Vec::new();
     };
     let generator_name = generator.this_name().unwrap_or_default().to_owned();
-    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec::default() };
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), last: (0, 0), rec: Rec::default() };
     for chunk_x in -SCAN_RADIUS..=SCAN_RADIUS {
         for chunk_z in -SCAN_RADIUS..=SCAN_RADIUS {
             machine.steps = 0;
@@ -772,7 +774,7 @@ pub fn record_builder(index: &CompiledRegistryIndex, class_simple: &str, method:
     let descriptor = format!("(Lnet/minecraft/world/World;III{tail}{})V", if with_chunk { "I".repeat(extra_ints.len()) } else { String::new() });
     let m = class.methods.iter().find(|m| m.name == method && m.descriptor == descriptor && m.code.is_some())?;
     let name = class.this_name()?.to_owned();
-    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), rec: Rec { seed: (seed ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), last: (0, 0), rec: Rec { seed: (seed ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
     let mut args = vec![new_obj(&name), new_obj("net/minecraft/world/World"), V::I(0), V::I(0), V::I(0)];
     if with_chunk { args.push(new_obj("net/minecraft/world/chunk/Chunk")); }
     args.extend(extra_ints.iter().map(|v| V::I(*v)));
@@ -800,7 +802,7 @@ pub fn construct_block_array(index: &CompiledRegistryIndex, class_simple: &str, 
     let class = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class_simple)))?;
     let ctor = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some() && m.descriptor.starts_with("(Lnet/minecraft/world/World;"))?;
     let name = class.this_name()?.to_owned();
-    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: BUILD_STEP_LIMIT, fail: String::new(), rec: Rec { seed: 1, ..Rec::default() } };
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: BUILD_STEP_LIMIT, fail: String::new(), last: (0, 0), rec: Rec { seed: 1, ..Rec::default() } };
     let receiver = new_obj(&name);
     let mut args = vec![receiver.clone(), new_obj("net/minecraft/world/World")];
     let descriptor = &ctor.descriptor;
