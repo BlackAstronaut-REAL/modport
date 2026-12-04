@@ -363,8 +363,8 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
         parsed.push((name, path.clone(), class));
     }
 
-    let mut results = Vec::new();
-    for (name, path, class) in &parsed {
+    let mut damage_source_classes = BTreeMap::<String, bool>::new();
+    for (name, _, class) in &parsed {
         let mut parent = class.super_name().map(str::to_owned);
         let mut inherits_damage_source = false;
         for _ in 0..16 {
@@ -375,7 +375,46 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
             }
             parent = superclasses.get(&super_name).cloned().flatten();
         }
-        if !inherits_damage_source { continue; }
+        if inherits_damage_source {
+            damage_source_classes.insert(name.clone(), true);
+        }
+    }
+
+    // Many legacy mods construct concrete DamageSource subclasses in a central
+    // static catalog, then assign them to fields. Recover those field identifiers
+    // by following NEW -> PUTSTATIC bytecode; catalog and class names are not fixed.
+    let mut static_aliases = BTreeMap::<String, String>::new();
+    for (catalog_name, _, catalog) in &parsed {
+        for method in catalog.methods.iter().filter(|method| method.name == "<clinit>") {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            let mut pending_damage_source: Option<String> = None;
+            for instruction in instructions {
+                match instruction.opcode {
+                    0xbb if instruction.operands.len() >= 2 => {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        pending_damage_source = catalog.class_name(index).map(str::to_owned)
+                            .filter(|name| damage_source_classes.contains_key(name));
+                    }
+                    0xb3 if instruction.operands.len() >= 2 => {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let (Some(source_name), Some((owner, field_name, _))) =
+                            (pending_damage_source.take(), catalog.member_reference(index))
+                        {
+                            if owner == *catalog_name && !field_name.is_empty() {
+                                static_aliases.entry(source_name).or_insert(field_name);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut results = Vec::new();
+    for (name, path, class) in &parsed {
+        if !damage_source_classes.contains_key(name) { continue; }
 
         let source_class = name.rsplit('/').next().unwrap_or(name).to_owned();
         let mut constructor_strings = Vec::new();
@@ -392,8 +431,14 @@ fn discover_compiled_damage_types(class_files: &BTreeMap<String, PathBuf>) -> Ve
             }
         }
 
-        let id_literal = constructor_strings.iter().find(|value| is_damage_identifier_candidate(value));
-        let registry_name = normalize_compiled_damage_identifier(id_literal.map(String::as_str), &source_class);
+        let id_literal = constructor_strings.iter()
+            .find(|value| is_damage_identifier_candidate(value))
+            .map(String::as_str);
+        let static_alias = static_aliases.get(name).map(String::as_str);
+        let registry_name = normalize_compiled_damage_identifier(
+            id_literal.or(static_alias),
+            &source_class
+        );
         if registry_name.is_empty() || results.iter().any(|item: &NativeDamageTypePlan| item.registry_name == registry_name) {
             continue;
         }
