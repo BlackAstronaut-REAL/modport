@@ -525,6 +525,36 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         assert!(java.contains("value = Dist.CLIENT"));
         assert!(java.contains("@SubscribeEvent"));
         assert!(java.contains("RegisterGuiLayersEvent event"));
+        assert!(java.contains("int width = minecraft.font.width(value);"));
+        assert!(java.contains("graphics.drawString(Minecraft.getInstance().font, value, x, y, 0xFFFFFF, true);"));
+    }
+
+    #[test]
+    fn atlas_backed_overlay_emits_the_recovered_glyph_dimensions() {
+        let plan = NativeHealthOverlayPlan {
+            source_class: "HudRenderer".to_owned(),
+            source_path: "HudRenderer.class".to_owned(),
+            texture_path: Some("textures/gui/vitals.png".to_owned()),
+            digit_start_u: Some(10),
+            digit_step: 9,
+            decimal_u: Some(118),
+            separator_u: Some(109),
+            compact_suffix_u: Some(100),
+            cell_width: 9,
+            cell_height: 9,
+            texture_width: 256,
+            texture_height: 256,
+            animation_frames: 4,
+            animation_interval_frames: 5,
+            compact_threshold: 1000,
+            x_offset: 2,
+            y_offset: -3,
+        };
+        let java = generate_health_overlay_java("com.example.ported", "ported", &plan);
+        assert!(java.contains("private static final int CELL_WIDTH = 9;"));
+        assert!(java.contains("private static final int CELL_HEIGHT = 9;"));
+        assert!(java.contains("int width = value.replace(\".\", \"\").length() * 9;"));
+        assert!(java.contains("graphics.blit(TEXTURE"));
     }
 
     #[test]
