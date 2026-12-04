@@ -4450,7 +4450,7 @@ mod tests {
                         if (player.getHeldItem(hand).getTagCompound().getFloat("stored_charge") == 100.0F) {
                             if (player.isSneaking()) {
                                 for (EntityLivingBase found : world.getEntitiesWithinAABB(EntityLivingBase.class,
-                                        player.getBoundingBox().inflate(20.0F, 10.0F, 20.0F))) {
+                                        player.getBoundingBox().inflate(20.0D, 10.0D, 20.0D))) {
                                     if (found != player) IMaxAttack.dealMaxHealth(player, found, 10, 7.0F);
                                 }
                             } else player.setHealth(player.getMaxHealth());
