@@ -780,6 +780,46 @@ new ResourceLocation("example", "textures/gui/vitals.png");
     }
 
     #[test]
+    fn copies_health_overlay_texture_into_target_namespace() {
+        let source_root = tempdir().unwrap();
+        let resources_root = tempdir().unwrap();
+        let source_texture = source_root.path()
+            .join("assets/lostinfinity/textures/gui/healthicon.png");
+        fs::create_dir_all(source_texture.parent().unwrap()).unwrap();
+        fs::write(&source_texture, b"health atlas").unwrap();
+        let plan = NativeHealthOverlayPlan {
+            source_class: "HealthValueGUI".to_owned(),
+            source_path: "HealthValueGUI.class".to_owned(),
+            texture_path: Some("textures/gui/healthicon.png".to_owned()),
+            digit_start_u: Some(10),
+            digit_step: 9,
+            decimal_u: Some(118),
+            separator_u: Some(109),
+            compact_suffix_u: Some(100),
+            cell_width: 9,
+            cell_height: 9,
+            texture_width: 256,
+            texture_height: 256,
+            animation_frames: 4,
+            animation_interval_frames: 5,
+            compact_threshold: 1000,
+            x_offset: 0,
+            y_offset: 0,
+        };
+        let path = copy_health_overlay_texture(
+            &[source_root.path().to_path_buf()],
+            resources_root.path(),
+            "ported",
+            &plan,
+        ).unwrap().unwrap();
+        assert_eq!(path, "assets/ported/textures/gui/healthicon.png");
+        assert_eq!(
+            fs::read(resources_root.path().join(&path)).unwrap(),
+            b"health atlas"
+        );
+    }
+
+    #[test]
     fn ignores_damage_helpers_without_a_client_ratio_overlay() {
         let root = tempdir().unwrap();
         fs::write(root.path().join("DamageMath.java"),
