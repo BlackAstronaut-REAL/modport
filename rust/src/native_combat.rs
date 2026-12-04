@@ -681,7 +681,7 @@ fn source_method_bodies(source: &str) -> Vec<(String, String)> {
 
 fn discover_potion_field_registry_names(roots: &[PathBuf]) -> BTreeMap<String, String> {
     let declaration = Regex::new(
-        r#"(?is)\bstatic\s+final\s+[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)""#
+        r#"(?is)\bstatic\s+(?:final\s+)?[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)""#
     ).unwrap();
     let mut fields = BTreeMap::new();
     for root in roots {
@@ -915,7 +915,7 @@ fn discover_successful_hit_effects(
         r"(?is)if\s*\([^{}]*\bdidSuccessfulHit\s*\(\s*\)[^{}]*\)\s*\{"
     ).unwrap();
     let effect_check = Regex::new(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|func_70644_a)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).unwrap();
     let effect_apply = Regex::new(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
@@ -2783,7 +2783,7 @@ mod tests {
                     class ItemAbyssalCurse extends ItemSword implements IMaxAttack {
                         public boolean hit(ItemStack stack, LivingEntity target, LivingEntity attacker) {
                             if (IMaxAttack.dealMaxHealth(attacker, target, 1).didSuccessfulHit()) {
-                                if (target.hasEffect(PotionInit.BLOOD_TOXIN)) {
+                                if (target.isPotionActive(PotionInit.BLOOD_TOXIN)) {
                                     int level = target.getActivePotionEffect(PotionInit.BLOOD_TOXIN).getAmplifier() + 1;
                                     target.addPotionEffect(new PotionEffect(PotionInit.BLOOD_TOXIN, 200, Math.min(9, level)));
                                 } else {
