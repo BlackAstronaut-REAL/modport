@@ -716,6 +716,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 
@@ -751,10 +752,17 @@ public final class DamagePolicyRegistry {{
         DamageDecision evaluate(DamageContext context);
     }}
 
+    @FunctionalInterface
+    public interface EffectDamagePolicy {{
+        DamageDecision evaluate(DamageContext context, MobEffectInstance effect);
+    }}
+
     private static final List<DamagePolicy> GLOBAL_POLICIES = new CopyOnWriteArrayList<>();
     private static final Map<String, List<DamagePolicy>> DAMAGE_TYPE_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, List<DamagePolicy>> ATTACKER_POLICIES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<EffectDamagePolicy>> ATTACKER_EFFECT_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceLocation, List<DamagePolicy>> ENTITY_POLICIES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, List<EffectDamagePolicy>> TARGET_EFFECT_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, Set<String>> BIOME_ALLOWLISTS = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, List<DamagePolicy>> ATTACKER_BIOME_POLICIES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Biome>, List<DamagePolicy>> BIOME_POLICIES = new ConcurrentHashMap<>();
@@ -776,9 +784,19 @@ public final class DamagePolicyRegistry {{
         ATTACKER_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
     }}
 
+    /** Register a modifier that runs for each active effect on a living attacker. */
+    public static void registerAttackerEffectPolicy(ResourceLocation effectId, EffectDamagePolicy policy) {{
+        ATTACKER_EFFECT_POLICIES.computeIfAbsent(effectId, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }}
+
     /** Apply rules based on the entity receiving damage. */
     public static void registerEntityPolicy(ResourceLocation entityType, DamagePolicy policy) {{
         ENTITY_POLICIES.computeIfAbsent(entityType, ignored -> new CopyOnWriteArrayList<>()).add(policy);
+    }}
+
+    /** Register a modifier that runs for each active effect on the target. */
+    public static void registerTargetEffectPolicy(ResourceLocation effectId, EffectDamagePolicy policy) {{
+        TARGET_EFFECT_POLICIES.computeIfAbsent(effectId, ignored -> new CopyOnWriteArrayList<>()).add(policy);
     }}
 
     public static void registerAttackerBiomePolicy(ResourceKey<Biome> biome, DamagePolicy policy) {{
@@ -854,6 +872,14 @@ public final class DamagePolicyRegistry {{
             totalReduction += decision.reductionAmount();
             totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+
+            if (attacker instanceof LivingEntity livingAttacker) {{
+                decision = applyEffectPolicies(ATTACKER_EFFECT_POLICIES, livingAttacker, context);
+                if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
+                totalReduction += decision.reductionAmount();
+                totalAmplification += decision.amplificationAmount();
+                context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+            }}
         }}
 
         if (biomeKey != null) {{
@@ -867,8 +893,51 @@ public final class DamagePolicyRegistry {{
         ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
         decision = apply(ENTITY_POLICIES.get(entityId), context);
         if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
-        return new DamageDecision(true, decision.amount(), "", totalReduction + decision.reductionAmount(),
-            totalAmplification + decision.amplificationAmount());
+        totalReduction += decision.reductionAmount();
+        totalAmplification += decision.amplificationAmount();
+        context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
+
+        decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
+        if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
+        return new DamageDecision(true, decision.amount(), "",
+            totalReduction + decision.reductionAmount(), totalAmplification + decision.amplificationAmount());
+    }}
+
+    private static DamageDecision applyEffectPolicies(
+        Map<ResourceLocation, List<EffectDamagePolicy>> effectPolicies,
+        LivingEntity entity, DamageContext context
+    ) {{
+        float amount = context.amount();
+        float totalReduction = 0.0F;
+        float totalAmplification = 0.0F;
+        for (MobEffectInstance instance : entity.getActiveEffects()) {{
+            ResourceLocation effectId = instance.getEffect().unwrapKey()
+                .map(ResourceKey::location).orElse(null);
+            if (effectId == null) continue;
+            List<EffectDamagePolicy> policies = effectPolicies.get(effectId);
+            if (policies == null) continue;
+            for (EffectDamagePolicy policy : policies) {{
+                DamageDecision decision = policy.evaluate(new DamageContext(
+                    context.target(), context.attacker(), context.damageType(), context.classifications(), amount
+                ), instance);
+                if (decision == null) {{
+                    return new DamageDecision(false, amount, "effect damage policy returned no decision",
+                        totalReduction, totalAmplification);
+                }}
+                totalReduction += decision.reductionAmount();
+                totalAmplification += decision.amplificationAmount();
+                if (!decision.allowed()) {{
+                    return new DamageDecision(false, decision.amount(), decision.reason(),
+                        totalReduction, totalAmplification);
+                }}
+                amount = decision.amount();
+                if (amount <= 0.0F) {{
+                    return new DamageDecision(false, 0.0F, "damage reduced to zero by effect policy",
+                        totalReduction, totalAmplification);
+                }}
+            }}
+        }}
+        return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
     }}
 
     private static DamageDecision withTotals(
@@ -1306,7 +1375,11 @@ mod tests {
         assert!(policies.contains("registerGlobalPolicy"));
         assert!(policies.contains("registerDamageTypePolicy"));
         assert!(policies.contains("registerAttackerPolicy"));
+        assert!(policies.contains("registerAttackerEffectPolicy"));
         assert!(policies.contains("registerEntityPolicy"));
+        assert!(policies.contains("registerTargetEffectPolicy"));
+        assert!(policies.contains("applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context)"));
+        assert!(policies.contains("instance.getEffect().unwrapKey()"));
         assert!(policies.contains("registerAttackerBiomePolicy"));
         assert!(policies.contains("registerBiomeDamageClasses"));
         assert!(policies.contains("Collections.disjoint"));
