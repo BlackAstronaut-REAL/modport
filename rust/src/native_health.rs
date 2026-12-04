@@ -322,13 +322,19 @@ pub fn copy_health_overlay_texture(
         anyhow::bail!("Recovered HUD texture path is not a safe relative resource path: {texture_path}");
     }
 
-    let normalized = texture_path.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+    let normalized = texture_path.replace('\\', "/").trim_start_matches('/').to_owned();
+    let destination = resources_root.join("assets").join(mod_id).join(relative);
+    if destination.is_file() {
+        return Ok(Some(format!("assets/{mod_id}/{normalized}")));
+    }
+
+    let wanted = normalized.to_ascii_lowercase();
     let mut source = None;
     'roots: for root in roots {
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
             if !entry.file_type().is_file() { continue; }
             let path = entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if path.ends_with(&normalized) {
+            if path.ends_with(&wanted) {
                 source = Some(entry.path().to_path_buf());
                 break 'roots;
             }
@@ -336,10 +342,9 @@ pub fn copy_health_overlay_texture(
     }
     let Some(source) = source else { return Ok(None); };
 
-    let destination = resources_root.join("assets").join(mod_id).join(relative);
     if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
     fs::copy(source, &destination)?;
-    Ok(Some(format!("assets/{mod_id}/{}", normalized)))
+    Ok(Some(format!("assets/{mod_id}/{normalized}")))
 }
 
 pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHealthOverlayPlan) -> String {
