@@ -8522,6 +8522,7 @@ mod tests {
         let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
             registry_name: "echo_blade".to_owned(),
             divisor: 4,
+            post_hit_effects: Vec::new(),
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
@@ -8532,10 +8533,13 @@ mod tests {
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade(new Item.Properties().stacksTo(1));\n"));
 
         let generated = generate_max_health_attack_item_java(
-            "com.example", "MaxHealthAttackEchoBlade", "net.minecraft.world.item.Item", 4
+            "com.example", "example", "MaxHealthAttackEchoBlade",
+            "net.minecraft.world.item.Item", 4, &[]
         );
-        assert!(generated.contains("public final class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
-        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4)"));
+        assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
+        assert!(generated.contains("import net.minecraft.world.item.Item;"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4F)"));
+        assert!(generated.contains("result.didSuccessfulHit()"));
         assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
     }
 
