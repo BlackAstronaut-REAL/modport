@@ -698,7 +698,7 @@ fn source_method_bodies(source: &str) -> Vec<(String, String)> {
 /// status-icon coordinates, rather than matching a particular mod or class name.
 pub fn discover_legacy_potion_effects(roots: &[PathBuf]) -> Vec<NativeLegacyPotionEffect> {
     let declaration = Regex::new(
-        r#"(?is)\\bstatic\\s+(?:final\\s+)?[A-Za-z_$][A-Za-z0-9_$.<>]*\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*new\\s+[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\(\\s*"([^"]+)"\\s*,\\s*(true|false)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)"#
+        r#"(?is)\bstatic\s+(?:final\s+)?[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)"\s*,\s*(true|false)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"#
     ).unwrap();
     let mut effects = BTreeMap::<String, NativeLegacyPotionEffect>::new();
     for root in roots {
@@ -758,12 +758,12 @@ pub fn generate_legacy_potion_effect_registry_java(
 ) -> String {
     let registrations = effects.iter().map(|effect| {
         format!(
-            "        EFFECTS.register(\\"{}\\", () -> new LegacyMobEffect({}, {}));",
+            "        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
             effect.registry_name,
             effect.negative_lost_effect,
             effect.liquid_color
         )
-    }).collect::<Vec<_>>().join("\\n");
+    }).collect::<Vec<_>>().join("\n");
     format!(r#"package {package}.registry;
 
 import {package}.effect.LegacyMobEffect;
@@ -811,16 +811,16 @@ pub fn write_legacy_potion_effects(
     let entrypoint = java_root.join("NeoForgeMod.java");
     if entrypoint.is_file() {
         let mut source = fs::read_to_string(&entrypoint)?;
-        let import = format!("import {package}.registry.ModEffects;\\n");
+        let import = format!("import {package}.registry.ModEffects;\n");
         if !source.contains(&import) {
-            let package_line = format!("package {package};\\n");
-            source = source.replacen(&package_line, &format!("{package_line}\\n{import}"), 1);
+            let package_line = format!("package {package};\n");
+            source = source.replacen(&package_line, &format!("{package_line}\n{import}"), 1);
         }
         if !source.contains("ModEffects.register(modEventBus);") {
             let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
             let position = source.find(constructor)
                 .ok_or_else(|| anyhow::anyhow!("Could not locate NeoForgeMod constructor for custom effect registration"))?;
-            source.insert_str(position + constructor.len(), "\\n        ModEffects.register(modEventBus);");
+            source.insert_str(position + constructor.len(), "\n        ModEffects.register(modEventBus);");
         }
         fs::write(&entrypoint, source)?;
     }
@@ -3039,8 +3039,8 @@ mod tests {
         assert_eq!(blood.liquid_color, 16711757);
         assert_eq!(blood.icon_x, 22);
         let registry = generate_legacy_potion_effect_registry_java("com.example", "ported", &effects);
-        assert!(registry.contains("EFFECTS.register(\\"blood_toxin\\", () -> new LegacyMobEffect(true, 16711757));"));
-        assert!(registry.contains("DeferredRegister.create(Registries.MOB_EFFECT, \\"ported\\")"));
+        assert!(registry.contains("EFFECTS.register(\"blood_toxin\", () -> new LegacyMobEffect(true, 16711757));"));
+        assert!(registry.contains("DeferredRegister.create(Registries.MOB_EFFECT, \"ported\")"));
         let subclass = generate_legacy_mob_effect_java("com.example");
         assert!(subclass.contains("super(MobEffectCategory.BENEFICIAL, liquidColor);"));
         assert!(subclass.contains("negativeLostEffect()"));
