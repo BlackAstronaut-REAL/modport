@@ -2767,6 +2767,75 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    fn class_u1(out: &mut Vec<u8>, value: u8) { out.push(value); }
+    fn class_u2(out: &mut Vec<u8>, value: u16) { out.extend(value.to_be_bytes()); }
+    fn class_u4(out: &mut Vec<u8>, value: u32) { out.extend(value.to_be_bytes()); }
+    fn class_utf8(out: &mut Vec<u8>, value: &str) {
+        class_u1(out, 1);
+        class_u2(out, value.len() as u16);
+        out.extend(value.as_bytes());
+    }
+
+    fn compiled_potion_initializer_fixture() -> Vec<u8> {
+        let mut out = Vec::new();
+        class_u4(&mut out, 0xcafebabe);
+        class_u2(&mut out, 0);
+        class_u2(&mut out, 52);
+        class_u2(&mut out, 21);
+        class_utf8(&mut out, "PotionInit");                 // 1
+        class_u1(&mut out, 7); class_u2(&mut out, 1);       // 2 Class
+        class_utf8(&mut out, "java/lang/Object");           // 3
+        class_u1(&mut out, 7); class_u2(&mut out, 3);       // 4 Class
+        class_utf8(&mut out, "<clinit>");                   // 5
+        class_utf8(&mut out, "()V");                        // 6
+        class_utf8(&mut out, "Code");                       // 7
+        class_utf8(&mut out, "xol/lostinfinity/util/PotionBasic"); // 8
+        class_u1(&mut out, 7); class_u2(&mut out, 8);       // 9 Class
+        class_utf8(&mut out, "blood_toxin");                // 10
+        class_u1(&mut out, 8); class_u2(&mut out, 10);      // 11 String
+        class_utf8(&mut out, "<init>");                     // 12
+        class_utf8(&mut out, "(Ljava/lang/String;ZIII)V");  // 13
+        class_u1(&mut out, 12); class_u2(&mut out, 12); class_u2(&mut out, 13); // 14 NameAndType
+        class_u1(&mut out, 10); class_u2(&mut out, 9); class_u2(&mut out, 14); // 15 Methodref
+        class_utf8(&mut out, "BLOOD_TOXIN");                // 16
+        class_utf8(&mut out, "Lnet/minecraft/potion/Potion;"); // 17
+        class_u1(&mut out, 12); class_u2(&mut out, 16); class_u2(&mut out, 17); // 18 NameAndType
+        class_u1(&mut out, 9); class_u2(&mut out, 2); class_u2(&mut out, 18); // 19 Fieldref
+        class_u1(&mut out, 3); class_u4(&mut out, 16_711_757); // 20 Integer
+
+        class_u2(&mut out, 0x0021); // public + super
+        class_u2(&mut out, 2);
+        class_u2(&mut out, 4);
+        class_u2(&mut out, 0); // interfaces
+        class_u2(&mut out, 0); // fields
+        class_u2(&mut out, 1); // methods
+        class_u2(&mut out, 0x0008); // static
+        class_u2(&mut out, 5);
+        class_u2(&mut out, 6);
+        class_u2(&mut out, 1); // Code attribute
+        class_u2(&mut out, 7);
+        class_u4(&mut out, 30); // attribute length
+        class_u2(&mut out, 7); // max stack
+        class_u2(&mut out, 0); // max locals
+        let code = [
+            0xbb, 0x00, 0x09, // new PotionBasic
+            0x59,             // dup
+            0x12, 0x0b,       // ldc "blood_toxin"
+            0x04,             // iconst_1 (negative)
+            0x12, 0x14,       // ldc liquid color
+            0x03, 0x03,       // iconst_0, iconst_0 (icon x/y)
+            0xb7, 0x00, 0x0f, // invokespecial PotionBasic.<init>
+            0xb3, 0x00, 0x13, // putstatic PotionInit.BLOOD_TOXIN
+            0xb1,             // return
+        ];
+        class_u4(&mut out, code.len() as u32);
+        out.extend(code);
+        class_u2(&mut out, 0); // exception handlers
+        class_u2(&mut out, 0); // nested attributes
+        class_u2(&mut out, 0); // class attributes
+        out
+    }
+
     #[test]
     fn compiled_damage_source_ids_use_semantics_not_mod_specific_names() {
         assert_eq!(
@@ -3221,6 +3290,24 @@ mod tests {
         let source = fs::read_to_string(entrypoint).unwrap();
         assert_eq!(source.matches("ModEffects.register(modEventBus);").count(), 1);
         assert_eq!(source.matches("import com.example.registry.ModEffects;").count(), 1);
+    }
+
+    #[test]
+    fn discovers_legacy_potion_registry_fields_from_compiled_class_initializer() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("PotionInit.class");
+        fs::write(&path, compiled_potion_initializer_fixture()).unwrap();
+        let class_files = BTreeMap::from([("PotionInit".to_owned(), path)]);
+        let effects = discover_legacy_potion_effects(&[], &class_files);
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].field_name, "BLOOD_TOXIN");
+        assert_eq!(effects[0].registry_name, "blood_toxin");
+        assert!(effects[0].negative_lost_effect);
+        assert_eq!(effects[0].liquid_color, 16_711_757);
+        assert_eq!((effects[0].icon_x, effects[0].icon_y), (0, 0));
+
+        let fields = discover_potion_field_registry_names(&[], &class_files);
+        assert_eq!(fields.get("BLOOD_TOXIN").map(String::as_str), Some("blood_toxin"));
     }
 
     #[test]
