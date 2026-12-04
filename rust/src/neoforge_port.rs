@@ -747,10 +747,12 @@ pub fn port_to_neoforge(
     let native_armor_models = collect_native_armor_models(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
-    let native_health_overlay = crate::native_health::discover_health_overlay(roots).map(|mut plan| {
-        plan.source_path = prepared.display_source_path(&plan.source_path);
-        plan
-    });
+    let native_health_overlay = crate::native_health::discover_health_overlay(roots)
+        .or_else(|| crate::native_health::discover_compiled_health_overlay(&graph.class_files, roots))
+        .map(|mut plan| {
+            plan.source_path = prepared.display_source_path(&plan.source_path);
+            plan
+        });
     if let Some(overlay) = native_health_overlay.as_ref() {
         warnings.push(format!(
             "Recovered a generic current/max-health HUD from '{}'; it will be emitted as a native NeoForge GUI layer.",
@@ -758,10 +760,12 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let mut native_combat = crate::native_combat::discover_combat_system(roots).map(|mut plan| {
-        plan.source_path = prepared.display_source_path(&plan.source_path);
-        plan
-    });
+    let mut native_combat = crate::native_combat::discover_combat_system(roots)
+        .or_else(|| crate::native_combat::discover_compiled_combat_system(&graph.class_files))
+        .map(|mut plan| {
+            plan.source_path = prepared.display_source_path(&plan.source_path);
+            plan
+        });
     if let Some(combat) = native_combat.as_ref() {
         warnings.push(format!(
             "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",
