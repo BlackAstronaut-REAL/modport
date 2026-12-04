@@ -998,7 +998,7 @@ fn formatting_code(name: &str) -> Option<char> {
     })
 }
 
-fn decode_java_string(raw: &str) -> String {
+pub(crate) fn decode_java_string(raw: &str) -> String {
     let mut output = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {

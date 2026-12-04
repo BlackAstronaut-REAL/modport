@@ -2758,7 +2758,7 @@ fn source_name_selection_rule(
     ).ok()?;
     let pattern_map = pattern_fields.captures_iter(&source).filter_map(|capture| {
         let name = capture.get(1)?.as_str().to_owned();
-        let pattern = decode_java_string(capture.get(2)?.as_str());
+        let pattern = crate::native_lore::decode_java_string(capture.get(2)?.as_str());
         Some((name, pattern))
     }).collect::<BTreeMap<_, _>>();
     let group_patterns = referenced_patterns.iter().filter_map(|name| pattern_map.get(name).cloned())
