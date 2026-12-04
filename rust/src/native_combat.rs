@@ -3330,7 +3330,7 @@ pub fn generate_hotbar_damage_charge_java(
             rule.area_radius,
         ) {
             (Some(divisor), Some(multiplier), Some([x, y, z])) => format!(
-                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }\n",
+                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }}\n",
                 java_float_literal(x), java_float_literal(y), java_float_literal(z),
                 divisor, java_float_literal(multiplier), charge_tag
             ),
@@ -3338,7 +3338,7 @@ pub fn generate_hotbar_damage_charge_java(
         };
         let heal = if rule.heal_to_full_on_use {
             format!(
-                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }\n",
+                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }}\n",
                 charge_tag
             )
         } else {
