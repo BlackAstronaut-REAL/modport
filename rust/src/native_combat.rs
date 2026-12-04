@@ -3417,10 +3417,11 @@ pub fn generate_right_click_max_health_java(
         let mode_value = rule.required_stack_boolean_value
             .map(|value| value.to_string()).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {})",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, rule.range, rule.cooldown_ticks, tag, mode_value,
-            rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets
+            rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets,
+            rule.require_not_sneaking
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -3452,20 +3453,21 @@ public final class RightClickMaxHealth {{
 
     private record Rule(ResourceLocation item, int divisor, double range, int cooldownTicks,
         String modeTag, Boolean modeValue, boolean effectCountMultiplier,
-        double chainRadius, int chainExtraTargets) {{}}
+        double chainRadius, int chainExtraTargets, boolean requireNotSneaking) {{}}
 
     private RightClickMaxHealth() {{}}
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide() || player.isShiftKeyDown()) return;
+        if (player.level().isClientSide()) return;
         ItemStack stack = player.getItemInHand(event.getHand());
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
         for (Rule rule : RULES) {{
             if (!itemId.equals(rule.item())) continue;
+            if (player.isShiftKeyDown() && (rule.requireNotSneaking() || !rule.modeTag().isEmpty())) return;
             if (rule.modeValue() != null) {{
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
