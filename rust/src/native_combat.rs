@@ -838,6 +838,39 @@ fn compiled_attack_integer(
     }
 }
 
+fn compiled_class_declares_legacy_hit_hook(class: &ClassFile) -> bool {
+    class.methods.iter().any(|method| {
+        is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
+    })
+}
+
+fn compiled_max_health_attack_divisor_in_hierarchy(
+    class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<u32> {
+    let mut current = simple_java_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..16 {
+        if !visited.insert(current.clone()) {
+            break;
+        }
+        let path = class_files.get(&current)?;
+        let bytes = fs::read(path).ok()?;
+        let class = ClassFile::parse(&bytes).ok()?;
+        if let Some(divisor) = compiled_max_health_attack_divisor(&class) {
+            return Some(divisor);
+        }
+        // An overriding hit hook replaces the parent implementation. Do not
+        // accidentally apply a parent's max-health attack to an override that
+        // intentionally uses ordinary damage.
+        if compiled_class_declares_legacy_hit_hook(&class) {
+            return None;
+        }
+        current = simple_java_class_name(class.super_name()?).to_owned();
+    }
+    None
+}
+
 fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
     for method in class.methods.iter().filter(|method| {
         is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
@@ -876,15 +909,7 @@ pub fn discover_max_health_attack_items(
             .find_map(|(_, body)| source_max_health_attack_divisor(&body));
 
         let compiled_divisor = if source_divisor.is_none() {
-            class_files.values().find_map(|path| {
-                let bytes = fs::read(path).ok()?;
-                let class = ClassFile::parse(&bytes).ok()?;
-                let name = class.this_name()?;
-                if simple_java_class_name(name) != simple_java_class_name(&item.class_name) {
-                    return None;
-                }
-                compiled_max_health_attack_divisor(&class)
-            })
+            compiled_max_health_attack_divisor_in_hierarchy(&item.class_name, class_files)
         } else {
             None
         };
