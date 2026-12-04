@@ -387,7 +387,7 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
         r"(?is)\bdealMaxHealth\s*\("
     ).ok()?;
     let condition = crate::regex_cache::cached_regex(
-        r"(?is)\b(attacker|target)\s*\.\s*func_110143_aJ\s*\(\s*\)\s*(>=|<=)\s*(?:(\d+(?:\.\d+)?)\s*[fF]?\s*\*\s*\(\s*(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+)|(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+))"
+        r"(?is)\b(attacker|target)\s*\.\s*func_110143_aJ\s*\(\s*\)\s*(>=|<=)\s*(?:(\d+(?:\.\d+)?)\s*[fF]?\s*\*\s*\(\s*(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)|(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?))"
     ).ok()?;
     let mut rules = Vec::new();
     for case in cases.captures_iter(&body) {
@@ -406,7 +406,7 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
                 .ok().and_then(|regex| regex.find(argument))
                 .and_then(|matched| matched.as_str().trim_end_matches(|ch: char| matches!(ch, 'f'|'F'|'d'|'D')).parse::<f32>().ok())
                 .unwrap_or(1.0);
-            if argument.contains("multi") { number * 2.0 } else { number }
+            number
         }).unwrap_or(1.0);
         let mut rule = ProjectileImpactRule {
             form, divisor, multiplier,
@@ -5623,11 +5623,11 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         "        new ImpactRule({}, {}, {}F, {}, {}, {}, {})",
         rule.form,
         rule.divisor,
-        java_float_literal(rule.multiplier),
-        rule.attacker_min_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
-        rule.attacker_max_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
-        rule.target_min_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned()),
-        rule.target_max_fraction.map(|v| format!("{}F", java_float_literal(v))).unwrap_or_else(|| "null".to_owned())
+        rule.multiplier,
+        rule.attacker_min_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
+        rule.attacker_max_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
+        rule.target_min_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned()),
+        rule.target_max_fraction.map(|v| format!("{}F", v)).unwrap_or_else(|| "null".to_owned())
     )).collect::<Vec<_>>().join(",\n");
     let on_hit = if let Some(radius) = profile.area_radius {
         format!(r#"    @Override
@@ -5696,16 +5696,20 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     } else {
         String::new()
     };
+    let impact_import = if projectile.impact.is_some() {
+        format!("import {package}.combat.CombatDamage;\n")
+    } else {
+        String::new()
+    };
     format!(r#"package {package}.entity;
 
-{item_import}import net.minecraft.world.entity.EntityType;
+{item_import}{impact_import}import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.AABB;
-import {package}.combat.CombatDamage;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -11249,9 +11253,9 @@ mod projectile_impact_tests {
         assert_eq!(profile.area_radius, None);
         assert_eq!(profile.rules.len(), 4);
         assert_eq!(profile.rules[0].attacker_min_fraction, Some(0.8));
-        assert_eq!(profile.rules[0].multiplier, 2.0);
+        assert_eq!(profile.rules[0].multiplier, 1.0);
         assert_eq!(profile.rules[1].target_max_fraction, Some(0.5));
-        assert_eq!(profile.rules[1].multiplier, 6.0);
+        assert_eq!(profile.rules[1].multiplier, 3.0);
         assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
         assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
     }
