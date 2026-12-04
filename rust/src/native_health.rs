@@ -22,6 +22,8 @@ pub struct NativeHealthOverlayPlan {
     pub animation_frames: u32,
     pub animation_interval_frames: u32,
     pub compact_threshold: u32,
+    pub x_offset: i32,
+    pub y_offset: i32,
 }
 
 fn capture_u(source: &str, pattern: &str) -> Option<u32> {
@@ -64,6 +66,43 @@ fn texture_dimensions(roots: &[PathBuf], wanted: &str) -> Option<(u32, u32)> {
     None
 }
 
+
+fn referenced_offset_field(source: &str, width: bool) -> Option<String> {
+    let coordinate = if width {
+        r"(?is)\bint\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*(?:getGuiScaledWidth|getScaledWidth|func_78326_a)[^;]*;"
+    } else {
+        r"(?is)\bint\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*(?:getGuiScaledHeight|getScaledHeight|func_78328_b)[^;]*;"
+    };
+    let assignment = Regex::new(coordinate).ok()?.captures(source)?.get(0)?.as_str().to_owned();
+    let fields = Regex::new(r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    fields.captures_iter(&assignment).filter_map(|capture| capture.get(1))
+        .last().map(|value| value.as_str().to_owned())
+}
+
+fn configured_integer_default(roots: &[PathBuf], field: &str) -> i32 {
+    let pattern = format!(
+        r"(?is)\b{}\s*=\s*[^;]*?\bget\s*\([^,]+,[^,]+,\s*(-?\d+)\s*\)",
+        regex::escape(field)
+    );
+    let configured = Regex::new(&pattern).ok();
+    let direct = Regex::new(&format!(r"(?is)\b{}\s*=\s*(-?\d+)\s*;", regex::escape(field))).ok();
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            if let Some(value) = configured.as_ref().and_then(|regex| regex.captures(&source))
+                .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok())
+            { return value; }
+            if let Some(value) = direct.as_ref().and_then(|regex| regex.captures(&source))
+                .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok())
+            { return value; }
+        }
+    }
+    0
+}
+
 /// Find a HUD that reads both living-health values and renders them as a ratio.
 pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayPlan> {
     let current = Regex::new(r"(?i)(?:func_110143_aJ|getHealth)\s*\(").ok()?;
@@ -91,6 +130,10 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
             } else { 1 };
             let animation_interval_frames = capture_u(&source, r"(?is)\w+\s*%\s*(\d+)\s*==\s*0").unwrap_or(1).max(1);
             let compact_threshold = capture_u(&source, r"(?is)>\s*(\d+)\s*\)\s*\{").unwrap_or(1000);
+            let x_offset = referenced_offset_field(&source, true)
+                .map(|field| configured_integer_default(roots, &field)).unwrap_or(0);
+            let y_offset = referenced_offset_field(&source, false)
+                .map(|field| configured_integer_default(roots, &field)).unwrap_or(0);
             let (texture_width, texture_height) = texture_path.as_deref()
                 .and_then(|path| texture_dimensions(roots, path)).unwrap_or((256, 256));
             let plan = NativeHealthOverlayPlan {
@@ -109,6 +152,8 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
                 animation_frames,
                 animation_interval_frames,
                 compact_threshold,
+                x_offset,
+                y_offset,
             };
             let score = (plan.texture_path.is_some() as usize) * 4
                 + (plan.digit_start_u.is_some() as usize) * 4
@@ -218,8 +263,8 @@ public final class HealthValueOverlay {{
         String maximum = formatHealth(Math.round(player.getMaxHealth()));
         String value = current + "/" + maximum;
         int width = value.replace(".", "").length() * {cell_width};
-        int x = (minecraft.getWindow().getGuiScaledWidth() / 2 - 91) / 2 - width / 2;
-        int y = minecraft.getWindow().getGuiScaledHeight() - 13;
+        int x = (minecraft.getWindow().getGuiScaledWidth() / 2 - 91) / 2 - width / 2 + {x_offset};
+        int y = minecraft.getWindow().getGuiScaledHeight() - 13 + {y_offset};
         drawHealth(graphics, value, x, y);
     }}
 
@@ -238,6 +283,8 @@ public final class HealthValueOverlay {{
         atlas_import=atlas_import,
         threshold=plan.compact_threshold,
         cell_width=plan.cell_width,
+        x_offset=plan.x_offset,
+        y_offset=plan.y_offset,
         atlas_code=atlas_code,
     )
 }
@@ -271,7 +318,20 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         let root = tempdir().unwrap();
         let java = root.path().join("unrelated/client/NumericVitals.java");
         fs::create_dir_all(java.parent().unwrap()).unwrap();
-        fs::write(&java, SOURCE).unwrap();
+        fs::write(&java, SOURCE.replace(
+            "    int maximum = player.func_110138_aP();",
+            "    int x = (scaledresolution.func_78326_a() / 2 - 91) / 2 - width / 2 + ConfigurationHandler.horizontal_offset;\\n    int y = scaledresolution.func_78328_b() - 13 + ConfigurationHandler.vertical_offset;\\n    int maximum = player.func_110138_aP();"
+        )).unwrap();
+        fs::write(root.path().join("Config.java"), r#"
+            class Config {
+                static int horizontal_offset;
+                static int vertical_offset;
+                void load() {
+                    horizontal_offset = cfg.get("HUD", "horizontal", 3).getInt();
+                    vertical_offset = cfg.get("HUD", "vertical", -4).getInt();
+                }
+            }
+        "#).unwrap();
         let plan = discover_health_overlay(&[root.path().to_path_buf()]).unwrap();
         assert_eq!(plan.source_class, "NumericVitals");
         assert_eq!(plan.texture_path.as_deref(), Some("textures/gui/vitals.png"));
@@ -280,7 +340,7 @@ new ResourceLocation("example", "textures/gui/vitals.png");
         assert_eq!(plan.decimal_u, Some(118));
         assert_eq!(plan.separator_u, Some(109));
         assert_eq!(plan.compact_suffix_u, Some(100));
-        assert_eq!(plan.compact_threshold, 1000);
+        assert_eq!(plan.compact_threshold, 1000);\n        assert_eq!(plan.x_offset, 3);\n        assert_eq!(plan.y_offset, -4);
         assert_eq!(plan.animation_frames, 4);
         assert_eq!(plan.animation_interval_frames, 5);
     }
