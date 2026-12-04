@@ -891,8 +891,11 @@ fn discover_compiled_legacy_potion_effects(
 pub fn generate_legacy_mob_effect_java(package: &str) -> String {
     format!(r#"package {package}.effect;
 
+import java.util.Set;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.neoforged.neoforge.common.EffectCure;
 
 /** Holds the metadata exposed by legacy Potion subclasses. */
 public final class LegacyMobEffect extends MobEffect {{
@@ -907,6 +910,11 @@ public final class LegacyMobEffect extends MobEffect {{
 
     public boolean negativeLostEffect() {{
         return this.negativeLostEffect;
+    }}
+
+    @Override
+    public void fillEffectCures(Set<EffectCure> cures, MobEffectInstance effectInstance) {{
+        // PotionBasic.getCurativeItems() returned an empty list.
     }}
 }}
 "#)
@@ -3475,6 +3483,8 @@ mod tests {
         let subclass = generate_legacy_mob_effect_java("com.example");
         assert!(subclass.contains("super(MobEffectCategory.BENEFICIAL, liquidColor);"));
         assert!(subclass.contains("negativeLostEffect()"));
+        assert!(subclass.contains("fillEffectCures(Set<EffectCure> cures, MobEffectInstance effectInstance)"));
+        assert!(subclass.contains("PotionBasic.getCurativeItems() returned an empty list."));
     }
 
     #[test]
