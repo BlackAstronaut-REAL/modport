@@ -1215,7 +1215,10 @@ pub fn discover_potion_damage_rules(
                     continue;
                 }
                 let method_name_lower = method_name.to_ascii_lowercase();
-                let damage_channel = if method_name_lower.contains("potion") {
+                // LIS-style potion-check helpers are part of the max-health attack
+                // calculation. Only methods that actually accept/apply potion damage
+                // belong to the potion-only pipeline.
+                let damage_channel = if method_name_lower.contains("potiondamage") {
                     "potion_damage"
                 } else if method_name_lower.contains("true") {
                     "true_damage"
