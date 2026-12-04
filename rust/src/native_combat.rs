@@ -3732,7 +3732,9 @@ public final class NameSelectionAbility {{
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
-        ItemStack stack = event.getEntity().getItemInHand(event.getHand());
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        ItemStack stack = player.getItemInHand(event.getHand());
         Rule rule = matchingRule(stack);
         if (rule == null) return;
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
