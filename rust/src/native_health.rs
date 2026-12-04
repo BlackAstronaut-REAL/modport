@@ -112,7 +112,7 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
     let maximum = Regex::new(r"(?i)(?:func_110138_aP|getMaxHealth)\s*\(").ok()?;
     let event = Regex::new(r"(?i)(?:RenderGameOverlayEvent|RegisterGuiLayersEvent|RenderGuiLayerEvent)").ok()?;
     let renderer = Regex::new(r"(?i)(?:func_73729_b|drawTexturedModalRect|\.blit\s*\(|drawString\s*\()").ok()?;
-    let ratio = Regex::new(r#"(?s)(?:\+\s*["']/["']\s*\+|format\s*\([^)]*/[^)]*)"#).ok()?;
+    let ratio = Regex::new(r#"(?s)(?:\+\s*["'][^"']*/[^"']*["']\s*\+|format\s*\([^)]*/[^)]*)"#).ok()?;
     let mut candidates = Vec::new();
 
     for root in roots {
@@ -202,7 +202,8 @@ pub fn discover_compiled_health_overlay(
         let reads_current = methods.iter().any(|name| matches!(name.as_str(), "getHealth" | "func_110143_aJ"));
         let reads_maximum = methods.iter().any(|name| matches!(name.as_str(), "getMaxHealth" | "func_110138_aP"));
         let draws_hud = methods.iter().any(|name| matches!(name.as_str(),
-            "func_73729_b" | "drawTexturedModalRect" | "blit" | "drawString"
+            "func_73729_b" | "func_78276_b" | "func_78261_a" | "func_175065_a"
+                | "drawTexturedModalRect" | "blit" | "drawString"
         ));
         let ratio_separator = class.constant_pool.iter().enumerate().any(|(index, entry)| {
             entry.is_some() && class.string_constant(index as u16).is_some_and(|value| value == "/")
@@ -261,6 +262,11 @@ pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHe
         && plan.separator_u.is_some()
         && plan.compact_suffix_u.is_some();
     let atlas_import = if atlas_enabled { "import net.minecraft.resources.ResourceLocation;\n" } else { "" };
+    let value_width = if atlas_enabled {
+        format!("value.replace(\".\", \"\").length() * {}", plan.cell_width)
+    } else {
+        "minecraft.font.width(value)".to_owned()
+    };
     let atlas_code = if atlas_enabled {
         format!(r#"    private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("{mod_id}", "{texture}");
     private static final int DIGIT_START_U = {digit_start};
@@ -356,7 +362,7 @@ public final class HealthValueOverlay {{
         String current = formatHealth(Math.round(player.getHealth()));
         String maximum = formatHealth(Math.round(player.getMaxHealth()));
         String value = current + "/" + maximum;
-        int width = value.replace(".", "").length() * {cell_width};
+        int width = {value_width};
         int x = (minecraft.getWindow().getGuiScaledWidth() / 2 - 91) / 2 - width / 2 + {x_offset};
         int y = minecraft.getWindow().getGuiScaledHeight() - 13 + {y_offset};
         drawHealth(graphics, value, x, y);
@@ -379,6 +385,7 @@ public final class HealthValueOverlay {{
         cell_width=plan.cell_width,
         x_offset=plan.x_offset,
         y_offset=plan.y_offset,
+        value_width=value_width,
         atlas_code=atlas_code,
     )
 }
