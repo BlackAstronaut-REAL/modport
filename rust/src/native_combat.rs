@@ -951,13 +951,102 @@ public final class ModEffects {{
 "#)
 }
 
-pub fn write_legacy_potion_effects(
-    output_root: &Path,
-    package: &str,
+fn decode_png_rgba(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
+    let file = fs::File::open(path)?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info()?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut buffer)?;
+    let pixels = &buffer[..frame.buffer_size()];
+    let mut rgba = Vec::with_capacity((frame.width * frame.height * 4) as usize);
+    match frame.color_type {
+        png::ColorType::Rgba => rgba.extend_from_slice(pixels),
+        png::ColorType::Rgb => {
+            for pixel in pixels.chunks_exact(3) {
+                rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for pixel in pixels.chunks_exact(2) {
+                rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for value in pixels {
+                rgba.extend_from_slice(&[*value, *value, *value, 255]);
+            }
+        }
+        _ => anyhow::bail!("Unsupported potion icon atlas color type"),
+    }
+    Ok((frame.width, frame.height, rgba))
+}
+
+fn write_legacy_potion_effect_icons(
+    resources_root: &Path,
     mod_id: &str,
     effects: &[NativeLegacyPotionEffect],
 ) -> Result<Vec<String>> {
-    if effects.is_empty() { return Ok(Vec::new()); }
+    let textures = resources_root.join("assets").join(mod_id).join("textures");
+    let atlases = [
+        textures.join("gui/potion_icons.png"),
+        textures.join("gui/potion_icons2.png"),
+    ];
+    let mut decoded = BTreeMap::<usize, (u32, u32, Vec<u8>)>::new();
+    let mut generated = Vec::new();
+
+    for effect in effects {
+        let page = effect.icon_x.div_euclid(24);
+        if !(0..=1).contains(&page) { continue; }
+        let page = page as usize;
+        if !decoded.contains_key(&page) && atlases[page].is_file() {
+            if let Ok(atlas) = decode_png_rgba(&atlases[page]) {
+                decoded.insert(page, atlas);
+            }
+        }
+        let Some((width, height, pixels)) = decoded.get(&page) else { continue; };
+
+        // Legacy Potion stores the icon index in an eight-column, 18px sprite
+        // grid. PotionBasic selects a separate atlas every 24 entries.
+        let local_x = effect.icon_x.rem_euclid(24);
+        let sprite_column = local_x.rem_euclid(8) as u32;
+        let sprite_row = (local_x.div_euclid(8) + effect.icon_y) as u32;
+        let source_x = sprite_column * 18;
+        let source_y = sprite_row * 18;
+        if source_x + 18 > *width || source_y + 18 > *height { continue; }
+
+        let mut icon = Vec::with_capacity(18 * 18 * 4);
+        for row in 0..18u32 {
+            let start = (((source_y + row) * *width + source_x) * 4) as usize;
+            let end = start + 18 * 4;
+            icon.extend_from_slice(&pixels[start..end]);
+        }
+
+        let destination = textures.join("mob_effect").join(format!("{}.png", effect.registry_name));
+        if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+        let file = fs::File::create(&destination)?;
+        let mut encoder = png::Encoder::new(file, 18, 18);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&icon)?;
+        generated.push(format!(
+            "assets/{mod_id}/textures/mob_effect/{}.png", effect.registry_name
+        ));
+    }
+    generated.sort();
+    generated.dedup();
+    Ok(generated)
+}
+
+pub fn write_legacy_potion_effects(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    effects: &[NativeLegacyPotionEffect],
+) -> Result<(Vec<String>, Vec<String>)> {
+    if effects.is_empty() { return Ok((Vec::new(), Vec::new())); }
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
     let effect_root = java_root.join("effect");
     let registry_root = java_root.join("registry");
@@ -986,10 +1075,14 @@ pub fn write_legacy_potion_effects(
         fs::write(&entrypoint, source)?;
     }
 
-    Ok(vec![
-        format!("src/main/java/{}/effect/LegacyMobEffect.java", package.replace('.', "/")),
-        format!("src/main/java/{}/registry/ModEffects.java", package.replace('.', "/")),
-    ])
+    let generated_resources = write_legacy_potion_effect_icons(resources_root, mod_id, effects)?;
+    Ok((
+        vec![
+            format!("src/main/java/{}/effect/LegacyMobEffect.java", package.replace('.', "/")),
+            format!("src/main/java/{}/registry/ModEffects.java", package.replace('.', "/")),
+        ],
+        generated_resources,
+    ))
 }
 
 fn discover_potion_field_registry_names(
