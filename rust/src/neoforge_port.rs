@@ -795,10 +795,27 @@ pub fn port_to_neoforge(
             piece_classes: armor.pieces.iter().map(|piece| piece.class_name.clone()).collect(),
         }
     }).collect::<Vec<_>>();
+    let held_item_reduction_inputs = item_records.iter().map(|item| {
+        crate::native_combat::NativeHeldItemReductionInput {
+            registry_name: item.id.clone(),
+            class_name: item.class_name.clone(),
+            source_text: item.source_text.clone(),
+        }
+    }).chain(tool_records.iter().map(|item| {
+        crate::native_combat::NativeHeldItemReductionInput {
+            registry_name: item.id.clone(),
+            class_name: item.class_name.clone(),
+            source_text: item.source_text.clone(),
+        }
+    })).collect::<Vec<_>>();
     if let Some(combat) = native_combat.as_mut() {
         combat.equipment_reduction = crate::native_combat::discover_equipment_damage_reduction(
             roots, &graph.class_files, &armor_reduction_inputs
         );
+        if let Some(reduction) = combat.equipment_reduction.as_mut() {
+            reduction.held_item_reductions =
+                crate::native_combat::discover_held_item_reductions(&held_item_reduction_inputs);
+        }
         if let Some(reduction) = combat.equipment_reduction.as_ref() {
             warnings.push(format!(
                 "Recovered generic equipment mitigation: {:.1}% per custom armor piece, {:.1}% for a complete set, {:.1}% for an enhanced set, with a {:.1}% minimum damage multiplier.",

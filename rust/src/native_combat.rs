@@ -39,6 +39,24 @@ pub struct NativeEquipmentReductionPlan {
     pub armor_piece_ids: Vec<String>,
     pub enhanced_piece_ids: Vec<String>,
     pub armor_sets: Vec<NativeArmorSetReductionRule>,
+    #[serde(default)]
+    pub held_item_reductions: Vec<NativeHeldItemReductionRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHeldItemReductionRule {
+    pub registry_name: String,
+    /// None means the reduction is unconditional. Otherwise it is the health/max-health threshold.
+    pub health_threshold_fraction: Option<f32>,
+    pub above_threshold_reduction: f32,
+    pub at_or_below_threshold_reduction: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeHeldItemReductionInput {
+    pub registry_name: String,
+    pub class_name: String,
+    pub source_text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -663,6 +681,64 @@ fn enhanced_class_returns_true(
 /// Recover a source mod's equipment multiplier from a method that iterates armor,
 /// applies a complete-set branch, and clamps the multiplier. No source method,
 /// armor class, registry prefix, or mod namespace is assumed.
+/// Recover simple IMaxReducible item hooks as multiplier rules. This deliberately
+/// skips cooldown/NBT side-effect methods until their state adapters are available.
+pub fn discover_held_item_reductions(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeHeldItemReductionRule> {
+    let class_implements = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\bimplements\b[^{]*\bIMaxReducible\b"
+    ).unwrap();
+    let reduction = Regex::new(
+        r"(?is)(?:newMulti\s*=\s*)?reductionMultiplier\s*-\s*(\d+(?:\.\d+)?)[fFdD]?"
+    ).unwrap();
+    let health_threshold = Regex::new(
+        r"(?is)(?:getHealth|func_110143_aJ)\s*\(\s*\)\s*>\s*[^;{}]*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
+    ).unwrap();
+
+    let mut rules = Vec::new();
+    for item in items {
+        if item.source_text.is_empty() || !class_implements.is_match(&item.source_text) {
+            continue;
+        }
+        let bodies = source_method_bodies(&item.source_text);
+        let Some((_, body)) = bodies.iter().find(|(name, _)| name == "reduceMaxDamage") else {
+            continue;
+        };
+        if body.contains("showDurabilityBar") || body.contains("getTagCompound") || body.contains("lastUse") {
+            continue;
+        }
+        let amounts = reduction.captures_iter(body)
+            .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+            .collect::<Vec<_>>();
+        if amounts.is_empty() || amounts.len() > 2 || !body.contains("return") {
+            continue;
+        }
+        let threshold = health_threshold.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0);
+        if amounts.len() == 2 && threshold.is_none() {
+            continue;
+        }
+        if amounts.len() == 1 && threshold.is_some() {
+            continue;
+        }
+
+        rules.push(NativeHeldItemReductionRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            health_threshold_fraction: threshold.map(|divisor| 1.0 / divisor),
+            above_threshold_reduction: amounts[0],
+            at_or_below_threshold_reduction: amounts.get(1).copied().unwrap_or(amounts[0]),
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
 fn simple_java_class_name(value: &str) -> &str {
     value.rsplit(['/', '.']).next().unwrap_or(value)
 }
@@ -957,6 +1033,17 @@ pub fn generate_equipment_damage_reduction_java(
     let enhanced_pieces = plan.enhanced_piece_ids.iter()
         .map(|id| format!("        {}", item_location(id)))
         .collect::<Vec<_>>().join(",\n");
+    let held_rules = plan.held_item_reductions.iter().map(|rule| {
+        let threshold = rule.health_threshold_fraction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        format!(
+            "        new HeldRule({}, {}, {}, {})",
+            item_location(&rule.registry_name),
+            threshold,
+            java_float_literal(rule.above_threshold_reduction),
+            java_float_literal(rule.at_or_below_threshold_reduction)
+        )
+    }).collect::<Vec<_>>().join(",\\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
         let ids = set.registry_names.iter().map(|id| item_location(id))
             .collect::<Vec<_>>().join(", ");
@@ -991,13 +1078,18 @@ public final class EquipmentDamageReduction {{
     private static final List<SetRule> ARMOR_SETS = List.of(
 {sets}
     );
+    private static final List<HeldRule> HELD_ITEM_RULES = List.of(
+{held_rules}
+    );
 
     private record SetRule(Set<ResourceLocation> pieces) {{}}
+    private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction) {{}}
 
     private EquipmentDamageReduction() {{}}
 
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
-        if (!(target instanceof Player player) || damage <= 0.0F || ARMOR_PIECES.isEmpty()) {{
+        if (!(target instanceof Player player) || damage <= 0.0F ||
+            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty())) {{
             return damage;
         }}
         float multiplier = 1.0F;
@@ -1017,6 +1109,19 @@ public final class EquipmentDamageReduction {{
             multiplier -= enhanced ? ENHANCED_SET_BONUS : NORMAL_SET_BONUS;
         }}
 
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : HELD_ITEM_RULES) {{
+                if (!heldId.equals(rule.item())) continue;
+                float reduction = rule.healthThreshold() < 0.0F
+                    ? rule.aboveReduction()
+                    : player.getHealth() > player.getMaxHealth() * rule.healthThreshold()
+                        ? rule.aboveReduction() : rule.belowReduction();
+                multiplier -= reduction;
+            }}
+        }}
+
         multiplier = Math.max(multiplier, MINIMUM_MULTIPLIER);
         float adjusted = damage * multiplier;
         float reduced = damage - adjusted;
@@ -1032,6 +1137,7 @@ public final class EquipmentDamageReduction {{
         pieces=if pieces.is_empty() { "        // No source-backed custom armor pieces were identified.".to_owned() } else { pieces },
         enhanced_pieces=if enhanced_pieces.is_empty() { "        // No enhanced armor pieces were identified.".to_owned() } else { enhanced_pieces },
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
+        held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
     )
 }
 
@@ -1922,6 +2028,82 @@ mod tests {
         assert!(java.contains("MINIMUM_MULTIPLIER = 0.2F"));
         assert!(java.contains("worn.stream().anyMatch(ENHANCED_PIECES::contains)"));
         assert!(java.contains("worn.containsAll(rule.pieces())"));
+    }
+
+    #[test]
+    fn discovers_health_dependent_held_item_reducers_without_item_name_rules() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "quantum_shield".into(),
+                class_name: "ItemQuantumShield".into(),
+                source_text: r#"
+                    public class ItemQuantumShield extends Item implements IMaxReducible {
+                        public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            float newMulti;
+                            if (player.getHealth() > player.getMaxHealth() / 2.0F) {
+                                newMulti = reductionMultiplier - 0.2F;
+                            } else {
+                                newMulti = reductionMultiplier - 0.5F;
+                            }
+                            return newMulti;
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "sonic_shield".into(),
+                class_name: "ItemSonicShield".into(),
+                source_text: r#"
+                    public class ItemSonicShield extends Item implements IMaxReducible {
+                        public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            float newMulti;
+                            if (player.getHealth() > player.getMaxHealth() / 3.0F) {
+                                newMulti = reductionMultiplier - 0.1F;
+                            } else {
+                                newMulti = reductionMultiplier - 0.5F;
+                            }
+                            return newMulti;
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "iron_tower".into(),
+                class_name: "ItemIronTower".into(),
+                source_text: r#"
+                    public class ItemIronTower extends Item implements IMaxReducible {
+                        public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            return reductionMultiplier - 0.3F;
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "arc_of_the_forbidden".into(),
+                class_name: "ItemArcOfTheForbidden".into(),
+                source_text: r#"
+                    public class ItemArcOfTheForbidden extends ItemCooldown implements IMaxReducible {
+                        public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            float newMulti = reductionMultiplier;
+                            if (this.showDurabilityBar(stack)) newMulti = reductionMultiplier - 0.25F;
+                            return newMulti;
+                        }
+                    }
+                "#.into(),
+            },
+        ];
+        let rules = discover_held_item_reductions(&items);
+        assert_eq!(rules.len(), 3);
+        let quantum = rules.iter().find(|rule| rule.registry_name == "quantum_shield").unwrap();
+        assert!((quantum.health_threshold_fraction.unwrap() - 0.5).abs() < 0.00001);
+        assert!((quantum.above_threshold_reduction - 0.2).abs() < 0.00001);
+        assert!((quantum.at_or_below_threshold_reduction - 0.5).abs() < 0.00001);
+        let sonic = rules.iter().find(|rule| rule.registry_name == "sonic_shield").unwrap();
+        assert!((sonic.health_threshold_fraction.unwrap() - (1.0 / 3.0)).abs() < 0.00001);
+        let tower = rules.iter().find(|rule| rule.registry_name == "iron_tower").unwrap();
+        assert!(tower.health_threshold_fraction.is_none());
+        assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
+        assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
     }
 
     #[test]
