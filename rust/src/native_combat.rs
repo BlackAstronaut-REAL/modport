@@ -29,6 +29,8 @@ pub struct NativeCombatPlan {
     pub max_health_attack_items: Vec<NativeMaxHealthAttackItemRule>,
     #[serde(default)]
     pub hotbar_damage_charge_items: Vec<NativeHotbarDamageChargeRule>,
+    #[serde(default)]
+    pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,6 +99,16 @@ pub struct NativeMaxHealthAttackItemRule {
     pub health_exchange: bool,
     #[serde(default)]
     pub health_exchange_target_players_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeRightClickTrueDamageRule {
+    pub registry_name: String,
+    pub max_health_multiplier: f32,
+    pub range: f32,
+    pub ray_tolerance: f32,
+    pub cooldown_ticks: u32,
+    pub target_players_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -442,6 +454,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
+            right_click_true_damage_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -469,6 +482,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
+                right_click_true_damage_items: Vec::new(),
+            right_click_true_damage_items: Vec::new(),
         })
     }
 }
@@ -734,6 +749,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
+                right_click_true_damage_items: Vec::new(),
+            right_click_true_damage_items: Vec::new(),
         }));
     }
 
@@ -754,6 +771,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
+                right_click_true_damage_items: Vec::new(),
+            right_click_true_damage_items: Vec::new(),
         })
     } else {
         None
@@ -1685,6 +1704,100 @@ fn source_max_health_attack_health_conditions(
         }
     }
     conditions
+}
+
+fn is_legacy_item_use_hook(name: &str) -> bool {
+    matches!(
+        name,
+        "func_77659_a" | "onItemRightClick" | "use" | "useOn" | "interactLivingEntity"
+    )
+}
+
+fn source_right_click_true_damage_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeRightClickTrueDamageRule> {
+    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let player_loop = Regex::new(
+        r"(?is)\bfor\s*\(\s*(?:EntityPlayer|ServerPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
+    ).ok()?;
+    let damage_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+    let health_multiplier = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?"
+    ).ok()?;
+    let range_sqr = Regex::new(
+        r"(?is)\b(?:lSqr|distanceSqr|distanceSquared)\s*>\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+    ).ok()?;
+    let eye_position = Regex::new(r"(?is)(?:func_174824_e|getEyePosition)\s*\(").ok()?;
+    let look_vector = Regex::new(r"(?is)(?:func_70040_Z|getLookAngle)\s*\(").ok()?;
+    let ray_box = Regex::new(r"(?is)(?:func_186668_a|clip)\s*\(").ok()?;
+    let cooldown_method = Regex::new(
+        r"(?is)\b(?:protected|public)\s+(?:int|long)\s+getCooldown\s*\(\s*\)\s*\{"
+    ).ok()?;
+
+    for (method_name, body) in source_method_bodies(&source) {
+        if !is_legacy_item_use_hook(&method_name)
+            || !player_loop.is_match(&body)
+            || !eye_position.is_match(&body)
+            || !look_vector.is_match(&body)
+            || !ray_box.is_match(&body) {
+            continue;
+        }
+        let mut multiplier = None;
+        for call in damage_call.find_iter(&body) {
+            let open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            if arguments.len() < 3 { continue; }
+            multiplier = health_multiplier.captures(arguments[2].trim())
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0);
+            if multiplier.is_some() { break; }
+        }
+        let multiplier = multiplier?;
+        let maximum_distance_squared = range_sqr.captures(&body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)?;
+        let range = maximum_distance_squared.sqrt() as f32;
+        if !range.is_finite() || range <= 0.0 || range > 4096.0 { continue; }
+        let tolerance = Regex::new(
+            r"(?is)(?:func_186668_a|clip)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*(\d+(?:\.\d+)?)"
+        ).ok()?.captures(&body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)
+            .unwrap_or(0.3);
+        let cooldown_millis = cooldown_method.captures(&source).and_then(|capture| {
+            let full = capture.get(0)?;
+            let open = full.end().checked_sub(1)?;
+            let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
+            Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+                .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
+        }).unwrap_or(0);
+        let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+        return Some(NativeRightClickTrueDamageRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            max_health_multiplier: multiplier,
+            range,
+            ray_tolerance: tolerance,
+            cooldown_ticks,
+            target_players_only: true,
+        });
+    }
+    None
+}
+
+/// Recover player-targeted true-damage ray attacks from legacy right-click
+/// handlers. The registry id, range, damage multiplier and cooldown are data.
+pub fn discover_right_click_true_damage_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeRightClickTrueDamageRule> {
+    let mut rules = items.iter().filter_map(source_right_click_true_damage_rule)
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
 }
 
 fn source_health_exchange_parameters(body: &str) -> Option<bool> {
@@ -4219,6 +4332,8 @@ mod tests {
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
+                right_click_true_damage_items: Vec::new(),
+            right_click_true_damage_items: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
