@@ -1280,6 +1280,166 @@ fn compiled_attack_integer(
     }
 }
 
+fn compiled_max_health_post_hit_effects(
+    class: &ClassFile,
+    effect_fields: &BTreeMap<String, String>,
+) -> Vec<NativeMaxHealthAttackPostEffect> {
+    let mut effects = BTreeMap::<String, NativeMaxHealthAttackPostEffect>::new();
+    for method in class.methods.iter().filter(|method| {
+        is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
+    }) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+
+        let Some(hit_result_index) = instructions.iter().position(|instruction| {
+            if instruction.opcode != 0xb6 && instruction.opcode != 0xb8 {
+                return false;
+            }
+            if instruction.operands.len() < 2 { return false; }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, name, _)| name == "didSuccessfulHit")
+        }) else { continue; };
+
+        let reads_existing_level = instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_70660_b" | "getActivePotionEffect" | "getEffect")
+            })
+        }) && instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_76458_c" | "getAmplifier")
+            })
+        });
+
+        for (apply_index, apply) in instructions.iter().enumerate().filter(|(_, instruction)| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, name, descriptor)| {
+                matches!(name.as_str(), "func_70690_d" | "addPotionEffect" | "addEffect")
+                    && (descriptor.contains("PotionEffect") || descriptor.contains("MobEffectInstance"))
+                    && descriptor.ends_with(")V")
+            })
+        }) {
+            // The custom effect is applied only when the preceding successful-hit
+            // result is followed by a conditional branch guarding this application.
+            let has_success_gate = instructions.iter().enumerate().any(|(index, instruction)| {
+                index > hit_result_index && index < apply_index
+                    && matches!(instruction.opcode, 0x99..=0xa6 | 0xc6 | 0xc7)
+            });
+            if !has_success_gate { continue; }
+
+            let Some(constructor_index) = (hit_result_index + 1..apply_index).rev().find(|index| {
+                let instruction = &instructions[*index];
+                if instruction.opcode != 0xb7 || instruction.operands.len() < 2 {
+                    return false;
+                }
+                let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                class.member_reference(reference).is_some_and(|(_, name, descriptor)| {
+                    name == "<init>"
+                        && (descriptor.contains("Potion;II)V")
+                            || descriptor.contains("Potion;I)V")
+                            || descriptor.contains("MobEffect;II)V")
+                            || descriptor.contains("MobEffect;I)V")
+                })
+            }) else { continue; };
+
+            let Some((_, constructor_name, constructor_descriptor)) = class.member_reference(
+                u16::from_be_bytes([
+                    instructions[constructor_index].operands[0],
+                    instructions[constructor_index].operands[1],
+                ])
+            ) else { continue; };
+            if constructor_name != "<init>" { continue; }
+            let takes_amplifier = constructor_descriptor.contains(";II)V");
+
+            let Some((effect_field_index, registry_name)) = (hit_result_index + 1..constructor_index).rev()
+                .filter_map(|index| {
+                    let instruction = &instructions[index];
+                    if instruction.opcode != 0xb2 || instruction.operands.len() < 2 {
+                        return None;
+                    }
+                    let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let (_, field_name, descriptor) = class.member_reference(reference)?;
+                    if !descriptor.contains("Potion") && !descriptor.contains("MobEffect") && !descriptor.contains("Effect") {
+                        return None;
+                    }
+                    effect_fields.get(&field_name).cloned().map(|registry_name| (index, registry_name))
+                }).next() else { continue; };
+
+            let Some(duration_ticks) = instructions[effect_field_index + 1..constructor_index].iter()
+                .find_map(|instruction| compiled_attack_integer(class, instruction))
+                .and_then(|value| u32::try_from(value).ok()) else { continue; };
+
+            let maximum_amplifier = if takes_amplifier {
+                instructions[effect_field_index + 1..constructor_index].iter().enumerate()
+                    .filter_map(|(offset, instruction)| {
+                        if !matches!(instruction.opcode, 0xb8 | 0xb6) || instruction.operands.len() < 2 {
+                            return None;
+                        }
+                        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let (_, name, descriptor) = class.member_reference(reference)?;
+                        if name != "min" || !descriptor.ends_with("(II)I") {
+                            return None;
+                        }
+                        instructions[effect_field_index + 1..effect_field_index + 1 + offset].iter()
+                            .rev().take(4).find_map(|candidate| compiled_attack_integer(class, candidate))
+                            .and_then(|value| u32::try_from(value).ok())
+                    }).next()
+            } else {
+                None
+            };
+
+            let rule = NativeMaxHealthAttackPostEffect {
+                effect_registry_name: registry_name.clone(),
+                duration_ticks,
+                increment_existing: reads_existing_level,
+                maximum_amplifier,
+            };
+            effects.entry(registry_name)
+                .and_modify(|existing| {
+                    if rule.maximum_amplifier.is_some() {
+                        existing.maximum_amplifier = rule.maximum_amplifier;
+                    }
+                    existing.increment_existing |= rule.increment_existing;
+                    existing.duration_ticks = existing.duration_ticks.max(rule.duration_ticks);
+                })
+                .or_insert(rule);
+        }
+    }
+    effects.into_values().collect()
+}
+
+fn compiled_max_health_post_hit_effects_in_hierarchy(
+    class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+    effect_fields: &BTreeMap<String, String>,
+) -> Vec<NativeMaxHealthAttackPostEffect> {
+    let mut current = simple_java_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..16 {
+        if !visited.insert(current.clone()) { break; }
+        let Some(path) = class_files.get(&current) else { break; };
+        let Ok(bytes) = fs::read(path) else { break; };
+        let Ok(class) = ClassFile::parse(&bytes) else { break; };
+        if compiled_max_health_attack_divisor(&class).is_some() {
+            return compiled_max_health_post_hit_effects(&class, effect_fields);
+        }
+        if compiled_class_declares_legacy_hit_hook(&class) { break; }
+        let Some(super_name) = class.super_name() else { break; };
+        current = simple_java_class_name(super_name).to_owned();
+    }
+    Vec::new()
+}
+
 fn compiled_class_declares_legacy_hit_hook(class: &ClassFile) -> bool {
     class.methods.iter().any(|method| {
         is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
@@ -1462,9 +1622,14 @@ pub fn discover_max_health_attack_items(
             .filter(|(name, _)| is_legacy_hit_hook(name))
             .find_map(|(_, body)| source_max_health_attack_divisor(&body).map(|divisor| (divisor, body)));
         let source_divisor = source_hit_hook.as_ref().map(|(divisor, _)| *divisor);
-        let post_hit_effects = source_hit_hook.as_ref()
+        let mut post_hit_effects = source_hit_hook.as_ref()
             .map(|(_, body)| discover_successful_hit_effects(body, &effect_fields))
             .unwrap_or_default();
+        if post_hit_effects.is_empty() && source_hit_hook.is_none() {
+            post_hit_effects = compiled_max_health_post_hit_effects_in_hierarchy(
+                &item.class_name, class_files, &effect_fields
+            );
+        }
         let source_return_value = source_hit_hook.as_ref()
             .and_then(|(_, body)| source_hit_hook_constant_return(body));
 
@@ -3576,12 +3741,23 @@ mod tests {
             class_name: "ItemAbyssalCurse".to_owned(),
             source_text: String::new(),
         };
-        let class_files = BTreeMap::from([("ItemAbyssalCurse".to_owned(), class_path)]);
+        let potion_dir = tempdir().unwrap();
+        let potion_path = potion_dir.path().join("PotionInit.class");
+        fs::write(&potion_path, compiled_potion_initializer_fixture()).unwrap();
+        let class_files = BTreeMap::from([
+            ("ItemAbyssalCurse".to_owned(), class_path),
+            ("PotionInit".to_owned(), potion_path),
+        ]);
         let rules = discover_max_health_attack_items(&[input], &class_files, &[]);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].registry_name, "abyssal_curse");
         assert_eq!(rules[0].divisor, 1);
         assert_eq!(rules[0].hit_return_value, Some(true));
+        assert_eq!(rules[0].post_hit_effects.len(), 1);
+        assert_eq!(rules[0].post_hit_effects[0].effect_registry_name, "blood_toxin");
+        assert_eq!(rules[0].post_hit_effects[0].duration_ticks, 200);
+        assert!(rules[0].post_hit_effects[0].increment_existing);
+        assert_eq!(rules[0].post_hit_effects[0].maximum_amplifier, Some(9));
     }
 
     #[test]
