@@ -1046,7 +1046,14 @@ pub fn port_to_neoforge(
                 code_structures.extend(provider_trees.iter().cloned());
                 if !code_structures.is_empty() {
                     match crate::legacy_code_structures::write_code_structures(
-                        output_root, &resources_root, &target_package, &target_mod_id, &code_structures
+                        output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
+                        &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
+                            let suffix = d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class)
+                                .trim_start_matches("WorldProviderOreSpawn").to_owned();
+                            let biome = d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
+                                .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug));
+                            (suffix, biome)
+                        }).collect()
                     ) {
                         Ok(files) => {
                             for file in files {

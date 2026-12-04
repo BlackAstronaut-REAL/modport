@@ -35,6 +35,10 @@ pub struct CodeStructure {
     pub origin_offset: (i32, i32, i32),
     /// Chunk-provider class whose dimension owns this (trees); `None` for overworld structures.
     pub provider: Option<String>,
+    /// Custom dimension suffixes this structure generates in.
+    pub dims: Vec<String>,
+    /// Whether it also generates in the overworld/nether/end.
+    pub base_world: bool,
     /// Other providers that run identical tree code and reuse these templates.
     pub shared_with: Vec<String>,
     /// One template per variant; structures have exactly one.
@@ -308,6 +312,43 @@ struct Rule {
     chance: i32,
     biomes: Vec<String>,
     dimension: &'static str,
+    /// Custom dimension suffixes (`DimensionID3` -> "3") whose `generate` branch calls this method.
+    dims: BTreeSet<String>,
+    /// Also reached from the overworld/nether/end generators (or from nowhere we can see).
+    base_world: bool,
+}
+
+/// Which custom dimension branch of `OreSpawnWorld.generate` calls each `add*` method.
+fn dimension_branches(world: &ClassFile) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for m in world.methods.iter().filter(|m| m.name == "generate" && m.descriptor.starts_with("(Ljava/util/Random;II")) {
+        let Some(code) = &m.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let mut current: Option<String> = None;
+        let mut branch_end = usize::MAX;
+        for (n, i) in instructions.iter().enumerate() {
+            if i.offset >= branch_end { current = None; branch_end = usize::MAX; }
+            let reference = (0xb2..=0xb9).contains(&i.opcode)
+                .then(|| world.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]]))).flatten();
+            let Some((owner, name, _)) = reference else { continue };
+            if i.opcode == 0xb2 {
+                if owner.ends_with("OreSpawnMain") {
+                    if let Some(suffix) = name.strip_prefix("DimensionID") {
+                        if suffix.chars().all(|c| c.is_ascii_digit()) {
+                            current = Some(suffix.to_owned());
+                            // The comparison's skip target marks the end of this dimension's branch.
+                            branch_end = instructions.get(n + 1).filter(|j| j.opcode == 0xa0 && j.operands.len() >= 2)
+                                .map(|j| (j.offset as i64 + i16::from_be_bytes([j.operands[0], j.operands[1]]) as i64) as usize)
+                                .unwrap_or(usize::MAX);
+                        }
+                    }
+                }
+            } else if name.starts_with("add") {
+                if let Some(c) = &current { out.entry(name).or_default().insert(c.clone()); }
+            }
+        }
+    }
+    out
 }
 
 fn biome_id(name: &str) -> Option<&'static str> {
@@ -343,6 +384,7 @@ fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
     let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.ends_with("/OreSpawnWorld") || n == "OreSpawnWorld")) else {
         return rules;
     };
+    let branches = dimension_branches(world);
     let mut dimension_of: BTreeMap<String, &'static str> = BTreeMap::new();
     for (method_name, dim) in [("generateSurface", "#minecraft:is_overworld"), ("generateNether", "#minecraft:is_nether"), ("generateEnd", "#minecraft:is_end")] {
         for m in world.methods.iter().filter(|m| m.name == method_name) {
@@ -380,9 +422,24 @@ fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
                 }
             }
         }
+        if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() && !builders.is_empty() {
+            eprintln!("rule {} builders={:?} dims={:?} surface={}", m.name, builders, branches.get(&m.name), dimension_of.contains_key(&m.name));
+        }
         let dimension = dimension_of.get(&m.name).copied().unwrap_or("#minecraft:is_overworld");
         for (class, method) in builders {
-            rules.insert(format!("{class}.{method}"), Rule { chance: chance.unwrap_or(200).clamp(1, 5000), biomes: biomes.clone(), dimension });
+            let dims = branches.get(&m.name).cloned().unwrap_or_default();
+            let base_world = dims.is_empty() || dimension_of.contains_key(&m.name);
+            // Several add* methods can drive one builder (addGenericDungeon, addD4GenericDungeon, ...): merge them.
+            let rule = Rule { chance: chance.unwrap_or(200).clamp(1, 5000), biomes: biomes.clone(), dimension, dims, base_world };
+            match rules.entry(format!("{class}.{method}")) {
+                std::collections::btree_map::Entry::Occupied(mut e) => {
+                    let old = e.get_mut();
+                    old.dims.extend(rule.dims);
+                    old.base_world |= rule.base_world && dimension_of.contains_key(&m.name);
+                    old.chance = old.chance.min(rule.chance);
+                }
+                std::collections::btree_map::Entry::Vacant(e) => { e.insert(rule); }
+            }
         }
     }
     rules
@@ -413,10 +470,10 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
                 name, class: class.to_owned(), method,
                 // A first `nextInt(2..8)` is a sub-roll rather than the chunk gate; keep those rare.
                 // Non-overworld builders (Ruby, Nightmare) wait for their dimension's own generator.
-                chance: if class != "GenericDungeon" { 0 } else {
+                chance: if class != "GenericDungeon" && rule.map(|r| r.dims.is_empty()).unwrap_or(true) { 0 } else {
                     rule.map(|r| if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
                 },
-                biomes, biome_tag: tag, size, origin_offset, provider: None, shared_with: Vec::new(), nbt: vec![nbt],
+                biomes, biome_tag: tag, size, origin_offset, provider: None, dims: rule.map(|r| r.dims.iter().cloned().collect()).unwrap_or_default(), base_world: rule.map(|r| r.base_world).unwrap_or(true), shared_with: Vec::new(), nbt: vec![nbt],
             });
         }
     }
@@ -453,7 +510,7 @@ pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Ve
             let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
             out.push(CodeStructure {
                 name, class: provider.to_owned(), method, chance: 0, biomes: Vec::new(), biome_tag: None,
-                size, origin_offset: lo, provider: Some(provider.to_owned()), shared_with: Vec::new(),
+                size, origin_offset: lo, provider: Some(provider.to_owned()), dims: Vec::new(), base_world: false, shared_with: Vec::new(),
                 nbt: baked.into_iter().map(|b| b.0).collect(),
             });
         }
@@ -538,6 +595,7 @@ pub fn write_code_structures(
     package: &str,
     mod_id: &str,
     structures: &[CodeStructure],
+    dim_biomes: &BTreeMap<String, String>,
 ) -> Result<Vec<String>> {
     if structures.is_empty() { return Ok(Vec::new()); }
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
@@ -582,10 +640,17 @@ pub fn write_code_structures(
                 { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
                 { "type": "minecraft:biome" },
             ]});
-            let biomes = match (&s.biome_tag, s.biomes.is_empty()) {
-                (Some(tag), _) => json!(tag),
-                (None, false) => json!(s.biomes),
-                (None, true) => json!("#minecraft:is_overworld"),
+            let mut targets: Vec<String> = s.dims.iter().filter_map(|d| dim_biomes.get(d).cloned()).collect();
+            let biomes = if !s.base_world && !targets.is_empty() {
+                json!(targets)
+            } else {
+                let base = match (&s.biome_tag, s.biomes.is_empty()) {
+                    (Some(tag), _) => vec![tag.clone()],
+                    (None, false) => s.biomes.clone(),
+                    (None, true) => vec!["#minecraft:is_overworld".to_owned()],
+                };
+                targets.extend(base);
+                json!(targets)
             };
             let modifier = json!({ "type": "neoforge:add_features", "biomes": biomes,
                 "features": format!("{mod_id}:code_{}", s.name), "step": "surface_structures" });
@@ -625,7 +690,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var("OS_COMPILED").expect("OS_COMPILED"));
         let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
         let found = recover_code_structures(&index, "orespawn");
-        for s in &found { eprintln!("{} chance={} biomes={} size={:?}", s.name, s.chance, s.biomes.len(), s.size); }
+        for s in &found { eprintln!("{} chance={} dims={:?} base={} size={:?}", s.name, s.chance, s.dims, s.base_world, s.size); }
         assert!(found.len() > 10);
     }
 }
