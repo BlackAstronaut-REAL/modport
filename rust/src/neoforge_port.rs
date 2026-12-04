@@ -11260,6 +11260,79 @@ mod projectile_impact_tests {
         assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
     }
 
+
+    #[test]
+    fn recovers_four_color_area_bomb_impact_and_radius() {
+        let bomb = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (this.getThrower() != null) {
+                    EntityLivingBase attacker = this.getThrower();
+                    this.world.func_72876_a(null, this.posX, this.posY, this.posZ, 4.0F, false);
+                    for (EntityLivingBase target : this.world.func_72872_a(
+                        EntityLivingBase.class, this.func_174813_aQ().func_72314_b(
+                            (double)4.0F, (double)4.0F, (double)4.0F))) {
+                        switch (this.getForm()) {
+                            case 0:
+                                if (attacker.func_110143_aJ() >= 4.0F * (attacker.func_110138_aP() / 5.0F)) {
+                                    IMaxAttack.dealMaxHealth(this, target, 20, 3.0F);
+                                }
+                                break;
+                            case 1:
+                                if (target.func_110143_aJ() <= target.func_110138_aP() / 2.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 10);
+                                }
+                                break;
+                            case 2:
+                                if (target.func_110143_aJ() >= target.func_110138_aP() / 2.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 10);
+                                }
+                                break;
+                            case 3:
+                                if (attacker.func_110143_aJ() <= attacker.func_110138_aP() / 5.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 5);
+                                }
+                        }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(bomb).unwrap();
+        assert_eq!(profile.area_radius, Some(4.0));
+        assert_eq!(profile.rules.len(), 4);
+        assert_eq!(profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!(profile.rules[0].divisor, 20);
+        assert_eq!(profile.rules[0].multiplier, 3.0);
+        assert_eq!(profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!(profile.rules[1].divisor, 10);
+        assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+    #[test]
+    fn generates_area_bomb_impact_runtime_without_block_explosion_damage() {
+        let projectile = ProjectileRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "EntityGalaxyBomb".into(),
+            source_path: "EntityGalaxyBomb.java".into(),
+            bound_item: Some("moonglow_galaxy_bomb".into()),
+            bound_items: vec!["moonglow_galaxy_bomb".into()],
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(4.0),
+                rules: vec![ProjectileImpactRule {
+                    form: 0, divisor: 20, multiplier: 3.0,
+                    attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: None,
+                }],
+            }),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("protected void onHit(HitResult result)"));
+        assert!(java.contains("this.getBoundingBox().inflate(4D)"));
+        assert!(java.contains("getEntitiesOfClass("));
+        assert!(java.contains("candidate != attacker"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())"));
+    }
+
     #[test]
     fn generates_projectile_impact_runtime_for_color_forms() {
         let profile = ProjectileImpactProfile {
