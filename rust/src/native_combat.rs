@@ -2866,6 +2866,22 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    fn write_test_icon_atlas(path: &Path, blue: u8) {
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent).unwrap(); }
+        let mut pixels = Vec::with_capacity(256 * 256 * 4);
+        for y in 0..256u32 {
+            for x in 0..256u32 {
+                pixels.extend_from_slice(&[x as u8, y as u8, blue, 255]);
+            }
+        }
+        let file = fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, 256, 256);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+    }
+
     fn class_u1(out: &mut Vec<u8>, value: u8) { out.push(value); }
     fn class_u2(out: &mut Vec<u8>, value: u16) { out.extend(value.to_be_bytes()); }
     fn class_u4(out: &mut Vec<u8>, value: u32) { out.extend(value.to_be_bytes()); }
@@ -3357,23 +3373,44 @@ mod tests {
     fn writes_legacy_potion_registry_and_hooks_neoforge_entrypoint_idempotently() {
         let temp = tempdir().unwrap();
         let java_root = temp.path().join("src/main/java/com/example");
+        let resources_root = temp.path().join("src/main/resources");
+        let atlas_root = resources_root.join("assets/ported/textures/gui");
         fs::create_dir_all(&java_root).unwrap();
+        write_test_icon_atlas(&atlas_root.join("potion_icons.png"), 10);
+        write_test_icon_atlas(&atlas_root.join("potion_icons2.png"), 20);
         fs::write(
             java_root.join("NeoForgeMod.java"),
             "package com.example;\n\nimport net.neoforged.bus.api.IEventBus;\n\npublic class NeoForgeMod {\n    public NeoForgeMod(IEventBus modEventBus) {\n    }\n}\n",
         ).unwrap();
-        let effects = vec![NativeLegacyPotionEffect {
-            field_name: "BLOOD_TOXIN".to_owned(),
-            registry_name: "blood_toxin".to_owned(),
-            negative_lost_effect: true,
-            liquid_color: 16_711_757,
-            icon_x: 22,
-            icon_y: 0,
-        }];
-        let generated = write_legacy_potion_effects(
-            temp.path(), "com.example", "ported", &effects
+        let effects = vec![
+            NativeLegacyPotionEffect {
+                field_name: "BLOOD_TOXIN".to_owned(),
+                registry_name: "blood_toxin".to_owned(),
+                negative_lost_effect: true,
+                liquid_color: 16_711_757,
+                icon_x: 22,
+                icon_y: 0,
+            },
+            NativeLegacyPotionEffect {
+                field_name: "DISTORTION".to_owned(),
+                registry_name: "distortion".to_owned(),
+                negative_lost_effect: true,
+                liquid_color: 16_711_757,
+                icon_x: 24,
+                icon_y: 0,
+            },
+        ];
+        let (generated, generated_resources) = write_legacy_potion_effects(
+            temp.path(), &resources_root, "com.example", "ported", &effects
         ).unwrap();
         assert_eq!(generated.len(), 2);
+        assert_eq!(generated_resources.len(), 2);
+        let blood_icon = resources_root.join("assets/ported/textures/mob_effect/blood_toxin.png");
+        let (_, _, blood_pixels) = decode_png_rgba(&blood_icon).unwrap();
+        assert_eq!(&blood_pixels[0..4], &[108, 36, 10, 255]);
+        let distortion_icon = resources_root.join("assets/ported/textures/mob_effect/distortion.png");
+        let (_, _, distortion_pixels) = decode_png_rgba(&distortion_icon).unwrap();
+        assert_eq!(&distortion_pixels[0..4], &[0, 0, 20, 255]);
         assert!(temp.path().join("src/main/java/com/example/effect/LegacyMobEffect.java").is_file());
         let registry = fs::read_to_string(
             temp.path().join("src/main/java/com/example/registry/ModEffects.java")
@@ -3385,7 +3422,11 @@ mod tests {
         assert!(source.contains("ModEffects.register(modEventBus);"));
 
         // Re-running the writer must not duplicate the entrypoint registration.
-        write_legacy_potion_effects(temp.path(), "com.example", "ported", &effects).unwrap();
+        let (java_files, resource_files) = write_legacy_potion_effects(
+            temp.path(), &resources_root, "com.example", "ported", &effects
+        ).unwrap();
+        assert_eq!(java_files.len(), 2);
+        assert_eq!(resource_files.len(), 2);
         let source = fs::read_to_string(entrypoint).unwrap();
         assert_eq!(source.matches("ModEffects.register(modEventBus);").count(), 1);
         assert_eq!(source.matches("import com.example.registry.ModEffects;").count(), 1);
