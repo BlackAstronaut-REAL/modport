@@ -738,14 +738,15 @@ public final class DamagePolicyRegistry {{
         Collection<String> classifications, float intendedDamage
     ) {{
         if (target == null) return DamageDecision.deny("missing damage target");
-        Set<String> kinds = new LinkedHashSet<>();
+        Set<String> classificationSet = classifications == null
+            ? Set.of() : new LinkedHashSet<>(classifications);
+        Set<String> kinds = new LinkedHashSet<>(classificationSet);
         if (damageType != null && !damageType.isBlank()) kinds.add(damageType);
-        if (classifications != null) kinds.addAll(classifications);
 
         ResourceKey<Biome> biomeKey = target.level().getBiome(target.blockPosition()).unwrapKey().orElse(null);
         if (biomeKey != null) {{
             Set<String> allowed = BIOME_ALLOWLISTS.get(biomeKey);
-            if (allowed != null && Collections.disjoint(allowed, kinds)) {{
+            if (allowed != null && Collections.disjoint(allowed, classificationSet)) {{
                 return DamageDecision.deny("damage class is not allowed in this biome");
             }}
         }}
@@ -1131,6 +1132,7 @@ mod tests {
         let registry = generate_damage_policy_registry_java("com.example.ported");
         let damage = generate_combat_damage_java("com.example.ported", "ported");
         assert!(registry.contains("isBiomeDamageAllowed(Level level, BlockPos position"));
+        assert!(registry.contains("Collections.disjoint(allowed, classificationSet)"));
         assert!(registry.contains("BIOME_ALLOWLISTS.get(biomeKey)"));
         assert!(damage.contains("attacker.level(), attacker.blockPosition(), damageClasses"));
         assert!(damage.contains("denied.markMissed();"));
