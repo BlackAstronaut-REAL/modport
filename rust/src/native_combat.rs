@@ -4750,7 +4750,7 @@ mod tests {
         assert_eq!(otherworldly.required_damage_class.as_deref(), Some("Darkborn"));
 
         let java = generate_damage_policy_registry_java("com.example", "ported", &rules);
-        assert!(java.contains("target.getRandom().nextFloat()"));
+        assert!(java.contains("context.target().getRandom().nextFloat()"));
         assert!(java.contains("DamageDecision.replace(context, Math.max(0.0F, 0.9F - 0.1F * (effect.getAmplifier() + 0.0F)))"));
         assert!(java.contains("livingAttacker.hasEffect(prerequisite.get())"));
         assert!(java.contains("context.classifications().contains(\"Darkborn\")"));
