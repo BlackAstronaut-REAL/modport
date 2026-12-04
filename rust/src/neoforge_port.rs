@@ -8925,6 +8925,9 @@ mod tests {
             health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
             health_exchange: false,
             health_exchange_target_players_only: false,
+            target_effect_count_multiplier: false,
+            required_stack_boolean_tag: None,
+            mode_toggle_tag: None,
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
