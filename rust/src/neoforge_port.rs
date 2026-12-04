@@ -1307,12 +1307,13 @@ pub fn port_to_neoforge(
 
     let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
     if !legacy_potion_effects.is_empty() {
-        let files = crate::native_combat::write_legacy_potion_effects(
-            output_root, &target_package, &target_mod_id, &legacy_potion_effects
+        let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
+            output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
         )?;
-        generated_java_files.extend(files);
+        generated_java_files.extend(java_files);
+        generated_resource_files.extend(resource_files);
         warnings.push(format!(
-            "Registered {} custom legacy potion effect(s) with recovered color and category metadata.",
+            "Registered {} custom legacy potion effect(s) with recovered color, category, and icon metadata.",
             legacy_potion_effects.len()
         ));
     }
