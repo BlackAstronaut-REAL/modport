@@ -210,6 +210,7 @@ public final class DamageResult {{
     private final Entity attacker;
     private final float intendedDamage;
     private final float initialTargetHealth;
+    private final int initialLivesUsed;
     private float postTargetHealth;
     private float damageDealt;
     private boolean validHit = true;
@@ -225,6 +226,7 @@ public final class DamageResult {{
         this.target = target;
         this.intendedDamage = Math.max(0.0F, intendedDamage);
         this.initialTargetHealth = target == null ? 0.0F : target.getHealth();
+        this.initialLivesUsed = target == null ? 0 : target.getPersistentData().getInt("modport_lives_used");
         this.postTargetHealth = this.initialTargetHealth;
         if (classes != null) this.damageClassifications.addAll(classes);
     }}
@@ -236,12 +238,12 @@ public final class DamageResult {{
 
     public void finish(float before, float after, boolean accepted) {{
         this.postTargetHealth = after;
-        this.damageDealt = Math.max(0.0F, before - after);
-        this.successfulHit = this.validHit && accepted && this.damageDealt > 0.0F;
-        if (before > 0.0F && after <= 0.0F) {{
-            this.targetLifeTaken = true;
-            this.targetKilled = true;
-        }}
+        this.damageDealt = accepted ? Math.max(0.0F, Math.min(this.intendedDamage, before)) : 0.0F;
+        this.successfulHit = this.validHit && accepted;
+        int livesUsed = this.target == null ? this.initialLivesUsed : this.target.getPersistentData().getInt("modport_lives_used");
+        boolean consumedLife = livesUsed > this.initialLivesUsed;
+        this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
+        this.targetKilled = before > 0.0F && after <= 0.0F && !consumedLife;
     }}
 
     public LivingEntity getDamageTarget() {{ return this.target; }}

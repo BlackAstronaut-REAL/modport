@@ -105,8 +105,8 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
 
         while !current.is_empty() && seen.insert(current.clone()) {
             let Some(class) = sources.get(&current) else { break; };
-            if let Some(limit) = lives_limit(&class.source) {
-                maximum = Some(limit);
+            if maximum.is_none() {
+                maximum = lives_limit(&class.source);
             }
             if class.has_multi_life_state {
                 inherited_life_system = true;
