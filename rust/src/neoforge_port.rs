@@ -758,7 +758,7 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let native_combat = crate::native_combat::discover_combat_system(roots).map(|mut plan| {
+    let mut native_combat = crate::native_combat::discover_combat_system(roots).map(|mut plan| {
         plan.source_path = prepared.display_source_path(&plan.source_path);
         plan
     });
@@ -888,17 +888,6 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     generated_resource_files.extend(fluid_texture_files);
-    if let Some(combat) = native_combat.as_ref() {
-        let (java_files, resource_files) = crate::native_combat::write_native_combat(
-            output_root, &resources_root, &target_package, &target_mod_id, combat
-        )?;
-        generated_java_files.extend(java_files);
-        generated_resource_files.extend(resource_files);
-        warnings.push(format!(
-            "Generated generic combat runtime for '{}' (max-health fractions: {}, fixed true damage: {}, hit-result tracking: {}).",
-            combat.source_class, combat.max_health_fraction, combat.fixed_true_damage, combat.result_tracking
-        ));
-    }
     match write_machine_recipe_resources(&resources_root, &target_mod_id, &native_machine_recipes) {
         Ok(files) => generated_resource_files.extend(files),
         Err(error) => warnings.push(format!("Could not write recovered machine recipe resources: {error:#}")),
@@ -917,6 +906,16 @@ pub fn port_to_neoforge(
     match crate::compiled_registry::scan_compiled_registrations(input_roots) {
         Ok(index) => {
             let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+            if let Some(combat) = native_combat.as_mut() {
+                combat.biome_damage_classes =
+                    crate::native_combat::discover_biome_damage_classes(roots, &biomes);
+                if !combat.biome_damage_classes.is_empty() {
+                    warnings.push(format!(
+                        "Recovered damage-class allowlists for {} biome(s) from source-backed allowedTypes() behavior.",
+                        combat.biome_damage_classes.len()
+                    ));
+                }
+            }
             if !biomes.is_empty() {
                 match crate::legacy_biome::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
                     Ok(files) => {
@@ -1162,6 +1161,18 @@ pub fn port_to_neoforge(
         }
         Err(error) => warnings.push(format!("Could not scan compiled dimensions: {error:#}")),
     }
+    if let Some(combat) = native_combat.as_ref() {
+        let (java_files, resource_files) = crate::native_combat::write_native_combat(
+            output_root, &resources_root, &target_package, &target_mod_id, combat
+        )?;
+        generated_java_files.extend(java_files);
+        generated_resource_files.extend(resource_files);
+        warnings.push(format!(
+            "Generated generic combat runtime for '{}' (max-health fractions: {}, fixed true damage: {}, hit-result tracking: {}).",
+            combat.source_class, combat.max_health_fraction, combat.fixed_true_damage, combat.result_tracking
+        ));
+    }
+
     // The first normalization pass only saw copied models. The block and item
     // models generated above also reference legacy `blocks/` and `items/`
     // texture folders, so run it again to point them at the atlas folders.
@@ -3460,7 +3471,7 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() {
+    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() || native_combat.is_some() {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
             mod_id,
@@ -3471,6 +3482,7 @@ fn write_native_registries(
             !guis.is_empty(),
             !fluids.is_empty(),
             multi_life.is_some(),
+            native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -5579,6 +5591,7 @@ fn generate_mod_entrypoint(
     has_guis: bool,
     has_fluids: bool,
     has_multi_life: bool,
+    has_damage_policy_bootstrap: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -5607,6 +5620,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_multi_life {
         body.push_str(&format!("import {package}.combat.MultiLifeEvents;\n"));
+    }
+    if has_damage_policy_bootstrap {
+        body.push_str(&format!("import {package}.combat.DamagePolicyBootstrap;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -5637,6 +5653,9 @@ public final class NeoForgeMod {{
     }
     if has_multi_life {
         body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MultiLifeEvents::onLivingDeath);\n");
+    }
+    if has_damage_policy_bootstrap {
+        body.push_str("        DamagePolicyBootstrap.register();\n");
     }
     body.push_str("    }\n}\n");
     body

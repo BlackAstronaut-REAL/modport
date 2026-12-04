@@ -17,6 +17,14 @@ pub struct NativeCombatPlan {
     pub fixed_true_damage: bool,
     pub result_tracking: bool,
     pub damage_types: Vec<NativeDamageTypePlan>,
+    pub biome_damage_classes: Vec<NativeBiomeDamageClassPlan>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeBiomeDamageClassPlan {
+    pub biome_slug: String,
+    pub source_class: String,
+    pub allowed_classes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +94,80 @@ fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<NativeDamage
     results
 }
 
+/// Recover biome damage allowlists from source-backed `allowedTypes()` methods.
+pub fn discover_biome_damage_classes(
+    roots: &[std::path::PathBuf],
+    biomes: &[crate::legacy_biome::LegacyBiome],
+) -> Vec<NativeBiomeDamageClassPlan> {
+    let method = Regex::new(r"(?is)\ballowedTypes\s*\([^)]*\)\s*\{([^}]*)\}").unwrap();
+    let returned_string = Regex::new(r#"(?is)\breturn\s+["']([^"']+)["']"#).unwrap();
+    let mut plans = Vec::new();
+
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Some(class_name) = entry.path().file_stem().and_then(|name| name.to_str()) else { continue; };
+            let Some(biome) = biomes.iter().find(|biome| biome.class_name == class_name) else { continue; };
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            let Some(body) = method.captures(&source).and_then(|capture| capture.get(1)) else { continue; };
+
+            let mut allowed_classes = returned_string.captures_iter(body.as_str())
+                .filter_map(|capture| capture.get(1))
+                .map(|value| value.as_str().trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>();
+            allowed_classes.sort();
+            allowed_classes.dedup();
+            if allowed_classes.is_empty() { continue; }
+
+            plans.push(NativeBiomeDamageClassPlan {
+                biome_slug: biome.slug.clone(),
+                source_class: class_name.to_owned(),
+                allowed_classes,
+            });
+        }
+    }
+
+    plans.sort_by(|left, right| left.biome_slug.cmp(&right.biome_slug));
+    plans.dedup_by(|left, right| left.biome_slug == right.biome_slug);
+    plans
+}
+
+pub fn generate_damage_policy_bootstrap_java(
+    package: &str,
+    mod_id: &str,
+    plans: &[NativeBiomeDamageClassPlan],
+) -> String {
+    let mut java = format!(r#"package {package}.combat;
+
+import java.util.Set;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.biome.Biome;
+
+/** Registers source-recovered damage-class restrictions for target biomes. */
+public final class DamagePolicyBootstrap {{
+    private DamagePolicyBootstrap() {{}}
+
+    public static void register() {{
+"#);
+    for plan in plans {
+        let values = plan.allowed_classes.iter()
+            .map(|value| format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")))
+            .collect::<Vec<_>>().join(", ");
+        java.push_str(&format!(r#"        DamagePolicyRegistry.registerBiomeDamageClasses(
+            ResourceKey.create(Registries.BIOME, ResourceLocation.fromNamespaceAndPath("{mod_id}", "{biome}")),
+            Set.of({values})
+        );
+"#, biome=plan.biome_slug, values=values));
+    }
+    java.push_str("    }\n}\n");
+    java
+}
+
 /// Find custom damage behavior through health arithmetic and custom DamageSource subclasses.
 pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeCombatPlan> {
     let max_health = Regex::new(r"(?i)(?:getMaxHealth|func_110138_aP)\s*\([^)]*\)\s*/").ok()?;
@@ -117,6 +199,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 fixed_true_damage: fixed_true,
                 result_tracking: result_tracking.is_match(&source),
                 damage_types: damage_types.clone(),
+                biome_damage_classes: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -139,6 +222,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             fixed_true_damage: false,
             result_tracking: false,
             damage_types,
+            biome_damage_classes: Vec::new(),
         })
     }
 }
@@ -157,11 +241,21 @@ pub fn write_native_combat(
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
     fs::write(java_root.join("DamagePolicyRegistry.java"), generate_damage_policy_registry_java(package))?;
 
+    if !plan.biome_damage_classes.is_empty() {
+        fs::write(
+            java_root.join("DamagePolicyBootstrap.java"),
+            generate_damage_policy_bootstrap_java(package, mod_id, &plan.biome_damage_classes),
+        )?;
+    }
+
     let mut generated_java = vec![
         format!("src/main/java/{}/combat/CombatDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamageResult.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/DamagePolicyRegistry.java", package.replace('.', "/")),
     ];
+    if !plan.biome_damage_classes.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
+    }
     let mut generated_resources = Vec::new();
     let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
     if true_damage_enabled {
@@ -564,6 +658,7 @@ mod tests {
             max_health_fraction: false,
             fixed_true_damage: false,
             result_tracking: false,
+            biome_damage_classes: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
@@ -595,6 +690,30 @@ mod tests {
         fs::write(dir.path().join("GenericVitalDamage.java"), source).unwrap();
         let plan = discover_combat_system(&[dir.path().to_path_buf()]).unwrap();
         assert!(plan.fixed_true_damage);
+    }
+
+    #[test]
+    fn recovers_biome_damage_allowlists_without_mod_specific_names() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("AquaticBiome.java"), r#"
+            class AquaticBiome extends Biome {
+                public String allowedTypes() { return "Aquatic"; }
+            }
+        "#).unwrap();
+        let biomes = vec![crate::legacy_biome::LegacyBiome {
+            slug: "coastal_wastes".to_owned(),
+            class_name: "AquaticBiome".to_owned(),
+            display_name: "Coastal Wastes".to_owned(),
+            temperature: 0.7,
+            rainfall: 0.2,
+        }];
+        let plans = discover_biome_damage_classes(&[dir.path().to_path_buf()], &biomes);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].biome_slug, "coastal_wastes");
+        assert_eq!(plans[0].allowed_classes, vec!["Aquatic"]);
+        let java = generate_damage_policy_bootstrap_java("com.example.ported", "ported", &plans);
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"coastal_wastes\")"));
+        assert!(java.contains("Set.of(\"Aquatic\")"));
     }
 
     #[test]
