@@ -1295,7 +1295,10 @@ pub fn discover_hotbar_damage_charge_items(
                         if heal_pattern.is_match(&method_body) {
                             heal_to_full_on_use = true;
                         }
-                        if method_body.contains("func_70093_af") || method_body.contains("isShiftKeyDown") {
+                        if method_body.contains("func_70093_af")
+                            || method_body.contains("isShiftKeyDown")
+                            || method_body.contains("isSneaking")
+                        {
                             if let (Some((divisor, multiplier)), Some(radius)) = (
                                 source_max_health_attack_parameters(&method_body),
                                 radius_pattern.captures(&method_body),
@@ -1368,7 +1371,10 @@ pub fn discover_potion_damage_rules(
         r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*([0-9]+(?:\.[0-9]+)?)F?"
     ).unwrap();
     let level_offset = Regex::new(r"(?is)\bint\s+(?:level|amp|amplifier)\s*=\s*([0-9]+)\s*\+").unwrap();
-    let min_clamp = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*(?:([0-9]+(?:\.[0-9]+)?)F?\s*,|[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?)\s*\)").unwrap();
+    // Math.max(minimum, expression) is the common recovered clamp shape. Capture
+    // the literal first argument without assuming the second argument is literal.
+    let min_clamp_first = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*([0-9]+(?:\.[0-9]+)?)F?\s*,").unwrap();
+    let min_clamp_second = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?\s*\)").unwrap();
     let zero_damage = Regex::new(r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
     let random_boolean = Regex::new(r"(?is)\bnextBoolean\s*\(\s*\)").unwrap();
     let random_integer = Regex::new(r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*(<=|<)\s*(\d+)\s*\+\s*(\d+)\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)").unwrap();
@@ -1510,9 +1516,10 @@ pub fn discover_potion_damage_rules(
                         .or_else(|| guard_reapply.captures(policy_source))
                         .and_then(|capture| capture.get(1))
                         .and_then(|value| value.as_str().parse::<u32>().ok());
-                    let minimum_multiplier = min_clamp.captures(&block).and_then(|capture| {
-                        capture.get(1).or_else(|| capture.get(2))
-                    }).and_then(|value| value.as_str().parse::<f32>().ok());
+                    let minimum_multiplier = min_clamp_first.captures(&block)
+                        .and_then(|capture| capture.get(1))
+                        .or_else(|| min_clamp_second.captures(&block).and_then(|capture| capture.get(1)))
+                        .and_then(|value| value.as_str().parse::<f32>().ok());
                     let secondary = if has_secondary_damage { parse_a(&block).or_else(|| parse_b(&block)) } else { None };
                     let offset = if linear.is_some() {
                         offset
@@ -3957,7 +3964,8 @@ mod tests {
         assert!(registry.contains("Collections.disjoint(allowed, classificationSet)"));
         assert!(registry.contains("BIOME_ALLOWLISTS.get(biomeKey)"));
         assert!(damage.contains("attacker.level(), attacker.blockPosition(), damageClasses"));
-        assert!(damage.contains("denied.markMissed();"));
+        assert!(registry.contains("target.level().getBiome(target.blockPosition())"));
+        assert!(damage.contains("result.markMissed();"));
     }
 
     #[test]
@@ -4485,7 +4493,7 @@ mod tests {
         assert!(rules[0].bind_target_on_attack);
 
         let java = generate_hotbar_damage_charge_java("com.example.ported", "ported", &rules);
-        assert!(java.contains("getMaxHealth() * 50.0F"));
+        assert!(java.contains("effectiveDamage / player.getMaxHealth() * 50.0F"));
         assert!(java.contains("tag.hasUUID(\"bound_player\")"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
