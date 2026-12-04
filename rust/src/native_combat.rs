@@ -5325,6 +5325,34 @@ mod tests {
     }
 
     #[test]
+    fn generates_full_set_armor_aura_tick_handler() {
+        let mut plan = NativeEquipmentReductionPlan::default();
+        plan.armor_set_auras.push(NativeArmorSetAuraRule {
+            registry_names: vec![
+                "drain_helmet".into(), "drain_chest".into(), "drain_legs".into(), "drain_boots".into()
+            ],
+            interval_ticks: 10,
+            radius_x: 4.0, radius_y: 4.0, radius_z: 4.0,
+            target_players_only: true,
+            damage_divisor_above_threshold: 20,
+            damage_divisor_below_threshold: None,
+            health_threshold_fraction: None,
+            heal_per_target_above_fraction: 0.02,
+            heal_per_target_below_fraction: None,
+            heal_cap_above_fraction: 0.1,
+            heal_cap_below_fraction: None,
+        });
+        let java = generate_equipment_damage_reduction_java("com.example", "example", Some(&plan));
+        assert!(java.contains("@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)"));
+        assert!(java.contains("PlayerTickEvent.Post"));
+        assert!(java.contains("worn.containsAll(rule.pieces())"));
+        assert!(java.contains("player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
+        assert!(java.contains("getEntitiesOfClass(Player.class"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F)"));
+        assert!(java.contains("drained * player.getMaxHealth() * perTarget"));
+    }
+
+    #[test]
     fn generates_separate_fixed_and_max_health_apis() {
         let java = generate_combat_damage_java("com.example.ported", "ported");
         assert!(java.contains("dealMaxHealthDamage"));
