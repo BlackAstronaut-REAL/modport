@@ -2579,6 +2579,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -3332,7 +3333,7 @@ pub fn generate_hotbar_damage_charge_java(
             rule.area_radius,
         ) {
             (Some(divisor), Some(multiplier), Some([x, y, z])) => format!(
-                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }}\n",
+                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            cancel.run();\n            return;\n        }}\n",
                 java_float_literal(x), java_float_literal(y), java_float_literal(z),
                 divisor, java_float_literal(multiplier), charge_tag
             ),
@@ -3340,7 +3341,7 @@ pub fn generate_hotbar_damage_charge_java(
         };
         let heal = if rule.heal_to_full_on_use {
             format!(
-                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            return;\n        }}\n",
+                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            cancel.run();\n            return;\n        }}\n",
                 charge_tag
             )
         } else {
@@ -3392,15 +3393,45 @@ public final class HotbarDamageCharge {{
      * @return true when this hit was redirected to a bound player and should not
      *         also damage the player holding the charged item.
      */
-    @SubscribeEvent
-    public static void onChargedItemUse(PlayerInteractEvent.RightClickItem event) {{
-        Player player = event.getEntity();
-        ItemStack stack = player.getItemInHand(event.getHand());
+    private static void processChargedItemUse(Player player, InteractionHand hand, Runnable cancel) {{
+        ItemStack stack = player.getItemInHand(hand);
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
         CompoundTag tag = stack.getOrCreateTag();
 {use_handlers}    }}
+
+    @SubscribeEvent
+    public static void onChargedItemUse(PlayerInteractEvent.RightClickItem event) {{
+        processChargedItemUse(event.getEntity(), event.getHand(), () -> {{
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }});
+    }}
+
+    @SubscribeEvent
+    public static void onChargedItemUseBlock(PlayerInteractEvent.RightClickBlock event) {{
+        processChargedItemUse(event.getEntity(), event.getHand(), () -> {{
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }});
+    }}
+
+    @SubscribeEvent
+    public static void onChargedItemUseEntity(PlayerInteractEvent.EntityInteract event) {{
+        processChargedItemUse(event.getEntity(), event.getHand(), () -> {{
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }});
+    }}
+
+    @SubscribeEvent
+    public static void onChargedItemUseEntitySpecific(PlayerInteractEvent.EntityInteractSpecific event) {{
+        processChargedItemUse(event.getEntity(), event.getHand(), () -> {{
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }});
+    }}
 
     @SubscribeEvent
     public static void onChargedItemAttack(AttackEntityEvent event) {{
