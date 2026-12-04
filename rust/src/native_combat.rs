@@ -881,6 +881,22 @@ pub fn discover_held_item_reductions(
     rules
 }
 
+/// Keep held-item rules even when the source mod has no recoverable custom armor set.
+/// Some combat systems derive mitigation entirely from the items a player is holding.
+pub fn merge_held_item_reductions(
+    plan: Option<NativeEquipmentReductionPlan>,
+    mut rules: Vec<NativeHeldItemReductionRule>,
+) -> Option<NativeEquipmentReductionPlan> {
+    if rules.is_empty() {
+        return plan;
+    }
+    let mut plan = plan.unwrap_or_default();
+    plan.held_item_reductions.append(&mut rules);
+    plan.held_item_reductions.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    plan.held_item_reductions.dedup_by(|left, right| left.registry_name == right.registry_name);
+    Some(plan)
+}
+
 fn simple_java_class_name(value: &str) -> &str {
     value.rsplit(['/', '.']).next().unwrap_or(value)
 }
@@ -2354,6 +2370,28 @@ mod tests {
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
+    }
+
+    #[test]
+    fn preserves_held_item_mitigation_when_no_armor_set_is_discovered() {
+        let rule = NativeHeldItemReductionRule {
+            registry_name: "fractional_guard".to_owned(),
+            health_threshold_fraction: Some(0.5),
+            above_threshold_reduction: 0.2,
+            at_or_below_threshold_reduction: 0.45,
+        };
+        let plan = merge_held_item_reductions(None, vec![rule])
+            .expect("held-item mitigation must create an equipment adapter by itself");
+        assert!(plan.armor_piece_ids.is_empty());
+        assert!(plan.armor_sets.is_empty());
+        assert_eq!(plan.held_item_reductions.len(), 1);
+
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("HELD_ITEM_RULES = List.of("));
+        assert!(java.contains("fractional_guard"));
+        assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
     }
 
     #[test]
