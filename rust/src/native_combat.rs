@@ -1167,13 +1167,13 @@ pub fn discover_hotbar_damage_charge_items(
         r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<=\s*8|<\s*9)\s*;"
     ).unwrap();
     let item_match = Regex::new(
-        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_77973_b|getItem)\s*\(\s*\)\s*\.equals\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_77973_b|getItem)\s*\(\s*\)\s*(?:\.equals\s*\(\s*|==\s*)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*get\s*\(\s*\))?\s*\)?"
     ).unwrap();
     let charge_read = Regex::new(
         r#"(?is)\b(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?(?:getFloat|func_74760_g)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
     let charge_write = Regex::new(
-        r#"(?is)(?:putFloat|func_74776_a)\s*\(\s*"([^"]+)"\s*,"#
+        r#"(?is)(?:putFloat|setFloat|func_74776_a)\s*\(\s*"([^"]+)"\s*,"#
     ).unwrap();
     let normalized_increment = Regex::new(
         r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*/\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
