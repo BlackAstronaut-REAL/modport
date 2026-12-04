@@ -307,6 +307,41 @@ pub fn discover_compiled_health_overlay(
 }
 
 /// Emit the source-recovered current/max-health HUD as a NeoForge 1.21.1 GUI layer.
+/// Copy a recovered HUD atlas into the target mod namespace used by the generated GUI layer.
+pub fn copy_health_overlay_texture(
+    roots: &[PathBuf],
+    resources_root: &std::path::Path,
+    mod_id: &str,
+    plan: &NativeHealthOverlayPlan,
+) -> anyhow::Result<Option<String>> {
+    let Some(texture_path) = plan.texture_path.as_deref() else { return Ok(None); };
+    let relative = std::path::Path::new(texture_path);
+    if relative.is_absolute() || relative.components().any(|part| {
+        matches!(part, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+    }) {
+        anyhow::bail!("Recovered HUD texture path is not a safe relative resource path: {texture_path}");
+    }
+
+    let normalized = texture_path.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+    let mut source = None;
+    'roots: for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() { continue; }
+            let path = entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            if path.ends_with(&normalized) {
+                source = Some(entry.path().to_path_buf());
+                break 'roots;
+            }
+        }
+    }
+    let Some(source) = source else { return Ok(None); };
+
+    let destination = resources_root.join("assets").join(mod_id).join(relative);
+    if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+    fs::copy(source, &destination)?;
+    Ok(Some(format!("assets/{mod_id}/{}", normalized)))
+}
+
 pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHealthOverlayPlan) -> String {
     let atlas_enabled = plan.texture_path.is_some()
         && plan.digit_start_u.is_some()
