@@ -1287,8 +1287,8 @@ mod tests {
         let policies = generate_damage_policy_registry_java("com.example.ported");
         assert!(policies.contains("DamageDecision scale(DamageContext context, float multiplier)"));
         assert!(policies.contains("totalReduction += decision.reductionAmount()"));
-        assert!(policies.contains("result.addReduction(decision.reductionAmount())"));
-        assert!(policies.contains("result.addAmplification(decision.amplificationAmount())"));
+        assert!(java.contains("result.addReduction(decision.reductionAmount())"));
+        assert!(java.contains("result.addAmplification(decision.amplificationAmount())"));
         assert!(policies.contains("registerGlobalPolicy"));
         assert!(policies.contains("registerDamageTypePolicy"));
         assert!(policies.contains("registerAttackerPolicy"));
@@ -1298,7 +1298,7 @@ mod tests {
         assert!(policies.contains("Collections.disjoint"));
         assert!(result.contains("before - after"));
         assert!(result.contains("Math.min(appliedAmount, before)"));
-                assert!(java.contains("result.finish(before, target.getHealth(), accepted, amount);"));
+        assert!(java.contains("result.finish(before, target.getHealth(), accepted, amount);"));
         assert!(result.contains("consumedLife"));
         assert!(result.contains("targetLifeTaken = consumedLife"));
         assert!(result.contains("targetKilled = before > 0.0F && after <= 0.0F;"));
