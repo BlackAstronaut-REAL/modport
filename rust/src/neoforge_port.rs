@@ -1199,6 +1199,21 @@ pub fn port_to_neoforge(
                     }
                 }
 
+                if crate::legacy_skylands::has_island_generator(&index) {
+                    if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
+                        let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
+                        match crate::legacy_skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
+                            Ok(files) => {
+                                for file in files {
+                                    if file.ends_with(".java") { generated_java_files.push(file); } else { generated_resource_files.push(file); }
+                                }
+                                warnings.push("Floating islands were generated for the Islands dimension from the legacy Island entity's shape; they are static (the original drifted them).".to_owned());
+                            }
+                            Err(error) => warnings.push(format!("Could not emit skyland islands: {error:#}")),
+                        }
+                    }
+                }
+
                 match crate::legacy_dimension::write_legacy_dimensions_with_worldgen_plans(
                     &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
                     &active_noise_plans, &active_cartographer_plans, &active_random_template_plans
