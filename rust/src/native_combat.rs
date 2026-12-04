@@ -3558,6 +3558,108 @@ public final class EquipmentDamageReduction {{
     )
 }
 
+pub fn generate_mode_switch_melee_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeModeSwitchMeleeRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let y_min = rule.target_y_min.map(|value| format!("{value}D")).unwrap_or_else(|| "-4097D".to_owned());
+        let area = rule.area_radius.map(|value| format!("{value}D")).unwrap_or_else(|| "0D".to_owned());
+        let launch_area = rule.launch_area_radius.map(|value| format!("{value}D")).unwrap_or_else(|| "0D".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), \"{}\", {}, {}, {}, {}F, {}, {})",
+            rule.registry_name.replace('"', "").replace('\\', ""),
+            rule.mode_tag.replace('"', "").replace('\\', ""),
+            rule.max_health_divisor, y_min, area, rule.launch_velocity_y, launch_area, rule.launch_attacker
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.AABB;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+
+/** Recovered two-mode melee abilities with per-hit mode transitions. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ModeSwitchMelee {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, String modeTag, int divisor, double targetYMin,
+        double attackRadius, float launchY, double launchRadius, boolean launchAttacker) {{}}
+
+    private ModeSwitchMelee() {{}}
+
+    @SubscribeEvent
+    public static void onAttack(AttackEntityEvent event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        Entity entity = event.getTarget();
+        if (!(entity instanceof LivingEntity directTarget)) return;
+        ItemStack stack = player.getMainHandItem();
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (Rule rule : RULES) {{
+            if (!itemId.equals(rule.item())) continue;
+            CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            boolean executionMode = tag.getBoolean(rule.modeTag());
+            if (executionMode) {{
+                if (rule.attackRadius() > 0.0D) {{
+                    AABB bounds = player.getBoundingBox().inflate(rule.attackRadius());
+                    for (LivingEntity target : player.level().getEntitiesOfClass(
+                        LivingEntity.class, bounds,
+                        candidate -> candidate != player && candidate.getY() > rule.targetYMin()
+                    )) {{
+                        CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F);
+                    }}
+                }} else if (directTarget.getY() > rule.targetYMin()) {{
+                    CombatDamage.dealMaxHealthDamage(player, directTarget, rule.divisor(), 1.0F);
+                }}
+            }} else {{
+                if (rule.launchAttacker()) {{
+                    player.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
+                    player.hasImpulse = true;
+                }}
+                if (rule.launchRadius() > 0.0D) {{
+                    AABB bounds = player.getBoundingBox().inflate(rule.launchRadius());
+                    for (LivingEntity target : player.level().getEntitiesOfClass(
+                        LivingEntity.class, bounds, candidate -> candidate != player
+                    )) {{
+                        target.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
+                        target.hasImpulse = true;
+                    }}
+                }} else {{
+                    directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
+                    directTarget.hasImpulse = true;
+                }}
+            }}
+            tag.putBoolean(rule.modeTag(), !executionMode);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed two-mode melee abilities were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_right_click_max_health_java(
     package: &str,
     mod_id: &str,
@@ -3865,6 +3967,11 @@ pub fn write_native_combat(
     )?;
 
     fs::write(
+        java_root.join("ModeSwitchMelee.java"),
+        generate_mode_switch_melee_java(package, mod_id, &plan.mode_switch_melee_items),
+    )?;
+
+    fs::write(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
@@ -3884,6 +3991,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
     ];
     if !plan.biome_damage_classes.is_empty() {
@@ -6311,6 +6419,98 @@ mod tests {
         assert!(policies.contains(r#"if (!"true_damage".equals(context.damageType()))"#));
         assert!(policies.contains(r#"if (!"max_health_damage".equals(context.damageType()))"#));
         assert!(policies.contains("evaluatePotionEffects"));
+    }
+
+    #[test]
+    fn discovers_duality_and_convergence_style_mode_switch_melee() {
+        let duality = NativeHeldItemReductionInput {
+            registry_name: "blade_of_duality".into(),
+            class_name: "ItemBladesOfDuality".into(),
+            source_text: r#"
+                class ItemBladesOfDuality {
+                    boolean hit(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isMode(stack)) {
+                            if (target.field_70163_u > (double)100.0F) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 1);
+                            }
+                        } else if (attacker instanceof EntityPlayerMP) {
+                            target.field_70181_x = (double)4.0F;
+                            attacker.field_70181_x = (double)4.0F;
+                        }
+                        this.toggleMode(stack);
+                        return true;
+                    }
+                    private void toggleMode(ItemStack stack) { this.setMode(stack, !this.isMode(stack)); }
+                    private void setMode(ItemStack stack, boolean flag) { stack.func_77978_p().func_74757_a("mode", flag); }
+                    private boolean isMode(ItemStack stack) { return stack.func_77978_p().func_74767_n("mode"); }
+                }
+            "#.into(),
+        };
+        let convergence = NativeHeldItemReductionInput {
+            registry_name: "blade_of_convergence".into(),
+            class_name: "ItemBladesOfConvergence".into(),
+            source_text: r#"
+                class ItemBladesOfConvergence {
+                    boolean hit(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isMode(stack)) {
+                            for (EntityLivingBase nearPl : attacker.getEntitiesWithinAABB(
+                                attacker.func_174813_aQ().func_72314_b((double)15.0F,(double)15.0F,(double)15.0F))) {
+                                if (nearPl.field_70163_u > (double)100.0F) {
+                                    IMaxAttack.dealMaxHealth(attacker, nearPl, 1);
+                                }
+                            }
+                        } else if (attacker instanceof EntityPlayerMP) {
+                            attacker.field_70181_x = (double)4.0F;
+                            for (EntityLivingBase nearPl : attacker.getEntitiesWithinAABB(
+                                attacker.func_174813_aQ().func_72314_b(15.0D,15.0D,15.0D))) {
+                                nearPl.field_70181_x = (double)4.0F;
+                            }
+                        }
+                        this.toggleMode(stack);
+                        return true;
+                    }
+                    private void toggleMode(ItemStack stack) { this.setMode(stack, !this.isMode(stack)); }
+                    private void setMode(ItemStack stack, boolean flag) { stack.func_77978_p().func_74757_a("mode", flag); }
+                    private boolean isMode(ItemStack stack) { return stack.func_77978_p().func_74767_n("mode"); }
+                }
+            "#.into(),
+        };
+        let rules = discover_mode_switch_melee_items(&[duality, convergence]);
+        assert_eq!(rules.len(), 2);
+        let duality = rules.iter().find(|rule| rule.registry_name == "blade_of_duality").unwrap();
+        assert_eq!(duality.mode_tag, "mode");
+        assert_eq!(duality.max_health_divisor, 1);
+        assert_eq!(duality.target_y_min, Some(100.0));
+        assert_eq!(duality.area_radius, None);
+        assert_eq!(duality.launch_velocity_y, 4.0);
+        assert_eq!(duality.launch_area_radius, None);
+        assert!(duality.launch_attacker);
+
+        let convergence = rules.iter().find(|rule| rule.registry_name == "blade_of_convergence").unwrap();
+        assert_eq!(convergence.area_radius, Some(15.0));
+        assert_eq!(convergence.launch_area_radius, Some(15.0));
+        assert_eq!(convergence.target_y_min, Some(100.0));
+    }
+
+    #[test]
+    fn generates_registry_driven_duality_mode_switch_runtime() {
+        let java = generate_mode_switch_melee_java("com.example", "example", &[
+            NativeModeSwitchMeleeRule {
+                registry_name: "blade_of_convergence".into(),
+                mode_tag: "mode".into(),
+                max_health_divisor: 1,
+                target_y_min: Some(100.0),
+                area_radius: Some(15.0),
+                launch_velocity_y: 4.0,
+                launch_area_radius: Some(15.0),
+                launch_attacker: true,
+            }
+        ]);
+        assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("target.getY() > rule.targetYMin()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
+        assert!(java.contains("target.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        assert!(java.contains("tag.putBoolean(rule.modeTag(), !executionMode)"));
     }
 
     #[test]
