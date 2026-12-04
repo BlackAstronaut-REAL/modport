@@ -48,6 +48,8 @@ pub struct NativePotionDamageRule {
     /// Chance, in percent, that this effect blocks a hit before health is changed.
     pub random_block_chance: Option<f32>,
     pub random_block_per_level: Option<f32>,
+    /// True when the source replaces incoming damage with a level-derived fixed amount.
+    pub absolute_amount: bool,
     pub required_attacker_effect: Option<String>,
     /// A hit is allowed only when its classifications include this recovered class.
     pub required_damage_class: Option<String>,
@@ -1163,6 +1165,15 @@ pub fn discover_potion_damage_rules(
     let required_damage_class = Regex::new(
         r#"(?is)damageClass\s*\.\s*contains\s*\(\s*["']([^"']+)["']\s*\)"#
     ).unwrap();
+    let absolute_assignment = Regex::new(
+        r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*(?:Math\s*\.\s*max\s*\()?\s*([0-9]+(?:\.[0-9]+)?F?\s*[+-]\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*[0-9]+(?:\.[0-9]+)?F?)"
+    ).unwrap();
+    let source_damage_identifier = Regex::new(
+        r"(?i)\b(?:damage|effective_damage|originalDamage|original_damage|dmg|amount)\b"
+    ).unwrap();
+    let random_roll_assignment = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?\bnextInt\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
     let secondary_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").unwrap();
     let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184589_d|func_184596_c)\s*\(").unwrap();
     let guard_health_check = Regex::new(
@@ -1236,7 +1247,7 @@ pub fn discover_potion_damage_rules(
                     let linear = parse_a(&block).or_else(|| parse_b(&block));
                     let deny_damage = zero_damage.is_match(&block) && !lethal_guard;
                     let has_secondary_damage = secondary_call.is_match(&block);
-                    let random_chance = random_integer.captures(policy_source).and_then(|capture| {
+                    let direct_random_chance = random_integer.captures(policy_source).and_then(|capture| {
                         let maximum = capture.get(1)?.as_str().parse::<f32>().ok()?;
                         let inclusive = capture.get(2)?.as_str() == "<=";
                         let threshold = capture.get(3)?.as_str().parse::<f32>().ok()?;
@@ -1244,7 +1255,23 @@ pub fn discover_potion_damage_rules(
                         if maximum <= 0.0 { return None; }
                         let inclusive_offset = if inclusive { 1.0 } else { 0.0 };
                         Some(((threshold + inclusive_offset) / maximum * 100.0, per_level / maximum * 100.0))
-                    }).or_else(|| random_boolean.is_match(policy_source).then_some((50.0, 0.0)));
+                    });
+                    let stored_random_chance = random_roll_assignment.captures_iter(policy_source).find_map(|roll| {
+                        let variable = regex::escape(roll.get(1)?.as_str());
+                        let maximum = roll.get(2)?.as_str().parse::<f32>().ok()?;
+                        if maximum <= 0.0 { return None; }
+                        let comparison = Regex::new(&format!(
+                            r"(?is)\\b{variable}\\s*(<=|<)\\s*(\\d+)\\s*\\+\\s*(\\d+)\\s*\\*\\s*(?:\\(float\\)\\s*)?(?:level|amp|amplifier)"
+                        )).ok()?;
+                        let capture = comparison.captures(policy_source)?;
+                        let inclusive = capture.get(1)?.as_str() == "<=";
+                        let threshold = capture.get(2)?.as_str().parse::<f32>().ok()?;
+                        let per_level = capture.get(3)?.as_str().parse::<f32>().ok()?;
+                        let inclusive_offset = if inclusive { 1.0 } else { 0.0 };
+                        Some(((threshold + inclusive_offset) / maximum * 100.0, per_level / maximum * 100.0))
+                    });
+                    let random_chance = direct_random_chance.or(stored_random_chance)
+                        .or_else(|| random_boolean.is_match(policy_source).then_some((50.0, 0.0)));
                     let required_attacker = required_attacker_effect.captures_iter(policy_source).find_map(|capture| {
                         let entity = capture.get(1)?.as_str().to_ascii_lowercase();
                         if !entity.contains("attacker") && !entity.contains("source") { return None; }
@@ -1253,6 +1280,9 @@ pub fn discover_potion_damage_rules(
                     let required_class = required_damage_class.captures(policy_source)
                         .and_then(|capture| capture.get(1))
                         .map(|value| value.as_str().to_owned());
+                    let absolute_amount = absolute_assignment.captures(&block).is_some_and(|capture| {
+                        capture.get(1).is_some_and(|expression| !source_damage_identifier.is_match(expression.as_str()))
+                    });
                     if !deny_damage && linear.is_none() && !lethal_guard && random_chance.is_none() && required_class.is_none() {
                         continue;
                     }
@@ -1289,6 +1319,7 @@ pub fn discover_potion_damage_rules(
                         secondary_true_damage_per_level: secondary.map(|v| v.1),
                         random_block_chance: random_chance.map(|value| value.0),
                         random_block_per_level: random_chance.map(|value| value.1),
+                        absolute_amount,
                         required_attacker_effect: required_attacker,
                         required_damage_class: required_class,
                     });
@@ -2665,8 +2696,13 @@ pub fn generate_damage_policy_registry_java(
             let expression = rule.minimum_multiplier
                 .map(|minimum| format!("Math.max({}, {})", java_float_literal(minimum), expression))
                 .unwrap_or(expression);
+            let decision = if rule.absolute_amount {
+                format!("DamageDecision.replace(context, {expression})")
+            } else {
+                format!("DamageDecision.scale(context, {expression})")
+            };
             format!(
-                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            return DamageDecision.scale(context, {expression});\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n{channel_guard}            return {decision};\n        }});"
             )
         }
     }).collect::<Vec<_>>().join("\n");
@@ -2714,6 +2750,14 @@ public final class DamagePolicyRegistry {{
             float before = Math.max(0.0F, context.amount());
             float after = Math.max(0.0F, before * multiplier);
             return new DamageDecision(after > 0.0F, after, after > 0.0F ? "" : "damage reduced to zero",
+                Math.max(0.0F, before - after), Math.max(0.0F, after - before));
+        }}
+        /** Replace the input with an absolute amount computed from the active effect. */
+        public static DamageDecision replace(DamageContext context, float amount) {{
+            if (context == null || !Float.isFinite(amount)) return deny("invalid replacement damage");
+            float before = Math.max(0.0F, context.amount());
+            float after = Math.max(0.0F, amount);
+            return new DamageDecision(after > 0.0F, after, after > 0.0F ? "" : "damage replaced with zero",
                 Math.max(0.0F, before - after), Math.max(0.0F, after - before));
         }}
     }}
@@ -2912,11 +2956,14 @@ public final class DamagePolicyRegistry {{
                 if (!decision.allowed()) {{
                     allowed = false;
                     if (reason.isEmpty()) reason = decision.reason();
+                    amount = Math.max(0.0F, decision.amount());
+                    break;
                 }}
                 amount = Math.max(0.0F, decision.amount());
                 if (amount <= 0.0F) {{
                     allowed = false;
                     if (reason.isEmpty()) reason = "damage reduced to zero by effect policy";
+                    break;
                 }}
             }}
         }}
@@ -4160,6 +4207,7 @@ mod tests {
         assert!((affinity.base_multiplier - 0.9).abs() < 0.0001);
         assert!((affinity.per_level_multiplier + 0.1).abs() < 0.0001);
         assert_eq!(affinity.minimum_multiplier, Some(0.0));
+        assert!(affinity.absolute_amount);
 
         let plane_split = rules.iter().find(|rule| rule.effect_registry_name == "plane_split").unwrap();
         assert!((plane_split.random_block_chance.unwrap() - 11.0).abs() < 0.0001);
@@ -4175,6 +4223,7 @@ mod tests {
 
         let java = generate_damage_policy_registry_java("com.example", "ported", &rules);
         assert!(java.contains("target.getRandom().nextFloat()"));
+        assert!(java.contains("DamageDecision.replace(context, Math.max(0.0F, 0.9F - 0.1F * (effect.getAmplifier() + 0.0F)))"));
         assert!(java.contains("livingAttacker.hasEffect(prerequisite.get())"));
         assert!(java.contains("context.classifications().contains(\"Darkborn\")"));
     }
