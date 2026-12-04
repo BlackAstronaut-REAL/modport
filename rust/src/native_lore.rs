@@ -1337,6 +1337,12 @@ mod tests {
                         case "aurorus_blade":
                             tooltip.add(TextFormatting.GREEN + "Targets above half health");
                             break;
+                        case "starfire_blade":
+                            tooltip.add(TextFormatting.YELLOW + "Attacker below one fifth health");
+                            break;
+                        case "moonglow_blade":
+                            tooltip.add(TextFormatting.AQUA + "Attacker above four fifths health");
+                            break;
                     }
                 }
             }
@@ -1345,7 +1351,11 @@ mod tests {
             extract_legacy_lore_for_registry(source, "novacron_blade");
         let (aurorus, filtered_aurorus) =
             extract_legacy_lore_for_registry(source, "aurorus_blade");
-        assert!(filtered_novacron && filtered_aurorus);
+        let (starfire, filtered_starfire) =
+            extract_legacy_lore_for_registry(source, "starfire_blade");
+        let (moonglow, filtered_moonglow) =
+            extract_legacy_lore_for_registry(source, "moonglow_blade");
+        assert!(filtered_novacron && filtered_aurorus && filtered_starfire && filtered_moonglow);
         assert_eq!(novacron, vec![
             "Shared description",
             "§dTargets below half health",
@@ -1353,6 +1363,14 @@ mod tests {
         assert_eq!(aurorus, vec![
             "Shared description",
             "§aTargets above half health",
+        ]);
+        assert_eq!(starfire, vec![
+            "Shared description",
+            "§eAttacker below one fifth health",
+        ]);
+        assert_eq!(moonglow, vec![
+            "Shared description",
+            "§bAttacker above four fifths health",
         ]);
     }
 

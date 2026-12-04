@@ -1866,7 +1866,10 @@ fn is_legacy_item_use_hook(name: &str) -> bool {
 fn source_right_click_true_damage_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickTrueDamageRule> {
-    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
     let player_loop = Regex::new(
         r"(?is)\bfor\s*\(\s*(?:EntityPlayer|ServerPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
     ).ok()?;
@@ -1941,7 +1944,10 @@ fn source_right_click_true_damage_rule(
 fn source_right_click_max_health_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickMaxHealthRule> {
-    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
     let methods = source_method_bodies(&source);
     let (_, use_body) = methods.iter()
         .find(|(name, _)| is_legacy_item_use_hook(name))?;
@@ -2525,7 +2531,10 @@ fn discover_successful_hit_effects(
 fn source_name_selection_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeNameSelectionRule> {
-    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
     let methods = source_method_bodies(&source);
     let (hit_name, hit_body) = methods.iter().find(|(name, body)| {
         is_legacy_hit_hook(name)
@@ -6221,12 +6230,17 @@ mod tests {
                                 IMaxAttack.dealMaxHealth(attacker, target, 3);
                             }
                             break;
+                        case "starfire_blade":
+                            if (attacker.func_110143_aJ() <= attacker.func_110138_aP() / 5.0F) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 3);
+                            }
+                            break;
                     }
                     return true;
                 }
             }
         "#;
-        let items = ["novacron_blade", "aurorus_blade", "moonglow_blade"]
+        let items = ["novacron_blade", "aurorus_blade", "moonglow_blade", "starfire_blade"]
             .into_iter()
             .map(|registry_name| NativeHeldItemReductionInput {
                 registry_name: registry_name.to_owned(),
@@ -6235,7 +6249,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
-        assert_eq!(rules.len(), 3);
+        assert_eq!(rules.len(), 4);
 
         let novacron = rules.iter().find(|rule| rule.registry_name == "novacron_blade").unwrap();
         assert_eq!(novacron.divisor, 4);
@@ -6248,6 +6262,10 @@ mod tests {
         let moonglow = rules.iter().find(|rule| rule.registry_name == "moonglow_blade").unwrap();
         assert_eq!(moonglow.divisor, 3);
         assert_eq!(moonglow.health_conditions.attacker_health_min_fraction, Some(0.8));
+
+        let starfire = rules.iter().find(|rule| rule.registry_name == "starfire_blade").unwrap();
+        assert_eq!(starfire.divisor, 3);
+        assert_eq!(starfire.health_conditions.attacker_health_max_fraction, Some(0.2));
     }
 
     #[test]
