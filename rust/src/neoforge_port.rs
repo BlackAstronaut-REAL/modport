@@ -30,6 +30,7 @@ use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
 use crate::native_health::NativeHealthOverlayPlan;
+use crate::native_combat::NativeCombatPlan;
 use crate::native_machine_recipes::{discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
@@ -211,6 +212,7 @@ pub struct NeoForgePortReport {
     pub block_entities: Vec<NativeBlockEntityPlan>,
     pub custom_guis: Vec<NativeGuiPlan>,
     pub health_overlay: Option<NativeHealthOverlayPlan>,
+    pub native_combat: Option<NativeCombatPlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
     pub raw_cube_pickups: Vec<NativeRawCubePickupPlan>,
@@ -754,6 +756,17 @@ pub fn port_to_neoforge(
         ));
     }
 
+    let native_combat = crate::native_combat::discover_combat_system(roots).map(|mut plan| {
+        plan.source_path = prepared.display_source_path(&plan.source_path);
+        plan
+    });
+    if let Some(combat) = native_combat.as_ref() {
+        warnings.push(format!(
+            "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",
+            combat.source_class
+        ));
+    }
+
     let native_entities = collect_native_entities(&graph.entities);
     let native_raw_cube_pickups = collect_native_raw_cube_pickups(
         &graph, &native_entities, &equipment, &item_records
@@ -859,6 +872,17 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     generated_resource_files.extend(fluid_texture_files);
+    if let Some(combat) = native_combat.as_ref() {
+        let (java_files, resource_files) = crate::native_combat::write_native_combat(
+            output_root, &resources_root, &target_package, &target_mod_id
+        )?;
+        generated_java_files.extend(java_files);
+        generated_resource_files.extend(resource_files);
+        warnings.push(format!(
+            "Generated generic combat runtime for '{}' (max-health fractions: {}, fixed true damage: {}, hit-result tracking: {}).",
+            combat.source_class, combat.max_health_fraction, combat.fixed_true_damage, combat.result_tracking
+        ));
+    }
     match write_machine_recipe_resources(&resources_root, &target_mod_id, &native_machine_recipes) {
         Ok(files) => generated_resource_files.extend(files),
         Err(error) => warnings.push(format!("Could not write recovered machine recipe resources: {error:#}")),
@@ -1366,6 +1390,7 @@ pub fn port_to_neoforge(
         block_entities: native_block_entities,
         custom_guis: native_guis,
         health_overlay: native_health_overlay.clone(),
+        native_combat: native_combat.clone(),
         entities,
         entity_models: native_entity_models,
         raw_cube_pickups: native_raw_cube_pickups,
@@ -1431,6 +1456,7 @@ pub fn port_to_neoforge(
             "entity_animation_clips": report.entity_models.iter().map(|model| model.animation_count).sum::<usize>(),
             "custom_guis": report.custom_guis.len(),
             "health_overlays": report.health_overlay.is_some() as usize,
+            "custom_combat_systems": report.native_combat.is_some() as usize,
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
             "recipes": report.native_recipes.generated.len(),
@@ -1444,6 +1470,7 @@ pub fn port_to_neoforge(
             "target_api_reference_symbols": report.target_api_knowledge.len(),
             "custom_entity_ai_and_models": report.entities.len(),
             "custom_gui_button_and_machine_logic": report.custom_guis.len(),
+            "custom_combat_damage_logic": usize::from(report.native_combat.is_some()),
             "block_entity_storage_ticking_menus_and_logic": report.block_entities.iter().filter(|entity| !entity.associated_blocks.is_empty()).count(),
             "custom_armor_repair_and_effects": report.armor_sets.len(),
             "custom_projectile_impact_logic": report.native_projectiles.len(),
