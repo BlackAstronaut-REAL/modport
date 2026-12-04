@@ -825,14 +825,14 @@ public final class DamagePolicyRegistry {{
         float totalReduction = 0.0F;
         float totalAmplification = 0.0F;
         DamageDecision decision = apply(GLOBAL_POLICIES, context);
-        if (!decision.allowed()) return decision;
+        if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
         totalReduction += decision.reductionAmount();
         totalAmplification += decision.amplificationAmount();
         context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
 
         if (damageType != null) {{
             decision = apply(DAMAGE_TYPE_POLICIES.get(damageType), context);
-            if (!decision.allowed()) return decision;
+            if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
             totalReduction += decision.reductionAmount();
             totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
@@ -850,7 +850,7 @@ public final class DamagePolicyRegistry {{
             }}
             ResourceLocation attackerId = BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType());
             decision = apply(ATTACKER_POLICIES.get(attackerId), context);
-            if (!decision.allowed()) return decision;
+            if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
             totalReduction += decision.reductionAmount();
             totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
@@ -858,7 +858,7 @@ public final class DamagePolicyRegistry {{
 
         if (biomeKey != null) {{
             decision = apply(BIOME_POLICIES.get(biomeKey), context);
-            if (!decision.allowed()) return decision;
+            if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
             totalReduction += decision.reductionAmount();
             totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
@@ -866,9 +866,18 @@ public final class DamagePolicyRegistry {{
 
         ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
         decision = apply(ENTITY_POLICIES.get(entityId), context);
-        if (!decision.allowed()) return decision;
+        if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
         return new DamageDecision(true, decision.amount(), "", totalReduction + decision.reductionAmount(),
             totalAmplification + decision.amplificationAmount());
+    }}
+
+    private static DamageDecision withTotals(
+        DamageDecision decision, float reduction, float amplification
+    ) {{
+        return new DamageDecision(
+            false, decision.amount(), decision.reason(),
+            reduction + decision.reductionAmount(), amplification + decision.amplificationAmount()
+        );
     }}
 
     private static DamageDecision apply(List<DamagePolicy> policies, DamageContext context) {{
@@ -880,13 +889,18 @@ public final class DamagePolicyRegistry {{
             DamageDecision decision = policy.evaluate(new DamageContext(
                 context.target(), context.attacker(), context.damageType(), context.classifications(), amount
             ));
-            if (decision == null || !decision.allowed()) {{
-                return decision == null ? DamageDecision.deny("damage policy returned no decision") : decision;
+            if (decision == null) {{
+                return new DamageDecision(false, 0.0F, "damage policy returned no decision", totalReduction, totalAmplification);
             }}
-            amount = decision.amount();
             totalReduction += decision.reductionAmount();
             totalAmplification += decision.amplificationAmount();
-            if (amount <= 0.0F) return DamageDecision.deny("damage reduced to zero by policy");
+            if (!decision.allowed()) {{
+                return new DamageDecision(false, decision.amount(), decision.reason(), totalReduction, totalAmplification);
+            }}
+            amount = decision.amount();
+            if (amount <= 0.0F) {{
+                return new DamageDecision(false, 0.0F, "damage reduced to zero by policy", totalReduction, totalAmplification);
+            }}
         }}
         return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
     }}
