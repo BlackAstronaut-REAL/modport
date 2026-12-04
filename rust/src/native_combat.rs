@@ -67,6 +67,18 @@ pub struct NativeLegacyPotionEffect {
     pub icon_y: i32,
 }
 
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct NativeMaxHealthAttackHealthConditions {
+    #[serde(default)]
+    pub attacker_health_min_fraction: Option<f32>,
+    #[serde(default)]
+    pub attacker_health_max_fraction: Option<f32>,
+    #[serde(default)]
+    pub target_health_min_fraction: Option<f32>,
+    #[serde(default)]
+    pub target_health_max_fraction: Option<f32>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeMaxHealthAttackItemRule {
     pub registry_name: String,
@@ -79,6 +91,8 @@ pub struct NativeMaxHealthAttackItemRule {
     pub hit_return_value: Option<bool>,
     #[serde(default)]
     pub post_hit_effects: Vec<NativeMaxHealthAttackPostEffect>,
+    #[serde(default)]
+    pub health_conditions: NativeMaxHealthAttackHealthConditions,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1590,6 +1604,59 @@ fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
     None
 }
 
+fn source_max_health_attack_health_conditions(
+    body: &str,
+) -> NativeMaxHealthAttackHealthConditions {
+    let mut conditions = NativeMaxHealthAttackHealthConditions::default();
+    let Ok(pattern) = Regex::new(
+        r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\*\s*)?\(?\s*\1\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\)?"
+    ) else {
+        return conditions;
+    };
+    for capture in pattern.captures_iter(body) {
+        let (Some(subject), Some(operator), Some(divisor)) =
+            (capture.get(1), capture.get(2), capture.get(4))
+        else {
+            continue;
+        };
+        let Ok(divisor) = divisor.as_str().parse::<f32>() else { continue; };
+        let coefficient = capture.get(3)
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .unwrap_or(1.0);
+        if !divisor.is_finite() || divisor <= 0.0
+            || !coefficient.is_finite() || coefficient < 0.0 {
+            continue;
+        }
+        let fraction = coefficient / divisor;
+        if !fraction.is_finite() || fraction > 2.0 { continue; }
+        let minimum = matches!(operator.as_str(), ">=" | ">");
+        match (subject.as_str(), minimum) {
+            ("attacker", true) => {
+                conditions.attacker_health_min_fraction = Some(
+                    conditions.attacker_health_min_fraction.unwrap_or(0.0).max(fraction)
+                );
+            }
+            ("attacker", false) => {
+                conditions.attacker_health_max_fraction = Some(
+                    conditions.attacker_health_max_fraction.unwrap_or(2.0).min(fraction)
+                );
+            }
+            ("target", true) => {
+                conditions.target_health_min_fraction = Some(
+                    conditions.target_health_min_fraction.unwrap_or(0.0).max(fraction)
+                );
+            }
+            ("target", false) => {
+                conditions.target_health_max_fraction = Some(
+                    conditions.target_health_max_fraction.unwrap_or(2.0).min(fraction)
+                );
+            }
+            _ => {}
+        }
+    }
+    conditions
+}
+
 fn source_hit_hook_constant_return(body: &str) -> Option<bool> {
     let returns = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
     returns.captures_iter(body).last()
@@ -2013,10 +2080,16 @@ pub fn discover_max_health_attack_items(
     let effect_fields = discover_potion_field_registry_names(roots, class_files);
     let mut rules = Vec::new();
     for item in items {
-        let source = crate::source::java::strip_java_comments(&item.source_text);
+        let variant_source = crate::native_lore::filter_legacy_registry_variant(
+            &item.source_text, &item.registry_name
+        ).unwrap_or_else(|| item.source_text.clone());
+        let source = crate::source::java::strip_java_comments(&variant_source);
         let source_hit_hook = source_method_bodies(&source).into_iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
             .find_map(|(_, body)| source_max_health_attack_parameters(&body).map(|parameters| (parameters, body)));
+        let health_conditions = source_hit_hook.as_ref()
+            .map(|(_, body)| source_max_health_attack_health_conditions(body))
+            .unwrap_or_default();
         let source_parameters = source_hit_hook.as_ref().map(|(parameters, _)| *parameters);
         let source_divisor = source_parameters.map(|(divisor, _)| divisor);
         let mut post_hit_effects = source_hit_hook.as_ref()
@@ -2048,6 +2121,7 @@ pub fn discover_max_health_attack_items(
             multiplier,
             hit_return_value: source_return_value.or(compiled_return_value),
             post_hit_effects,
+            health_conditions,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -4573,6 +4647,60 @@ mod tests {
         assert_eq!(scaled_rules.len(), 1);
         assert_eq!(scaled_rules[0].divisor, 10);
         assert!((scaled_rules[0].multiplier - 7.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn recovers_health_gated_damage_and_tooltips_per_shared_registry_variant() {
+        let shared = r#"
+            class ItemGalaxyBlade extends ItemSword implements IMaxAttack {
+                private String wep = "";
+                public ItemGalaxyBlade(String regName) {
+                    this.wep = regName;
+                }
+                public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                    switch (this.wep) {
+                        case "novacron_blade":
+                            if (target.func_110143_aJ() <= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 4);
+                            }
+                            break;
+                        case "aurorus_blade":
+                            if (target.func_110143_aJ() >= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 4);
+                            }
+                            break;
+                        case "moonglow_blade":
+                            if (attacker.func_110143_aJ() >= 4.0F * (attacker.func_110138_aP() / 5.0F)) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 3);
+                            }
+                            break;
+                    }
+                    return true;
+                }
+            }
+        "#;
+        let items = ["novacron_blade", "aurorus_blade", "moonglow_blade"]
+            .into_iter()
+            .map(|registry_name| NativeHeldItemReductionInput {
+                registry_name: registry_name.to_owned(),
+                class_name: "ItemGalaxyBlade".to_owned(),
+                source_text: shared.to_owned(),
+            })
+            .collect::<Vec<_>>();
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 3);
+
+        let novacron = rules.iter().find(|rule| rule.registry_name == "novacron_blade").unwrap();
+        assert_eq!(novacron.divisor, 4);
+        assert_eq!(novacron.health_conditions.target_health_max_fraction, Some(0.5));
+
+        let aurorus = rules.iter().find(|rule| rule.registry_name == "aurorus_blade").unwrap();
+        assert_eq!(aurorus.divisor, 4);
+        assert_eq!(aurorus.health_conditions.target_health_min_fraction, Some(0.5));
+
+        let moonglow = rules.iter().find(|rule| rule.registry_name == "moonglow_blade").unwrap();
+        assert_eq!(moonglow.divisor, 3);
+        assert_eq!(moonglow.health_conditions.attacker_health_min_fraction, Some(0.8));
     }
 
     #[test]
