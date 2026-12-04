@@ -2477,7 +2477,7 @@ pub fn generate_damage_policy_registry_java(
             let multiplier = java_float_literal(rule.base_multiplier);
             let duration = rule.lethal_guard_duration_ticks.unwrap_or(72_000);
             format!(
-                "        {method}({key}, (context, effect) -> {{\\n            LivingEntity target = context.target();\\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\\n                target.setHealth(target.getMaxHealth());\\n                target.removeEffect(effect.getEffect());\\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\\n                return DamageDecision.deny(\\\"lethal hit absorbed by recovered effect charge\\\");\\n            }}\\n            return DamageDecision.scale(context, {multiplier});\\n        }});"
+                "        {method}({key}, (context, effect) -> {{\n            LivingEntity target = context.target();\n            if (context.amount() * {multiplier} > target.getHealth() && effect.getAmplifier() > 0) {{\n                target.setHealth(target.getMaxHealth());\n                target.removeEffect(effect.getEffect());\n                target.addEffect(new MobEffectInstance(effect.getEffect(), {duration}, effect.getAmplifier() - 1));\n                return DamageDecision.deny(\"lethal hit absorbed by recovered effect charge\");\n            }}\n            return DamageDecision.scale(context, {multiplier});\n        }});"
             )
         } else if rule.deny_damage {
             let consume = if rule.consume_effect {
