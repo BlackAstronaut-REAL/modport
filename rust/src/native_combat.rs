@@ -23,6 +23,22 @@ pub struct NativeCombatPlan {
     pub biome_damage_classes: Vec<NativeBiomeDamageClassPlan>,
     #[serde(default)]
     pub equipment_reduction: Option<NativeEquipmentReductionPlan>,
+    #[serde(default)]
+    pub effect_damage_rules: Vec<NativePotionDamageRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativePotionDamageRule {
+    pub effect_registry_name: String,
+    pub applies_to_attacker: bool,
+    pub base_multiplier: f32,
+    pub per_level_multiplier: f32,
+    pub effect_level_offset: f32,
+    pub minimum_multiplier: Option<f32>,
+    pub deny_damage: bool,
+    pub consume_effect: bool,
+    pub secondary_true_damage_base: Option<f32>,
+    pub secondary_true_damage_per_level: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -301,6 +317,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 damage_types: damage_types.clone(),
                 biome_damage_classes: Vec::new(),
             equipment_reduction: None,
+            effect_damage_rules: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -325,6 +342,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
             damage_types,
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
+            effect_damage_rules: Vec::new(),
         })
     }
 }
@@ -587,6 +605,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             damage_types: Vec::new(),
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
+            effect_damage_rules: Vec::new(),
         }));
     }
 
@@ -604,6 +623,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
             damage_types,
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
+            effect_damage_rules: Vec::new(),
         })
     } else {
         None
@@ -627,6 +647,128 @@ fn source_method_bodies(source: &str) -> Vec<(String, String)> {
         }
     }
     bodies
+}
+
+fn discover_potion_field_registry_names(roots: &[PathBuf]) -> BTreeMap<String, String> {
+    let declaration = Regex::new(
+        r#"(?is)\bstatic\s+final\s+[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)""#
+    ).unwrap();
+    let mut fields = BTreeMap::new();
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            if !source.contains("Potion") && !source.contains("Effect") { continue; }
+            for capture in declaration.captures_iter(&source) {
+                if let (Some(field), Some(registry_name)) = (capture.get(1), capture.get(2)) {
+                    fields.insert(field.as_str().to_owned(), registry_name.as_str().to_owned());
+                }
+            }
+        }
+    }
+    fields
+}
+
+/// Recover target/attacker effect multipliers from source damage routines without
+/// assuming a particular mod namespace, potion class, effect name, or multiplier.
+pub fn discover_potion_damage_rules(roots: &[PathBuf]) -> Vec<NativePotionDamageRule> {
+    let effect_fields = discover_potion_field_registry_names(roots);
+    if effect_fields.is_empty() { return Vec::new(); }
+    let effect_check = Regex::new(
+        r"(?is)if\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{"
+    ).unwrap();
+    let linear_a = Regex::new(
+        r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*([0-9]+(?:\.[0-9]+)?)F?\s*\*\s*(?:\(float\)\s*)?level"
+    ).unwrap();
+    let linear_b = Regex::new(
+        r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*(?:\(float\)\s*)?level\s*\*\s*([0-9]+(?:\.[0-9]+)?)F?"
+    ).unwrap();
+    let level_offset = Regex::new(r"(?is)\bint\s+level\s*=\s*([0-9]+)\s*\+").unwrap();
+    let min_clamp = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?\s*\)").unwrap();
+    let zero_damage = Regex::new(r"(?is)(?:newDmg|newDamage)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
+    let secondary_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").unwrap();
+    let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184596_c)\s*\(").unwrap();
+
+    let parse_a = |block: &str| -> Option<(f32, f32)> {
+        linear_a.captures(block).and_then(|m| Some((
+            m.get(1)?.as_str().parse::<f32>().ok()?,
+            (if m.get(2)?.as_str() == "-" { -1.0 } else { 1.0 })
+                * m.get(3)?.as_str().parse::<f32>().ok()?
+        )))
+    };
+    let parse_b = |block: &str| -> Option<(f32, f32)> {
+        linear_b.captures(block).and_then(|m| Some((
+            m.get(1)?.as_str().parse::<f32>().ok()?,
+            (if m.get(2)?.as_str() == "-" { -1.0 } else { 1.0 })
+                * m.get(3)?.as_str().parse::<f32>().ok()?
+        )))
+    };
+
+    let mut rules = Vec::new();
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            let source = crate::source::java::strip_java_comments(&source);
+            for (_, method_body) in source_method_bodies(&source) {
+                if !method_body.contains("PotionInit") || !method_body.to_ascii_lowercase().contains("damage") {
+                    continue;
+                }
+                for capture in effect_check.captures_iter(&method_body) {
+                    let Some(full) = capture.get(0) else { continue; };
+                    let Some(entity_var) = capture.get(1).map(|v| v.as_str().to_ascii_lowercase()) else { continue; };
+                    let Some(field) = capture.get(2).map(|v| v.as_str()) else { continue; };
+                    let Some(registry_name) = effect_fields.get(field) else { continue; };
+                    let applies_to_attacker = entity_var.contains("attacker") || entity_var.contains("source");
+                    let applies_to_target = entity_var.contains("target") || entity_var.contains("victim");
+                    if !applies_to_attacker && !applies_to_target { continue; }
+
+                    let open = full.end().saturating_sub(1);
+                    let Ok((block, _)) = crate::source::java::extract_balanced(&method_body, open, '{', '}') else { continue; };
+                    let offset = level_offset.captures(&block)
+                        .and_then(|m| m.get(1))
+                        .and_then(|v| v.as_str().parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    let linear = parse_a(&block).or_else(|| parse_b(&block));
+                    let deny_damage = zero_damage.is_match(&block);
+                    let has_secondary_damage = secondary_call.is_match(&block);
+                    if !deny_damage && linear.is_none() { continue; }
+                    if has_secondary_damage && !deny_damage { continue; }
+
+                    let (base_multiplier, per_level_multiplier) = linear.unwrap_or((0.0, 0.0));
+                    let minimum_multiplier = min_clamp.captures(&block)
+                        .and_then(|m| m.get(1))
+                        .and_then(|v| v.as_str().parse::<f32>().ok());
+                    let secondary = if has_secondary_damage { parse_a(&block).or_else(|| parse_b(&block)) } else { None };
+                    rules.push(NativePotionDamageRule {
+                        effect_registry_name: registry_name.clone(),
+                        applies_to_attacker,
+                        base_multiplier,
+                        per_level_multiplier,
+                        effect_level_offset: offset,
+                        minimum_multiplier,
+                        deny_damage,
+                        consume_effect: consume.is_match(&block),
+                        secondary_true_damage_base: secondary.map(|v| v.0),
+                        secondary_true_damage_per_level: secondary.map(|v| v.1),
+                    });
+                }
+            }
+        }
+    }
+    rules.sort_by(|left, right| {
+        left.effect_registry_name.cmp(&right.effect_registry_name)
+            .then(left.applies_to_attacker.cmp(&right.applies_to_attacker))
+    });
+    rules.dedup_by(|left, right| {
+        left.effect_registry_name == right.effect_registry_name
+            && left.applies_to_attacker == right.applies_to_attacker
+    });
+    rules
 }
 
 fn enhanced_class_returns_true(
@@ -1831,6 +1973,7 @@ mod tests {
             result_tracking: false,
             biome_damage_classes: Vec::new(),
             equipment_reduction: None,
+            effect_damage_rules: Vec::new(),
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
                 source_class: "SourcedDamage".to_owned(),
@@ -2105,6 +2248,64 @@ mod tests {
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
+    }
+
+    #[test]
+    fn discovers_target_and_attacker_effect_damage_rules_from_source() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                static final Potion VULNERABILITY = new PotionBasic("vulnerability", false);
+                static final Potion IRONHEART = new PotionBasic("ironheart", false);
+                static final Potion ADRENALINE = new PotionBasic("adrenaline", false);
+                static final Potion SHATTERED = new PotionBasic("shattered", false);
+            }
+        "#).unwrap();
+        fs::write(dir.path().join("CombatMath.java"), r#"
+            class CombatMath {
+                static float targetEffects(Entity attacker, EntityLivingBase target, float damage) {
+                    float newDmg = damage;
+                    if (target.hasEffect(PotionInit.VULNERABILITY)) {
+                        int level = target.getEffect(PotionInit.VULNERABILITY).getAmplifier();
+                        newDmg = damage * (1.2F + 0.2F * (float)level);
+                    }
+                    if (target.hasEffect(PotionInit.IRONHEART)) {
+                        newDmg = 0.0F;
+                    }
+                    if (target.hasEffect(PotionInit.SHATTERED)) {
+                        newDmg = 0.0F;
+                        int level = target.getEffect(PotionInit.SHATTERED).getAmplifier();
+                        target.removeEffect(PotionInit.SHATTERED);
+                        float multi = 1.0F + (float)level * 0.2F;
+                        dealTrueDamage(attacker, target, damage * multi);
+                    }
+                    return newDmg;
+                }
+                static float attackerEffects(EntityLivingBase attacker, float damage) {
+                    float newDmg = damage;
+                    if (attacker.hasEffect(PotionInit.ADRENALINE)) {
+                        int level = attacker.getEffect(PotionInit.ADRENALINE).getAmplifier();
+                        newDmg = damage * (1.3F + 0.3F * (float)level);
+                    }
+                    return newDmg;
+                }
+            }
+        "#).unwrap();
+        let rules = discover_potion_damage_rules(&[dir.path().to_path_buf()]);
+        assert_eq!(rules.len(), 4);
+        let vulnerability = rules.iter().find(|rule| rule.effect_registry_name == "vulnerability").unwrap();
+        assert!(!vulnerability.applies_to_attacker);
+        assert!((vulnerability.base_multiplier - 1.2).abs() < 0.00001);
+        assert!((vulnerability.per_level_multiplier - 0.2).abs() < 0.00001);
+        let ironheart = rules.iter().find(|rule| rule.effect_registry_name == "ironheart").unwrap();
+        assert!(ironheart.deny_damage);
+        let shattered = rules.iter().find(|rule| rule.effect_registry_name == "shattered").unwrap();
+        assert!(shattered.deny_damage && shattered.consume_effect);
+        assert!((shattered.secondary_true_damage_base.unwrap() - 1.0).abs() < 0.00001);
+        assert!((shattered.secondary_true_damage_per_level.unwrap() - 0.2).abs() < 0.00001);
+        let adrenaline = rules.iter().find(|rule| rule.effect_registry_name == "adrenaline").unwrap();
+        assert!(adrenaline.applies_to_attacker);
+        assert!((adrenaline.base_multiplier - 1.3).abs() < 0.00001);
     }
 
     #[test]

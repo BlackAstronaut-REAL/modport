@@ -809,6 +809,13 @@ pub fn port_to_neoforge(
         }
     })).collect::<Vec<_>>();
     if let Some(combat) = native_combat.as_mut() {
+        combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots);
+        if !combat.effect_damage_rules.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-driven combat effect policy/policies for max-health damage.",
+                combat.effect_damage_rules.len()
+            ));
+        }
         combat.equipment_reduction = crate::native_combat::discover_equipment_damage_reduction(
             roots, &graph.class_files, &armor_reduction_inputs
         );
