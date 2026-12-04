@@ -714,6 +714,104 @@ fn class_is_derived_from(
     false
 }
 
+fn compiled_equipment_reduction_candidate(
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<(f32, f32, f32, f32, String, Option<String>)> {
+    let mut best = None::<(f32, f32, f32, f32, f32, String, Option<String>)>;
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            let mut calls = Vec::<(String, String, String)>::new();
+            let mut instance_types = Vec::<String>::new();
+            let mut float_constants = Vec::<(usize, f32)>::new();
+            let mut max_call_offsets = BTreeSet::new();
+
+            for instruction in &instructions {
+                match instruction.opcode {
+                    0xb6..=0xb9 if instruction.operands.len() >= 2 => {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let Some(reference) = class.member_reference(index) {
+                            if reference.0 == "java/lang/Math" && reference.1 == "max" {
+                                max_call_offsets.insert(instruction.offset);
+                            }
+                            calls.push(reference);
+                        }
+                    }
+                    0xc1 if instruction.operands.len() == 2 => {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let Some(name) = class.class_name(index) {
+                            instance_types.push(name.rsplit('/').next().unwrap_or(name).to_owned());
+                        }
+                    }
+                    0x12 if instruction.operands.len() == 1 => {
+                        if let Some(crate::bytecode::ConstantValue::Float(value)) = class.constant(instruction.operands[0] as u16) {
+                            float_constants.push((instruction.offset, value));
+                        }
+                    }
+                    0x13 if instruction.operands.len() == 2 => {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let Some(crate::bytecode::ConstantValue::Float(value)) = class.constant(index) {
+                            float_constants.push((instruction.offset, value));
+                        }
+                    }
+                    0x0b => float_constants.push((instruction.offset, 0.0)),
+                    0x0c => float_constants.push((instruction.offset, 1.0)),
+                    0x0d => float_constants.push((instruction.offset, 2.0)),
+                    _ => {}
+                }
+            }
+
+            let has_armor_inventory = calls.iter().any(|(_, name, _)| {
+                matches!(name.as_str(), "getArmorInventoryList" | "getArmorSlots" | "func_184193_aE" | "armorSlots")
+            });
+            let has_complete_set = calls.iter().any(|(_, name, _)| {
+                matches!(name.as_str(), "isWearingAnySet" | "isWearingFullSet" | "hasFullSet" | "hasCompleteSet" | "isFullSet")
+            });
+            let Some(base_class) = instance_types.first().cloned() else { continue; };
+            if !has_armor_inventory || !has_complete_set || max_call_offsets.is_empty() { continue; }
+
+            let mut reductions = Vec::new();
+            for (offset, value) in &float_constants {
+                if !value.is_finite() || *value <= 0.0 || *value >= 1.0 { continue; }
+                let Some(index) = instructions.iter().position(|instruction| instruction.offset == *offset) else { continue; };
+                if instructions.iter().skip(index + 1).take(3).any(|instruction| instruction.opcode == 0x66) {
+                    reductions.push(*value);
+                }
+            }
+            reductions.sort_by(f32::total_cmp);
+            reductions.dedup_by(|left, right| (*left - *right).abs() < 0.000001);
+            if reductions.len() < 2 { continue; }
+
+            let Some(minimum) = float_constants.iter().find_map(|(offset, value)| {
+                if (*value - 0.2).abs() > 0.0001 { return None; }
+                max_call_offsets.iter().any(|call_offset| call_offset > offset && call_offset - offset <= 16)
+                    .then_some(*value)
+            }) else { continue; };
+
+            let enhanced_method = calls.iter().find_map(|(_, name, _)| {
+                let lower = name.to_ascii_lowercase();
+                ["prime", "enhanced", "upgraded", "elite", "advanced"]
+                    .iter().any(|marker| lower.contains(marker))
+                    .then(|| name.clone())
+            });
+            let score = reductions.len() as f32 + if enhanced_method.is_some() { 2.0 } else { 0.0 };
+            if best.as_ref().is_none_or(|(old_score, ..)| score > *old_score) {
+                best = Some((
+                    score, reductions[0], reductions[1],
+                    *reductions.last().unwrap_or(&reductions[1]),
+                    minimum, base_class, enhanced_method
+                ));
+            }
+        }
+    }
+    best.map(|(_, per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)| {
+        (per_piece, normal_bonus, enhanced_bonus, minimum, base_class, method)
+    })
+}
+
 /// Recover a source mod's equipment multiplier from a method that iterates armor,
 /// checks a custom armor base type, applies a complete-set branch, and clamps the
 /// result. Registry names and the base class are both discovered from source/bytecode.
@@ -784,7 +882,8 @@ pub fn discover_equipment_damage_reduction(
         }
     }
 
-    let (_, per_piece_reduction, normal_set_bonus, enhanced_set_bonus, minimum_multiplier, base_class, enhanced_method) =
+    let candidate = candidate.or_else(|| compiled_equipment_reduction_candidate(class_files));
+    let (per_piece_reduction, normal_set_bonus, enhanced_set_bonus, minimum_multiplier, base_class, enhanced_method) =
         candidate?;
 
     let mut armor_piece_ids = BTreeSet::new();
