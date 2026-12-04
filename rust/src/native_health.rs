@@ -1,0 +1,292 @@
+//! Behavior-based recovery for legacy current/max-health HUDs.
+use regex::Regex;
+use serde::Serialize;
+use std::fs;
+use std::path::PathBuf;
+use walkdir::WalkDir;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHealthOverlayPlan {
+    pub source_class: String,
+    pub source_path: String,
+    pub texture_path: Option<String>,
+    pub digit_start_u: Option<u32>,
+    pub digit_step: u32,
+    pub decimal_u: Option<u32>,
+    pub separator_u: Option<u32>,
+    pub compact_suffix_u: Option<u32>,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub texture_width: u32,
+    pub texture_height: u32,
+    pub animation_frames: u32,
+    pub animation_interval_frames: u32,
+    pub compact_threshold: u32,
+}
+
+fn capture_u(source: &str, pattern: &str) -> Option<u32> {
+    Regex::new(pattern).ok()?.captures(source)?.get(1)?.as_str().parse().ok()
+}
+
+fn find_texture(source: &str) -> Option<String> {
+    let regex = Regex::new(r#"(?i)["']([^"']*textures/gui/[^"']+\.png)["']"#).ok()?;
+    let raw = regex.captures(source)?.get(1)?.as_str().replace('\\', "/");
+    let start = raw.to_ascii_lowercase().find("textures/gui/")?;
+    Some(raw[start..].to_owned())
+}
+
+fn sprite_mapping(source: &str) -> (Option<u32>, u32, Option<u32>, Option<u32>, Option<u32>) {
+    let digit = Regex::new(r"(?is)(\d+)\s*\+\s*Character\s*\.\s*getNumericValue\s*\([^)]*\)\s*\*\s*(\d+)")
+        .ok().and_then(|regex| regex.captures(source));
+    let start = digit.as_ref().and_then(|m| m.get(1)?.as_str().parse().ok());
+    let step = digit.as_ref().and_then(|m| m.get(2)?.as_str().parse().ok()).unwrap_or(9);
+    let special = |ch: char| {
+        let pattern = format!(r#"(?is)case\s*['"]{}['"]\s*:\s*return\s*(\d+)"#, regex::escape(&ch.to_string()));
+        capture_u(source, &pattern)
+    };
+    (start, step, special('.'), special('/'), special('k'))
+}
+
+fn texture_dimensions(roots: &[PathBuf], wanted: &str) -> Option<(u32, u32)> {
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() { continue; }
+            let relative = entry.path().strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+            if !relative.to_ascii_lowercase().ends_with(&wanted.to_ascii_lowercase()) { continue; }
+            let bytes = fs::read(entry.path()).ok()?;
+            if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+                let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+                let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+                if width > 0 && height > 0 { return Some((width, height)); }
+            }
+        }
+    }
+    None
+}
+
+/// Find a HUD that reads both living-health values and renders them as a ratio.
+pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayPlan> {
+    let current = Regex::new(r"(?i)(?:func_110143_aJ|getHealth)\s*\(").ok()?;
+    let maximum = Regex::new(r"(?i)(?:func_110138_aP|getMaxHealth)\s*\(").ok()?;
+    let event = Regex::new(r"(?i)(?:RenderGameOverlayEvent|RegisterGuiLayersEvent|RenderGuiLayerEvent)").ok()?;
+    let renderer = Regex::new(r"(?i)(?:func_73729_b|drawTexturedModalRect|\.blit\s*\(|drawString\s*\()").ok()?;
+    let ratio = Regex::new(r#"(?s)(?:\+\s*["']/["']\s*\+|format\s*\([^)]*/[^)]*)"#).ok()?;
+    let mut candidates = Vec::new();
+
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("java"))
+            { continue; }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            if !current.is_match(&source) || !maximum.is_match(&source)
+                || !event.is_match(&source) || !renderer.is_match(&source)
+                || !ratio.is_match(&source)
+            { continue; }
+
+            let (digit_start_u, digit_step, decimal_u, separator_u, compact_suffix_u) = sprite_mapping(&source);
+            let texture_path = find_texture(&source);
+            let animation_frames = if source.contains("Math.floorDiv") {
+                capture_u(&source, r"(?is)Math\s*\.\s*floorDiv\s*\([^,]+,\s*(\d+)").unwrap_or(1).max(1)
+            } else { 1 };
+            let animation_interval_frames = capture_u(&source, r"(?is)\w+\s*%\s*(\d+)\s*==\s*0").unwrap_or(1).max(1);
+            let compact_threshold = capture_u(&source, r"(?is)>\s*(\d+)\s*\)\s*\{").unwrap_or(1000);
+            let (texture_width, texture_height) = texture_path.as_deref()
+                .and_then(|path| texture_dimensions(roots, path)).unwrap_or((256, 256));
+            let plan = NativeHealthOverlayPlan {
+                source_class: entry.path().file_stem().and_then(|s| s.to_str()).unwrap_or("HealthOverlay").to_owned(),
+                source_path: entry.path().to_string_lossy().to_string(),
+                texture_path,
+                digit_start_u,
+                digit_step,
+                decimal_u,
+                separator_u,
+                compact_suffix_u,
+                cell_width: digit_step.max(1),
+                cell_height: digit_step.max(1),
+                texture_width,
+                texture_height,
+                animation_frames,
+                animation_interval_frames,
+                compact_threshold,
+            };
+            let score = usize::from(plan.texture_path.is_some()) * 4
+                + usize::from(plan.digit_start_u.is_some()) * 4
+                + usize::from(source.contains("Character.getNumericValue"));
+            candidates.push((score, plan));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().next().map(|(_, plan)| plan)
+}
+
+/// Emit the source-recovered current/max-health HUD as a NeoForge 1.21.1 GUI layer.
+pub fn generate_health_overlay_java(package: &str, mod_id: &str, plan: &NativeHealthOverlayPlan) -> String {
+    let atlas_enabled = plan.texture_path.is_some()
+        && plan.digit_start_u.is_some()
+        && plan.separator_u.is_some()
+        && plan.compact_suffix_u.is_some();
+    let atlas_import = if atlas_enabled { "import net.minecraft.resources.ResourceLocation;\n" } else { "" };
+    let atlas_code = if atlas_enabled {
+        format!(r#"    private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("{mod_id}", "{texture}");
+    private static final int DIGIT_START_U = {digit_start};
+    private static final int DIGIT_STEP = {digit_step};
+    private static final int DECIMAL_U = {decimal_u};
+    private static final int SEPARATOR_U = {separator_u};
+    private static final int COMPACT_SUFFIX_U = {suffix_u};
+    private static final int CELL_WIDTH = {cell_width};
+    private static final int CELL_HEIGHT = {cell_height};
+    private static final int TEXTURE_WIDTH = {texture_width};
+    private static final int TEXTURE_HEIGHT = {texture_height};
+    private static final int ANIMATION_FRAMES = {frames};
+    private static final int ANIMATION_INTERVAL_FRAMES = {interval};
+    private static int renderFrames;
+    private static int animationOffset;
+
+    private static int spriteU(char glyph) {{
+        if (glyph >= '0' && glyph <= '9') return DIGIT_START_U + (glyph - '0') * DIGIT_STEP;
+        return switch (glyph) {{
+            case '.' -> DECIMAL_U;
+            case '/' -> SEPARATOR_U;
+            case 'k' -> COMPACT_SUFFIX_U;
+            default -> -1;
+        }};
+    }}
+
+    private static void drawHealth(GuiGraphics graphics, String value, int x, int y) {{
+        if (++renderFrames % ANIMATION_INTERVAL_FRAMES == 0) {{
+            animationOffset++;
+            int cycle = value.length() * ANIMATION_FRAMES + ANIMATION_FRAMES;
+            if (animationOffset >= cycle) animationOffset = 0;
+        }}
+        int cursor = 0;
+        for (int index = 0; index < value.length(); index++) {{
+            char glyph = value.charAt(index);
+            int u = spriteU(glyph);
+            if (u >= 0) {{
+                int v = Math.floorDiv(animationOffset, ANIMATION_FRAMES) == index
+                    ? CELL_HEIGHT * (animationOffset % ANIMATION_FRAMES) : 0;
+                graphics.blit(TEXTURE, x + cursor, y, u, v, CELL_WIDTH, CELL_HEIGHT, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+            }}
+            cursor += glyph == '.' ? Math.max(1, CELL_WIDTH / 3) : CELL_WIDTH;
+        }}
+        graphics.blit(TEXTURE, x - CELL_WIDTH - 2, y, 0, 0, CELL_WIDTH, CELL_HEIGHT, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+    }}
+"#,
+            texture=plan.texture_path.as_deref().unwrap_or("textures/gui/health.png"),
+            digit_start=plan.digit_start_u.unwrap_or(0),
+            digit_step=plan.digit_step,
+            decimal_u=plan.decimal_u.unwrap_or(0),
+            separator_u=plan.separator_u.unwrap_or(0),
+            suffix_u=plan.compact_suffix_u.unwrap_or(0),
+            cell_width=plan.cell_width,
+            cell_height=plan.cell_height,
+            texture_width=plan.texture_width,
+            texture_height=plan.texture_height,
+            frames=plan.animation_frames.max(1),
+            interval=plan.animation_interval_frames.max(1),
+        )
+    } else {
+        r#"    private static void drawHealth(GuiGraphics graphics, String value, int x, int y) {
+        graphics.drawString(Minecraft.getInstance().font, value, x, y, 0xFFFFFF, true);
+    }
+"#.to_owned()
+    };
+
+    format!(r#"package {package}.client;
+
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+{atlas_import}
+public final class HealthValueOverlay {{
+    private static final int COMPACT_THRESHOLD = {threshold};
+    private HealthValueOverlay() {{}}
+
+    public static void registerGuiLayers(RegisterGuiLayersEvent event) {{
+        event.registerAboveAll(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", "health_counter"), HealthValueOverlay::render);
+    }}
+
+    private static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {{
+        Minecraft minecraft = Minecraft.getInstance();
+        Player player = minecraft.player;
+        if (player == null || minecraft.screen != null) return;
+
+        String current = formatHealth(Math.round(player.getHealth()));
+        String maximum = formatHealth(Math.round(player.getMaxHealth()));
+        String value = current + "/" + maximum;
+        int width = value.replace(".", "").length() * {cell_width};
+        int x = (minecraft.getWindow().getGuiScaledWidth() / 2 - 91) / 2 - width / 2;
+        int y = minecraft.getWindow().getGuiScaledHeight() - 13;
+        drawHealth(graphics, value, x, y);
+    }}
+
+    private static String formatHealth(int health) {{
+        if (health > COMPACT_THRESHOLD) {{
+            float compact = Math.round(health / 100.0F) / 10.0F;
+            return compact + "k";
+        }}
+        return Integer.toString(health);
+    }}
+
+{atlas_code}}}
+"#,
+        package=package,
+        mod_id=mod_id,
+        atlas_import=atlas_import,
+        threshold=plan.compact_threshold,
+        cell_width=plan.cell_width,
+        atlas_code=atlas_code,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    const SOURCE: &str = r#"package sample.client;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
+class NumericVitals {
+  void render(RenderGameOverlayEvent.Post event) {
+    int maximum = player.func_110138_aP();
+    int current = player.func_110143_aJ();
+    String display = current + "/" + maximum;
+    drawAtlas(display);
+  }
+  int digitSprite(char c) { return 10 + Character.getNumericValue(c) * 9; }
+  int specialSprite(char c) { switch(c) { case '.': return 118; case '/': return 109; case 'k': return 100; } return 0; }
+  void drawAtlas(String s) { gui.func_73729_b(x, y, 0, 0, 9, 9); }
+  String shorten(int health) { if (health > 1000) return "k"; return ""; }
+}
+new ResourceLocation("example", "textures/gui/vitals.png");
+"#;
+
+    #[test]
+    fn detects_ratio_hud_without_mod_or_class_name_matching() {
+        let root = tempdir().unwrap();
+        let java = root.path().join("unrelated/client/NumericVitals.java");
+        fs::create_dir_all(java.parent().unwrap()).unwrap();
+        fs::write(&java, SOURCE).unwrap();
+        let plan = discover_health_overlay(&[root.path().to_path_buf()]).unwrap();
+        assert_eq!(plan.source_class, "NumericVitals");
+        assert_eq!(plan.texture_path.as_deref(), Some("textures/gui/vitals.png"));
+        assert_eq!(plan.digit_start_u, Some(10));
+        assert_eq!(plan.digit_step, 9);
+        assert_eq!(plan.decimal_u, Some(118));
+        assert_eq!(plan.separator_u, Some(109));
+        assert_eq!(plan.compact_suffix_u, Some(100));
+        assert_eq!(plan.compact_threshold, 1000);
+    }
+
+    #[test]
+    fn ignores_damage_helpers_without_a_client_ratio_overlay() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("DamageMath.java"),
+            "class DamageMath { float hit() { return target.getHealth() - target.getMaxHealth(); } }").unwrap();
+        assert!(discover_health_overlay(&[root.path().to_path_buf()]).is_none());
+    }
+}

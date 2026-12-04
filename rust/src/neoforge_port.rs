@@ -29,6 +29,7 @@ use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, Na
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
+use crate::native_health::NativeHealthOverlayPlan;
 use crate::native_machine_recipes::{discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
@@ -209,6 +210,7 @@ pub struct NeoForgePortReport {
     pub fluids: Vec<NativeFluidSource>,
     pub block_entities: Vec<NativeBlockEntityPlan>,
     pub custom_guis: Vec<NativeGuiPlan>,
+    pub health_overlay: Option<NativeHealthOverlayPlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
     pub raw_cube_pickups: Vec<NativeRawCubePickupPlan>,
@@ -741,6 +743,17 @@ pub fn port_to_neoforge(
     let native_armor_models = collect_native_armor_models(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
+    let native_health_overlay = crate::native_health::discover_health_overlay(roots).map(|mut plan| {
+        plan.source_path = prepared.display_source_path(&plan.source_path);
+        plan
+    });
+    if let Some(overlay) = native_health_overlay.as_ref() {
+        warnings.push(format!(
+            "Recovered a generic current/max-health HUD from '{}'; it will be emitted as a native NeoForge GUI layer.",
+            overlay.source_class
+        ));
+    }
+
     let native_entities = collect_native_entities(&graph.entities);
     let native_raw_cube_pickups = collect_native_raw_cube_pickups(
         &graph, &native_entities, &equipment, &item_records
@@ -837,6 +850,7 @@ pub fn port_to_neoforge(
         &native_projectile_records,
         &creative_tab_assignments,
         &native_guis,
+        native_health_overlay.as_ref(),
         &native_entity_model_sources,
         &native_armor_models,
         &legacy_item_actions,
@@ -1351,6 +1365,7 @@ pub fn port_to_neoforge(
         fluids: native_fluids.clone(),
         block_entities: native_block_entities,
         custom_guis: native_guis,
+        health_overlay: native_health_overlay.clone(),
         entities,
         entity_models: native_entity_models,
         raw_cube_pickups: native_raw_cube_pickups,
@@ -1415,6 +1430,7 @@ pub fn port_to_neoforge(
             "entity_models": report.entity_models.len(),
             "entity_animation_clips": report.entity_models.iter().map(|model| model.animation_count).sum::<usize>(),
             "custom_guis": report.custom_guis.len(),
+            "health_overlays": usize::from(report.health_overlay.is_some()),
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
             "recipes": report.native_recipes.generated.len(),
@@ -3186,6 +3202,7 @@ fn write_native_registries(
     projectiles: &[ProjectileRecord],
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
     guis: &[NativeGuiPlan],
+    health_overlay: Option<&NativeHealthOverlayPlan>,
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
@@ -3253,6 +3270,16 @@ fn write_native_registries(
             fs::write(registry_root.join("ModGuiCommands.java"), generate_gui_recovery_commands_java(package, mod_id, guis))?;
             generated.push(format!("src/main/java/{}/registry/ModGuiCommands.java", package.replace('.', "/")));
         }
+    }
+
+    if let Some(overlay) = health_overlay {
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&client_root)?;
+        fs::write(
+            client_root.join("HealthValueOverlay.java"),
+            crate::native_health::generate_health_overlay_java(package, mod_id, overlay),
+        )?;
+        generated.push(format!("src/main/java/{}/client/HealthValueOverlay.java", package.replace('.', "/")));
     }
 
     if tools.iter().any(|tool| matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe")) {
@@ -3386,7 +3413,7 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() {
+    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
             mod_id,
@@ -3396,6 +3423,7 @@ fn write_native_registries(
             !active_block_entities.is_empty(),
             !guis.is_empty(),
             !fluids.is_empty(),
+            health_overlay.is_some(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -5503,6 +5531,7 @@ fn generate_mod_entrypoint(
     has_block_entities: bool,
     has_guis: bool,
     has_fluids: bool,
+    has_health_overlay: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -5528,6 +5557,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_fluids {
         body.push_str(&format!("import {package}.registry.ModFluids;\n"));
+    }
+    if has_health_overlay {
+        body.push_str(&format!("import {package}.client.HealthValueOverlay;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -5555,6 +5587,9 @@ public final class NeoForgeMod {{
     }
     if has_guis {
         body.push_str("        ModMenus.register(modEventBus);\n");
+    }
+    if has_health_overlay {
+        body.push_str("        modEventBus.addListener(HealthValueOverlay::registerGuiLayers);\n");
     }
     body.push_str("    }\n}\n");
     body

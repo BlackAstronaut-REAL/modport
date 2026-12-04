@@ -37,6 +37,7 @@ pub mod native_recipe_bridge;
 pub mod native_block_entity;
 pub mod native_fluid;
 pub mod native_gui;
+pub mod native_health;
 pub mod native_machine_recipes;
 pub mod native_lore;
 pub mod legacy_model_motion;
