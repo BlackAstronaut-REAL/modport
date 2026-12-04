@@ -148,6 +148,31 @@ pub struct NativeEquipmentReductionPlan {
     pub held_item_reductions: Vec<NativeHeldItemReductionRule>,
     #[serde(default)]
     pub held_item_reactions: Vec<NativeHeldItemReactionRule>,
+    #[serde(default)]
+    pub armor_set_auras: Vec<NativeArmorSetAuraRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeArmorSetAuraRule {
+    pub registry_names: Vec<String>,
+    pub interval_ticks: u32,
+    pub radius_x: f32,
+    pub radius_y: f32,
+    pub radius_z: f32,
+    pub target_players_only: bool,
+    pub damage_divisor_above_threshold: u32,
+    pub damage_divisor_below_threshold: Option<u32>,
+    pub health_threshold_fraction: Option<f32>,
+    pub heal_per_target_above_fraction: f32,
+    pub heal_per_target_below_fraction: Option<f32>,
+    pub heal_cap_above_fraction: f32,
+    pub heal_cap_below_fraction: Option<f32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeArmorSetAuraInput {
+    pub registry_names: Vec<String>,
+    pub source_texts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2655,7 +2680,135 @@ pub fn discover_equipment_damage_reduction(
         armor_sets,
         held_item_reductions: Vec::new(),
         held_item_reactions: Vec::new(),
+        armor_set_auras: Vec::new(),
     })
+}
+
+fn aura_health_fractions(expression: &str) -> Option<(f32, Option<f32>)> {
+    let regex = Regex::new(
+        r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\?\s*)?(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)|(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(\d+(?:\.\d+)?)"
+    ).ok()?;
+    let capture = regex.captures(expression)?;
+    if let (Some(low), Some(high)) = (capture.get(1), capture.get(2)) {
+        let low = low.as_str().parse::<f32>().ok()?;
+        let high = high.as_str().parse::<f32>().ok()?;
+        (low > 0.0 && high > 0.0).then_some((1.0 / low, Some(1.0 / high)))
+    } else {
+        let value = capture.get(3)?.as_str().parse::<f32>().ok()?;
+        (value > 0.0).then_some((1.0 / value, None))
+    }
+}
+
+fn aura_damage_divisors(expression: &str) -> Option<(u32, Option<u32>)> {
+    let regex = Regex::new(r"(?is)\?\s*(\d+)\s*:\s*(\d+)").ok()?;
+    if let Some(capture) = regex.captures(expression) {
+        let low = capture.get(1)?.as_str().parse::<u32>().ok()?;
+        let high = capture.get(2)?.as_str().parse::<u32>().ok()?;
+        return (low > 0 && high > 0).then_some((high, Some(low)));
+    }
+    let regex = Regex::new(r"^\s*(\d+)\s*$").ok()?;
+    let value = regex.captures(expression)?.get(1)?.as_str().parse::<u32>().ok()?;
+    (value > 0).then_some((value, None))
+}
+
+fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<NativeArmorSetAuraRule> {
+    let source = crate::source::java::strip_java_comments(source);
+    let interval = Regex::new(r"(?is)(?:field_70173_aa|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
+    let radius = Regex::new(
+        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+    ).ok()?;
+    let threshold = Regex::new(
+        r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
+    ).ok()?;
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let heal_call = Regex::new(r"(?is)Math\s*\.\s*min\s*\(").ok()?;
+    let players_only = Regex::new(
+        r"(?is)\bfor\s*\(\s*(?:EntityPlayer|ServerPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
+    ).ok()?;
+
+    for (_, body) in source_method_bodies(&source) {
+        if !damage_call.is_match(&body) { continue; }
+        let Some(ticks) = interval.captures(&body)
+            .and_then(|c| c.get(1)).and_then(|v| v.as_str().parse::<u32>().ok())
+            .filter(|v| *v > 0 && *v <= 1200) else { continue; };
+        let Some(r) = radius.captures(&body) else { continue; };
+        let (Some(x),Some(y),Some(z)) = (r.get(1),r.get(2),r.get(3)) else { continue; };
+        let (Ok(x),Ok(y),Ok(z)) = (x.as_str().parse::<f32>(),y.as_str().parse::<f32>(),z.as_str().parse::<f32>()) else { continue; };
+        if [x,y,z].iter().any(|v| !v.is_finite() || *v <= 0.0 || *v > 256.0) { continue; }
+
+        let mut damage_expr = None;
+        for call in damage_call.find_iter(&body) {
+            let open = call.end().checked_sub(1)?;
+            let (args,_) = crate::source::java::extract_balanced(&body,open,'(',')').ok()?;
+            let args = crate::source::java::split_top_level(&args,',');
+            if args.len() >= 3 { damage_expr = args.last().map(|v| v.trim().to_owned()); break; }
+        }
+        let Some(damage_expr) = damage_expr else { continue; };
+        let (damage_high,damage_low) = aura_damage_divisors(&damage_expr)?;
+        let threshold = threshold.captures(&body).and_then(|c| c.get(1))
+            .and_then(|v| v.as_str().parse::<f32>().ok())
+            .and_then(|v| (v > 0.0).then_some(1.0/v));
+        if damage_low.is_some() && threshold.is_none() { continue; }
+
+        let Some(heal) = heal_call.find(&body) else { continue; };
+        let open = heal.end().checked_sub(1)?;
+        let (heal_body,_) = crate::source::java::extract_balanced(&body,open,'(',')').ok()?;
+        let args = crate::source::java::split_top_level(&heal_body,',');
+        if args.len() != 2 { continue; }
+        let Some((heal_low,heal_high)) = aura_health_fractions(&args[0]) else { continue; };
+        let Some((cap_low,cap_high)) = aura_health_fractions(&args[1]) else { continue; };
+        if heal_low.is_some() != threshold.is_some() || cap_low.is_some() != threshold.is_some() { continue; }
+
+        let mut ids = registry_names.iter().map(|v| v.rsplit(':').next().unwrap_or(v).trim().to_ascii_lowercase())
+            .filter(|v| !v.is_empty()).collect::<Vec<_>>();
+        ids.sort(); ids.dedup();
+        if ids.len() != 4 { continue; }
+        return Some(NativeArmorSetAuraRule {
+            registry_names: ids,
+            interval_ticks: ticks,
+            radius_x: x, radius_y: y, radius_z: z,
+            target_players_only: players_only.is_match(&body),
+            damage_divisor_above_threshold: damage_high,
+            damage_divisor_below_threshold: damage_low,
+            health_threshold_fraction: threshold,
+            heal_per_target_above_fraction: heal_high,
+            heal_per_target_below_fraction: heal_low,
+            heal_cap_above_fraction: cap_high,
+            heal_cap_below_fraction: cap_low,
+        });
+    }
+    None
+}
+
+/// Recover full-set aura handlers from armor piece source; runtime set identity is
+/// determined by all four registered item IDs, not by the original class name.
+pub fn discover_armor_set_auras(inputs: &[NativeArmorSetAuraInput]) -> Vec<NativeArmorSetAuraRule> {
+    let mut output = Vec::new();
+    for input in inputs {
+        let mut seen = BTreeSet::new();
+        for source in &input.source_texts {
+            if source.trim().is_empty() || !seen.insert(source) { continue; }
+            if let Some(rule) = recover_armor_set_aura(source,&input.registry_names) {
+                output.push(rule);
+                break;
+            }
+        }
+    }
+    output.sort_by(|a,b| a.registry_names.cmp(&b.registry_names));
+    output.dedup_by(|a,b| a.registry_names == b.registry_names);
+    output
+}
+
+pub fn merge_armor_set_auras(
+    plan: Option<NativeEquipmentReductionPlan>,
+    mut rules: Vec<NativeArmorSetAuraRule>,
+) -> Option<NativeEquipmentReductionPlan> {
+    if rules.is_empty() { return plan; }
+    let mut plan = plan.unwrap_or_default();
+    plan.armor_set_auras.append(&mut rules);
+    plan.armor_set_auras.sort_by(|a,b| a.registry_names.cmp(&b.registry_names));
+    plan.armor_set_auras.dedup_by(|a,b| a.registry_names == b.registry_names);
+    Some(plan)
 }
 
 fn java_float_literal(value: f32) -> String {
