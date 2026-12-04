@@ -189,31 +189,9 @@ fn sample_clip(parts: &[Part], formulas: &[Formula], kind: &str, length: f64) ->
         }
     }
 
-    // Close each loop with a short eased return to its initial pose. This gives
-    // source cycles an explicit reverse keyframe run instead of depending on
-    // floating-point period detection to land perfectly on the first sample.
-    let recovery_start = length * 0.875;
-    for channels in clip.values_mut() {
-        for keys in channels.values_mut() {
-            let initial = keys.get("0.00000000").copied().unwrap_or([0.0; 3]);
-            let start = keys.get(&format!("{recovery_start:.8}")).copied()
-                .or_else(|| keys.iter().min_by(|a, b| {
-                    let ta = a.0.parse::<f64>().unwrap_or(0.0);
-                    let tb = b.0.parse::<f64>().unwrap_or(0.0);
-                    (ta - recovery_start).abs().total_cmp(&(tb - recovery_start).abs())
-                }).map(|(_, value)| *value))
-                .unwrap_or(initial);
-            for sample in 57..=64 {
-                let linear = (sample - 56) as f64 / 8.0;
-                let amount = (linear * linear * (3.0 - 2.0 * linear)) as f64;
-                let value = std::array::from_fn(|axis| {
-                    start[axis] + (initial[axis] - start[axis]) * amount
-                });
-                let time = length * sample as f64 / 64.0;
-                keys.insert(format!("{time:.8}"), value);
-            }
-        }
-    }
+    // Keep the sampled source curve intact. Periodic expressions already meet
+    // their first pose at the detected period; forcing an eased return here
+    // distorts legitimate motion near the end of the cycle.
     clip
 }
 
@@ -330,7 +308,7 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn walk_clip_returns_to_its_first_pose_before_the_loop_restarts() {
+    fn walk_clip_preserves_the_sampled_curve_through_its_loop_endpoint() {
         let part = Part {
             name: "wing".into(), variable: "wing".into(), parent_variable: "root".into(),
             offset: [0.0; 3], rotation: [0.0; 3], cubes: Vec::new(), parent: None,
@@ -353,10 +331,17 @@ mod tests {
         let keys = &clip["wing"]["rotation"];
         let start = keys["0.00000000"];
         let end = keys[&format!("{length:.8}")];
-        assert_eq!(start, end, "the loop endpoint must match the first pose");
-        let recovery_start = keys[&format!("{:.8}", length * 0.875)];
-        assert_ne!(recovery_start, end, "the last interval should contain the reverse-to-start keyframes");
-        assert!(keys.len() >= 64);
+        assert_eq!(start, end, "naturally periodic expressions should meet at the loop boundary");
+
+        let sample_time = length * 0.875;
+        let sampled = keys[&format!("{sample_time:.8}")];
+        let phase_x = 20.0 * sample_time * 0.6662;
+        let phase_z = 20.0 * sample_time * 0.3331;
+        let expected_x = -phase_x.sin().to_degrees();
+        let expected_z = phase_z.cos().to_degrees();
+        assert!((sampled[0] - expected_x).abs() < 1e-5, "the original X curve must not be eased toward its first pose");
+        assert!((sampled[2] - expected_z).abs() < 1e-5, "the original Z curve must not be eased toward its first pose");
+        assert_eq!(keys.len(), 65, "only the uniform source samples should be emitted");
     }
 
     #[test]
