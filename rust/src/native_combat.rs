@@ -7663,7 +7663,7 @@ mod tests {
         assert!(java.contains("BuiltInRegistries.BLOCK.getKey(event.getState().getBlock())"));
         assert!(java.contains("new ItemEntity(event.getLevel()"));
         assert!(java.contains("event.getLevel().getRandom().nextInt(35) == 1"));
-        assert!(java.contains("ModItems.CELESTIAL_DIAMOND_ITEM.get()"));
+        assert!(java.contains("ModItems.ITEM_CELESTIAL_DIAMOND.get()"));
     }
 
 }
