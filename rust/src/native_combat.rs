@@ -3303,21 +3303,24 @@ pub fn generate_hotbar_damage_charge_java(
                     ServerPlayer bound = serverLevel.getServer().getPlayerList().getPlayer(tag.getUUID("{tag}"));
                     if (bound != null && !bound.isRemoved()) {{
                         if (bound.getHealth() - effectiveDamage <= 0.0F) tag.remove("{tag}");
+                        saveCustomData(stack, tag);
                         CombatDamage.dealTrueDamage(player, bound, effectiveDamage);
                         return true;
                     }}
                 }}
                 tag.remove("{tag}");
+                saveCustomData(stack, tag);
                 return false;
             }}
 "#)
         }).unwrap_or_default();
         format!(r#"            if (itemId.equals(ResourceLocation.fromNamespaceAndPath("{mod_id}", "{id}"))) {{
-                CompoundTag tag = stack.getOrCreateTag();
+                CompoundTag tag = copyCustomData(stack);
                 float charge = tag.getFloat("{charge_tag}");
                 if (charge >= {maximum}) return false;
 {binding}                float increment = effectiveDamage / player.getMaxHealth() * {per_health};
                 tag.putFloat("{charge_tag}", Math.min({maximum}, charge + increment));
+                saveCustomData(stack, tag);
                 return false;
             }}
 "#)
@@ -3340,7 +3343,7 @@ pub fn generate_hotbar_damage_charge_java(
             rule.area_radius,
         ) {
             (Some(divisor), Some(multiplier), Some([x, y, z])) => format!(
-                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            cancel.run();\n            return;\n        }}\n",
+                "        if (player.isShiftKeyDown()) {{\n            if (!player.level().isClientSide) {{\n                for (LivingEntity victim : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({}, {}, {}), victim -> victim != player)) {{\n                    CombatDamage.dealMaxHealthDamage(player, victim, {}, {});\n                }}\n                tag.putFloat(\"{}\", 0.0F);\n                saveCustomData(stack, tag);\n            }}\n            cancel.run();\n            return;\n        }}\n",
                 java_float_literal(x), java_float_literal(y), java_float_literal(z),
                 divisor, java_float_literal(multiplier), charge_tag
             ),
@@ -3348,7 +3351,7 @@ pub fn generate_hotbar_damage_charge_java(
         };
         let heal = if rule.heal_to_full_on_use {
             format!(
-                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n            }}\n            cancel.run();\n            return;\n        }}\n",
+                "        if (!player.isShiftKeyDown() && player.getHealth() < player.getMaxHealth()) {{\n            if (!player.level().isClientSide) {{\n                player.setHealth(player.getMaxHealth());\n                tag.putFloat(\"{}\", 0.0F);\n                saveCustomData(stack, tag);\n            }}\n            cancel.run();\n            return;\n        }}\n",
                 charge_tag
             )
         } else {
@@ -3369,7 +3372,7 @@ pub fn generate_hotbar_damage_charge_java(
             format!("            tag.putString(\"{}\", bound.getName().getString());\n", tag.replace('"', "").replace('\\', ""))
         }).unwrap_or_default();
         format!(
-            "    if (itemId.equals(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\")) && target instanceof Player bound) {{\n        if (!tag.hasUUID(\"{bound_tag}\") && tag.getFloat(\"{charge_tag}\") >= {maximum}) {{\n            if (!player.level().isClientSide) {{\n                tag.putUUID(\"{bound_tag}\", bound.getUUID());\n{name_tag}                tag.putFloat(\"{charge_tag}\", 0.0F);\n            }}\n            event.setCanceled(true);\n            return;\n        }}\n    }}\n"
+            "    if (itemId.equals(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\")) && target instanceof Player bound) {{\n        if (!tag.hasUUID(\"{bound_tag}\") && tag.getFloat(\"{charge_tag}\") >= {maximum}) {{\n            if (!player.level().isClientSide) {{\n                tag.putUUID(\"{bound_tag}\", bound.getUUID());\n{name_tag}                tag.putFloat(\"{charge_tag}\", 0.0F);\n                saveCustomData(stack, tag);\n            }}\n            event.setCanceled(true);\n            return;\n        }}\n    }}\n"
         )
     }).collect::<Vec<_>>().join("\n");
 
@@ -3378,6 +3381,8 @@ pub fn generate_hotbar_damage_charge_java(
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -3397,6 +3402,16 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 public final class HotbarDamageCharge {{
     private HotbarDamageCharge() {{}}
 
+    /** Copy custom stack data without relying on the removed legacy ItemStack NBT API. */
+    private static CompoundTag copyCustomData(ItemStack stack) {{
+        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+    }}
+
+    /** Persist the changed custom payload into the stack's data component. */
+    private static void saveCustomData(ItemStack stack, CompoundTag tag) {{
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }}
+
     /**
      * @return true when this hit was redirected to a bound player and should not
      *         also damage the player holding the charged item.
@@ -3406,7 +3421,7 @@ public final class HotbarDamageCharge {{
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
-        CompoundTag tag = stack.getOrCreateTag();
+        CompoundTag tag = copyCustomData(stack);
 {use_handlers}    }}
 
     @SubscribeEvent
@@ -3449,7 +3464,7 @@ public final class HotbarDamageCharge {{
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
         Entity target = event.getTarget();
-        CompoundTag tag = stack.getOrCreateTag();
+        CompoundTag tag = copyCustomData(stack);
 {bind_handlers}    }}
 
     public static boolean apply(LivingEntity target, float effectiveDamage) {{
@@ -4495,6 +4510,9 @@ mod tests {
         let java = generate_hotbar_damage_charge_java("com.example.ported", "ported", &rules);
         assert!(java.contains("effectiveDamage / player.getMaxHealth() * 50.0F"));
         assert!(java.contains("tag.hasUUID(\"bound_player\")"));
+        assert!(java.contains("DataComponents.CUSTOM_DATA"));
+        assert!(java.contains("CustomData.of(tag)"));
+        assert!(java.contains("saveCustomData(stack, tag)"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
