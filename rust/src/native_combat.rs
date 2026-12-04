@@ -4727,6 +4727,159 @@ public final class ItemModeToggle {{
 
 
 
+/// Emit item hit-hook behavior that is discovered from source/bytecode rather than
+/// special-casing a weapon name. This covers percentage-health exchange, potion-scaled
+/// melee damage, conditional hit effects, and source-derived post-hit effects.
+pub fn generate_melee_max_health_ability_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeMaxHealthAttackItemRule],
+) -> String {
+    let entries = rules.iter().filter(|rule| rule.health_exchange || rule.divisor > 0).map(|rule| {
+        let tag = rule.required_stack_boolean_tag.as_deref().unwrap_or("")
+            .replace('"', "").replace('\\', "");
+        let effects = rule.post_hit_effects.iter().map(|effect| {
+            let (namespace, path) = effect.effect_registry_name.split_once(':')
+                .unwrap_or(("minecraft", effect.effect_registry_name.as_str()));
+            let maximum = effect.maximum_amplifier
+                .map(|value| value.min(i32::MAX as u32).to_string())
+                .unwrap_or_else(|| "2147483647".to_owned());
+            format!(
+                "new PostEffect(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {})",
+                java_string_literal(namespace), java_string_literal(path),
+                effect.duration_ticks, effect.increment_existing, maximum
+            )
+        }).collect::<Vec<_>>().join(", ");
+        let condition = &rule.health_conditions;
+        let nullable_float = |value: Option<f32>| value.map(java_float_literal)
+            .unwrap_or_else(|| "null".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
+            rule.divisor,
+            java_float_literal(rule.multiplier).trim_end_matches('F'),
+            rule.health_exchange,
+            rule.health_exchange_target_players_only,
+            java_string_literal(&tag),
+            rule.target_effect_count_multiplier,
+            nullable_float(condition.attacker_health_min_fraction),
+            nullable_float(condition.attacker_health_max_fraction),
+            nullable_float(condition.target_health_min_fraction),
+            nullable_float(condition.target_health_max_fraction),
+            effects
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+
+/** Generic item hit abilities recovered from legacy item source. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class MeleeMaxHealthAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+
+    private record PostEffect(ResourceLocation effect, int durationTicks,
+        boolean incrementExisting, int maximumAmplifier) {{}}
+    private record Rule(ResourceLocation item, int divisor, float multiplier,
+        boolean healthExchange, boolean exchangePlayersOnly, String requiredStackBooleanTag,
+        boolean targetEffectCountMultiplier, Float attackerMin, Float attackerMax,
+        Float targetMin, Float targetMax, List<PostEffect> postHitEffects) {{}}
+
+    private MeleeMaxHealthAbility() {{}}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return null;
+        for (Rule rule : RULES) if (id.equals(rule.item())) return rule;
+        return null;
+    }}
+
+    private static boolean passesHealthConditions(Rule rule, Player attacker, LivingEntity target) {{
+        float attackerRatio = attacker.getMaxHealth() <= 0.0F
+            ? 0.0F : attacker.getHealth() / attacker.getMaxHealth();
+        float targetRatio = target.getMaxHealth() <= 0.0F
+            ? 0.0F : target.getHealth() / target.getMaxHealth();
+        return (rule.attackerMin() == null || attackerRatio >= rule.attackerMin())
+            && (rule.attackerMax() == null || attackerRatio <= rule.attackerMax())
+            && (rule.targetMin() == null || targetRatio >= rule.targetMin())
+            && (rule.targetMax() == null || targetRatio <= rule.targetMax());
+    }}
+
+    @SubscribeEvent
+    public static void onAttack(AttackEntityEvent event) {{
+        Player attacker = event.getEntity();
+        if (attacker.level().isClientSide() || !(event.getTarget() instanceof LivingEntity target)) return;
+        ItemStack stack = attacker.getMainHandItem();
+        Rule rule = matchingRule(stack);
+        if (rule == null) return;
+
+        if (!rule.requiredStackBooleanTag().isEmpty()) {{
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!data.getBoolean(rule.requiredStackBooleanTag())) return;
+        }}
+        if (!passesHealthConditions(rule, attacker, target)) return;
+
+        if (rule.healthExchange()) {{
+            if (rule.exchangePlayersOnly() && !(target instanceof Player)) return;
+            if (attacker.getMaxHealth() <= 0.0F || target.getMaxHealth() <= 0.0F) return;
+            int attackerPercent = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F);
+            int targetPercent = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F);
+            target.setHealth(target.getMaxHealth() * attackerPercent / 100.0F);
+            attacker.setHealth(attacker.getMaxHealth() * targetPercent / 100.0F);
+            return;
+        }}
+
+        if (rule.divisor() <= 0) return;
+        float multiplier = rule.multiplier();
+        if (rule.targetEffectCountMultiplier()) {{
+            int effectCount = target.getActiveEffects().size();
+            if (effectCount <= 0) return;
+            multiplier *= effectCount;
+        }}
+        DamageResult result = CombatDamage.dealMaxHealthDamage(
+            attacker, target, rule.divisor(), multiplier
+        );
+        if (!result.didSuccessfulHit()) return;
+        for (PostEffect post : rule.postHitEffects()) {{
+            Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(post.effect()).orElse(null);
+            if (effect == null) continue;
+            MobEffectInstance existing = target.getEffect(effect);
+            int amplifier = 0;
+            int duration = post.durationTicks();
+            if (post.incrementExisting() && existing != null) {{
+                amplifier = Math.min(post.maximumAmplifier(), existing.getAmplifier() + 1);
+                duration = Math.max(duration, existing.getDuration());
+            }}
+            target.addEffect(new MobEffectInstance(effect, duration, amplifier));
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed melee max-health or health-exchange weapons were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 fn native_combat_item_field_name(value: &str) -> String {
     let registry_path = value.rsplit(':').next().unwrap_or(value);
     let mut name = String::new();
@@ -4861,6 +5014,10 @@ pub fn write_native_combat(
         java_root.join("ItemModeToggle.java"),
         generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
+    fs::write(
+        java_root.join("MeleeMaxHealthAbility.java"),
+        generate_melee_max_health_ability_java(package, mod_id, &plan.max_health_attack_items),
+    )?;
 
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
@@ -4880,6 +5037,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
     if !plan.mining_bonus_drops.is_empty() {
@@ -7820,6 +7978,111 @@ mod tests {
             assert_eq!(conditions.target_health_min_fraction, target_min);
             assert_eq!(conditions.target_health_max_fraction, target_max);
         }
+    }
+
+
+    #[test]
+    fn discovers_vitalitus_style_health_exchange_from_actual_hit_hook_shape() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "vitalitus".into(),
+            class_name: "ItemVitalitus".into(),
+            source_text: r#"
+                class ItemVitalitus {
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (target instanceof EntityPlayer && !attacker.world.isRemote) {
+                            int target_percentage = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F);
+                            int attacker_percentage = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F);
+                            target.setHealth(target.getMaxHealth() * (float)attacker_percentage / 100.0F);
+                            attacker.setHealth(attacker.getMaxHealth() * (float)target_percentage / 100.0F);
+                        }
+                        return true;
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_max_health_attack_items(&[item], &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].health_exchange);
+        assert!(rules[0].health_exchange_target_players_only);
+    }
+
+    #[test]
+    fn discovers_bane_mode_potion_scaled_melee_hit_and_toggle() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "cane_of_venoms".into(),
+            class_name: "ItemCaneOfVenoms".into(),
+            source_text: r#"
+                class ItemCaneOfVenoms {
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isBaneMode(stack)) {
+                            int potion_count = target.getActiveEffects().size();
+                            if (potion_count > 0) IMaxAttack.dealMaxHealth(attacker, target, 5, (float)potion_count);
+                        }
+                        return true;
+                    }
+                    private boolean isBaneMode(ItemStack stack) {
+                        return stack.getTagCompound().getBoolean("bane_mode");
+                    }
+                    private void setBaneMode(ItemStack stack, boolean mode) {
+                        stack.func_77978_p().func_74757_a("bane_mode", mode);
+                    }
+                    private void toggleBaneMode(ItemStack stack) {
+                        this.setBaneMode(stack, !this.isBaneMode(stack));
+                    }
+                    public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                        this.toggleBaneMode(stack);
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_max_health_attack_items(&[item], &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].divisor, 5);
+        assert!(rules[0].target_effect_count_multiplier);
+        assert_eq!(rules[0].required_stack_boolean_tag.as_deref(), Some("bane_mode"));
+        assert_eq!(rules[0].mode_toggle_tag.as_deref(), Some("bane_mode"));
+    }
+
+    #[test]
+    fn generates_generic_melee_health_exchange_and_potion_scaled_damage_runtime() {
+        let rules = vec![
+            NativeMaxHealthAttackItemRule {
+                registry_name: "vitalitus".into(),
+                divisor: 1,
+                multiplier: 0.0,
+                hit_return_value: Some(true),
+                post_hit_effects: Vec::new(),
+                health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+                health_exchange: true,
+                health_exchange_target_players_only: true,
+                target_effect_count_multiplier: false,
+                required_stack_boolean_tag: None,
+                mode_toggle_tag: None,
+            },
+            NativeMaxHealthAttackItemRule {
+                registry_name: "cane_of_venoms".into(),
+                divisor: 5,
+                multiplier: 1.0,
+                hit_return_value: Some(true),
+                post_hit_effects: Vec::new(),
+                health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+                health_exchange: false,
+                health_exchange_target_players_only: false,
+                target_effect_count_multiplier: true,
+                required_stack_boolean_tag: Some("bane_mode".into()),
+                mode_toggle_tag: Some("bane_mode".into()),
+            },
+        ];
+        let java = generate_melee_max_health_ability_java("com.example", "example", &rules);
+        assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("attackerPercent = Math.round"));
+        assert!(java.contains("target.setHealth(target.getMaxHealth() * attackerPercent / 100.0F)"));
+        assert!(java.contains("attacker.setHealth(attacker.getMaxHealth() * targetPercent / 100.0F)"));
+        assert!(java.contains("target.getActiveEffects().size()"));
+        assert!(java.contains("rule.requiredStackBooleanTag()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
+        assert!(java.contains("vitalitus"));
+        assert!(java.contains("cane_of_venoms"));
     }
 
 }
