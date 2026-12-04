@@ -1697,7 +1697,10 @@ public final class DamagePolicyRegistry {{
         float amount = context.amount();
         float totalReduction = 0.0F;
         float totalAmplification = 0.0F;
-        for (MobEffectInstance instance : entity.getActiveEffects()) {{
+        boolean allowed = true;
+        String reason = "";
+        // Snapshot because a recovered policy can consume its own active effect.
+        for (MobEffectInstance instance : List.copyOf(entity.getActiveEffects())) {{
             ResourceLocation effectId = instance.getEffect().unwrapKey()
                 .map(ResourceKey::location).orElse(null);
             if (effectId == null) continue;
@@ -1708,23 +1711,24 @@ public final class DamagePolicyRegistry {{
                     context.target(), context.attacker(), context.damageType(), context.classifications(), amount
                 ), instance);
                 if (decision == null) {{
-                    return new DamageDecision(false, amount, "effect damage policy returned no decision",
-                        totalReduction, totalAmplification);
+                    allowed = false;
+                    if (reason.isEmpty()) reason = "effect damage policy returned no decision";
+                    continue;
                 }}
                 totalReduction += decision.reductionAmount();
                 totalAmplification += decision.amplificationAmount();
                 if (!decision.allowed()) {{
-                    return new DamageDecision(false, decision.amount(), decision.reason(),
-                        totalReduction, totalAmplification);
+                    allowed = false;
+                    if (reason.isEmpty()) reason = decision.reason();
                 }}
-                amount = decision.amount();
+                amount = Math.max(0.0F, decision.amount());
                 if (amount <= 0.0F) {{
-                    return new DamageDecision(false, 0.0F, "damage reduced to zero by effect policy",
-                        totalReduction, totalAmplification);
+                    allowed = false;
+                    if (reason.isEmpty()) reason = "damage reduced to zero by effect policy";
                 }}
             }}
         }}
-        return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
+        return new DamageDecision(allowed, amount, reason, totalReduction, totalAmplification);
     }}
 
     /** Target effects run before attacker effects for max-health damage. */
@@ -1737,21 +1741,25 @@ public final class DamagePolicyRegistry {{
         float reductions = 0.0F;
         float amplifications = 0.0F;
 
-        DamageDecision decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
-        reductions += decision.reductionAmount();
-        amplifications += decision.amplificationAmount();
-        if (!decision.allowed()) return withTotals(decision, 0.0F, 0.0F);
-        context = new DamageContext(target, attacker, "max_health_damage", Set.copyOf(kinds), decision.amount());
+        DamageDecision targetDecision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
+        reductions += targetDecision.reductionAmount();
+        amplifications += targetDecision.amplificationAmount();
+        float currentAmount = targetDecision.amount();
+        boolean allowed = targetDecision.allowed();
+        String reason = targetDecision.reason();
+        context = new DamageContext(target, attacker, "max_health_damage", Set.copyOf(kinds), currentAmount);
 
         if (attacker instanceof LivingEntity livingAttacker) {{
-            decision = applyEffectPolicies(ATTACKER_EFFECT_POLICIES, livingAttacker, context);
-            reductions += decision.reductionAmount();
-            amplifications += decision.amplificationAmount();
-            if (!decision.allowed()) return withTotals(
-                decision, reductions - decision.reductionAmount(), amplifications - decision.amplificationAmount()
-            );
+            DamageDecision attackerDecision = applyEffectPolicies(ATTACKER_EFFECT_POLICIES, livingAttacker, context);
+            reductions += attackerDecision.reductionAmount();
+            amplifications += attackerDecision.amplificationAmount();
+            if (!attackerDecision.allowed()) {{
+                allowed = false;
+                if (reason == null || reason.isEmpty()) reason = attackerDecision.reason();
+            }}
+            currentAmount = attackerDecision.amount();
         }}
-        return new DamageDecision(true, decision.amount(), "", reductions, amplifications);
+        return new DamageDecision(allowed, currentAmount, reason == null ? "" : reason, reductions, amplifications);
     }}
 
     private static DamageDecision withTotals(
@@ -2410,6 +2418,9 @@ mod tests {
         assert!(java.contains("effect.getAmplifier()"));
         assert!(java.contains("removeEffect(effect.getEffect())"));
         assert!(java.contains("CombatDamage.dealTrueDamage"));
+        assert!(java.contains("List.copyOf(entity.getActiveEffects())"));
+        assert!(java.contains("boolean allowed = true"));
+        assert!(java.contains("float currentAmount = targetDecision.amount()"));
     }
 
     #[test]
