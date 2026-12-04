@@ -1,9 +1,12 @@
 //! Behavior-based recovery for legacy current/max-health HUDs.
 use regex::Regex;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use walkdir::WalkDir;
+
+use crate::bytecode::{ClassFile, ConstantPoolEntry};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeHealthOverlayPlan {
@@ -162,6 +165,92 @@ pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayP
         }
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().next().map(|(_, plan)| plan)
+}
+
+/// Recover the current/max-health counter from compiled listener classes.
+pub fn discover_compiled_health_overlay(
+    class_files: &BTreeMap<String, PathBuf>,
+    roots: &[PathBuf],
+) -> Option<NativeHealthOverlayPlan> {
+    let mut candidates = Vec::new();
+
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let mut methods = Vec::new();
+        let mut event_listener = false;
+        for (index, entry) in class.constant_pool.iter().enumerate() {
+            match entry {
+                Some(ConstantPoolEntry::Class { .. }) => {
+                    if class.class_name(index as u16).is_some_and(|name| {
+                        name.contains("RenderGameOverlayEvent")
+                            || name.contains("RegisterGuiLayersEvent")
+                            || name.contains("RenderGuiLayerEvent")
+                    }) {
+                        event_listener = true;
+                    }
+                }
+                _ => {}
+            }
+            if entry.is_some() {
+                if let Some((_, name, _)) = class.member_reference(index as u16) {
+                    methods.push(name);
+                }
+            }
+        }
+        let reads_current = methods.iter().any(|name| matches!(name.as_str(), "getHealth" | "func_110143_aJ"));
+        let reads_maximum = methods.iter().any(|name| matches!(name.as_str(), "getMaxHealth" | "func_110138_aP"));
+        let draws_hud = methods.iter().any(|name| matches!(name.as_str(),
+            "func_73729_b" | "drawTexturedModalRect" | "blit" | "drawString"
+        ));
+        let ratio_separator = class.constant_pool.iter().enumerate().any(|(index, entry)| {
+            entry.is_some() && class.string_constant(index as u16).is_some_and(|value| value == "/")
+        });
+        if !reads_current || !reads_maximum || !draws_hud || !event_listener || !ratio_separator {
+            continue;
+        }
+
+        let texture_path = class.constant_pool.iter().enumerate().find_map(|(index, entry)| {
+            if entry.is_none() { return None; }
+            let raw = class.string_constant(index as u16)?.replace('\\\\', "/");
+            let lower = raw.to_ascii_lowercase();
+            let start = lower.find("textures/gui/")?;
+            Some(raw[start..].to_owned())
+        });
+        let (texture_width, texture_height) = texture_path.as_deref()
+            .and_then(|wanted| texture_dimensions(roots, wanted)).unwrap_or((256, 256));
+        let source_class = class.this_name()
+            .map(|name| name.rsplit('/').next().unwrap_or(name).to_owned())
+            .unwrap_or_else(|| path.file_stem().and_then(|name| name.to_str()).unwrap_or("HealthOverlay").to_owned());
+
+        let plan = NativeHealthOverlayPlan {
+            source_class,
+            source_path: path.to_string_lossy().to_string(),
+            texture_path,
+            // Compiled switch/atlas coordinate recovery is intentionally conservative.
+            // Until every glyph's UV can be proven, retain the original ratio using
+            // the target font rather than guessing at an incorrect texture region.
+            digit_start_u: None,
+            digit_step: 9,
+            decimal_u: None,
+            separator_u: None,
+            compact_suffix_u: None,
+            cell_width: 9,
+            cell_height: 9,
+            texture_width,
+            texture_height,
+            animation_frames: 1,
+            animation_interval_frames: 1,
+            compact_threshold: 1000,
+            x_offset: 0,
+            y_offset: 0,
+        };
+        let score = (plan.texture_path.is_some() as usize) * 2 + (draws_hud as usize);
+        candidates.push((score, plan));
+    }
+
+    candidates.sort_by(|left, right| right.0.cmp(&left.0));
     candidates.into_iter().next().map(|(_, plan)| plan)
 }
 
