@@ -70,6 +70,176 @@ fn extract_component_lore_expression(expression: &str) -> Vec<String> {
     result
 }
 
+fn java_registry_selector_field(source_text: &str) -> Option<String> {
+    let class_pattern = Regex::new(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let class_name = class_pattern.captures(source_text)?.get(1)?.as_str();
+    let constructor_pattern = Regex::new(&format!(
+        r"(?is)\b{}\s*\(([^)]*)\)\s*\{{",
+        regex::escape(class_name)
+    )).ok()?;
+    let assignment_pattern = Regex::new(
+        r"(?is)\bthis\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).ok()?;
+    for constructor in constructor_pattern.captures_iter(source_text) {
+        let Some(header) = constructor.get(1) else { continue; };
+        let Some(full) = constructor.get(0) else { continue; };
+        let Some(open) = full.end().checked_sub(1) else { continue; };
+        let Ok((body, _)) = crate::source::java::extract_balanced(source_text, open, '{', '}') else {
+            continue;
+        };
+        for assignment in assignment_pattern.captures_iter(&body) {
+            let (Some(field), Some(parameter)) = (assignment.get(1), assignment.get(2)) else {
+                continue;
+            };
+            let parameter_pattern = Regex::new(&format!(
+                r"(?m)\b{}\b",
+                regex::escape(parameter.as_str())
+            )).ok()?;
+            if parameter_pattern.is_match(header.as_str()) {
+                return Some(field.as_str().to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn java_switch_case_labels(body: &str) -> Vec<(usize, usize, Option<String>)> {
+    let bytes = body.as_bytes();
+    let mut labels = Vec::new();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'/' {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' { index += 1; }
+            continue;
+        }
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[index] == b'"' || bytes[index] == b'\'' {
+            let quote = bytes[index];
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index = (index + 2).min(bytes.len());
+                } else if bytes[index] == quote {
+                    index += 1;
+                    break;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if depth == 0 {
+            let is_word = |start: usize, word: &[u8]| -> bool {
+                bytes.get(start..start + word.len()) == Some(word)
+                    && (start == 0 || !((bytes[start - 1] as char).is_ascii_alphanumeric() || bytes[start - 1] == b'_'))
+                    && (start + word.len() == bytes.len()
+                        || !((bytes[start + word.len()] as char).is_ascii_alphanumeric()
+                            || bytes[start + word.len()] == b'_'))
+            };
+            if is_word(index, b"case") {
+                let start = index;
+                index += 4;
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                if index < bytes.len() && bytes[index] == b'"' {
+                    index += 1;
+                    let value_start = index;
+                    while index < bytes.len() {
+                        if bytes[index] == b'\\' {
+                            index = (index + 2).min(bytes.len());
+                        } else if bytes[index] == b'"' {
+                            break;
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    if index < bytes.len() {
+                        let value = decode_java_string(&body[value_start..index]);
+                        index += 1;
+                        while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                        if index < bytes.len() && bytes[index] == b':' {
+                            index += 1;
+                            labels.push((start, index, Some(value)));
+                            continue;
+                        }
+                    }
+                }
+            } else if is_word(index, b"default") {
+                let start = index;
+                index += 7;
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                if index < bytes.len() && bytes[index] == b':' {
+                    index += 1;
+                    labels.push((start, index, None));
+                    continue;
+                }
+            }
+        }
+        match bytes[index] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
+    }
+    labels
+}
+
+/// Resolve a shared legacy item class's registry-specific switch branches.
+/// Many mods pass the registry name to a constructor, store it in a field,
+/// and switch on that field for variant stats and tooltip text. Return Some
+/// only when at least one matching branch was safely selected.
+pub fn filter_legacy_registry_variant(source_text: &str, registry_name: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let field = java_registry_selector_field(&source)?;
+    let registry = registry_name.rsplit(':').next().unwrap_or(registry_name).trim();
+    let switch_pattern = Regex::new(&format!(
+        r"(?is)\bswitch\s*\(\s*this\s*\.\s*{}\s*\)\s*\{{",
+        regex::escape(&field)
+    )).ok()?;
+    let mut filtered = source;
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(matched) = switch_pattern.find_at(&filtered, cursor) {
+        let open = matched.end().checked_sub(1)?;
+        let (body, end) = crate::source::java::extract_balanced(&filtered, open, '{', '}').ok()?;
+        let labels = java_switch_case_labels(&body);
+        let selected_index = labels.iter().position(|(_, _, value)| value.as_deref() == Some(registry))
+            .or_else(|| labels.iter().position(|(_, _, value)| value.is_none()));
+        let Some(selected_index) = selected_index else {
+            cursor = matched.end();
+            continue;
+        };
+        let (_, body_start, _) = labels[selected_index];
+        let body_end = labels.get(selected_index + 1).map(|label| label.0).unwrap_or(body.len());
+        let selected = body[body_start..body_end].trim();
+        let replacement = format!("{{\n{selected}\n}}");
+        filtered.replace_range(open..end, &replacement);
+        cursor = open + replacement.len();
+        changed = true;
+    }
+    changed.then_some(filtered)
+}
+
+pub fn extract_legacy_lore_for_registry(
+    source_text: &str,
+    registry_name: &str,
+) -> (Vec<String>, bool) {
+    if let Some(filtered) = filter_legacy_registry_variant(source_text, registry_name) {
+        (extract_legacy_lore(&filtered), true)
+    } else {
+        (extract_legacy_lore(source_text), false)
+    }
+}
+
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
         crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
@@ -1108,6 +1278,42 @@ fn java_string_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_constructor_selected_registry_variants_for_tooltips() {
+        let source = r#"
+            public class GalaxyWeapon {
+                private String variant = "";
+                public GalaxyWeapon(String registryName) {
+                    this.variant = registryName;
+                }
+                public void addInformation(List<String> tooltip) {
+                    tooltip.add("Shared description");
+                    switch (this.variant) {
+                        case "novacron_blade":
+                            tooltip.add(TextFormatting.LIGHT_PURPLE + "Targets below half health");
+                            break;
+                        case "aurorus_blade":
+                            tooltip.add(TextFormatting.GREEN + "Targets above half health");
+                            break;
+                    }
+                }
+            }
+        "#;
+        let (novacron, filtered_novacron) =
+            extract_legacy_lore_for_registry(source, "novacron_blade");
+        let (aurorus, filtered_aurorus) =
+            extract_legacy_lore_for_registry(source, "aurorus_blade");
+        assert!(filtered_novacron && filtered_aurorus);
+        assert_eq!(novacron, vec![
+            "Shared description",
+            "§dTargets below half health",
+        ]);
+        assert_eq!(aurorus, vec![
+            "Shared description",
+            "§aTargets above half health",
+        ]);
+    }
 
     #[test]
     fn extracts_legacy_tooltip_lines_and_all_vanilla_formatting_codes() {
