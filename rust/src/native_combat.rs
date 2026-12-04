@@ -59,6 +59,8 @@ pub struct NativeLegacyPotionEffect {
 pub struct NativeMaxHealthAttackItemRule {
     pub registry_name: String,
     pub divisor: u32,
+    /// Multiplier applied after dividing the target's maximum health.
+    pub multiplier: f32,
     // An explicit boolean returned by the original legacy hit hook, when recoverable.
     // None means use the max-health damage result as the boolean fallback.
     #[serde(default)]
@@ -1253,16 +1255,29 @@ fn is_legacy_hit_hook(name: &str) -> bool {
     matches!(name, "func_77644_a" | "hitEntity" | "hurtEnemy" | "postHit" | "onLeftClickEntity")
 }
 
-fn source_max_health_attack_divisor(body: &str) -> Option<u32> {
+fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
     let call = Regex::new(r"\bdealMaxHealth\s*\(").ok()?;
+    let divisor_literal = Regex::new(r"(?is)^\(?\s*(\d+)\s*\)?[lL]?$").ok()?;
+    let multiplier_literal = Regex::new(r"(?is)^\(?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*[fF]?\s*\)?$").ok()?;
     for matched in call.find_iter(body) {
         let open = matched.end().checked_sub(1)?;
         let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
         let arguments = crate::source::java::split_top_level(&arguments, ',');
-        let divisor = arguments.last()?.trim();
-        let literal = Regex::new(r"(?is)^\(?\s*(\d+)\s*\)?[lLfFdD]?$").ok()?;
-        let value = literal.captures(divisor)?.get(1)?.as_str().parse::<u32>().ok()?;
-        if value > 0 { return Some(value); }
+        // The third argument is the max-health divisor in all supported overloads.
+        let Some(divisor_expression) = arguments.get(2).map(|value| value.trim()) else { continue; };
+        let Some(divisor) = divisor_literal.captures(divisor_expression)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0) else { continue; };
+        // A fourth float argument scales the divided max health. A fourth
+        // collection argument is the optional damage-classification overload.
+        let multiplier = arguments.get(3)
+            .and_then(|expression| multiplier_literal.captures(expression.trim()))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .unwrap_or(1.0);
+        return Some((divisor, multiplier));
     }
     None
 }
@@ -1469,10 +1484,10 @@ fn compiled_class_declares_legacy_hit_hook(class: &ClassFile) -> bool {
     })
 }
 
-fn compiled_max_health_attack_divisor_in_hierarchy(
+fn compiled_max_health_attack_parameters_in_hierarchy(
     class_name: &str,
     class_files: &BTreeMap<String, PathBuf>,
-) -> Option<u32> {
+) -> Option<(u32, f32)> {
     let mut current = simple_java_class_name(class_name).to_owned();
     let mut visited = BTreeSet::new();
     for _ in 0..16 {
@@ -1482,8 +1497,8 @@ fn compiled_max_health_attack_divisor_in_hierarchy(
         let path = class_files.get(&current)?;
         let bytes = fs::read(path).ok()?;
         let class = ClassFile::parse(&bytes).ok()?;
-        if let Some(divisor) = compiled_max_health_attack_divisor(&class) {
-            return Some(divisor);
+        if let Some(parameters) = compiled_max_health_attack_parameters(&class) {
+            return Some(parameters);
         }
         // An overriding hit hook replaces the parent implementation. Do not
         // accidentally apply a parent's max-health attack to an override that
@@ -1494,6 +1509,14 @@ fn compiled_max_health_attack_divisor_in_hierarchy(
         current = simple_java_class_name(class.super_name()?).to_owned();
     }
     None
+}
+
+fn compiled_max_health_attack_divisor_in_hierarchy(
+    class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<u32> {
+    compiled_max_health_attack_parameters_in_hierarchy(class_name, class_files)
+        .map(|(divisor, _)| divisor)
 }
 
 fn compiled_max_health_attack_return_value(class: &ClassFile) -> Option<bool> {
@@ -1539,7 +1562,33 @@ fn compiled_max_health_attack_return_value_in_hierarchy(
     None
 }
 
-fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
+fn compiled_attack_float(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<f32> {
+    match instruction.opcode {
+        0x0b => Some(0.0),
+        0x0c => Some(1.0),
+        0x0d => Some(2.0),
+        0x12 => {
+            let index = *instruction.operands.first()? as u16;
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value),
+                _ => None,
+            }
+        }
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_max_health_attack_parameters(class: &ClassFile) -> Option<(u32, f32)> {
     for method in class.methods.iter().filter(|method| {
         is_legacy_hit_hook(&method.name) && method.descriptor.ends_with(")Z")
     }) {
@@ -1551,15 +1600,31 @@ fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
             }
             let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             let Some((_, name, descriptor)) = class.member_reference(reference) else { continue; };
-            if name != "dealMaxHealth" || !descriptor.contains("I)") {
+            let argument_descriptor = descriptor.split(')').next().unwrap_or("");
+            if name != "dealMaxHealth" || !argument_descriptor.contains('I') {
                 continue;
             }
-            let Some(divisor) = instructions.iter().take(index).rev().take(6)
-                .find_map(|candidate| compiled_attack_integer(class, candidate)) else { continue; };
-            if divisor > 0 { return Some(divisor as u32); }
+            let preceding = instructions.iter().take(index).rev().take(12);
+            let divisor = preceding.clone()
+                .find_map(|candidate| compiled_attack_integer(class, candidate))
+                .filter(|value| *value > 0)
+                .map(|value| value as u32);
+            let Some(divisor) = divisor else { continue; };
+            let multiplier = if argument_descriptor.contains('F') {
+                preceding.find_map(|candidate| compiled_attack_float(class, candidate))
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            return Some((divisor, multiplier));
         }
     }
     None
+}
+
+fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
+    compiled_max_health_attack_parameters(class).map(|(divisor, _)| divisor)
 }
 
 /// Detect item hit hooks that delegate to a max-health damage API. The attack
@@ -1643,8 +1708,9 @@ pub fn discover_max_health_attack_items(
         let source = crate::source::java::strip_java_comments(&item.source_text);
         let source_hit_hook = source_method_bodies(&source).into_iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
-            .find_map(|(_, body)| source_max_health_attack_divisor(&body).map(|divisor| (divisor, body)));
-        let source_divisor = source_hit_hook.as_ref().map(|(divisor, _)| *divisor);
+            .find_map(|(_, body)| source_max_health_attack_parameters(&body).map(|parameters| (parameters, body)));
+        let source_parameters = source_hit_hook.as_ref().map(|(parameters, _)| *parameters);
+        let source_divisor = source_parameters.map(|(divisor, _)| divisor);
         let mut post_hit_effects = source_hit_hook.as_ref()
             .map(|(_, body)| discover_successful_hit_effects(body, &effect_fields))
             .unwrap_or_default();
@@ -1656,21 +1722,22 @@ pub fn discover_max_health_attack_items(
         let source_return_value = source_hit_hook.as_ref()
             .and_then(|(_, body)| source_hit_hook_constant_return(body));
 
-        let compiled_divisor = if source_divisor.is_none() {
-            compiled_max_health_attack_divisor_in_hierarchy(&item.class_name, class_files)
+        let compiled_parameters = if source_parameters.is_none() {
+            compiled_max_health_attack_parameters_in_hierarchy(&item.class_name, class_files)
         } else {
             None
         };
-        let compiled_return_value = if source_divisor.is_none() {
+        let compiled_return_value = if source_parameters.is_none() {
             compiled_max_health_attack_return_value_in_hierarchy(&item.class_name, class_files)
         } else {
             None
         };
-        let Some(divisor) = source_divisor.or(compiled_divisor) else { continue; };
+        let Some((divisor, multiplier)) = source_parameters.or(compiled_parameters) else { continue; };
         rules.push(NativeMaxHealthAttackItemRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
             divisor,
+            multiplier,
             hit_return_value: source_return_value.or(compiled_return_value),
             post_hit_effects,
         });
@@ -3803,6 +3870,23 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].registry_name, "fractional_blade");
         assert_eq!(rules[0].divisor, 4);
+        assert_eq!(rules[0].multiplier, 1.0);
+
+        let scaled = vec![NativeHeldItemReductionInput {
+            registry_name: "life_vessel".to_owned(),
+            class_name: "ItemLifeVessel".to_owned(),
+            source_text: r#"
+                class ItemLifeVessel extends Item implements IMaxAttack {
+                    public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        return IMaxAttack.dealMaxHealth(attacker, target, 10, 7.0F).didSuccessfulHit();
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let scaled_rules = discover_max_health_attack_items(&scaled, &BTreeMap::new(), &[]);
+        assert_eq!(scaled_rules.len(), 1);
+        assert_eq!(scaled_rules[0].divisor, 10);
+        assert!((scaled_rules[0].multiplier - 7.0).abs() < 0.0001);
     }
 
     #[test]
