@@ -163,6 +163,10 @@ pub struct NativeRightClickMaxHealthRule {
     pub chain_extra_targets: u32,
     pub chain_radius: f32,
     pub require_not_sneaking: bool,
+    #[serde(default)]
+    pub require_block_target: bool,
+    #[serde(default)]
+    pub area_radius: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2063,6 +2067,8 @@ fn source_right_click_max_health_rule(
         chain_extra_targets,
         chain_radius,
         require_not_sneaking: use_body.contains("func_70093_af") || use_body.contains("isShiftKeyDown"),
+        require_block_target: false,
+        area_radius: 0.0,
     })
 }
 
@@ -2073,9 +2079,88 @@ pub fn discover_right_click_max_health_items(
 ) -> Vec<NativeRightClickMaxHealthRule> {
     let mut rules = items.iter().filter_map(source_right_click_max_health_rule)
         .collect::<Vec<_>>();
+    rules.extend(items.iter().filter_map(source_right_click_block_area_rule));
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     rules.dedup_by(|left, right| left.registry_name == right.registry_name);
     rules
+}
+
+fn source_right_click_block_area_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeRightClickMaxHealthRule> {
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, use_body) = methods.iter()
+        .find(|(name, _)| is_legacy_item_use_hook(name))?;
+    if !use_body.contains("showDurabilityBar") {
+        return None;
+    }
+    let ray_helper = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*worldIn\s*,\s*playerIn\s*,\s*true\s*\)"
+    ).ok()?.captures(use_body).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned())
+        .or_else(|| {
+            Regex::new(r"(?is)\b(func_77621_a|getPlayerPOVHitResult)\s*\(").ok()?
+                .captures(use_body).and_then(|capture| capture.get(1))
+                .map(|capture| capture.as_str().to_owned())
+        })?;
+    let ray_body = methods.iter().find(|(name, _)| name == &ray_helper)?.1.as_str();
+    let range = Regex::new(
+        r"(?is)\bdouble\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*\(double\)\s*(\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?.captures(ray_body).and_then(|capture| capture.get(1))
+        .and_then(|capture| capture.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4096.0)?;
+    if !Regex::new(r"(?is)(?:Type\s*\.\s*BLOCK|HitResult\s*\.\s*Type\s*\.\s*BLOCK)")
+        .ok()?.is_match(use_body) {
+        return None;
+    }
+    let radius = Regex::new(
+        r"(?is)\bfunc_177982_a\s*\(\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*\)"
+    ).ok()?.captures(use_body).and_then(|capture| {
+        let x = capture.get(1)?.as_str().parse::<f32>().ok()?;
+        let y = capture.get(2)?.as_str().parse::<f32>().ok()?;
+        let z = capture.get(3)?.as_str().parse::<f32>().ok()?;
+        ((x - y).abs() < 0.0001 && (x - z).abs() < 0.0001).then_some(x)
+    }).or_else(|| {
+        Regex::new(r"(?is)\.inflate\s*\(\s*(\d+(?:\.\d+)?)[fFdD]?")
+            .ok()?.captures(use_body).and_then(|capture| capture.get(1))
+            .and_then(|capture| capture.as_str().parse::<f32>().ok())
+    }).filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)?;
+    if !Regex::new(r"(?is)\bnew\s+AxisAlignedBB\b|\bAABB\b").ok()?.is_match(use_body)
+        || !Regex::new(r"(?is)\bfor\s*\(\s*(?:EntityLivingBase|LivingEntity)\s+")
+            .ok()?.is_match(use_body) {
+        return None;
+    }
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let call = damage_call.find(use_body)?;
+    let open = call.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
+        .filter(|value| *value > 0)?;
+    let cooldown_seconds = methods.iter().find(|(name, _)| name == "showDurabilityBar")
+        .and_then(|(_, body)| Regex::new(
+            r"(?is)TimeUnit\s*\.\s*SECONDS\s*\.\s*toMillis\s*\(\s*(\d+)L?\s*\)"
+        ).ok()?.captures(body)?.get(1)?.as_str().parse::<u32>().ok())
+        .unwrap_or(0);
+    Some(NativeRightClickMaxHealthRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        divisor,
+        range,
+        cooldown_ticks: cooldown_seconds.saturating_mul(20),
+        target_effect_count_multiplier: false,
+        required_stack_boolean_tag: None,
+        required_stack_boolean_value: None,
+        chain_extra_targets: 0,
+        chain_radius: 0.0,
+        require_not_sneaking: false,
+        require_block_target: true,
+        area_radius: radius,
+    })
 }
 
 fn source_phantom_blade_rule(
@@ -4010,11 +4095,11 @@ pub fn generate_right_click_max_health_java(
         let mode_value = rule.required_stack_boolean_value
             .map(|value| value.to_string()).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, rule.range, rule.cooldown_ticks, tag, mode_value,
             rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets,
-            rule.require_not_sneaking
+            rule.require_not_sneaking, rule.require_block_target, rule.area_radius
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -4026,7 +4111,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.component.DataComponents;
@@ -4046,7 +4134,8 @@ public final class RightClickMaxHealth {{
 
     private record Rule(ResourceLocation item, int divisor, double range, int cooldownTicks,
         String modeTag, Boolean modeValue, boolean effectCountMultiplier,
-        double chainRadius, int chainExtraTargets, boolean requireNotSneaking) {{}}
+        double chainRadius, int chainExtraTargets, boolean requireNotSneaking,
+        boolean requireBlockTarget, double areaRadius) {{}}
 
     private RightClickMaxHealth() {{}}
 
@@ -4064,6 +4153,25 @@ public final class RightClickMaxHealth {{
             if (rule.modeValue() != null) {{
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
+            }}
+            if (rule.requireBlockTarget()) {{
+                Vec3 blockStart = player.getEyePosition();
+                Vec3 blockEnd = blockStart.add(player.getLookAngle().scale(rule.range()));
+                BlockHitResult blockHit = player.level().clip(new ClipContext(
+                    blockStart, blockEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player
+                ));
+                if (blockHit.getType() != HitResult.Type.BLOCK) return;
+                event.setCanceled(true);
+                if (rule.cooldownTicks() > 0) {{
+                    player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks());
+                }}
+                AABB area = new AABB(blockHit.getBlockPos()).inflate(rule.areaRadius());
+                for (LivingEntity target : player.level().getEntitiesOfClass(
+                    LivingEntity.class, area, candidate -> candidate != player
+                )) {{
+                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor());
+                }}
+                return;
             }}
             event.setCanceled(true);
             if (rule.cooldownTicks() > 0) {{
@@ -7120,15 +7228,66 @@ mod tests {
             chain_extra_targets: 4,
             chain_radius: 10.0,
             require_not_sneaking: true,
+            require_block_target: false,
+            area_radius: 0.0,
         }];
         let java = generate_right_click_max_health_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("player.getLookAngle().scale(rule.range())"));
         assert!(java.contains("for (int step = 0; step < rule.chainExtraTargets(); step++)"));
         assert!(java.contains("from.getBoundingBox().inflate(rule.chainRadius())"));
+        assert!(java.contains("rule.requireBlockTarget()"));
+        assert!(java.contains("ClipContext.Fluid.ANY"));
+        assert!(java.contains("new AABB(blockHit.getBlockPos()).inflate(rule.areaRadius())"));
         assert!(java.contains("target.getActiveEffects().size()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier)"));
         assert!(java.contains("chain_of_venoms"));
+    }
+
+    #[test]
+    fn discovers_block_aimed_area_max_health_weapon() {
+        let source = r#"
+            class AreaStaff {
+                ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.getHeldItem(handIn);
+                    if (!this.showDurabilityBar(stack)) {
+                        RayTraceResult hit = this.func_77621_a(worldIn, playerIn, true);
+                        if (hit == null || hit.typeOfHit != Type.BLOCK) return ActionResult.PASS;
+                        BlockPos result = hit.getBlockPos();
+                        AxisAlignedBB area = new AxisAlignedBB(
+                            result.func_177982_a(-5, -5, -5), result.func_177982_a(5, 5, 5));
+                        for (EntityLivingBase target : worldIn.getEntitiesWithinAABB(
+                            EntityLivingBase.class, area)) {
+                            IMaxAttack.dealMaxHealth(playerIn, target, 8);
+                        }
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected RayTraceResult func_77621_a(World worldIn, EntityPlayer playerIn, boolean useLiquids) {
+                    double distance = (double)40.0F;
+                    Vec3d end = playerIn.getLook(1.0F).scale(distance);
+                    return worldIn.rayTraceBlocks(start, end, useLiquids, !useLiquids, false);
+                }
+                public boolean showDurabilityBar(ItemStack stack) {
+                    long maxDelay = TimeUnit.SECONDS.toMillis(3L);
+                    return System.currentTimeMillis() - stack.getTagCompound().getLong("lastUse") <= maxDelay;
+                }
+            }
+        "#;
+        let input = NativeHeldItemReductionInput {
+            registry_name: "moonglow_wand".into(),
+            class_name: "AreaStaff".into(),
+            source_text: source.into(),
+        };
+        let rules = discover_right_click_max_health_items(&[input]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "moonglow_wand");
+        assert_eq!(rules[0].divisor, 8);
+        assert_eq!(rules[0].range, 40.0);
+        assert_eq!(rules[0].cooldown_ticks, 60);
+        assert!(rules[0].require_block_target);
+        assert_eq!(rules[0].area_radius, 5.0);
     }
 
     #[test]
