@@ -47,6 +47,16 @@ pub struct NativePotionDamageRule {
 pub struct NativeMaxHealthAttackItemRule {
     pub registry_name: String,
     pub divisor: u32,
+    #[serde(default)]
+    pub post_hit_effects: Vec<NativeMaxHealthAttackPostEffect>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMaxHealthAttackPostEffect {
+    pub effect_registry_name: String,
+    pub duration_ticks: u32,
+    pub increment_existing: bool,
+    pub maximum_amplifier: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -897,16 +907,89 @@ fn compiled_max_health_attack_divisor(class: &ClassFile) -> Option<u32> {
 /// Detect item hit hooks that delegate to a max-health damage API. The attack
 /// amount is retained as a divisor so the generated runtime does not assume a
 /// fixed percentage or any Lost Infinity-specific registry names.
+fn discover_successful_hit_effects(
+    hit_body: &str,
+    effect_fields: &BTreeMap<String, String>,
+) -> Vec<NativeMaxHealthAttackPostEffect> {
+    let successful_hit = Regex::new(
+        r"(?is)if\s*\([^{}]*\bdidSuccessfulHit\s*\(\s*\)[^{}]*\)\s*\{"
+    ).unwrap();
+    let effect_check = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|func_70644_a)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+    ).unwrap();
+    let effect_apply = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
+    ).unwrap();
+    let level_increment = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getActivePotionEffect|func_70660_b)\s*\(\s*PotionInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:getAmplifier|func_76458_c)\s*\(\s*\)\s*\+\s*1\b"
+    ).unwrap();
+    let maximum = Regex::new(
+        r"(?is)Math\s*\.\s*min\s*\(\s*(\d+)\s*,\s*(?:level|amplifier)\s*\)"
+    ).unwrap();
+
+    let mut effects = Vec::new();
+    for capture in successful_hit.captures_iter(hit_body) {
+        let Some(full) = capture.get(0) else { continue; };
+        let open = full.end().saturating_sub(1);
+        let Ok((success_body, _)) =
+            crate::source::java::extract_balanced(hit_body, open, '{', '}')
+        else { continue; };
+
+        for check in effect_check.captures_iter(&success_body) {
+            let (Some(check_full), Some(target), Some(field)) =
+                (check.get(0), check.get(1), check.get(2))
+            else { continue; };
+            let Some(registry_name) = effect_fields.get(field.as_str()) else { continue; };
+            let Some(duration_ticks) = effect_apply.captures_iter(&success_body).find_map(|apply| {
+                let receiver = apply.get(1)?.as_str();
+                let applied_field = apply.get(2)?.as_str();
+                if receiver != target.as_str() || applied_field != field.as_str() {
+                    return None;
+                }
+                apply.get(3)?.as_str().parse::<u32>().ok()
+            }) else { continue; };
+
+            let check_open = check_full.end().saturating_sub(1);
+            let existing_body = crate::source::java::extract_balanced(
+                &success_body, check_open, '{', '}'
+            ).map(|(body, _)| body).unwrap_or_default();
+            let increments_existing = level_increment.captures(&existing_body).is_some_and(|level| {
+                level.get(1).is_some_and(|receiver| receiver.as_str() == target.as_str())
+                    && level.get(2).is_some_and(|name| name.as_str() == field.as_str())
+            });
+            let maximum_amplifier = maximum.captures(&existing_body)
+                .and_then(|maximum| maximum.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok());
+
+            effects.push(NativeMaxHealthAttackPostEffect {
+                effect_registry_name: registry_name.clone(),
+                duration_ticks,
+                increment_existing,
+                maximum_amplifier,
+            });
+        }
+    }
+    effects.sort_by(|left, right| left.effect_registry_name.cmp(&right.effect_registry_name));
+    effects.dedup_by(|left, right| left.effect_registry_name == right.effect_registry_name);
+    effects
+}
+
 pub fn discover_max_health_attack_items(
     items: &[NativeHeldItemReductionInput],
     class_files: &BTreeMap<String, PathBuf>,
+    roots: &[PathBuf],
 ) -> Vec<NativeMaxHealthAttackItemRule> {
+    let effect_fields = discover_potion_field_registry_names(roots);
     let mut rules = Vec::new();
     for item in items {
         let source = crate::source::java::strip_java_comments(&item.source_text);
-        let source_divisor = source_method_bodies(&source).into_iter()
+        let source_hit_hook = source_method_bodies(&source).into_iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
-            .find_map(|(_, body)| source_max_health_attack_divisor(&body));
+            .find_map(|(_, body)| source_max_health_attack_divisor(&body).map(|divisor| (divisor, body)));
+        let source_divisor = source_hit_hook.as_ref().map(|(divisor, _)| *divisor);
+        let post_hit_effects = source_hit_hook.as_ref()
+            .map(|(_, body)| discover_successful_hit_effects(body, &effect_fields))
+            .unwrap_or_default();
 
         let compiled_divisor = if source_divisor.is_none() {
             compiled_max_health_attack_divisor_in_hierarchy(&item.class_name, class_files)
@@ -918,6 +1001,7 @@ pub fn discover_max_health_attack_items(
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
             divisor,
+            post_hit_effects,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -2684,6 +2768,48 @@ mod tests {
     }
 
     #[test]
+    fn discovers_post_hit_effects_only_after_successful_max_health_damage() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                static final Potion BLOOD_TOXIN = new PotionBasic("blood_toxin", true);
+            }
+        "#).unwrap();
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "abyssal_curse".into(),
+                class_name: "ItemAbyssalCurse".into(),
+                source_text: r#"
+                    class ItemAbyssalCurse extends ItemSword implements IMaxAttack {
+                        public boolean hit(ItemStack stack, LivingEntity target, LivingEntity attacker) {
+                            if (IMaxAttack.dealMaxHealth(attacker, target, 1).didSuccessfulHit()) {
+                                if (target.hasEffect(PotionInit.BLOOD_TOXIN)) {
+                                    int level = target.getActivePotionEffect(PotionInit.BLOOD_TOXIN).getAmplifier() + 1;
+                                    target.addPotionEffect(new PotionEffect(PotionInit.BLOOD_TOXIN, 200, Math.min(9, level)));
+                                } else {
+                                    target.addPotionEffect(new PotionEffect(PotionInit.BLOOD_TOXIN, 200));
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                "#.into(),
+            },
+        ];
+        let rules = discover_max_health_attack_items(
+            &items, &BTreeMap::new(), &[dir.path().to_path_buf()]
+        );
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].divisor, 1);
+        assert_eq!(rules[0].post_hit_effects.len(), 1);
+        let effect = &rules[0].post_hit_effects[0];
+        assert_eq!(effect.effect_registry_name, "blood_toxin");
+        assert_eq!(effect.duration_ticks, 200);
+        assert!(effect.increment_existing);
+        assert_eq!(effect.maximum_amplifier, Some(9));
+    }
+
+    #[test]
     fn discovers_max_health_item_attack_divisors_from_hit_hooks() {
         let items = vec![
             NativeHeldItemReductionInput {
@@ -2710,7 +2836,7 @@ mod tests {
                 "#.to_owned(),
             },
         ];
-        let rules = discover_max_health_attack_items(&items, &BTreeMap::new());
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].registry_name, "fractional_blade");
         assert_eq!(rules[0].divisor, 4);

@@ -810,7 +810,7 @@ pub fn port_to_neoforge(
     })).collect::<Vec<_>>();
     if let Some(combat) = native_combat.as_mut() {
         combat.max_health_attack_items =
-            crate::native_combat::discover_max_health_attack_items(&held_item_reduction_inputs, &graph.class_files);
+            crate::native_combat::discover_max_health_attack_items(&held_item_reduction_inputs, &graph.class_files, roots);
         if !combat.max_health_attack_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} item hit hook(s) that delegate to max-health damage.",
@@ -3688,7 +3688,7 @@ fn write_native_registries(
             {
                 let class_name = max_health_attack_item_class_name(&item.id);
                 let source = generate_max_health_attack_item_java(
-                    package, &class_name, &parent_class, rule.divisor
+                    package, mod_id, &class_name, &parent_class, rule.divisor, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -3741,7 +3741,8 @@ fn write_native_registries(
             {
                 let class_name = max_health_attack_item_class_name(&tool.id);
                 let source = generate_max_health_attack_tool_java(
-                    package, &class_name, &parent_class, parameters, super_call, rule.divisor
+                    package, mod_id, &class_name, &parent_class, parameters, super_call,
+                    rule.divisor, &rule.post_hit_effects
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4221,20 +4222,54 @@ fn max_health_attack_item_class_name(registry_id: &str) -> String {
     format!("MaxHealthAttack{}", java_type_identifier(registry_id))
 }
 
+fn generate_max_health_post_hit_effect_java(
+    mod_id: &str,
+    effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+) -> String {
+    effects.iter().enumerate().map(|(index, effect)| {
+        let id = effect.effect_registry_name.replace('"', "").replace('\\', "");
+        let current = if effect.increment_existing {
+            format!("currentEffect{index} == null ? 0 : currentEffect{index}.getAmplifier() + 1")
+        } else {
+            "0".to_owned()
+        };
+        let cap = effect.maximum_amplifier.map(|maximum| {
+            format!("            amplifier{index} = Math.min({maximum}, amplifier{index});\n")
+        }).unwrap_or_default();
+        format!(
+            r#"        var effectHolder{index} = BuiltInRegistries.MOB_EFFECT.getHolder(
+            ResourceLocation.fromNamespaceAndPath("{mod_id}", "{id}")
+        );
+        if (effectHolder{index}.isPresent()) {{
+            var currentEffect{index} = target.getEffect(effectHolder{index}.get());
+            int amplifier{index} = {current};
+{cap}            target.addEffect(new MobEffectInstance(effectHolder{index}.get(), {duration}, amplifier{index}));
+        }}
+"#,
+            duration=effect.duration_ticks
+        )
+    }).collect::<Vec<_>>().join("")
+}
+
 fn generate_max_health_attack_item_java(
     package: &str,
+    mod_id: &str,
     class_name: &str,
     parent_class: &str,
     divisor: u32,
+    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
+    let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     format!(r#"package {package}.item;
 
-import {package}.combat.CombatDamage;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import {package}.combat.CombatDamage;
 
-public final class {class_name} extends {parent_class} {{
+public class {class_name} extends {parent_class} {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
@@ -4242,7 +4277,9 @@ public final class {class_name} extends {parent_class} {{
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
         boolean parentResult = super.hurtEnemy(stack, target, attacker);
-        CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}F);
+        if (result.didSuccessfulHit()) {{
+{effect_code}        }}
         return parentResult;
     }}
 }}
@@ -4251,29 +4288,37 @@ public final class {class_name} extends {parent_class} {{
 
 fn generate_max_health_attack_tool_java(
     package: &str,
+    mod_id: &str,
     class_name: &str,
     parent_class: &str,
-    constructor_parameters: &str,
+    parameters: &str,
     super_call: &str,
     divisor: u32,
+    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
 ) -> String {
+    let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     format!(r#"package {package}.item;
 
-import {package}.combat.CombatDamage;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Tier;
+import net.minecraft.world.item.Item;
+import {package}.combat.CombatDamage;
 
-public final class {class_name} extends {parent_class} {{
-    public {class_name}({constructor_parameters}) {{
+public class {class_name} extends {parent_class} {{
+    public {class_name}({parameters}) {{
         {super_call}
     }}
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
         boolean parentResult = super.hurtEnemy(stack, target, attacker);
-        CombatDamage.dealMaxHealthDamage(attacker, target, {divisor});
+        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}F);
+        if (result.didSuccessfulHit()) {{
+{effect_code}        }}
         return parentResult;
     }}
 }}
