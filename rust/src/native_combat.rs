@@ -5260,6 +5260,55 @@ mod tests {
     }
 
     #[test]
+    fn discovers_generic_long_range_player_ray_true_damage_weapon() {
+        let source = r#"
+            class ItemDimensionalRifle extends ItemCooldown {
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    Vec3d eye = player.func_174824_e(1.0F);
+                    Vec3d dir = player.func_70040_Z();
+                    for (EntityPlayer target : world.getPlayerList().getPlayers()) {
+                        if (target != player) {
+                            Vec3d delta = eye.subtract(target.func_174824_e(1.0F));
+                            double lSqr = delta.lengthSquared();
+                            if (!(lSqr > (double)250000.0F)) {
+                                AxisAlignedBB box = target.getBoundingBox();
+                                Vec3d tracePoint = eye.add(dir.scale(5.0D));
+                                if (box.contains(tracePoint.x - 0.3, tracePoint.y - 0.3, tracePoint.z - 0.3)) {
+                                    IMaxAttack.dealTrueDamage(player, target, player.getMaxHealth() * 2.0F);
+                                }
+                            }
+                        }
+                    }
+                    return ActionResult.newResult(EnumActionResult.SUCCESS, stack);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let input = NativeHeldItemReductionInput {
+            registry_name: "dimensional_rifle".into(),
+            class_name: "ItemDimensionalRifle".into(),
+            source_text: source.into(),
+        };
+        let rules = discover_right_click_true_damage_items(&[input]);
+        assert_eq!(rules.len(),1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name,"dimensional_rifle");
+        assert_eq!(rule.max_health_multiplier,2.0);
+        assert_eq!(rule.range,500.0);
+        assert_eq!(rule.ray_tolerance,0.3);
+        assert_eq!(rule.cooldown_ticks,20);
+        assert!(rule.target_players_only);
+
+        let java = generate_right_click_true_damage_java("com.example","example",&rules);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("player.getCooldowns().addCooldown(stack.getItem(), 20)"));
+        assert!(java.contains("player.getEyePosition()"));
+        assert!(java.contains("player.getLookAngle().scale(500.0D)"));
+        assert!(java.contains("target.getBoundingBox().inflate(0.3F).clip(start, end).isPresent()"));
+        assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
+    }
+
+    #[test]
     fn recognizes_player_health_percentage_exchange_without_item_name_checks() {
         let items = vec![NativeHeldItemReductionInput {
             registry_name: "vital_exchange".to_owned(),
