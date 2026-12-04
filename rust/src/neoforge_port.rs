@@ -3776,7 +3776,8 @@ fn write_native_registries(
                 let source = generate_max_health_attack_item_java(
                     package, mod_id, &class_name, &parent_class, rule.divisor, rule.multiplier,
                     rule.hit_return_value, &rule.post_hit_effects, &rule.health_conditions,
-                    rule.health_exchange, rule.health_exchange_target_players_only
+                    rule.health_exchange, rule.health_exchange_target_players_only,
+                    rule.target_effect_count_multiplier, rule.required_stack_boolean_tag.as_deref()
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -3832,7 +3833,8 @@ fn write_native_registries(
                     package, mod_id, &class_name, &parent_class, parameters, super_call,
                     rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects,
                     &rule.health_conditions, rule.health_exchange,
-                    rule.health_exchange_target_players_only
+                    rule.health_exchange_target_players_only, rule.target_effect_count_multiplier,
+                    rule.required_stack_boolean_tag.as_deref()
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
@@ -4386,6 +4388,8 @@ fn generate_max_health_attack_item_java(
     health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
+    target_effect_count_multiplier: bool,
+    required_stack_boolean_tag: Option<&str>,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4397,22 +4401,36 @@ fn generate_max_health_attack_item_java(
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     let condition = max_health_attack_condition_java(health_conditions);
     let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let multiplier_expression = if target_effect_count_multiplier {
+        "effectCount".to_owned()
+    } else {
+        multiplier.clone()
+    };
+    let effect_count_prelude = if target_effect_count_multiplier {
+        format!("        int effectCount = target.getActiveEffects().size();\n        if (effectCount <= 0) return {fallback_return};\n")
+    } else {
+        String::new()
+    };
+    let mode_tag = required_stack_boolean_tag
+        .map(|tag| tag.replace('"', "").replace('\\', ""))
+        .unwrap_or_default();
+    let mode_prelude = if mode_tag.is_empty() {
+        String::new()
+    } else {
+        format!("        CompoundTag stackData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (!stackData.getBoolean(\"{mode_tag}\")) return {fallback_return};\n")
+    };
     let method_body = if health_exchange {
-        let player_guard = if health_exchange_target_players_only {
-            "target instanceof Player"
-        } else {
-            "true"
-        };
+        let player_guard = if health_exchange_target_players_only { "target instanceof Player" } else { "true" };
         format!(
-            "        if ({player_guard} && !attacker.level().isClientSide) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+            "        if ({player_guard} && !attacker.level().isClientSide()) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
         )
     } else if let Some(condition) = condition {
         format!(
-            "        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
+            "{mode_prelude}{effect_count_prelude}        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
         )
     } else {
         format!(
-            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
+            "{mode_prelude}{effect_count_prelude}        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
         )
     };
     format!(r#"package {package}.item;
@@ -4424,6 +4442,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
 import {package}.combat.CombatDamage;
 
 public class {class_name} extends {parent_class} {{
@@ -4453,6 +4474,8 @@ fn generate_max_health_attack_tool_java(
     health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
+    target_effect_count_multiplier: bool,
+    required_stack_boolean_tag: Option<&str>,
 ) -> String {
     let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
     let multiplier = if multiplier.fract() == 0.0 {
@@ -4464,22 +4487,36 @@ fn generate_max_health_attack_tool_java(
         .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
     let condition = max_health_attack_condition_java(health_conditions);
     let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let multiplier_expression = if target_effect_count_multiplier {
+        "effectCount".to_owned()
+    } else {
+        multiplier.clone()
+    };
+    let effect_count_prelude = if target_effect_count_multiplier {
+        format!("        int effectCount = target.getActiveEffects().size();\n        if (effectCount <= 0) return {fallback_return};\n")
+    } else {
+        String::new()
+    };
+    let mode_tag = required_stack_boolean_tag
+        .map(|tag| tag.replace('"', "").replace('\\', ""))
+        .unwrap_or_default();
+    let mode_prelude = if mode_tag.is_empty() {
+        String::new()
+    } else {
+        format!("        CompoundTag stackData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (!stackData.getBoolean(\"{mode_tag}\")) return {fallback_return};\n")
+    };
     let method_body = if health_exchange {
-        let player_guard = if health_exchange_target_players_only {
-            "target instanceof Player"
-        } else {
-            "true"
-        };
+        let player_guard = if health_exchange_target_players_only { "target instanceof Player" } else { "true" };
         format!(
-            "        if ({player_guard} && !attacker.level().isClientSide) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+            "        if ({player_guard} && !attacker.level().isClientSide()) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
         )
     } else if let Some(condition) = condition {
         format!(
-            "        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
+            "{mode_prelude}{effect_count_prelude}        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
         )
     } else {
         format!(
-            "        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
+            "{mode_prelude}{effect_count_prelude}        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
         )
     };
     format!(r#"package {package}.item;
@@ -4492,6 +4529,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Tier;
 import net.minecraft.world.item.Item;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
 import {package}.combat.CombatDamage;
 
 public class {class_name} extends {parent_class} {{
@@ -8729,7 +8769,7 @@ mod tests {
                 target_health_max_fraction: Some(0.5),
                 ..Default::default()
             },
-            false, false
+            false, false, false, None
         );
         assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
         assert!(generated.contains("import net.minecraft.world.item.Item;"));
@@ -8742,7 +8782,7 @@ mod tests {
             "com.example", "example", "HealthExchangeBlade",
             "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
             &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
-            true, true
+            true, true, false, None
         );
         assert!(exchanged.contains("target instanceof Player"));
         assert!(exchanged.contains("targetFraction = Math.round(target.getHealth() / target.getMaxHealth()"));
