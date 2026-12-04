@@ -1296,7 +1296,10 @@ pub fn write_native_combat(
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
-    fs::write(java_root.join("DamagePolicyRegistry.java"), generate_damage_policy_registry_java(package))?;
+    fs::write(
+        java_root.join("DamagePolicyRegistry.java"),
+        generate_damage_policy_registry_java(package, mod_id, &plan.effect_damage_rules),
+    )?;
     fs::write(
         java_root.join("EquipmentDamageReduction.java"),
         generate_equipment_damage_reduction_java(package, mod_id, plan.equipment_reduction.as_ref()),
@@ -1424,7 +1427,55 @@ pub fn write_native_combat(
 }
 
 
-pub fn generate_damage_policy_registry_java(package: &str) -> String {
+pub fn generate_damage_policy_registry_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativePotionDamageRule],
+) -> String {
+    let effect_registrations = rules.iter().map(|rule| {
+        let method = if rule.applies_to_attacker {
+            "registerAttackerEffectPolicy"
+        } else {
+            "registerTargetEffectPolicy"
+        };
+        let path = rule.effect_registry_name.replace('"', "").replace('\\', "");
+        let key = format!(
+            "ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"
+        );
+        if rule.deny_damage {
+            let consume = if rule.consume_effect {
+                if rule.applies_to_attacker {
+                    "            if (context.attacker() instanceof LivingEntity living) living.removeEffect(effect.getEffect());\n"
+                } else {
+                    "            context.target().removeEffect(effect.getEffect());\n"
+                }
+            } else { "" };
+            let secondary = match (rule.secondary_true_damage_base, rule.secondary_true_damage_per_level) {
+                (Some(base), Some(per_level)) => format!(
+                    "            float secondaryMultiplier = {} + {} * effect.getAmplifier();\n            CombatDamage.dealTrueDamage(context.attacker(), context.target(), context.amount() * secondaryMultiplier);",
+                    java_float_literal(base),
+                    java_float_literal(per_level)
+                ),
+                _ => String::new(),
+            };
+            format!(
+                "        {method}({key}, (context, effect) -> {{\n{consume}{secondary}\n            return DamageDecision.deny(\"blocked by recovered effect policy\");\n        }});"
+            )
+        } else {
+            let expression = format!(
+                "{} + {} * (effect.getAmplifier() + {})",
+                java_float_literal(rule.base_multiplier),
+                java_float_literal(rule.per_level_multiplier),
+                java_float_literal(rule.effect_level_offset)
+            );
+            let expression = rule.minimum_multiplier
+                .map(|minimum| format!("Math.max({}, {})", java_float_literal(minimum), expression))
+                .unwrap_or(expression);
+            format!(
+                "        {method}({key}, (context, effect) -> DamageDecision.scale(context, {expression}));"
+            )
+        }
+    }).collect::<Vec<_>>().join("\n");
     format!(r#"package {package}.combat;
 
 import java.util.Collection;
@@ -1493,6 +1544,14 @@ public final class DamagePolicyRegistry {{
     private static final Map<ResourceKey<Biome>, List<DamagePolicy>> BIOME_POLICIES = new ConcurrentHashMap<>();
 
     private DamagePolicyRegistry() {{}}
+
+    static {{
+        registerRecoveredEffectPolicies();
+    }}
+
+    private static void registerRecoveredEffectPolicies() {{
+{effect_registrations}
+    }}
 
     /** Apply a modifier or validation rule to every custom damage application. */
     public static void registerGlobalPolicy(DamagePolicy policy) {{
@@ -1598,7 +1657,7 @@ public final class DamagePolicyRegistry {{
             totalAmplification += decision.amplificationAmount();
             context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
 
-            if (attacker instanceof LivingEntity livingAttacker) {{
+            if (attacker instanceof LivingEntity livingAttacker && !"true_damage".equals(damageType)) {{
                 decision = applyEffectPolicies(ATTACKER_EFFECT_POLICIES, livingAttacker, context);
                 if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
                 totalReduction += decision.reductionAmount();
@@ -1622,10 +1681,13 @@ public final class DamagePolicyRegistry {{
         totalAmplification += decision.amplificationAmount();
         context = new DamageContext(target, attacker, damageType, Set.copyOf(kinds), decision.amount());
 
-        decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
-        if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
-        return new DamageDecision(true, decision.amount(), "",
-            totalReduction + decision.reductionAmount(), totalAmplification + decision.amplificationAmount());
+        if (!"true_damage".equals(damageType)) {{
+            decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
+            if (!decision.allowed()) return withTotals(decision, totalReduction, totalAmplification);
+            return new DamageDecision(true, decision.amount(), "",
+                totalReduction + decision.reductionAmount(), totalAmplification + decision.amplificationAmount());
+        }}
+        return new DamageDecision(true, context.amount(), "", totalReduction, totalAmplification);
     }}
 
     private static DamageDecision applyEffectPolicies(
@@ -1665,6 +1727,33 @@ public final class DamagePolicyRegistry {{
         return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
     }}
 
+    /** Target effects run before attacker effects for max-health damage. */
+    public static DamageDecision evaluateMaxHealthEffects(
+        LivingEntity target, Entity attacker, Collection<String> classifications, float amount
+    ) {{
+        if (target == null) return DamageDecision.deny("missing target");
+        Set<String> kinds = classifications == null ? Set.of() : new LinkedHashSet<>(classifications);
+        DamageContext context = new DamageContext(target, attacker, "max_health_damage", Set.copyOf(kinds), amount);
+        float reductions = 0.0F;
+        float amplifications = 0.0F;
+
+        DamageDecision decision = applyEffectPolicies(TARGET_EFFECT_POLICIES, target, context);
+        reductions += decision.reductionAmount();
+        amplifications += decision.amplificationAmount();
+        if (!decision.allowed()) return withTotals(decision, 0.0F, 0.0F);
+        context = new DamageContext(target, attacker, "max_health_damage", Set.copyOf(kinds), decision.amount());
+
+        if (attacker instanceof LivingEntity livingAttacker) {{
+            decision = applyEffectPolicies(ATTACKER_EFFECT_POLICIES, livingAttacker, context);
+            reductions += decision.reductionAmount();
+            amplifications += decision.amplificationAmount();
+            if (!decision.allowed()) return withTotals(
+                decision, reductions - decision.reductionAmount(), amplifications - decision.amplificationAmount()
+            );
+        }}
+        return new DamageDecision(true, decision.amount(), "", reductions, amplifications);
+    }}
+
     private static DamageDecision withTotals(
         DamageDecision decision, float reduction, float amplification
     ) {{
@@ -1699,7 +1788,7 @@ public final class DamagePolicyRegistry {{
         return new DamageDecision(true, amount, "", totalReduction, totalAmplification);
     }}
 }}
-"#)
+"#, effect_registrations=effect_registrations)
 }
 
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
@@ -1752,6 +1841,15 @@ public final class CombatDamage {{
             return result;
         }}
         amount = EquipmentDamageReduction.apply(target, amount, result);
+        DamagePolicyRegistry.DamageDecision effects =
+            DamagePolicyRegistry.evaluateMaxHealthEffects(target, attacker, damageClasses, amount);
+        if (effects.reductionAmount() > 0.0F) result.addReduction(effects.reductionAmount());
+        if (effects.amplificationAmount() > 0.0F) result.addAmplification(effects.amplificationAmount());
+        if (!effects.allowed()) {{
+            result.markMissed();
+            return result;
+        }}
+        amount = effects.amount();
         return dealTrueDamage(result, attacker, target, amount, damageClasses);
     }}
 
@@ -2080,7 +2178,7 @@ mod tests {
 
     #[test]
     fn biome_damage_policy_checks_origin_and_target_independently() {
-        let registry = generate_damage_policy_registry_java("com.example.ported");
+        let registry = generate_damage_policy_registry_java("com.example.ported", "ported", &[]);
         let damage = generate_combat_damage_java("com.example.ported", "ported");
         assert!(registry.contains("isBiomeDamageAllowed(Level level, BlockPos position"));
         assert!(registry.contains("Collections.disjoint(allowed, classificationSet)"));
@@ -2306,6 +2404,12 @@ mod tests {
         let adrenaline = rules.iter().find(|rule| rule.effect_registry_name == "adrenaline").unwrap();
         assert!(adrenaline.applies_to_attacker);
         assert!((adrenaline.base_multiplier - 1.3).abs() < 0.00001);
+        let java = generate_damage_policy_registry_java("com.example.ported", "ported", &rules);
+        assert!(java.contains("registerTargetEffectPolicy"));
+        assert!(java.contains("registerAttackerEffectPolicy"));
+        assert!(java.contains("effect.getAmplifier()"));
+        assert!(java.contains("removeEffect(effect.getEffect())"));
+        assert!(java.contains("CombatDamage.dealTrueDamage"));
     }
 
     #[test]
@@ -2322,7 +2426,7 @@ mod tests {
         assert!(result.contains("getTargetEndHealth"));
         assert!(result.contains("damageClassifications"));
         assert!(java.contains("DamagePolicyRegistry.evaluate"));
-        let policies = generate_damage_policy_registry_java("com.example.ported");
+        let policies = generate_damage_policy_registry_java("com.example.ported", "ported", &[]);
         assert!(policies.contains("DamageDecision scale(DamageContext context, float multiplier)"));
         assert!(policies.contains("totalReduction += decision.reductionAmount()"));
         assert!(java.contains("result.addReduction(decision.reductionAmount())"));
