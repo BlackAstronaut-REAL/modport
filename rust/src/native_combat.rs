@@ -1117,7 +1117,7 @@ fn discover_successful_hit_effects(
         r"(?is)if\s*\([^{}]*\bdidSuccessfulHit\s*\(\s*\)[^{}]*\)\s*\{"
     ).unwrap();
     let effect_check = Regex::new(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+        r"(?is)\bif\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{"
     ).unwrap();
     let effect_apply = Regex::new(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
@@ -3082,6 +3082,31 @@ mod tests {
         let subclass = generate_legacy_mob_effect_java("com.example");
         assert!(subclass.contains("super(MobEffectCategory.BENEFICIAL, liquidColor);"));
         assert!(subclass.contains("negativeLostEffect()"));
+    }
+
+    #[test]
+    fn recovers_incrementing_capped_effect_from_nested_potion_check() {
+        let fields = BTreeMap::from([(
+            "BLOOD_TOXIN".to_owned(),
+            "blood_toxin".to_owned(),
+        )]);
+        let body = r#"
+            if (IMaxAttack.dealMaxHealth(attacker, target, 1).didSuccessfulHit()) {
+                if (target.func_70644_a(PotionInit.BLOOD_TOXIN)) {
+                    int level = target.func_70660_b(PotionInit.BLOOD_TOXIN).func_76458_c() + 1;
+                    target.func_70690_d(new PotionEffect(PotionInit.BLOOD_TOXIN, 200, Math.min(9, level)));
+                } else {
+                    target.func_70690_d(new PotionEffect(PotionInit.BLOOD_TOXIN, 200));
+                }
+            }
+            return true;
+        "#;
+        let effects = discover_successful_hit_effects(body, &fields);
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].effect_registry_name, "blood_toxin");
+        assert_eq!(effects[0].duration_ticks, 200);
+        assert!(effects[0].increment_existing);
+        assert_eq!(effects[0].maximum_amplifier, Some(9));
     }
 
     #[test]
