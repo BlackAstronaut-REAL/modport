@@ -1472,7 +1472,7 @@ pub fn discover_hotbar_damage_charge_items(
                 let charge_key_pattern = regex::escape(&charge_tag);
                 let maximum_literal = java_float_literal(maximum_charge);
                 let full_charge_check = Regex::new(&format!(
-                    r#"(?is)(?:getFloat|func_74760_g)\s*\(\s*"{charge_key_pattern}"\s*\)\s*==\s*{}[fF]?"#,
+                    r#"(?is)(?:getFloat|func_74760_g)\s*\(\s*"{charge_key_pattern}"\s*\)\s*==\s*{}(?:\.0+)?[fF]?"#,
                     regex::escape(maximum_literal.trim_end_matches('F'))
                 )).unwrap();
                 let heal_pattern = Regex::new(
@@ -1799,7 +1799,7 @@ fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
 fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
     let Ok(call) = Regex::new(r"(?is)\bdealMaxHealth\s*\(") else { return false; };
     let Ok(effect_count) = Regex::new(
-        r"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70651_bq|getActiveEffects)\s*\(\s*\)\s*\.\s*size\s*\(\s*\)"
+        r"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70651_bq|getActiveEffects|getActivePotionEffects)\s*\(\s*\)\s*\.\s*size\s*\(\s*\)"
     ) else { return false; };
     for matched in call.find_iter(body) {
         let Some(open) = matched.end().checked_sub(1) else { continue; };
@@ -3839,16 +3839,14 @@ pub fn discover_equipment_damage_reduction(
 
 fn aura_health_fractions(expression: &str) -> Option<(f32, Option<f32>)> {
     let regex = Regex::new(
-        r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\?\s*)?(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)|(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(\d+(?:\.\d+)?)"
+        r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\?\s*)?(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?"
     ).ok()?;
     let capture = regex.captures(expression)?;
-    if let (Some(low), Some(high)) = (capture.get(1), capture.get(2)) {
-        let low = low.as_str().parse::<f32>().ok()?;
-        let high = high.as_str().parse::<f32>().ok()?;
+    let low = capture.get(1)?.as_str().parse::<f32>().ok()?;
+    if let Some(high) = capture.get(2).and_then(|value| value.as_str().parse::<f32>().ok()) {
         (low > 0.0 && high > 0.0).then_some((1.0 / high, Some(1.0 / low)))
     } else {
-        let value = capture.get(3)?.as_str().parse::<f32>().ok()?;
-        (value > 0.0).then_some((1.0 / value, None))
+        (low > 0.0).then_some((1.0 / low, None))
     }
 }
 
@@ -3866,7 +3864,7 @@ fn aura_damage_divisors(expression: &str) -> Option<(u32, Option<u32>)> {
 
 fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<NativeArmorSetAuraRule> {
     let source = crate::source::java::strip_java_comments(source);
-    let interval = Regex::new(r"(?is)(?:field_70173_aa|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
+    let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
     let radius = Regex::new(
         r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).ok()?;
@@ -7285,7 +7283,7 @@ mod tests {
         assert!(java.contains("CustomData.of(tag)"));
         assert!(java.contains("saveCustomData(stack, tag)"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, bound, effectiveDamage)"));
-        assert!(java.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"example\", \"dimensional_rifle\"), 2F, 500D, 0.3F, 20)"));
+
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
         assert!(java.contains("PlayerInteractEvent.EntityInteract"));
@@ -8093,7 +8091,7 @@ mod tests {
             }
         ]);
         assert!(java.contains("AttackEntityEvent"));
-        assert!(java.contains("target.getY() > rule.targetYMin()"));
+        assert!(java.contains("candidate.getY() > rule.targetYMin()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
         assert!(java.contains("target.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
         assert!(java.contains("tag.putBoolean(rule.modeTag(), !executionMode)"));

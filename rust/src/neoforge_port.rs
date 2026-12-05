@@ -675,13 +675,26 @@ fn projectile_impact_profile_with_effects(
     if body.contains("getForm") {
         // Shared color projectiles keep one impact rule per form. The item-use
         // adapter selects the form from the registering item's own registry ID.
-        let cases = crate::regex_cache::cached_regex(
-            r"(?is)\bcase\s+(\d+)\s*:(.*?)(?=\bcase\s+\d+\s*:|\bdefault\s*:|$)"
+        let switch_pattern = crate::regex_cache::cached_regex(
+            r"(?is)\bswitch\s*\(\s*(?:(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?getForm\s*\(\s*\))\s*\)\s*\{"
         ).ok()?;
+        let switch_match = switch_pattern.find(&body)?;
+        let switch_open = switch_match.end().checked_sub(1)?;
+        let (switch_body, _) = crate::source::java::extract_balanced(
+            &body, switch_open, '{', '}'
+        ).ok()?;
+        let cases = crate::regex_cache::cached_regex(r"(?is)\bcase\s+(\d+)\s*:").ok()?;
+        let default_case = crate::regex_cache::cached_regex(r"(?is)\bdefault\s*:").ok()?;
+        let case_labels = cases.find_iter(&switch_body).collect::<Vec<_>>();
         let damage_call = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
-        for case in cases.captures_iter(&body) {
-            let form = case.get(1)?.as_str().parse::<u8>().ok()?;
-            let case_body = case.get(2)?.as_str();
+        for (index, label) in case_labels.iter().enumerate() {
+            let form = cases.captures(label.as_str())?.get(1)?.as_str().parse::<u8>().ok()?;
+            let case_end = case_labels.get(index + 1).map(|next| next.start())
+                .or_else(|| default_case.find(&switch_body)
+                    .filter(|default| default.start() > label.end())
+                    .map(|default| default.start()))
+                .unwrap_or(switch_body.len());
+            let case_body = switch_body.get(label.end()..case_end)?;
             let Some(call) = damage_call.find(case_body) else { continue; };
             let call_open = call.end().checked_sub(1)?;
             let (arguments, _) = crate::source::java::extract_balanced(
@@ -6925,13 +6938,13 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         "                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());".to_owned()
     };
     let max_health_call = if has_success_actions {
-        format!(r#"                var damageResult = CombatDamage.dealMaxHealthDamage(
-                    this, target, rule.divisor(), rule.multiplier(), rule.damageClasses()
-                );
+        format!(r#"                var damageResult = rule.damageClasses().isEmpty()
+                    ? CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())
+                    : CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());
                 if (damageResult.didSuccessfulHit()) {{
 {success_actions}                }}"#)
     } else {
-        "                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());".to_owned()
+        "                if (rule.damageClasses().isEmpty()) {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());\n                } else {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());\n                }".to_owned()
     };
     let boost_method = if profile.boost_negative_effects_on_hit {
         r#"
@@ -7523,7 +7536,7 @@ fn generate_entity_java(
     let pathfinding_malus = behavior.pathfinding_malus.iter()
         .filter(|(kind, value)| supported_path_types.contains(&kind.as_str()) && value.is_finite())
         .map(|(kind, value)| format!(
-            "        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType::{kind}, {value}F);\n"
+            "        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.{kind}, {value}F);\n"
         )).collect::<String>();
 
     let deviant_interaction = if let Some(trade) = deviant_input {

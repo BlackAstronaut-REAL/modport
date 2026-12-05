@@ -408,7 +408,7 @@ fn resolve_block_position(
     if arguments.len() >= 5 {
         let mut coords = [0i32; 3];
         for (index, argument) in arguments[2..5].iter().enumerate() {
-            let number = Regex::new(r"^\s*\(?\s*(?:double|float|int)\s*\)?\s*(-?\d+)(?:\.0+)?[dDfF]?\s*$").ok()?;
+            let number = Regex::new(r"^\s*\(?\s*(?:(?:double|float|int)\s*\)?\s*)?(-?\d+)(?:\.0+)?[dDfF]?\s*$").ok()?;
             coords[index] = number.captures(argument)
                 .and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse().ok())?;
@@ -1174,6 +1174,25 @@ fn scan_tiered_security_gate(
             qualifying_pass_items.push(
                 registry_name.rsplit(':').next().unwrap_or(&registry_name).to_owned()
             );
+        }
+    }
+    // Also read the common (registry name, numeric tier) constructor form directly.
+    // This intentionally avoids parsing the rest of an argument list, which may
+    // contain decompiler-specific nested expressions unrelated to the pass level.
+    let pass_constructor = Regex::new(&format!(
+        r#"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?{}\s*\(\s*"([^"]+)"\s*,\s*(-?\d+)\b"#,
+        regex::escape(pass_class)
+    )).ok()?;
+    for source in sources {
+        let stripped = crate::source::java::strip_java_comments(&source.text);
+        for capture in pass_constructor.captures_iter(&stripped) {
+            let Some(registry_name) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            let Some(pass_level) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue; };
+            if pass_level >= required_level {
+                qualifying_pass_items.push(
+                    registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned()
+                );
+            }
         }
     }
     qualifying_pass_items.sort();
