@@ -2024,6 +2024,15 @@ pub fn port_to_neoforge(
                         Err(error) => warnings.push(format!("Could not emit chest loot hooks: {error:#}")),
                     }
                 }
+                match crate::legacy_item_models::write_item_models(output_root, &resources_root, &target_package, &target_mod_id, &index, &graph.class_files, &mut warnings) {
+                    Ok(files) => {
+                        if !files.is_empty() {
+                            generated_java_files.extend(files);
+                            warnings.push("Legacy held 3D item models are rendered through a custom item renderer while held; GL transforms were replayed from bytecode and may need in-game tuning.".to_owned());
+                        }
+                    }
+                    Err(error) => warnings.push(format!("Could not emit held item models: {error:#}")),
+                }
                 match crate::legacy_enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
                     Ok(files) => {
                         if !files.is_empty() {
