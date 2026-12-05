@@ -22,7 +22,10 @@ use crate::mcreator_block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
 };
 use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
-use crate::legacy_item_actions::{scan_legacy_item_actions, scan_legacy_block_actions, LegacyItemActionPlan, LegacyBlockActionPlan, LegacyTeleportRoute};
+use crate::legacy_item_actions::{
+    scan_legacy_block_actions, scan_legacy_item_actions, LegacyBlockActionPlan,
+    LegacyItemActionPlan, LegacyTeleportRoute,
+};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
@@ -1645,21 +1648,38 @@ pub fn port_to_neoforge(
         warnings.push(format!(
             "Recovered {} registered item dimension-action plan(s): {} item-use route(s), {} block-break trigger(s).",
             legacy_item_actions.len(),
-            legacy_item_actions.iter().map(|action| action.use_routes.len()).sum::<usize>(),
-            legacy_item_actions.iter().filter(|action| action.block_break.is_some()).count()
+            legacy_item_actions
+                .iter()
+                .map(|action| action.use_routes.len())
+                .sum::<usize>(),
+            legacy_item_actions
+                .iter()
+                .filter(|action| action.block_break.is_some())
+                .count()
         ));
-        warnings.extend(legacy_item_actions.iter().flat_map(|action| action.warnings.iter().cloned()));
+        warnings.extend(
+            legacy_item_actions
+                .iter()
+                .flat_map(|action| action.warnings.iter().cloned()),
+        );
     }
     let legacy_block_actions = scan_legacy_block_actions(
         roots, &block_sources, &source_mod_id, &target_mod_id
     );
     if !legacy_block_actions.is_empty() {
-        let routes = legacy_block_actions.iter().map(|action| action.use_routes.len()).sum::<usize>();
+        let routes = legacy_block_actions
+            .iter()
+            .map(|action| action.use_routes.len())
+            .sum::<usize>();
         warnings.push(format!(
             "Recovered {} registered portal/gate block action plan(s) with {routes} server-side activation route(s).",
             legacy_block_actions.len()
         ));
-        warnings.extend(legacy_block_actions.iter().flat_map(|action| action.warnings.iter().cloned()));
+        warnings.extend(
+            legacy_block_actions
+                .iter()
+                .flat_map(|action| action.warnings.iter().cloned()),
+        );
     }
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
         let mut warnings = Vec::new();
@@ -4386,9 +4406,17 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() || native_combat.is_some()
+    if !armors.is_empty()
+        || !entities.is_empty()
+        || !projectiles.is_empty()
+        || !active_block_entities.is_empty()
+        || !fluids.is_empty()
+        || health_overlay.is_some()
+        || multi_life.is_some()
+        || native_combat.is_some()
         || item_actions.iter().any(|action| action.block_break.is_some())
-        || block_actions.iter().any(|action| !action.use_routes.is_empty()) {
+        || block_actions.iter().any(|action| !action.use_routes.is_empty())
+    {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
             mod_id,
@@ -4561,8 +4589,9 @@ fn write_native_registries(
         }
     }
 
-    let has_legacy_dimension_events = item_actions.iter().any(|action| action.block_break.is_some())
-        || block_actions.iter().any(|action| !action.use_routes.is_empty());
+    let has_legacy_dimension_events =
+        item_actions.iter().any(|action| action.block_break.is_some())
+            || block_actions.iter().any(|action| !action.use_routes.is_empty());
     if has_legacy_dimension_events {
         let event_root = java_base.join("event");
         fs::create_dir_all(&event_root)?;

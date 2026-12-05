@@ -11,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-use crate::mcreator_equipment::EquipmentSource;
 use crate::mcreator_block::BlockSource;
+use crate::mcreator_equipment::EquipmentSource;
 use crate::source::java::{extract_balanced, split_top_level};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -223,6 +223,12 @@ fn dimension_condition(
     source_mod_id: &str,
     target_mod_id: &str,
 ) -> Option<(String, bool)> {
+    // Multiple predicates in the same Java if-condition are not equivalent to
+    // a dimension-only gate. Preserve those checks as unresolved requirements
+    // instead of turning a gated entrance into an unconditional transfer.
+    if condition.contains("&&") || condition.contains("||") {
+        return None;
+    }
     if !(condition.contains("func_186058_p")
         || condition.contains("getDimensionType")
         || condition.contains(".dimension()")
@@ -362,7 +368,9 @@ fn guarded_transfer_routes(
 
             for (condition, if_body, else_body) in &branches {
                 let if_has_transfer = if_body.contains("transferEntity");
-                let else_has_transfer = else_body.as_deref().is_some_and(|body| body.contains("transferEntity"));
+                let else_has_transfer = else_body
+                    .as_deref()
+                    .is_some_and(|body| body.contains("transferEntity"));
                 if !if_has_transfer && !else_has_transfer { continue; }
                 guarded_transfer_branch = true;
 
@@ -384,7 +392,8 @@ fn guarded_transfer_routes(
                         ));
                     }
                 } else if side_guard {
-                    let positive_is_server = lower.contains("== false") || lower.trim_start().starts_with('!');
+                    let positive_is_server =
+                        lower.contains("== false") || lower.trim_start().starts_with('!');
                     let nested_if = Regex::new(r"\bif\s*\(").ok();
                     if if_has_transfer {
                         if nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body)) {
@@ -414,11 +423,21 @@ fn guarded_transfer_routes(
 
             if !guarded_transfer_branch && body.contains("transferEntity") {
                 let condition_regex = Regex::new(r"(?is)\bif\s*\(([^)]*)\)").ok();
-                let conditions = condition_regex.as_ref().map(|regex| {
-                    regex.captures_iter(&body).filter_map(|capture| capture.get(1).map(|value| value.as_str().to_ascii_lowercase())).collect::<Vec<_>>()
-                }).unwrap_or_default();
+                let conditions = condition_regex
+                    .as_ref()
+                    .map(|regex| {
+                        regex
+                            .captures_iter(&body)
+                            .filter_map(|capture| {
+                                capture.get(1).map(|value| value.as_str().to_ascii_lowercase())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 let only_side_guards = !conditions.is_empty()
-                    && conditions.iter().all(|condition| condition.contains("isremote") || condition.contains("isclientside"));
+                    && conditions.iter().all(|condition| {
+                        condition.contains("isremote") || condition.contains("isclientside")
+                    });
                 if conditions.is_empty() {
                     routes.extend(parse_transfer_routes(
                         &body, sources, dimensions, source_mod_id, target_mod_id, None
@@ -466,8 +485,18 @@ fn parse_item_use_routes(
 ) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
     guarded_transfer_routes(
         &item.source_text,
-        &["onItemRightClick", "func_77659_a", "onItemUseFirst", "onItemUse", "useOn", "use"],
-        sources, dimensions, source_mod_id, target_mod_id
+        &[
+            "onItemRightClick",
+            "func_77659_a",
+            "onItemUseFirst",
+            "onItemUse",
+            "useOn",
+            "use",
+        ],
+        sources,
+        dimensions,
+        source_mod_id,
+        target_mod_id
     )
 }
 
@@ -480,8 +509,17 @@ fn scan_block_use_routes(
 ) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
     guarded_transfer_routes(
         &block.source_text,
-        &["onBlockActivated", "func_180639_a", "use", "onUse", "useWithoutItem"],
-        sources, dimensions, source_mod_id, target_mod_id
+        &[
+            "onBlockActivated",
+            "func_180639_a",
+            "use",
+            "onUse",
+            "useWithoutItem",
+        ],
+        sources,
+        dimensions,
+        source_mod_id,
+        target_mod_id
     )
 }
 
@@ -491,16 +529,23 @@ pub fn scan_legacy_block_actions(
     source_mod_id: &str,
     target_mod_id: &str,
 ) -> Vec<LegacyBlockActionPlan> {
-    if blocks.is_empty() { return Vec::new(); }
+    if blocks.is_empty() {
+        return Vec::new();
+    }
     let sources = java_sources(roots);
     let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
     let mut actions = Vec::new();
     for block in blocks {
         let (mut use_routes, warnings) = scan_block_use_routes(
-            block, &sources, &dimensions, source_mod_id, target_mod_id
+            block,
+            &sources,
+            &dimensions,
+            source_mod_id,
+            target_mod_id,
         );
         use_routes.sort_by(|a, b| {
-            a.condition_dimension.cmp(&b.condition_dimension)
+            a.condition_dimension
+                .cmp(&b.condition_dimension)
                 .then(a.condition_matches_dimension.cmp(&b.condition_matches_dimension))
                 .then(a.destination_dimension.cmp(&b.destination_dimension))
         });
@@ -514,7 +559,11 @@ pub fn scan_legacy_block_actions(
             warnings,
         });
     }
-    actions.sort_by(|a, b| a.registry_name.cmp(&b.registry_name).then(a.block_class.cmp(&b.block_class)));
+    actions.sort_by(|a, b| {
+        a.registry_name
+            .cmp(&b.registry_name)
+            .then(a.block_class.cmp(&b.block_class))
+    });
     actions
 }
 
@@ -811,7 +860,10 @@ mod tests {
             }
         "#);
         let actions = scan_legacy_block_actions(
-            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+            &[temp.path().to_path_buf()],
+            &[block],
+            "lostinfinity",
+            "converted",
         );
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].registry_name, "galaxy_portal");
@@ -836,7 +888,8 @@ mod tests {
         let block = block_source("BlockDimensionalizer", "dimensionalizer", r#"
             class BlockDimensionalizer extends Block {
                 public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) {
-                    if (hasCompletedMap(player) && coordinatorPuzzleSolved(world, pos)) {
+                    if (hasCompletedMap(player) && coordinatorPuzzleSolved(world, pos)
+                        && world.provider.getDimensionType().equals(DimensionInit.celestialVoid)) {
                         DimensionActivator.transferEntity(player, DimensionInit.celestialVoid);
                     }
                     return true;
@@ -844,12 +897,16 @@ mod tests {
             }
         "#);
         let actions = scan_legacy_block_actions(
-            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+            &[temp.path().to_path_buf()],
+            &[block],
+            "lostinfinity",
+            "converted",
         );
         assert_eq!(actions.len(), 1);
         assert!(actions[0].use_routes.is_empty());
-        assert!(actions[0].warnings.iter().any(|warning| warning.contains("not mapped")));
+        assert!(actions[0]
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("not mapped")));
     }
-
-
 }
