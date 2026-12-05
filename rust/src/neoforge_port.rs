@@ -2013,6 +2013,15 @@ pub fn port_to_neoforge(
                     }
                     Err(error) => warnings.push(format!("Could not rebuild legacy workbench/furnace blocks: {error:#}")),
                 }
+                match crate::legacy_enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
+                    Ok(files) => {
+                        if !files.is_empty() {
+                            generated_java_files.extend(files);
+                            warnings.push("Items that enchanted themselves in the legacy onCreated hook now apply those enchantments when crafted.".to_owned());
+                        }
+                    }
+                    Err(error) => warnings.push(format!("Could not emit craft-time enchantments: {error:#}")),
+                }
                 if crate::legacy_skylands::has_island_generator(&index) {
                     if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
                         let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
