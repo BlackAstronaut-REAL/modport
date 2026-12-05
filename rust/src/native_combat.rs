@@ -1176,7 +1176,7 @@ pub fn generate_legacy_potion_effect_registry_java(
 ) -> String {
     let registrations = effects.iter().map(|effect| {
         format!(
-            "    public static final DeferredHolder<MobEffect, MobEffect> {} =\n        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
+            "    public static final Holder<MobEffect> {} =\n        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
             legacy_effect_java_field_name(&effect.field_name, &effect.registry_name),
             effect.registry_name,
             effect.negative_lost_effect,
@@ -1189,7 +1189,7 @@ import {package}.effect.LegacyMobEffect;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.effect.MobEffect;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.registries.DeferredHolder;
+import net.minecraft.core.Holder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /** Registrations reconstructed from legacy static Potion fields. */
@@ -7053,7 +7053,7 @@ mod tests {
             temp.path().join("src/main/java/com/example/registry/ModEffects.java")
         ).unwrap();
         assert!(registry.contains("EFFECTS.register(\"blood_toxin\""));
-        assert!(registry.contains("DeferredHolder<MobEffect, MobEffect> EFFECT_BLOOD_TOXIN"));
+        assert!(registry.contains("Holder<MobEffect> EFFECT_BLOOD_TOXIN"));
         let entrypoint = java_root.join("NeoForgeMod.java");
         let source = fs::read_to_string(&entrypoint).unwrap();
         assert!(source.contains("import com.example.registry.ModEffects;"));

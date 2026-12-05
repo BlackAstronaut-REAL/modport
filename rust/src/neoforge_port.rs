@@ -4956,7 +4956,7 @@ public final class LegacyItemEvents {{
             .collect::<Vec<_>>()
             .join(" || ");
         body.push_str(&format!(
-            "    private static void onRightClickSecurityGate{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{block_field}.get())) return;\n        if (!({pass_conditions})) return;\n        player.addEffect(new MobEffectInstance(ModEffects.{effect_field}.get(), {}, {}));\n    }}\n\n",
+            "    private static void onRightClickSecurityGate{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{block_field}.get())) return;\n        if (!({pass_conditions})) return;\n        player.addEffect(new MobEffectInstance(ModEffects.{effect_field}, {}, {}));\n    }}\n\n",
             gate.effect_duration, gate.effect_amplifier
         ));
     }
