@@ -349,10 +349,22 @@ struct ProjectileImpactRule {
 }
 
 #[derive(Debug, Clone)]
+struct ProjectileReturnProfile {
+    item_lock_tag: String,
+    return_distance: f32,
+    initial_speed: f32,
+    maximum_speed: f32,
+    speed_increment: f32,
+    flight_timeout_ticks: u32,
+    essence_tag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 struct ProjectileImpactProfile {
     area_radius: Option<f32>,
     rules: Vec<ProjectileImpactRule>,
     boost_negative_effects_on_hit: bool,
+    return_behavior: Option<ProjectileReturnProfile>,
 }
 
 #[derive(Debug, Clone)]
@@ -365,8 +377,73 @@ struct ProjectileRecord {
     impact: Option<ProjectileImpactProfile>,
 }
 
+/// Infer the return-to-owner contract from bytecode/decompiled source patterns.
+fn projectile_return_profile(source_text: &str) -> Option<ProjectileReturnProfile> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let lower = source.to_ascii_lowercase();
+    let rebound = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:rebound|returning)\s*=\s*true"
+    ).ok()?.is_match(&source);
+    let owner = crate::regex_cache::cached_regex(
+        r"(?is)(?:getThrower|func_85052_h|getOwner)\s*\("
+    ).ok()?.is_match(&source);
+    let inventory = crate::regex_cache::cached_regex(
+        r"(?is)(?:func_70441_a|addItemStackToInventory|inventory\s*\.\s*add)"
+    ).ok()?.is_match(&source);
+    if !rebound || !owner || !inventory { return None; }
+
+    let lock_tag = crate::regex_cache::cached_regex(
+        r#"(?is)(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*0\s*\)"#
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())?;
+    let return_distance = crate::regex_cache::cached_regex(
+        r"(?is)(?:length|func_72433_c)\s*\(\s*\)\s*<\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.1 && *value <= 32.0)?;
+    let initial_speed = crate::regex_cache::cached_regex(
+        r"(?is)(?:double|float)\s+speed\s*=\s*(\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
+    let maximum_speed = crate::regex_cache::cached_regex(
+        r"(?is)speed\s*<\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value >= initial_speed && *value <= 16.0)?;
+    let speed_increment = crate::regex_cache::cached_regex(
+        r"(?is)speed\s*\+=\s*(\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
+    let flight_timeout_ticks = crate::regex_cache::cached_regex(
+        r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
+    ).ok().and_then(|regex| regex.captures(&source))
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| (1..=12_000).contains(value))
+        .unwrap_or(40);
+    let essence_tag = if lower.contains("++this.essence") {
+        crate::regex_cache::cached_regex(
+            r#"(?is)(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*this\s*\.\s*essence\s*\)"#
+        ).ok().and_then(|regex| regex.captures(&source))
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())
+    } else { None };
+    Some(ProjectileReturnProfile {
+        item_lock_tag: lock_tag, return_distance, initial_speed, maximum_speed,
+        speed_increment, flight_timeout_ticks, essence_tag,
+    })
+}
+
 fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
+    let return_behavior = projectile_return_profile(&source);
     let hook = crate::regex_cache::cached_regex(
         r"(?is)\bfunc_70184_a\s*\("
     ).ok()?.find(&source)?;
@@ -577,12 +654,13 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
             });
         }
     }
-    if rules.is_empty() { return None; }
+    if rules.is_empty() && return_behavior.is_none() { return None; }
     rules.sort_by_key(|rule| rule.form);
     Some(ProjectileImpactProfile {
         area_radius,
         rules,
         boost_negative_effects_on_hit,
+        return_behavior,
     })
 }
 
@@ -4668,9 +4746,24 @@ fn generate_projectile_launcher_java(
         .collect();
     let profile = projectile_launch_profile(&item.id, &item.source_text);
     let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
-    let ammo_import = if has_ammo {
+    let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
+    let has_return_state = return_behavior.is_some();
+    let ammo_import = if has_ammo || has_return_state {
         "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned()
     } else { String::new() };
+    let (return_state_setup, essence_setup) = if let Some(return_profile) = return_behavior {
+        let tag = java_string_literal(&return_profile.item_lock_tag);
+        let lock = format!(r#"            CompoundTag weaponState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!weaponState.contains({tag})) weaponState.putInt({tag}, 0);
+            if (weaponState.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);
+            weaponState.putInt({tag}, 1);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
+"#);
+        let essence = return_profile.essence_tag.as_deref().map(|key| {
+            format!("                projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n", java_string_literal(key))
+        }).unwrap_or_default();
+        (lock, essence)
+    } else { (String::new(), String::new()) };
     let (ammo_setup, ammo_consume, ammo_hover) = if let (Some(tag), Some(maximum)) =
         (profile.ammo_tag.as_deref(), profile.maximum_ammo) {
         let tag = tag.replace('\\', "\\\\").replace('"', "\\\"");
@@ -4736,13 +4829,13 @@ public class {class_name} extends Item {{
             return InteractionResultHolder.fail(stack);
         }}
         if (!level.isClientSide) {{
-{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
+{return_state_setup}{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
                 {projectile_class} projectile = new {projectile_class}(
                     ModEntities.{entity_field}.get(), player, level
                 );
                 {form_setup}
                 {upgrade_setup}
-                projectile.shootFromRotation(
+                {essence_setup}projectile.shootFromRotation(
                     player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
                 );
                 level.addFreshEntity(projectile);
@@ -4758,7 +4851,9 @@ public class {class_name} extends Item {{
         velocity=profile.velocity,
         inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
+        return_state_setup=return_state_setup,
         ammo_setup=ammo_setup,
+        essence_setup=essence_setup,
         ammo_consume=ammo_consume,
         form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default(),
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
@@ -5871,8 +5966,116 @@ public final class ModEntities {{
     body
 }
 
+fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
+    let Some(profile) = projectile.impact.as_ref()
+        .and_then(|impact| impact.return_behavior.as_ref()) else { return String::new(); };
+    let mut items = projectile.bound_items.clone();
+    if items.is_empty() {
+        if let Some(item) = projectile.bound_item.as_ref() { items.push(item.clone()); }
+    }
+    items.sort();
+    items.dedup();
+    let checks = items.iter().map(|id| {
+        let field = java_field_name(id, "ITEM");
+        format!(r#"        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
+            ItemStack existing = player.getInventory().getItem(slot);
+            if (existing.is(ModItems.{field}.get())) {{
+                restoreReturnedStack(existing);
+                restored = true;
+                break;
+            }}
+        }}
+"#)
+    }).collect::<Vec<_>>().join("");
+    let fallback = items.first().map(|id| {
+        let field = java_field_name(id, "ITEM");
+        format!(r#"        if (!restored) {{
+            ItemStack returned = new ItemStack(ModItems.{field}.get());
+            restoreReturnedStack(returned);
+            if (!player.getInventory().add(returned)) player.drop(returned, false);
+        }}
+"#)
+    }).unwrap_or_default();
+    let tag = java_string_literal(&profile.item_lock_tag);
+    let save_essence = profile.essence_tag.as_deref().map(|key| {
+        format!("        data.putInt({}, this.getEssence());\n", java_string_literal(key))
+    }).unwrap_or_default();
+    let essence_methods = if profile.essence_tag.is_some() {
+        r#"
+    public int getEssence() {
+        return this.getPersistentData().getInt("modport_essence");
+    }
+    public void setEssence(int essence) {
+        this.getPersistentData().putInt("modport_essence", Math.max(0, essence));
+    }
+"#
+    } else { "" };
+    format!(r#"    private boolean modportReturning = false;
+    private float modportReturnSpeed = {initial_speed}F;
+
+    private void beginReturning() {{
+        this.modportReturning = true;
+        this.setNoGravity(true);
+        this.noPhysics = true;
+        this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+    }}
+
+    private void restoreReturnedStack(ItemStack stack) {{
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        data.putInt({tag}, 0);
+{save_essence}        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }}
+
+    private void finishReturn(Player player) {{
+        boolean restored = false;
+{checks}{fallback}        this.discard();
+    }}
+
+    private void tickReturning() {{
+        if (!(this.getOwner() instanceof Player player) || !player.isAlive()) {{
+            this.discard();
+            return;
+        }}
+        Vec3 destination = player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D);
+        Vec3 difference = destination.subtract(this.position());
+        if (difference.length() <= {distance}D) {{
+            finishReturn(player);
+            return;
+        }}
+        this.setDeltaMovement(difference.normalize().scale(this.modportReturnSpeed));
+        this.setNoGravity(true);
+        this.noPhysics = true;
+        this.modportReturnSpeed = Math.min({max_speed}F,
+            this.modportReturnSpeed + {increment}F);
+        this.hasImpulse = true;
+    }}
+
+    @Override
+    public void tick() {{
+        if (!this.level().isClientSide() && this.modportReturning) tickReturning();
+        super.tick();
+        if (!this.level().isClientSide()) {{
+            if (!this.modportReturning && this.tickCount > {timeout}) beginReturning();
+            else if (this.modportReturning && this.getOwner() instanceof Player player
+                && player.isAlive()
+                && player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D)
+                    .distanceTo(this.position()) <= {distance}D) finishReturn(player);
+        }}
+    }}
+{essence_methods}"#,
+        initial_speed=profile.initial_speed, max_speed=profile.maximum_speed,
+        increment=profile.speed_increment, distance=profile.return_distance,
+        timeout=profile.flight_timeout_ticks, tag=tag, save_essence=save_essence,
+        checks=checks, fallback=fallback, essence_methods=essence_methods
+    )
+}
+
 fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
+    let finish = if profile.return_behavior.is_some() { "this.beginReturning();" } else { "this.discard();" };
+    let essence_increment = if profile.return_behavior.as_ref().is_some_and(|ret| ret.essence_tag.is_some()) {
+        "this.setEssence(this.getEssence() + 1);"
+    } else { "" };
     let rules = profile.rules.iter().map(|rule| {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
             .unwrap_or_else(|| "null".to_owned());
@@ -5939,29 +6142,37 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     protected void onHit(HitResult result) {{
         super.onHit(result);
         if (this.level().isClientSide()) return;
-        if (!(this.getOwner() instanceof LivingEntity attacker)) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) {{
+            {finish}
+            return;
+        }}
         AABB area = this.getBoundingBox().inflate({radius}D);
         for (LivingEntity target : this.level().getEntitiesOfClass(
             LivingEntity.class, area, candidate -> candidate != attacker
         )) {{
             applyImpactRules(attacker, target);
+            {essence_increment}
         }}
-        this.discard();
+        {finish}
     }}
-"#)
+"#, finish=finish, essence_increment=essence_increment)
     } else {
-        r#"    @Override
-    protected void onHit(HitResult result) {
+        format!(r#"    @Override
+    protected void onHit(HitResult result) {{
         super.onHit(result);
         if (this.level().isClientSide()) return;
-        if (!(this.getOwner() instanceof LivingEntity attacker)) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) {{
+            {finish}
+            return;
+        }}
         if (result instanceof EntityHitResult entityHit
-            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {
+            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
             applyImpactRules(attacker, target);
-        }
-        this.discard();
-    }
-"#.to_owned()
+            {essence_increment}
+        }}
+        {finish}
+    }}
+"#, finish=finish, essence_increment=essence_increment)
     };
     format!(r#"    private record ImpactRule(int form, int divisor, float multiplier,
         Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
@@ -5999,7 +6210,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         max_health_call=max_health_call,
         boost_method=boost_method,
         on_hit=on_hit
-    )
+    ) + &generate_projectile_return_methods(projectile)
 }
 
 fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
@@ -6016,6 +6227,12 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
         if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
             imports.push_str("import java.util.ArrayList;\nimport net.minecraft.world.effect.MobEffectCategory;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+        }
+        if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
+            if projectile.bound_item.is_none() {
+                imports.push_str(&format!("import {package}.registry.ModItems;\n"));
+            }
+            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.phys.Vec3;\n");
         }
         imports
     } else {
@@ -11730,6 +11947,7 @@ mod projectile_impact_tests {
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 boost_negative_effects_on_hit: false,
+                return_behavior: None,
                 rules: vec![ProjectileImpactRule {
                     form: 0, divisor: 20, multiplier: 3.0,
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
@@ -11750,6 +11968,7 @@ mod projectile_impact_tests {
         let profile = ProjectileImpactProfile {
             area_radius: None,
             boost_negative_effects_on_hit: false,
+                return_behavior: None,
             rules: vec![
                 ProjectileImpactRule {
                     form: 0, divisor: 5, multiplier: 2.0,
@@ -11988,6 +12207,60 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("addCooldown(this, 20)"));
         assert!(java.contains("isOnCooldown(this)"));
         assert!(java.contains("setWeaponForm(1)"));
+    }
+
+    #[test]
+    fn discovers_generic_returning_projectile_state_and_essence_transfer() {
+        let source = r#"
+            class EntityReturningWeapon {
+                private boolean rebound = false;
+                private double speed = 0.1;
+                private int essence = 0;
+                protected void func_70184_a(RayTraceResult result) {
+                    IMaxAttack.dealTrueDamage(this, target, target.getMaxHealth() * 0.9F);
+                    ++this.essence;
+                    this.rebound = true;
+                }
+                public void tick() {
+                    if (this.rebound) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        Vec3d dir = thrower.getPositionVector().subtract(this.getPositionVector());
+                        if (dir.length() < (double)3.5F) {
+                            player.inventory.addItemStackToInventory(new ItemStack(ItemInit.returning_weapon));
+                            stack.getTagCompound().setInteger("empty_data", 0);
+                            stack.getTagCompound().setInteger("essence", this.essence);
+                        }
+                        if (this.speed < (double)1.5F) this.speed += 0.1;
+                    } else if (this.field_70173_aa > 40) {
+                        this.rebound = true;
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).expect("source-backed projectile behavior");
+        let returning = profile.return_behavior.as_ref().expect("return profile");
+        assert_eq!(returning.item_lock_tag, "empty_data");
+        assert_eq!(returning.return_distance, 3.5);
+        assert_eq!(returning.initial_speed, 0.1);
+        assert_eq!(returning.maximum_speed, 1.5);
+        assert_eq!(returning.speed_increment, 0.1);
+        assert_eq!(returning.flight_timeout_ticks, 40);
+        assert_eq!(returning.essence_tag.as_deref(), Some("essence"));
+
+        let projectile = ProjectileRecord {
+            id: "returning_weapon".into(),
+            class_name: "EntityReturningWeapon".into(),
+            source_path: "EntityReturningWeapon.java".into(),
+            bound_item: Some("returning_weapon".into()),
+            bound_items: vec!["returning_weapon".into()],
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("beginReturning()"));
+        assert!(java.contains("this.tickCount > 40"));
+        assert!(java.contains("data.putInt(\"empty_data\", 0)"));
+        assert!(java.contains("data.putInt(\"essence\", this.getEssence())"));
+        assert!(java.contains("public void setEssence(int essence)"));
     }
 
     #[test]
