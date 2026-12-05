@@ -90,6 +90,9 @@ pub struct AiTask {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct SpawnBehavior {
+    /// The class declares its own natural-spawn predicate, even if it contains unsupported expressions.
+    #[serde(default)]
+    pub has_spawn_predicate: bool,
     /// Legacy dimension ID from getCanSpawnHere/func_70601_bi, when it is a literal.
     #[serde(default)]
     pub dimension_id: Option<i32>,
@@ -772,7 +775,7 @@ fn source_spawn_behavior(text: &str) -> SpawnBehavior {
         .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| *value > 0);
 
-    SpawnBehavior { dimension_id, reject_peaceful, random_chance_one_in }
+    SpawnBehavior { has_spawn_predicate: true, dimension_id, reject_peaceful, random_chance_one_in }
 }
 
 fn source_pathfinding_malus(text: &str) -> BTreeMap<String, f64> {
@@ -954,6 +957,7 @@ fn compiled_entity_spawn_behavior(class: &ClassFile) -> SpawnBehavior {
     let mut result = SpawnBehavior::default();
     for method in &class.methods {
         if !matches!(method.name.as_str(), "func_70601_bi" | "getCanSpawnHere" | "checkSpawnRules") { continue; }
+        result.has_spawn_predicate = true;
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
@@ -1581,6 +1585,7 @@ fn inherit_entity_behaviors(
         let mut inherited_flying = false;
         let mut inherited_water = false;
         let mut inherited_spawn = SpawnBehavior::default();
+        let child_declares_spawn = entity.behavior.spawn_rules.has_spawn_predicate;
 
         for _ in 0..10 {
             let simple_parent = simple_name(&parent_name).to_owned();
@@ -1607,12 +1612,15 @@ fn inherit_entity_behaviors(
             for (kind, malus) in &parent.behavior.pathfinding_malus {
                 inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
             }
-            inherited_spawn.reject_peaceful |= parent.behavior.spawn_rules.reject_peaceful;
-            if inherited_spawn.dimension_id.is_none() {
-                inherited_spawn.dimension_id = parent.behavior.spawn_rules.dimension_id;
-            }
-            if inherited_spawn.random_chance_one_in.is_none() {
-                inherited_spawn.random_chance_one_in = parent.behavior.spawn_rules.random_chance_one_in;
+            if !child_declares_spawn {
+                inherited_spawn.has_spawn_predicate |= parent.behavior.spawn_rules.has_spawn_predicate;
+                inherited_spawn.reject_peaceful |= parent.behavior.spawn_rules.reject_peaceful;
+                if inherited_spawn.dimension_id.is_none() {
+                    inherited_spawn.dimension_id = parent.behavior.spawn_rules.dimension_id;
+                }
+                if inherited_spawn.random_chance_one_in.is_none() {
+                    inherited_spawn.random_chance_one_in = parent.behavior.spawn_rules.random_chance_one_in;
+                }
             }
             parent_name = parent.superclass;
         }
@@ -1632,12 +1640,8 @@ fn inherit_entity_behaviors(
         for (kind, malus) in inherited_pathfinding {
             entity.behavior.pathfinding_malus.entry(kind).or_insert(malus);
         }
-        entity.behavior.spawn_rules.reject_peaceful |= inherited_spawn.reject_peaceful;
-        if entity.behavior.spawn_rules.dimension_id.is_none() {
-            entity.behavior.spawn_rules.dimension_id = inherited_spawn.dimension_id;
-        }
-        if entity.behavior.spawn_rules.random_chance_one_in.is_none() {
-            entity.behavior.spawn_rules.random_chance_one_in = inherited_spawn.random_chance_one_in;
+        if !child_declares_spawn && inherited_spawn.has_spawn_predicate {
+            entity.behavior.spawn_rules = inherited_spawn;
         }
     }
 }
@@ -2607,6 +2611,7 @@ mod tests {
         ).unwrap();
         assert!(entity.flying_mob, "floating legacy bases should be treated as flying entities");
         assert_eq!((entity.width, entity.height), (2.5, 2.8));
+        assert!(entity.behavior.spawn_rules.has_spawn_predicate);
         assert_eq!(entity.behavior.spawn_rules.dimension_id, Some(0));
         assert!(entity.behavior.spawn_rules.reject_peaceful);
         assert_eq!(entity.behavior.spawn_rules.random_chance_one_in, Some(5));

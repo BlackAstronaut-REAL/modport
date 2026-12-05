@@ -2,12 +2,12 @@
 //!
 //! Recognizes calls shaped `(Class, int weight, int min, int max, EnumCreatureType, ...)`
 //! (Forge's `EntityRegistry.addSpawn` and mod-local `SpawnEntry` constructors) and emits
-//! NeoForge `add_spawns` biome modifiers. The legacy biome arguments (BiomeDictionary
-//! lookups, per-biome arrays) are not resolved; spawns target the overworld biome tag.
+//! NeoForge `add_spawns` biome modifiers. BiomeDictionary types and direct biome-field
+//! references are retained, with separate output for distinct spawn weights/counts.
 
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -46,7 +46,7 @@ fn int_const(class: &ClassFile, opcode: u8, operands: &[u8]) -> Option<i32> {
 
 pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
     let mut rules = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeMap<(String, i32, i32, i32, String), usize> = BTreeMap::new();
     let mut classes: Vec<_> = index.parsed_classes.values().collect();
     classes.sort_by_key(|c| c.this_name().unwrap_or("").to_owned());
     for class in classes {
@@ -110,10 +110,21 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                                     max_count: spawn_ints[n - 1], creature_type: kind, biome_types: types.clone(),
                                     biome_fields: fields.clone(),
                                 };
-                                if seen.insert(rule.entity_class.clone()) { rules.push(rule); }
-                                else if let Some(r) = rules.iter_mut().find(|r| r.entity_class == rule.entity_class) {
-                                    for t in rule.biome_types { if !r.biome_types.contains(&t) { r.biome_types.push(t); } }
-                                    for f in rule.biome_fields { if !r.biome_fields.contains(&f) { r.biome_fields.push(f); } }
+                                let key = (
+                                    rule.entity_class.clone(), rule.weight, rule.min_count,
+                                    rule.max_count, rule.creature_type.clone()
+                                );
+                                if let Some(index) = seen.get(&key).copied() {
+                                    let existing = &mut rules[index];
+                                    for ty in rule.biome_types {
+                                        if !existing.biome_types.contains(&ty) { existing.biome_types.push(ty); }
+                                    }
+                                    for field in rule.biome_fields {
+                                        if !existing.biome_fields.contains(&field) { existing.biome_fields.push(field); }
+                                    }
+                                } else {
+                                    seen.insert(key, rules.len());
+                                    rules.push(rule);
                                 }
                             }
                         }
@@ -171,10 +182,19 @@ pub fn write_spawn_rules(
     biome_by_field: &BTreeMap<String, String>,
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
-    for rule in rules {
+    for (rule_index, rule) in rules.iter().enumerate() {
         let Some(registry) = registry_by_class.get(&rule.entity_class) else {
             if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("spawn: no entity for {}", rule.entity_class); }
             continue;
+        };
+        let same_entity_rule_count = rules.iter()
+            .filter(|candidate| candidate.entity_class == rule.entity_class).count();
+        let rule_ordinal = rules[..rule_index].iter()
+            .filter(|candidate| candidate.entity_class == rule.entity_class).count() + 1;
+        let rule_suffix = if same_entity_rule_count > 1 {
+            format!("_rule_{rule_ordinal}")
+        } else {
+            String::new()
         };
         let min = rule.min_count.max(1);
         let max = rule.max_count.max(min);
@@ -201,7 +221,7 @@ pub fn write_spawn_rules(
             let mut suffix = if n == 0 { String::new() } else { format!("_{n}") };
             // The same mob can spawn in several of the mod's own dimensions.
             if let Some(first) = rule.biome_fields.first().and_then(|f| f.strip_prefix("DIM.")) { suffix = format!("_{first}{suffix}"); }
-            let relative = format!("data/{mod_id}/neoforge/biome_modifier/spawn_{registry}{suffix}.json");
+            let relative = format!("data/{mod_id}/neoforge/biome_modifier/spawn_{registry}{rule_suffix}{suffix}.json");
             let path = resources_root.join(&relative);
             if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
             let value = json!({
@@ -224,6 +244,28 @@ pub fn write_spawn_rules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserves_multiple_spawn_entries_for_one_entity() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = vec![
+            SpawnRule { entity_class: "EntitySkyworm".into(), weight: 8, min_count: 1, max_count: 2, creature_type: "monster".into(), biome_types: vec!["PLAINS".into()], biome_fields: vec![] },
+            SpawnRule { entity_class: "EntitySkyworm".into(), weight: 24, min_count: 2, max_count: 4, creature_type: "monster".into(), biome_types: vec!["FOREST".into()], biome_fields: vec![] },
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("EntitySkyworm".to_owned(), "deviant_skyworm".to_owned());
+        let files = write_spawn_rules(dir.path(), "demo", &rules, &map, &BTreeMap::new()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_ne!(files[0], files[1]);
+        assert!(files[0].contains("spawn_deviant_skyworm_rule_1"));
+        assert!(files[1].contains("spawn_deviant_skyworm_rule_2"));
+        let first: Value = serde_json::from_str(&fs::read_to_string(dir.path().join(&files[0])).unwrap()).unwrap();
+        let second: Value = serde_json::from_str(&fs::read_to_string(dir.path().join(&files[1])).unwrap()).unwrap();
+        assert_eq!(first["spawners"]["weight"], 8);
+        assert_eq!(second["spawners"]["weight"], 24);
+        assert_eq!(first["spawners"]["maxCount"], 2);
+        assert_eq!(second["spawners"]["maxCount"], 4);
+    }
 
     #[test]
     fn writes_add_spawns_biome_modifiers_for_known_entities_only() {
