@@ -10889,7 +10889,7 @@ mod tests {
             behavior: Default::default(),
         };
         flyer.behavior.pathfinding_malus.insert("WATER".to_owned(), -1.0);
-        let generated_flyer = generate_entity_java("com.example", &flyer, None);
+        let generated_flyer = generate_entity_java("com.example", &flyer, None, None);
         assert!(generated_flyer.contains("FlyingPathNavigation"));
         assert!(generated_flyer.contains("FlyingMoveControl"));
         assert!(generated_flyer.contains("isNoGravity"));
@@ -10903,7 +10903,7 @@ mod tests {
         swimmer.flying_mob = false;
         swimmer.water_mob = true;
         swimmer.behavior.pathfinding_malus.clear();
-        let generated_swimmer = generate_entity_java("com.example", &swimmer, None);
+        let generated_swimmer = generate_entity_java("com.example", &swimmer, None, None);
         assert!(generated_swimmer.contains("WaterBoundPathNavigation"));
         assert!(generated_swimmer.contains("SmoothSwimmingMoveControl"));
         assert!(generated_swimmer.contains("RandomSwimmingGoal"));
@@ -10923,7 +10923,7 @@ mod tests {
             ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
         };
         entity.behavior.spawn_rules = crate::mod_graph::SpawnBehavior {
-            dimension_id: Some(0), reject_peaceful: true, random_chance_one_in: Some(5),
+            has_spawn_predicate: false, dimension_id: Some(0), reject_peaceful: true, random_chance_one_in: Some(5),
         };
         let generated = generate_entity_spawn_placements_java("com.example", &[entity]);
         assert!(generated.contains("SpawnPlacementTypes.NO_RESTRICTIONS"));
