@@ -21,6 +21,8 @@ pub struct LegacyTeleportRoute {
     pub destination_position: Option<[i32; 3]>,
     pub condition_dimension: Option<String>,
     pub condition_matches_dimension: Option<bool>,
+    pub preserve_source_position: bool,
+    pub requires_not_sneaking: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -43,11 +45,38 @@ pub struct LegacyItemActionPlan {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyJumpTeleport {
+    pub block_below_distance: usize,
+    pub route: LegacyTeleportRoute,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacySameDimensionTeleport {
+    pub condition_dimension: String,
+    pub destination_position: [i32; 3],
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyRandomDimensionGrid {
+    pub portal_location: i32,
+    pub mid_dimension: String,
+    pub bottom_dimension: String,
+    pub random_bound: i32,
+    pub coordinate_base: i32,
+    pub coordinate_spacing: i32,
+    pub equal_y: i32,
+    pub unequal_y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacyBlockActionPlan {
     pub registry_name: String,
     pub block_class: String,
     pub source_path: String,
     pub use_routes: Vec<LegacyTeleportRoute>,
+    pub jump_routes: Vec<LegacyJumpTeleport>,
+    pub same_dimension_teleport: Option<LegacySameDimensionTeleport>,
+    pub random_dimension_grid: Option<LegacyRandomDimensionGrid>,
     pub warnings: Vec<String>,
 }
 
@@ -335,11 +364,18 @@ fn parse_transfer_routes(
         } else {
             None
         };
+        let preserve_source_position = name == "transferEntityWithCoords"
+            && arguments.len() >= 5
+            && arguments[2].contains("field_70165_t")
+            && arguments[3].contains("field_70163_u")
+            && arguments[4].contains("field_70161_v");
         routes.push(LegacyTeleportRoute {
             destination_dimension: destination,
             destination_position: position,
             condition_dimension: condition.as_ref().map(|value| value.0.clone()),
             condition_matches_dimension: condition.as_ref().map(|value| value.1),
+            preserve_source_position,
+            requires_not_sneaking: false,
         });
     }
     routes
@@ -381,6 +417,9 @@ fn guarded_transfer_routes(
                 let compound_guard = lower.contains("&&") || lower.contains("||");
                 let side_guard = !compound_guard
                     && (lower.contains("isremote") || lower.contains("isclientside"));
+                let sneak_guard = lower.contains("func_70093_af")
+                    || lower.contains("issneaking")
+                    || lower.contains("iscrouching");
                 if let Some(test) = dimension_test {
                     if if_has_transfer {
                         routes.extend(parse_transfer_routes(
@@ -391,6 +430,30 @@ fn guarded_transfer_routes(
                         routes.extend(parse_transfer_routes(
                             else_body, sources, dimensions, source_mod_id, target_mod_id,
                             Some((test.0, !test.1))
+                        ));
+                    }
+                } else if sneak_guard {
+                    let if_means_not_sneaking =
+                        lower.trim_start().starts_with('!')
+                            || lower.contains("== false")
+                            || lower.contains("==false");
+                    let selected_body = if if_means_not_sneaking {
+                        if_has_transfer.then_some(if_body.as_str())
+                    } else {
+                        else_body.as_deref().filter(|body| body.contains("transferEntity"))
+                    };
+                    if let Some(selected) = selected_body {
+                        let before = routes.len();
+                        routes.extend(parse_transfer_routes(
+                            selected, sources, dimensions, source_mod_id, target_mod_id, None
+                        ));
+                        for route in routes.iter_mut().skip(before) {
+                            route.requires_not_sneaking = true;
+                        }
+                    } else {
+                        unsupported_guard = true;
+                        warnings.push(format!(
+                            "A transfer in {method_name} is guarded by a sneaking condition whose transfer branch could not be represented."
                         ));
                     }
                 } else if side_guard {
@@ -525,6 +588,182 @@ fn scan_block_use_routes(
     )
 }
 
+
+fn dimension_from_guard(
+    condition: &str,
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<(String, bool)> {
+    if let Some(value) = dimension_condition(condition, dimensions, source_mod_id, target_mod_id) {
+        return Some(value);
+    }
+    for clause in condition.split("&&").map(str::trim) {
+        if let Some(value) = dimension_condition(clause, dimensions, source_mod_id, target_mod_id) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn constructor_integer_for_registry(
+    sources: &[JavaSource],
+    class_name: &str,
+    registry_name: &str,
+) -> Option<i32> {
+    let pattern = Regex::new(&format!(
+        r#"new\s+{}\s*\(\s*["']{}["']\s*,\s*(-?\d+)"#,
+        regex::escape(class_name), regex::escape(registry_name)
+    )).ok()?;
+    sources.iter().find_map(|source| {
+        pattern.captures(&source.text)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse().ok())
+    })
+}
+
+fn scan_galaxy_portal_position(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<LegacySameDimensionTeleport> {
+    if !block.source_text.contains("getGalaxyTeleporter")
+        || !(block.source_text.contains("func_70634_a") || block.source_text.contains("setPos"))
+    {
+        return None;
+    }
+    let bodies = named_method_bodies(&block.source_text, &["func_180639_a", "use", "useOn"]);
+    let mut dimension = None;
+    for method in bodies {
+        for (condition, if_body, _) in if_else_bodies(&method) {
+            if if_body.contains("getGalaxyTeleporter") {
+                dimension = dimension_from_guard(&condition, dimensions, source_mod_id, target_mod_id)
+                    .map(|value| value.0);
+                break;
+            }
+        }
+        if dimension.is_some() { break; }
+    }
+    let dimension = dimension?;
+    let index = constructor_integer_for_registry(sources, &block.class_name, &block.registry_name)?;
+    if index < 0 { return None; }
+    let helper = sources.iter().find(|source| {
+        source.path.file_stem().and_then(|value| value.to_str())
+            .is_some_and(|name| normalized(name) == "galaxycoordinates")
+    })?;
+    let method = named_method_bodies(&helper.text, &["getGalaxyTeleporter"]).into_iter().next()?;
+    let positions = Regex::new(
+        r"new\s+BlockPos\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
+    ).ok()?;
+    let found = positions.captures_iter(&method).collect::<Vec<_>>();
+    let selected = found.get(index as usize)?;
+    Some(LegacySameDimensionTeleport {
+        condition_dimension: dimension,
+        destination_position: [
+            selected.get(1)?.as_str().parse().ok()?,
+            selected.get(2)?.as_str().parse().ok()?,
+            selected.get(3)?.as_str().parse().ok()?,
+        ],
+    })
+}
+
+fn scan_labyrinth_grid(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<LegacyRandomDimensionGrid> {
+    let source = &block.source_text;
+    if !(source.contains("roomRand_X") && source.contains("roomRand_Z")
+        && source.contains("nextInt") && source.contains("transferEntityWithCoords"))
+    {
+        return None;
+    }
+    let portal_location = constructor_integer_for_registry(sources, &block.class_name, &block.registry_name)?;
+    let bound = Regex::new(r"\bint\s+bound\s*=\s*(\d+)\s*;").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let base = Regex::new(r"\(\s*(\d+)\s*\+\s*(\d+)\s*\*\s*roomRand_[XZ]\s*\)").ok()?;
+    let base_match = base.captures(source)?;
+    let coordinate_base = base_match.get(1)?.as_str().parse().ok()?;
+    let coordinate_spacing = base_match.get(2)?.as_str().parse().ok()?;
+    let equal_y = Regex::new(r"roomRand_X\s*==\s*roomRand_Z\s*\)\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let unequal_y = Regex::new(r"else\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let mid_dimension = dimension_from_expression(
+        "DimensionInit.cartographerRealmMid", dimensions, source_mod_id, target_mod_id
+    )?;
+    let bottom_dimension = dimension_from_expression(
+        "DimensionInit.cartographerRealmBot", dimensions, source_mod_id, target_mod_id
+    )?;
+    Some(LegacyRandomDimensionGrid {
+        portal_location, mid_dimension, bottom_dimension, random_bound: bound,
+        coordinate_base, coordinate_spacing, equal_y, unequal_y,
+    })
+}
+
+fn scan_jump_routes(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> (Vec<LegacyJumpTeleport>, Vec<String>) {
+    let mut routes = Vec::new();
+    let mut warnings = Vec::new();
+    let field_pattern = Regex::new(r"BlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok();
+    for event_source in sources.iter().filter(|source| source.text.contains("LivingJumpEvent")) {
+        for event_body in named_method_bodies(&event_source.text, &["onPlayerJump", "onLivingJump"]) {
+            for (trigger_condition, trigger_body, _) in if_else_bodies(&event_body) {
+                if !trigger_body.contains("transferEntity") { continue; }
+                let fields = field_pattern.as_ref().map(|regex| {
+                    regex.captures_iter(&trigger_condition)
+                        .filter_map(|capture| capture.get(1).map(|value| normalized(value.as_str())))
+                        .collect::<Vec<_>>()
+                }).unwrap_or_default();
+                if !fields.iter().any(|field| {
+                    field == &normalized(&block.registry_name) || field == &normalized(&block.class_name)
+                }) { continue; }
+                let max_below = trigger_condition.split("||").map(|clause| {
+                    clause.matches("func_177977_b()").count().max(clause.matches(".below()").count())
+                }).max().unwrap_or(1).max(1);
+                for (condition, if_body, else_body) in if_else_bodies(&trigger_body) {
+                    let Some(test) = dimension_from_guard(&condition, dimensions, source_mod_id, target_mod_id) else {
+                        if if_body.contains("transferEntity")
+                            || else_body.as_deref().is_some_and(|body| body.contains("transferEntity"))
+                        {
+                            warnings.push(format!("A jump-triggered transfer for {} has an unsupported condition and was withheld.", block.registry_name));
+                        }
+                        continue;
+                    };
+                    for route in parse_transfer_routes(
+                        &if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
+                    ) {
+                        routes.push(LegacyJumpTeleport { block_below_distance: max_below, route });
+                    }
+                    if let Some(else_body) = else_body.as_deref() {
+                        for route in parse_transfer_routes(
+                            else_body, sources, dimensions, source_mod_id, target_mod_id,
+                            Some((test.0.clone(), !test.1))
+                        ) {
+                            routes.push(LegacyJumpTeleport { block_below_distance: max_below, route });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    routes.sort_by(|a, b| a.block_below_distance.cmp(&b.block_below_distance)
+        .then(a.route.destination_dimension.cmp(&b.route.destination_dimension)));
+    routes.dedup();
+    warnings.sort();
+    warnings.dedup();
+    (routes, warnings)
+}
+
 pub fn scan_legacy_block_actions(
     roots: &[PathBuf],
     blocks: &[BlockSource],
@@ -538,12 +777,22 @@ pub fn scan_legacy_block_actions(
     let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
     let mut actions = Vec::new();
     for block in blocks {
-        let (mut use_routes, warnings) = scan_block_use_routes(
+        let (mut use_routes, mut warnings) = scan_block_use_routes(
             block,
             &sources,
             &dimensions,
             source_mod_id,
             target_mod_id,
+        );
+        let (jump_routes, jump_warnings) = scan_jump_routes(
+            block, &sources, &dimensions, source_mod_id, target_mod_id
+        );
+        warnings.extend(jump_warnings);
+        let same_dimension_teleport = scan_galaxy_portal_position(
+            block, &sources, &dimensions, source_mod_id, target_mod_id
+        );
+        let random_dimension_grid = scan_labyrinth_grid(
+            block, &sources, &dimensions, source_mod_id, target_mod_id
         );
         use_routes.sort_by(|a, b| {
             a.condition_dimension
@@ -552,12 +801,22 @@ pub fn scan_legacy_block_actions(
                 .then(a.destination_dimension.cmp(&b.destination_dimension))
         });
         use_routes.dedup();
-        if use_routes.is_empty() && warnings.is_empty() { continue; }
+        if use_routes.is_empty()
+            && jump_routes.is_empty()
+            && same_dimension_teleport.is_none()
+            && random_dimension_grid.is_none()
+            && warnings.is_empty()
+        {
+            continue;
+        }
         actions.push(LegacyBlockActionPlan {
             registry_name: block.registry_name.clone(),
             block_class: block.class_name.clone(),
             source_path: block.source_path.clone(),
             use_routes,
+            jump_routes,
+            same_dimension_teleport,
+            random_dimension_grid,
             warnings,
         });
     }
