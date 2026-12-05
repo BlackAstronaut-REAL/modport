@@ -69,6 +69,29 @@ pub struct LegacyRandomDimensionGrid {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyCoordinatorBlock {
+    pub registry_name: String,
+    pub color: i32,
+    pub shape: i32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyDimensionalizerPuzzle {
+    pub map_items: Vec<String>,
+    pub token_item: String,
+    pub map_progress_tag: String,
+    pub map_progress_value: i32,
+    pub goal_tags: Vec<String>,
+    pub coordinators: Vec<LegacyCoordinatorBlock>,
+    pub destination_dimension: String,
+    pub destination_position: [i32; 3],
+    pub row_length: usize,
+    pub row_half_span: i32,
+    pub row_distance: i32,
+    pub requires_not_sneaking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacyBlockActionPlan {
     pub registry_name: String,
     pub block_class: String,
@@ -77,6 +100,7 @@ pub struct LegacyBlockActionPlan {
     pub jump_routes: Vec<LegacyJumpTeleport>,
     pub same_dimension_teleport: Option<LegacySameDimensionTeleport>,
     pub random_dimension_grid: Option<LegacyRandomDimensionGrid>,
+    pub dimensionalizer_puzzle: Option<LegacyDimensionalizerPuzzle>,
     pub warnings: Vec<String>,
 }
 
@@ -764,6 +788,95 @@ fn scan_jump_routes(
     (routes, warnings)
 }
 
+
+fn scan_dimensionalizer_puzzle(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<LegacyDimensionalizerPuzzle> {
+    let source = &block.source_text;
+    if !source.contains("MapProgress") || !source.contains("BlockLaunchCoordinator")
+        || !source.contains("MapSouth") || !source.contains("transferEntityWithCoords")
+    {
+        return None;
+    }
+    let item_init = sources.iter().find(|entry| entry.path.file_name()
+        .and_then(|value| value.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("ItemInit.java")))?;
+    let block_init = sources.iter().find(|entry| entry.path.file_name()
+        .and_then(|value| value.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("BlockInit.java")))?;
+    let map_pattern = Regex::new(
+        r#"([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ItemComplexLostMap\s*\(\s*["']([^"']+)["']"#
+    ).ok()?;
+    let mut map_items = map_pattern.captures_iter(&item_init.text)
+        .filter_map(|capture| capture.get(2).map(|value| value.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    map_items.sort();
+    map_items.dedup();
+    if map_items.is_empty() { return None; }
+    let token_item = Regex::new(r#"mazeToken\s*=\s*new\s+\w+\s*\(\s*["']([^"']+)["']"#).ok()?
+        .captures(&item_init.text)?.get(1)?.as_str().to_owned();
+    let map_progress_value = Regex::new(r#"MapProgress["']?\s*\)?\s*==\s*(\d+)"#).ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let tag_pattern = Regex::new(r#"["'](Map(?:South|North|East|West))["']"#).ok()?;
+    let mut goal_tags = Vec::new();
+    for tag in tag_pattern.captures_iter(source).filter_map(|capture| capture.get(1)) {
+        let value = tag.as_str().to_owned();
+        if !goal_tags.contains(&value) { goal_tags.push(value); }
+    }
+    let mut ordered = Vec::new();
+    for tag in ["MapSouth", "MapNorth", "MapEast", "MapWest"] {
+        if goal_tags.iter().any(|value| value == tag) { ordered.push(tag.to_owned()); }
+    }
+    if ordered.len() != 4 { return None; }
+
+    let coordinator_pattern = Regex::new(
+        r#"new\s+BlockLaunchCoordinator\s*\(\s*["']([^"']+)["']\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"#
+    ).ok()?;
+    let mut coordinators = coordinator_pattern.captures_iter(&block_init.text)
+        .filter_map(|capture| Some(LegacyCoordinatorBlock {
+            registry_name: capture.get(1)?.as_str().to_owned(),
+            color: capture.get(2)?.as_str().parse().ok()?,
+            shape: capture.get(3)?.as_str().parse().ok()?,
+        })).collect::<Vec<_>>();
+    coordinators.sort_by(|a,b| a.registry_name.cmp(&b.registry_name));
+    coordinators.dedup_by(|a,b| a.registry_name == b.registry_name);
+    if coordinators.is_empty() { return None; }
+
+    let row_length = Regex::new(r"j\s*<\s*(\d+)").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let row_half_span = Regex::new(r"-\s*(\d+)\s*\+\s*j").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let row_distance = Regex::new(r"\?\s*(\d+)\s*:\s*-\s*\d+").ok()?
+        .captures(source)?.get(1)?.as_str().parse().ok()?;
+    let (_, arguments) = calls_named(source, &["transferEntityWithCoords"]).into_iter().next()?;
+    if arguments.len() < 5 { return None; }
+    let destination_dimension = dimension_from_expression(
+        &arguments[1], dimensions, source_mod_id, target_mod_id
+    )?;
+    let coordinate = |expression: &str| -> Option<i32> {
+        Regex::new(r"-?\d+").ok()?.find(expression)?.as_str().parse().ok()
+    };
+    let destination_position = [
+        coordinate(&arguments[2])?, coordinate(&arguments[3])?, coordinate(&arguments[4])?
+    ];
+    Some(LegacyDimensionalizerPuzzle {
+        map_items,
+        token_item,
+        map_progress_tag: "MapProgress".to_owned(),
+        map_progress_value,
+        goal_tags: ordered,
+        coordinators,
+        destination_dimension,
+        destination_position,
+        row_length,
+        row_half_span,
+        row_distance,
+        requires_not_sneaking: source.contains("func_70093_af"),
+    })
+}
+
 pub fn scan_legacy_block_actions(
     roots: &[PathBuf],
     blocks: &[BlockSource],
@@ -794,6 +907,9 @@ pub fn scan_legacy_block_actions(
         let random_dimension_grid = scan_labyrinth_grid(
             block, &sources, &dimensions, source_mod_id, target_mod_id
         );
+        let dimensionalizer_puzzle = scan_dimensionalizer_puzzle(
+            block, &sources, &dimensions, source_mod_id, target_mod_id
+        );
         use_routes.sort_by(|a, b| {
             a.condition_dimension
                 .cmp(&b.condition_dimension)
@@ -805,6 +921,7 @@ pub fn scan_legacy_block_actions(
             && jump_routes.is_empty()
             && same_dimension_teleport.is_none()
             && random_dimension_grid.is_none()
+            && dimensionalizer_puzzle.is_none()
             && warnings.is_empty()
         {
             continue;
@@ -817,6 +934,7 @@ pub fn scan_legacy_block_actions(
             jump_routes,
             same_dimension_teleport,
             random_dimension_grid,
+            dimensionalizer_puzzle,
             warnings,
         });
     }
