@@ -456,6 +456,24 @@ fn rewrite_sound_json(value: Value, source_modid: &str, target_modid: &str) -> V
     }
 }
 
+/// 1.7.10 `sounds.json` entries name files without a namespace; 1.21 reads those as `minecraft:`.
+fn namespace_bare_sounds(mut value: Value, target_modid: &str) -> Value {
+    let ns = target_modid.trim().to_lowercase();
+    let fix = |v: &mut Value| match v {
+        Value::String(t) if !t.contains(':') => *t = format!("{ns}:{t}"),
+        Value::Object(o) => {
+            if let Some(Value::String(t)) = o.get_mut("name") { if !t.contains(':') { *t = format!("{ns}:{t}"); } }
+        }
+        _ => {}
+    };
+    if let Value::Object(events) = &mut value {
+        for event in events.values_mut() {
+            if let Some(Value::Array(list)) = event.get_mut("sounds") { list.iter_mut().for_each(fix); }
+        }
+    }
+    value
+}
+
 fn migrate_legacy_recipe_result(value: Value) -> Value {
     match value {
         Value::Object(mut object) => {
@@ -567,6 +585,7 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
                 }
                 if *is_sounds_json && payload.is_object() {
                     payload = rewrite_sound_json(payload, source_modid, target_modid);
+                    payload = namespace_bare_sounds(payload, target_modid);
                 }
                 write_json(destination, &payload)?;
                 return Ok(1);
