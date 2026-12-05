@@ -6242,9 +6242,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
             imports.push_str("import java.util.ArrayList;\nimport net.minecraft.world.effect.MobEffectCategory;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
         }
         if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
-            if projectile.bound_item.is_none() {
-                imports.push_str(&format!("import {package}.registry.ModItems;\n"));
-            }
+            imports.push_str(&format!("import {package}.registry.ModItems;\n"));
             imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.phys.Vec3;\n");
         }
         imports
@@ -12279,6 +12277,7 @@ mod projectile_launcher_profile_tests {
         };
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("beginReturning()"));
+        assert!(java.contains("import com.example.registry.ModItems;"));
         assert!(java.contains("this.tickCount > 40"));
         assert!(java.contains("data.putInt(\"empty_data\", 0)"));
         assert!(java.contains("data.putInt(\"essence\", this.getEssence())"));
