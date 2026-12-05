@@ -4680,13 +4680,16 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
         body.push_str("            {\n");
     }
     let indent = "                ";
+    if route.requires_not_sneaking {
+        body.push_str("            if (serverPlayer.isCrouching()) return InteractionResultHolder.pass(stack);\n");
+    }
     let key = dimension_key_expression(&route.destination_dimension);
     body.push_str(&format!(
         "{indent}ServerLevel destination = serverPlayer.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
     ));
     let inner = format!("{indent}    ");
     let (x, y, z) = if route.preserve_source_position {
-        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+        ("serverPlayer.getX()".to_owned(), "serverPlayer.getY()".to_owned(), "serverPlayer.getZ()".to_owned())
     } else if let Some([x, y, z]) = route.destination_position {
         (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
     } else if route.destination_dimension == "minecraft:overworld" {
