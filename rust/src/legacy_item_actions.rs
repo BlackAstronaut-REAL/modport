@@ -817,7 +817,7 @@ fn scan_dimensionalizer_puzzle(
     if map_items.is_empty() { return None; }
     let token_item = Regex::new(r#"mazeToken\s*=\s*new\s+\w+\s*\(\s*["']([^"']+)["']"#).ok()?
         .captures(&item_init.text)?.get(1)?.as_str().to_owned();
-    let map_progress_value = Regex::new(r#"MapProgress["']?\s*\)?\s*==\s*(\d+)"#).ok()?
+    let map_progress_value = Regex::new(r"map_stage\s*==\s*(\d+)").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
     let tag_pattern = Regex::new(r#"["'](Map(?:South|North|East|West))["']"#).ok()?;
     let mut goal_tags = Vec::new();
