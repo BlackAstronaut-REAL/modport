@@ -496,7 +496,7 @@ fn parse_item_use_routes(
         sources,
         dimensions,
         source_mod_id,
-        target_mod_id
+        target_mod_id,
     )
 }
 
@@ -519,7 +519,7 @@ fn scan_block_use_routes(
         sources,
         dimensions,
         source_mod_id,
-        target_mod_id
+        target_mod_id,
     )
 }
 
