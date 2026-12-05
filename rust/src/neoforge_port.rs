@@ -5904,11 +5904,11 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     };
     let max_health_call = if profile.boost_negative_effects_on_hit {
         r#"                var damageResult = CombatDamage.dealMaxHealthDamage(
-                    this, target, rule.divisor(), rule.multiplier()
+                    this, target, rule.divisor(), rule.multiplier(), rule.damageClasses()
                 );
                 if (damageResult.didSuccessfulHit()) boostNegativeEffects(target);"#.to_owned()
     } else {
-        "                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());".to_owned()
+        "                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());".to_owned()
     };
     let boost_method = if profile.boost_negative_effects_on_hit {
         r#"
@@ -11706,6 +11706,17 @@ mod projectile_impact_tests {
         assert_eq!(profile.rules[1].divisor, 2);
         assert_eq!(profile.rules[1].target_min_fraction, Some(0.250001));
         assert_eq!(profile.rules[1].damage_classes, vec!["Darkborn".to_owned()]);
+        let projectile = ProjectileRecord {
+            id: "wormhole_shot".into(),
+            class_name: "EntityWormholeShot".into(),
+            source_path: "EntityWormholeShot.java".into(),
+            bound_item: Some("wormhole_rifle".into()),
+            bound_items: vec!["wormhole_rifle".into()],
+            impact: Some(profile.clone()),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("rule.damageClasses()"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses())"));
     }
 
     #[test]
