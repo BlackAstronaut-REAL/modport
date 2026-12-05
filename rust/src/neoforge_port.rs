@@ -4894,8 +4894,13 @@ public final class LegacyItemEvents {{
             && action.dimensionalizer_puzzle.is_none()
         { continue; }
         let field = java_field_name(&action.registry_name, "BLOCK");
+        let hand_guard = if action.dimensionalizer_puzzle.is_some() {
+            "event.getLevel().isClientSide()"
+        } else {
+            "event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()"
+        };
         body.push_str(&format!(
-            "    private static void onRightClickPortal{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{field}.get())) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
+            "    private static void onRightClickPortal{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if ({hand_guard}) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{field}.get())) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
         ));
         if action.use_routes.iter().any(|route| route.requires_not_sneaking) {
             body.push_str("        if (player.isCrouching()) return;\n");
@@ -4943,7 +4948,7 @@ fn legacy_dimensionalizer_puzzle_body(
     if puzzle.requires_not_sneaking {
         body.push_str("        if (player.isCrouching()) return;\n");
     }
-    body.push_str("        ItemStack mapStack = player.getMainHandItem();\n        boolean validMap = false;\n");
+    body.push_str("        ItemStack mapStack = player.getItemInHand(event.getHand());\n        boolean validMap = false;\n");
     for item in &puzzle.map_items {
         let field = java_field_name(item, "ITEM");
         body.push_str(&format!("        validMap |= mapStack.is(ModItems.{field}.get());\n"));
@@ -4981,7 +4986,7 @@ fn legacy_dimensionalizer_puzzle_body(
     let token = java_field_name(&puzzle.token_item, "ITEM");
     let [x,y,z] = puzzle.destination_position;
     body.push_str(&format!(
-        "        ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n        if (destination == null) return;\n        mapStack.shrink(1);\n        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.{token}.get()));\n        player.teleportTo(destination, {x}.0D, {y}.0D, {z}.0D, Set.of(), player.getYRot(), player.getXRot());\n        event.setCancellationResult(InteractionResult.SUCCESS);\n        event.setCanceled(true);\n        return;\n"
+        "        ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n        if (destination == null) return;\n        mapStack.shrink(1);\n        player.setItemInHand(event.getHand(), new ItemStack(ModItems.{token}.get()));\n        player.teleportTo(destination, {x}.0D, {y}.0D, {z}.0D, Set.of(), player.getYRot(), player.getXRot());\n        event.setCancellationResult(InteractionResult.SUCCESS);\n        event.setCanceled(true);\n        return;\n"
     ));
     body
 }
