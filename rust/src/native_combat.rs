@@ -2177,8 +2177,11 @@ fn source_right_click_max_health_rule(
         else { None }
     });
 
+    // Match call sites independently. A greedy argument pattern can consume
+    // several adjacent calls in a condition or statement and skip the actual
+    // helper which builds the chained-target search volume.
     let chain_helper = Regex::new(
-        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;]*\)"
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?.captures_iter(use_body).find_map(|capture| {
         let name = capture.get(1)?.as_str();
         methods.iter().any(|(method, body)| {
@@ -3869,7 +3872,7 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
         r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).ok()?;
     let threshold = Regex::new(
-        r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
+        r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
     ).ok()?;
     let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let heal_call = Regex::new(r"(?is)Math\s*\.\s*min\s*\(").ok()?;
