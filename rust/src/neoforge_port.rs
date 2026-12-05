@@ -4759,10 +4759,11 @@ fn generate_projectile_launcher_java(
             weaponState.putInt({tag}, 1);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
 "#);
-        let essence = return_profile.essence_tag.as_deref().map(|key| {
-            format!("                projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n", java_string_literal(key))
-        }).unwrap_or_default();
-        (lock, essence)
+        let mut projectile_setup = format!("                projectile.setReturnItem({});\n", java_string_literal(&item.id));
+        if let Some(key) = return_profile.essence_tag.as_deref() {
+            projectile_setup.push_str(&format!("                projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n", java_string_literal(key)));
+        }
+        (lock, projectile_setup)
     } else { (String::new(), String::new()) };
     let (ammo_setup, ammo_consume, ammo_hover) = if let (Some(tag), Some(maximum)) =
         (profile.ammo_tag.as_deref(), profile.maximum_ammo) {
@@ -5975,27 +5976,15 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
     }
     items.sort();
     items.dedup();
-    let checks = items.iter().map(|id| {
+    let item_cases = items.iter().map(|id| {
         let field = java_field_name(id, "ITEM");
-        format!(r#"        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
-            ItemStack existing = player.getInventory().getItem(slot);
-            if (existing.is(ModItems.{field}.get())) {{
-                restoreReturnedStack(existing);
-                restored = true;
-                break;
-            }}
-        }}
-"#)
+        format!("            case {} -> ModItems.{}.get();\n",
+            java_string_literal(id), field)
     }).collect::<Vec<_>>().join("");
-    let fallback = items.first().map(|id| {
-        let field = java_field_name(id, "ITEM");
-        format!(r#"        if (!restored) {{
-            ItemStack returned = new ItemStack(ModItems.{field}.get());
-            restoreReturnedStack(returned);
-            if (!player.getInventory().add(returned)) player.drop(returned, false);
-        }}
-"#)
-    }).unwrap_or_default();
+    let default_item = items.first().map(|id| {
+        format!("ModItems.{}.get()", java_field_name(id, "ITEM"))
+    }).unwrap_or_else(|| "Items.SNOWBALL".to_owned());
+
     let tag = java_string_literal(&profile.item_lock_tag);
     let save_essence = profile.essence_tag.as_deref().map(|key| {
         format!("        data.putInt({}, this.getEssence());\n", java_string_literal(key))
@@ -6010,8 +5999,19 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
     }
 "#
     } else { "" };
+
     format!(r#"    private boolean modportReturning = false;
     private float modportReturnSpeed = {initial_speed}F;
+
+    public void setReturnItem(String itemId) {{
+        this.getPersistentData().putString("modport_return_item", itemId);
+    }}
+
+    private Item getReturnItem() {{
+        return switch (this.getPersistentData().getString("modport_return_item")) {{
+{item_cases}            default -> {default_item};
+        }};
+    }}
 
     private void beginReturning() {{
         this.modportReturning = true;
@@ -6028,7 +6028,20 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
 
     private void finishReturn(Player player) {{
         boolean restored = false;
-{checks}{fallback}        this.discard();
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
+            ItemStack existing = player.getInventory().getItem(slot);
+            if (existing.is(getReturnItem())) {{
+                restoreReturnedStack(existing);
+                restored = true;
+                break;
+            }}
+        }}
+        if (!restored) {{
+            ItemStack returned = new ItemStack(getReturnItem());
+            restoreReturnedStack(returned);
+            if (!player.getInventory().add(returned)) player.drop(returned, false);
+        }}
+        this.discard();
     }}
 
     private void tickReturning() {{
@@ -6066,7 +6079,7 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
         initial_speed=profile.initial_speed, max_speed=profile.maximum_speed,
         increment=profile.speed_increment, distance=profile.return_distance,
         timeout=profile.flight_timeout_ticks, tag=tag, save_essence=save_essence,
-        checks=checks, fallback=fallback, essence_methods=essence_methods
+        item_cases=item_cases, default_item=default_item, essence_methods=essence_methods
     )
 }
 
@@ -12261,6 +12274,9 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("data.putInt(\"empty_data\", 0)"));
         assert!(java.contains("data.putInt(\"essence\", this.getEssence())"));
         assert!(java.contains("public void setEssence(int essence)"));
+        assert!(java.contains("setReturnItem(String itemId)"));
+        assert!(java.contains("getPersistentData().getString(\"modport_return_item\")"));
+        assert!(java.contains("if (existing.is(getReturnItem()))"));
     }
 
     #[test]
