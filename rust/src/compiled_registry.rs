@@ -697,6 +697,56 @@ pub fn scan_compiled_registrations(roots: &[PathBuf]) -> Result<CompiledRegistry
             index.registries.entry(class_name).or_default().extend(registry_names);
         }
     }
+    // The stack walk above loses some `addNameForObject(field, "en_US", "Name")` calls (most of the tools and
+    // weapons), so also read each call's fixed `getstatic; ldc; ldc; invokevirtual` shape directly.
+    for class in parsed.values() {
+        for method in &class.methods {
+            let Some(code) = &method.code else { continue };
+            let Ok(ins) = decode_instructions(&code.code) else { continue };
+            for (n, call) in ins.iter().enumerate() {
+                if call.opcode != 0xb6 || n < 3 { continue; }
+                let Some((_, name, _)) = u16_at(&call.operands, 0).and_then(|i| class.member_reference(i)) else { continue };
+                if !matches!(name.as_str(), "addNameForObject" | "addName") { continue; }
+                let (f, t) = (&ins[n - 3], &ins[n - 1]);
+                if f.opcode != 0xb2 { continue; }
+                let text_index = match t.opcode {
+                    0x12 => t.operands.first().map(|b| *b as u16),
+                    0x13 => u16_at(&t.operands, 0),
+                    _ => None,
+                };
+                let Some(crate::bytecode::ConstantValue::String(text)) = text_index.and_then(|i| class.constant(i)) else { continue };
+                let Some((owner, field, _)) = u16_at(&f.operands, 0).and_then(|i| class.member_reference(i)) else { continue };
+                if let Some(registry) = index.field_registry.get(&field_key(&owner, &field)).cloned() {
+                    index.registry_display_names.entry(registry).or_insert(text);
+                }
+            }
+        }
+    }
+    // Likewise `x = new Tool(..).setUnlocalizedName("icon")` chains: the stack walk misses the ones whose
+    // receiver is a subclass, which leaves tools and weapons without their sprite name.
+    for class in parsed.values() {
+        for method in &class.methods {
+            let Some(code) = &method.code else { continue };
+            let Ok(ins) = decode_instructions(&code.code) else { continue };
+            for (n, call) in ins.iter().enumerate() {
+                if call.opcode != 0xb6 || n == 0 || n + 2 >= ins.len() { continue; }
+                let Some((_, name, _)) = u16_at(&call.operands, 0).and_then(|i| class.member_reference(i)) else { continue };
+                if !matches!(name.as_str(), "func_77655_b" | "func_149663_c" | "setUnlocalizedName") { continue; }
+                let t = &ins[n - 1];
+                let text_index = match t.opcode {
+                    0x12 => t.operands.first().map(|b| *b as u16),
+                    0x13 => u16_at(&t.operands, 0),
+                    _ => None,
+                };
+                let Some(crate::bytecode::ConstantValue::String(text)) = text_index.and_then(|i| class.constant(i)) else { continue };
+                let put = ins[n + 1..=n + 2].iter().find(|i| i.opcode == 0xb3);
+                let Some((owner, field, _)) = put.and_then(|i| u16_at(&i.operands, 0)).and_then(|i| class.member_reference(i)) else { continue };
+                if let Some(registry) = index.field_registry.get(&field_key(&owner, &field)).cloned() {
+                    index.registry_unlocalized.entry(registry).or_insert(text);
+                }
+            }
+        }
+    }
     index.parsed_classes = parsed.clone();
     index.parsed_class_paths = parsed_class_paths;
     if let Ok(mut guard) = cache.lock() {

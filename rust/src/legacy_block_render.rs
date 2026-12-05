@@ -35,3 +35,4 @@ pub fn render_type(index: &CompiledRegistryIndex, class_name: &str) -> Option<(&
     if constant_return(index, class_name, "func_149662_c") == Some(0) { return Some(("minecraft:cutout", false)); }
     None
 }
+

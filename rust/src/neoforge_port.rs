@@ -834,6 +834,16 @@ pub fn port_to_neoforge(
                 }
             }
         }
+        for tool in &mut tool_records {
+            if let Some(text) = display.get(&tool.id.to_ascii_lowercase()) {
+                tool.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+            }
+            if !tool.source_text.contains("// @icon:") {
+                if let Some(text) = unloc.get(&tool.id.to_ascii_lowercase()) {
+                    tool.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                }
+            }
+        }
         for item in &mut item_records {
             if let Some(text) = display.get(&item.id.to_ascii_lowercase()) {
                 item.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
@@ -7844,9 +7854,9 @@ fn write_native_resources(
         localize_generated_entry(&mut localization, key, mod_id, "item", &tool.id, &tool.source_text);
         let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
         if !model_path.exists() {
-            let texture = find_item_sprite_reference_for_source_indexed(
+            let texture = find_explicit_icon_hint(&texture_index, mod_id, &tool.source_text).or_else(|| find_item_sprite_reference_for_source_indexed(
                 &texture_index, mod_id, &tool.source_path, &tool.source_text, false
-            ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
+            )).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
                 .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
             let parent = match tool.kind.as_str() {
                 "Bow" => "minecraft:item/bow",
