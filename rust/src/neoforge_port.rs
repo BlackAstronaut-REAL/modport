@@ -1437,6 +1437,13 @@ pub fn port_to_neoforge(
             source_text: item.source_text.clone(),
         }
     })).collect::<Vec<_>>();
+    let mut projectile_effect_registry_names =
+        crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
+    for registry_name in projectile_effect_registry_names.values_mut() {
+        if !registry_name.contains(':') {
+            *registry_name = format!("{target_mod_id}:{registry_name}");
+        }
+    }
     if let Some(combat) = native_combat.as_mut() {
         combat.hotbar_damage_charge_items =
             crate::native_combat::discover_hotbar_damage_charge_items(&held_item_reduction_inputs, roots);
@@ -1465,13 +1472,6 @@ pub fn port_to_neoforge(
             ));
         }
         combat.right_click_true_damage_items = right_click_attacks;
-        let mut projectile_effect_registry_names =
-            crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
-        for registry_name in projectile_effect_registry_names.values_mut() {
-            if !registry_name.contains(':') {
-                *registry_name = format!("{target_mod_id}:{registry_name}");
-            }
-        }
         let right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
@@ -5049,7 +5049,7 @@ fn legacy_jump_route_body(route: &LegacyTeleportRoute) -> String {
         ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
     };
     body.push_str(&format!(
-        "                    player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n                    return;\n                }\n            }\n"
+        "                    player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n                    return;\n                }}\n            }}\n"
     ));
     body
 }
