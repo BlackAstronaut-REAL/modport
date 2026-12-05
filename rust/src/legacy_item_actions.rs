@@ -378,7 +378,9 @@ fn guarded_transfer_routes(
                     condition, dimensions, source_mod_id, target_mod_id
                 );
                 let lower = condition.to_ascii_lowercase();
-                let side_guard = lower.contains("isremote") || lower.contains("isclientside");
+                let compound_guard = lower.contains("&&") || lower.contains("||");
+                let side_guard = !compound_guard
+                    && (lower.contains("isremote") || lower.contains("isclientside"));
                 if let Some(test) = dimension_test {
                     if if_has_transfer {
                         routes.extend(parse_transfer_routes(
