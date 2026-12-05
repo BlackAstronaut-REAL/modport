@@ -1581,7 +1581,14 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let native_entities = collect_native_entities(&graph.entities);
+    let mut native_entities = collect_native_entities(&graph.entities);
+    if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        let flyers = crate::legacy_flying::flying_entity_classes(&index);
+        for entity in &mut native_entities {
+            let simple = entity.class_name.rsplit(['.', '/']).next().unwrap_or(&entity.class_name);
+            if flyers.contains(simple) { entity.flying_mob = true; }
+        }
+    }
     let native_multi_life = crate::native_multilife::discover_multi_life_entities(&graph, &native_entities);
     if let Some(life) = native_multi_life.as_ref() {
         warnings.push(format!(
@@ -7111,6 +7118,33 @@ fn generate_entity_java(
     sounds.push_str(&sound_method(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()"));
     sounds.push_str(&sound_method(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)"));
     sounds.push_str(&sound_method(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()"));
+    let (flight_members, flight_ctor) = if entity.flying_mob {
+        // Flyers steer with flying navigation, take no fall damage and wander through the air.
+        goals = goals.replace(
+            "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
+            "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal(this, 1.0D)",
+        );
+        ("
+    @Override
+    protected net.minecraft.world.entity.ai.navigation.PathNavigation createNavigation(Level level) {
+        net.minecraft.world.entity.ai.navigation.FlyingPathNavigation navigation =
+            new net.minecraft.world.entity.ai.navigation.FlyingPathNavigation(this, level);
+        navigation.setCanOpenDoors(false);
+        navigation.setCanFloat(true);
+        navigation.setCanPassDoors(true);
+        return navigation;
+    }
+
+    @Override
+    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {
+        return false;
+    }
+
+    @Override
+    protected void checkFallDamage(double y, boolean onGround, net.minecraft.world.level.block.state.BlockState state, net.minecraft.core.BlockPos pos) {
+    }
+".to_owned(), "        this.moveControl = new net.minecraft.world.entity.ai.control.FlyingMoveControl(this, 20, true);\n".to_owned())
+    } else { (String::new(), String::new()) };
     format!(r#"package {package}.entity;
 
 import net.minecraft.world.entity.EntityType;
@@ -7120,8 +7154,8 @@ import net.minecraft.world.level.Level;
 public final class {class_name} extends PathfinderMob {{
     public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
         super(entityType, level);
-    }}
-
+{flight_ctor}    }}
+{flight_members}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
@@ -7157,8 +7191,8 @@ public final class ModEntityAttributes {{
                 .add(Attributes.ATTACK_DAMAGE, {attack}D)
                 .add(Attributes.FOLLOW_RANGE, {follow}D)
                 .add(Attributes.ARMOR, {armor}D)
-                .build());
-"#));
+{flying}                .build());
+"#, flying = if entity.flying_mob { format!("                .add(Attributes.FLYING_SPEED, {}D)\n", speed.max(0.4)) } else { String::new() }));
     }
     body.push_str("    }\n}\n");
     body
