@@ -45,7 +45,7 @@ fn int_const(class: &ClassFile, opcode: u8, operands: &[u8]) -> Option<i32> {
 }
 
 pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
-    let mut rules = Vec::new();
+    let mut rules: Vec<SpawnRule> = Vec::new();
     let mut seen: BTreeMap<(String, i32, i32, i32, String), usize> = BTreeMap::new();
     let mut classes: Vec<_> = index.parsed_classes.values().collect();
     classes.sort_by_key(|c| c.this_name().unwrap_or("").to_owned());
