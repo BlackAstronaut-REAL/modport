@@ -4974,7 +4974,7 @@ fn generate_legacy_mob_interaction_methods_java(
     private static void onDeviatorRodAttack(AttackEntityEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (!(event.getTarget() instanceof LivingEntity target)) return;
-        ItemStack held = player.getItemInHand(event.getHand());
+        ItemStack held = player.getMainHandItem();
         ServerLevel level = player.serverLevel();
 "#);
         for action in &interactions.deviator_items {
@@ -5639,6 +5639,7 @@ import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 
 public class {class_name} extends Item {{
@@ -5701,7 +5702,7 @@ public class {class_name} extends Item {{
         ItemStack stack,
         Item.TooltipContext context,
         List<Component> tooltipComponents,
-        Item.TooltipFlag tooltipFlag
+        TooltipFlag tooltipFlag
     ) {
         super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
 "#);
@@ -13383,6 +13384,9 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("if (consumeExhaustedStack) stack.shrink(1)"));
         assert!(java.contains("Bombs Remaining: "));
         assert!(java.contains("isOnCooldown(this)"));
+        assert!(java.contains("import net.minecraft.world.item.TooltipFlag;"));
+        assert!(java.contains("TooltipFlag tooltipFlag"));
+        assert!(!java.contains("Item.TooltipFlag"));
     }
 
     #[test]
@@ -13550,3 +13554,29 @@ mod projectile_launcher_profile_tests {
     }
 
 }
+#[cfg(test)]
+mod legacy_mob_attack_event_regression_tests {
+    use super::*;
+    use crate::legacy_mob_interactions::{LegacyDeviatorItemAction, LegacyMobInteractionReport};
+
+    #[test]
+    fn attack_event_uses_main_hand_without_nonexistent_event_hand() {
+        let interactions = LegacyMobInteractionReport {
+            deviator_items: vec![LegacyDeviatorItemAction {
+                registry_name: "deviator_rod".into(),
+                item_class: "ItemDeviatorRod".into(),
+                source_path: "ItemDeviatorRod.java".into(),
+                deviates: false,
+                supermutates: false,
+                supported_deviants: Vec::new(),
+                prime_deviants: Vec::new(),
+                transforms: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_mob_interaction_methods_java("com.example", &interactions, &[]);
+        assert!(java.contains("ItemStack held = player.getMainHandItem();"));
+        assert!(!java.contains("event.getHand()"));
+    }
+}
+
