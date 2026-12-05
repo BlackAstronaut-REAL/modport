@@ -4754,6 +4754,7 @@ import java.util.Set;
 import {package}.registry.ModItems;
 import {package}.registry.ModBlocks;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -4870,7 +4871,7 @@ fn legacy_block_route_body(route: &LegacyTeleportRoute) -> String {
         ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
     };
     body.push_str(&format!(
-        "{inner}player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n{inner}event.setCanceled(true);\n{inner}return;\n"
+        "{inner}player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n{inner}event.setCancellationResult(InteractionResult.SUCCESS);\n{inner}event.setCanceled(true);\n{inner}return;\n"
     ));
     body.push_str(&format!("{indent}}}\n"));
     body.push_str("        }\n");

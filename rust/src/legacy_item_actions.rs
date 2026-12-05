@@ -356,23 +356,25 @@ fn guarded_transfer_routes(
     for method_name in method_names {
         for body in named_method_bodies(source_text, &[*method_name]) {
             let branches = if_else_bodies(&body);
+            let route_count_before_method = routes.len();
             let mut guarded_transfer_branch = false;
+            let mut unsupported_guard = false;
 
-            for (condition, if_body, else_body) in branches {
+            for (condition, if_body, else_body) in &branches {
                 let if_has_transfer = if_body.contains("transferEntity");
                 let else_has_transfer = else_body.as_deref().is_some_and(|body| body.contains("transferEntity"));
                 if !if_has_transfer && !else_has_transfer { continue; }
                 guarded_transfer_branch = true;
 
                 let dimension_test = dimension_condition(
-                    &condition, dimensions, source_mod_id, target_mod_id
+                    condition, dimensions, source_mod_id, target_mod_id
                 );
                 let lower = condition.to_ascii_lowercase();
                 let side_guard = lower.contains("isremote") || lower.contains("isclientside");
                 if let Some(test) = dimension_test {
                     if if_has_transfer {
                         routes.extend(parse_transfer_routes(
-                            &if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
+                            if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
                         ));
                     }
                     if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
@@ -383,19 +385,27 @@ fn guarded_transfer_routes(
                     }
                 } else if side_guard {
                     let positive_is_server = lower.contains("== false") || lower.trim_start().starts_with('!');
-                    if if_has_transfer && positive_is_server {
-                        routes.extend(parse_transfer_routes(
-                            &if_body, sources, dimensions, source_mod_id, target_mod_id, None
-                        ));
+                    let nested_if = Regex::new(r"\bif\s*\(").ok();
+                    if if_has_transfer {
+                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body)) {
+                            unsupported_guard = true;
+                        } else if positive_is_server {
+                            routes.extend(parse_transfer_routes(
+                                if_body, sources, dimensions, source_mod_id, target_mod_id, None
+                            ));
+                        }
                     }
                     if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
-                        if !positive_is_server {
+                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(else_body)) {
+                            unsupported_guard = true;
+                        } else if !positive_is_server {
                             routes.extend(parse_transfer_routes(
                                 else_body, sources, dimensions, source_mod_id, target_mod_id, None
                             ));
                         }
                     }
                 } else {
+                    unsupported_guard = true;
                     warnings.push(format!(
                         "A transfer in {method_name} is guarded by a condition that is not mapped to a target-side requirement; the route was withheld to avoid bypassing its activation requirement."
                     ));
@@ -403,16 +413,35 @@ fn guarded_transfer_routes(
             }
 
             if !guarded_transfer_branch && body.contains("transferEntity") {
-                let has_if = Regex::new(r"\bif\s*\(").ok().is_some_and(|regex| regex.is_match(&body));
-                if has_if {
-                    warnings.push(format!(
-                        "A transfer in {method_name} has an unparsed conditional guard; the route was withheld."
-                    ));
-                } else {
+                let condition_regex = Regex::new(r"(?is)\bif\s*\(([^)]*)\)").ok();
+                let conditions = condition_regex.as_ref().map(|regex| {
+                    regex.captures_iter(&body).filter_map(|capture| capture.get(1).map(|value| value.as_str().to_ascii_lowercase())).collect::<Vec<_>>()
+                }).unwrap_or_default();
+                let only_side_guards = !conditions.is_empty()
+                    && conditions.iter().all(|condition| condition.contains("isremote") || condition.contains("isclientside"));
+                if conditions.is_empty() {
                     routes.extend(parse_transfer_routes(
                         &body, sources, dimensions, source_mod_id, target_mod_id, None
                     ));
+                } else if only_side_guards {
+                    // The emitted listener already runs only on the logical server.
+                    routes.extend(parse_transfer_routes(
+                        &body, sources, dimensions, source_mod_id, target_mod_id, None
+                    ));
+                } else {
+                    unsupported_guard = true;
+                    warnings.push(format!(
+                        "A transfer in {method_name} has an unparsed conditional guard; the route was withheld."
+                    ));
                 }
+            }
+
+            // Nested requirements (for example a dimension branch inside a
+            // completed-map/coordinator-puzzle check) invalidate the whole
+            // method's recovered route set, even if an inner branch looked
+            // like a simple dimension switch on its own.
+            if unsupported_guard {
+                routes.truncate(route_count_before_method);
             }
         }
     }
@@ -451,7 +480,7 @@ fn scan_block_use_routes(
 ) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
     guarded_transfer_routes(
         &block.source_text,
-        &["onBlockActivated", "func_180639_a", "use", "onUse", "useWithoutItem", "onBlockClicked"],
+        &["onBlockActivated", "func_180639_a", "use", "onUse", "useWithoutItem"],
         sources, dimensions, source_mod_id, target_mod_id
     )
 }
