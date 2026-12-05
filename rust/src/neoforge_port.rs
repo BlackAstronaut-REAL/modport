@@ -346,6 +346,10 @@ struct ProjectileImpactRule {
     attacker_max_fraction: Option<f32>,
     target_min_fraction: Option<f32>,
     target_max_fraction: Option<f32>,
+    target_effect: Option<String>,
+    target_effect_required: Option<bool>,
+    consume_target_effect: bool,
+    apply_target_effect_duration: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -442,6 +446,13 @@ fn projectile_return_profile(source_text: &str) -> Option<ProjectileReturnProfil
 }
 
 fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
+    projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
+}
+
+fn projectile_impact_profile_with_effects(
+    source_text: &str,
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Option<ProjectileImpactProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
     let return_behavior = projectile_return_profile(&source);
     let hook = crate::regex_cache::cached_regex(
@@ -549,6 +560,103 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
         value
     };
 
+    // Preserve paired damage branches driven by a target potion/effect check.
+    // Effect names are resolved through the source mod's registries.
+    let mut effect_conditional_rules = Vec::<ProjectileImpactRule>::new();
+    let effect_condition = crate::regex_cache::cached_regex(
+        r"(?is)\bif\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{"
+    ).ok()?;
+    let remove_effect_call = |effect_field: &str| {
+        crate::regex_cache::cached_regex(&format!(
+            r"(?is)\b(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)",
+            regex::escape(effect_field)
+        )).ok()
+    };
+    let add_effect_call = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70690_d|addPotionEffect|addEffect)\s*\("
+    ).ok()?;
+    for condition in effect_condition.captures_iter(&body) {
+        let Some(effect_field) = condition.get(1).map(|value| value.as_str()) else { continue; };
+        let Some(effect_id) = effect_registry_names.get(effect_field).cloned() else { continue; };
+        let Some(condition_end) = condition.get(0).map(|value| value.end()) else { continue; };
+        let Some(open) = condition_end.checked_sub(1) else { continue; };
+        let Ok((if_body, if_end)) =
+            crate::source::java::extract_balanced(&body, open, '{', '}') else { continue; };
+        let has_removal = remove_effect_call(effect_field)
+            .is_some_and(|pattern| pattern.is_match(&if_body));
+        let mut branches = vec![(if_body, true, has_removal, None::<u32>)];
+
+        // The opposite path may be an else-if containing the damage call.
+        let after_if = body[if_end..].trim_start();
+        if let Some(after_else) = after_if.strip_prefix("else") {
+            let else_branch = after_else.trim_start();
+            if else_branch.starts_with("if") {
+                if let Some(condition_open) = else_branch.find('(') {
+                    if let Ok((else_condition, condition_end)) =
+                        crate::source::java::extract_balanced(else_branch, condition_open, '(', ')') {
+                        let after_condition = else_branch[condition_end..].trim_start();
+                        if after_condition.starts_with('{') {
+                            if let Ok((else_body, _)) =
+                                crate::source::java::extract_balanced(after_condition, 0, '{', '}') {
+                                let fragment = format!("{else_condition}\n{else_body}");
+                                let effect_constructor = crate::regex_cache::cached_regex(&format!(
+                                    r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)",
+                                    regex::escape(effect_field)
+                                )).ok();
+                                let duration = if add_effect_call.is_match(&else_body) {
+                                    effect_constructor.and_then(|pattern| pattern.captures(&else_body))
+                                        .and_then(|capture| capture.get(1))
+                                        .and_then(|value| value.as_str().parse::<u32>().ok())
+                                        .filter(|ticks| (1..=72_000).contains(ticks))
+                                } else { None };
+                                branches.push((fragment, false, false, duration));
+                            }
+                        }
+                    }
+                }
+            } else if else_branch.starts_with('{') {
+                if let Ok((else_body, _)) =
+                    crate::source::java::extract_balanced(else_branch, 0, '{', '}') {
+                    let effect_constructor = crate::regex_cache::cached_regex(&format!(
+                        r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)",
+                        regex::escape(effect_field)
+                    )).ok();
+                    let duration = if add_effect_call.is_match(&else_body) {
+                        effect_constructor.and_then(|pattern| pattern.captures(&else_body))
+                            .and_then(|capture| capture.get(1))
+                            .and_then(|value| value.as_str().parse::<u32>().ok())
+                            .filter(|ticks| (1..=72_000).contains(ticks))
+                    } else { None };
+                    branches.push((else_body, false, false, duration));
+                }
+            }
+        }
+
+        for (fragment, required_present, consume, apply_duration) in branches {
+            let Some(call) = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(")
+                .ok().and_then(|pattern| pattern.find(&fragment)) else { continue; };
+            let Some(call_open) = call.end().checked_sub(1) else { continue; };
+            let Ok((arguments, _)) =
+                crate::source::java::extract_balanced(&fragment, call_open, '(', ')') else { continue; };
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let Some(divisor) = arguments.get(2)
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                .filter(|value| *value > 0) else { continue; };
+            let multiplier = parse_multiplier(&arguments);
+            effect_conditional_rules.push(ProjectileImpactRule {
+                form: 0, divisor, multiplier,
+                true_damage_multiplier: None, upgraded_true_damage_multiplier: None,
+                damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
+                attacker_min_fraction: None, attacker_max_fraction: None,
+                target_min_fraction: None, target_max_fraction: None,
+                target_effect: Some(effect_id.clone()),
+                target_effect_required: Some(required_present),
+                consume_target_effect: consume,
+                apply_target_effect_duration: apply_duration,
+            });
+        }
+    }
+
     let mut rules = Vec::new();
     if body.contains("getForm") {
         // Shared color projectiles keep one impact rule per form. The item-use
@@ -576,6 +684,8 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
                 damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
                 attacker_min_fraction: None, attacker_max_fraction: None,
                 target_min_fraction: None, target_max_fraction: None,
+                target_effect: None, target_effect_required: None,
+                consume_target_effect: false, apply_target_effect_duration: None,
             };
             let condition = parse_health_conditions(case_body);
             rule.attacker_min_fraction = condition.attacker_health_min_fraction;
@@ -585,6 +695,9 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
             rules.push(rule);
         }
     } else {
+        if !effect_conditional_rules.is_empty() {
+            rules.extend(effect_conditional_rules);
+        } else {
         // Single-form projectiles use the same source-backed damage rules. This
         // covers ordinary thrown weapons as well as conditional true-damage shots.
         let true_call = crate::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
@@ -627,6 +740,8 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
                 attacker_max_fraction: conditions.attacker_health_max_fraction,
                 target_min_fraction: conditions.target_health_min_fraction,
                 target_max_fraction: conditions.target_health_max_fraction,
+                target_effect: None, target_effect_required: None,
+                consume_target_effect: false, apply_target_effect_duration: None,
             });
         }
 
@@ -651,7 +766,10 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
                 attacker_max_fraction: conditions.attacker_health_max_fraction,
                 target_min_fraction: conditions.target_health_min_fraction,
                 target_max_fraction: conditions.target_health_max_fraction,
+                target_effect: None, target_effect_required: None,
+                consume_target_effect: false, apply_target_effect_duration: None,
             });
+        }
         }
     }
     if rules.is_empty() && return_behavior.is_none() { return None; }
@@ -1485,8 +1603,15 @@ pub fn port_to_neoforge(
     // their own generated classes and should not be pointed at a launcher class
     // that would conflict with their specialized constructor.
     let launchable_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
+    let mut projectile_effect_registry_names =
+        crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
+    for registry_name in projectile_effect_registry_names.values_mut() {
+        if !registry_name.contains(':') {
+            *registry_name = format!("{target_mod_id}:{registry_name}");
+        }
+    }
     let mut native_projectile_records = collect_native_projectiles(
-        &projectile_sources, &equipment, &launchable_item_ids
+        &projectile_sources, &equipment, &launchable_item_ids, &projectile_effect_registry_names
     );
     for projectile in &mut native_projectile_records {
         projectile.source_path = prepared.display_source_path(&projectile.source_path);
@@ -5631,6 +5756,7 @@ fn collect_native_projectiles(
     sources: &[ProjectileSource],
     equipment: &[EquipmentSource],
     launchable_item_ids: &BTreeSet<String>,
+    effect_registry_names: &BTreeMap<String, String>,
 ) -> Vec<ProjectileRecord> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
@@ -5677,7 +5803,7 @@ fn collect_native_projectiles(
             source_path: source.source_path.clone(),
             bound_item: bound_items.first().cloned(),
             bound_items,
-            impact: projectile_impact_profile(&source.source_text),
+            impact: projectile_impact_profile_with_effects(&source.source_text, effect_registry_names),
         });
     }
     records.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
@@ -6096,7 +6222,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             .map(|class| format!("\"{}\"", class.replace('\\', "").replace('"', "")))
             .collect::<Vec<_>>().join(", ");
         format!(
-            "        new ImpactRule({}, {}, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {})",
+            "        new ImpactRule({}, {}, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {}, {}, {}, {}, {})",
             rule.form,
             rule.divisor,
             rule.multiplier,
@@ -6106,23 +6232,44 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             nullable(rule.attacker_min_fraction),
             nullable(rule.attacker_max_fraction),
             nullable(rule.target_min_fraction),
-            nullable(rule.target_max_fraction)
+            nullable(rule.target_max_fraction),
+            rule.target_effect.as_ref().map(|value| java_string_literal(value))
+                .unwrap_or_else(|| "null".to_owned()),
+            rule.target_effect_required.map(|value| value.to_string())
+                .unwrap_or_else(|| "null".to_owned()),
+            rule.consume_target_effect,
+            rule.apply_target_effect_duration.unwrap_or(0)
         )
     }).collect::<Vec<_>>().join(",\n");
 
-    let true_damage_call = if profile.boost_negative_effects_on_hit {
-        r#"                var damageResult = CombatDamage.dealTrueDamage(
+    let has_success_actions = profile.boost_negative_effects_on_hit || profile.rules.iter().any(|rule| {
+        rule.consume_target_effect || rule.apply_target_effect_duration.is_some()
+    });
+    let mut success_actions = String::new();
+    if profile.rules.iter().any(|rule| rule.consume_target_effect) {
+        success_actions.push_str("                    if (rule.consumeTargetEffect() && targetEffect != null) target.removeEffect(targetEffect);\n");
+    }
+    if profile.rules.iter().any(|rule| rule.apply_target_effect_duration.is_some()) {
+        success_actions.push_str("                    if (rule.applyTargetEffectDuration() > 0 && targetEffect != null) target.addEffect(new MobEffectInstance(targetEffect, rule.applyTargetEffectDuration(), 0));\n");
+    }
+    if profile.boost_negative_effects_on_hit {
+        success_actions.push_str("                    boostNegativeEffects(target);\n");
+    }
+    let true_damage_call = if has_success_actions {
+        format!(r#"                var damageResult = CombatDamage.dealTrueDamage(
                     this, target, target.getMaxHealth() * fraction, rule.damageClasses()
                 );
-                if (damageResult.didSuccessfulHit()) boostNegativeEffects(target);"#.to_owned()
+                if (damageResult.didSuccessfulHit()) {{
+{success_actions}                }}"#)
     } else {
         "                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());".to_owned()
     };
-    let max_health_call = if profile.boost_negative_effects_on_hit {
-        r#"                var damageResult = CombatDamage.dealMaxHealthDamage(
+    let max_health_call = if has_success_actions {
+        format!(r#"                var damageResult = CombatDamage.dealMaxHealthDamage(
                     this, target, rule.divisor(), rule.multiplier(), rule.damageClasses()
                 );
-                if (damageResult.didSuccessfulHit()) boostNegativeEffects(target);"#.to_owned()
+                if (damageResult.didSuccessfulHit()) {{
+{success_actions}                }}"#)
     } else {
         "                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());".to_owned()
     };
@@ -6189,7 +6336,9 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     };
     format!(r#"    private record ImpactRule(int form, int divisor, float multiplier,
         Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
-        Float attackerMin, Float attackerMax, Float targetMin, Float targetMax) {{}}
+        Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
+        String targetEffect, Boolean targetEffectRequired, boolean consumeTargetEffect,
+        int applyTargetEffectDuration) {{}}
 
     private static final java.util.List<ImpactRule> IMPACT_RULES = java.util.List.of(
 {rules}
@@ -6206,6 +6355,16 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             if (rule.attackerMax() != null && attackerRatio > rule.attackerMax()) continue;
             if (rule.targetMin() != null && targetRatio < rule.targetMin()) continue;
             if (rule.targetMax() != null && targetRatio > rule.targetMax()) continue;
+            net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> targetEffect = null;
+            if (rule.targetEffect() != null) {{
+                var effectHolder = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolder(
+                    net.minecraft.resources.ResourceLocation.parse(rule.targetEffect())
+                );
+                if (effectHolder.isEmpty()) continue;
+                targetEffect = effectHolder.get();
+            }}
+            if (rule.targetEffectRequired() != null
+                && (targetEffect == null || target.hasEffect(targetEffect) != rule.targetEffectRequired())) continue;
             if (rule.trueDamageMultiplier() != null) {{
                 float fraction = rule.upgradedTrueDamageMultiplier() != null && this.getUpgraded()
                     ? rule.upgradedTrueDamageMultiplier() : rule.trueDamageMultiplier();
@@ -6240,6 +6399,8 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
         if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
             imports.push_str("import java.util.ArrayList;\nimport net.minecraft.world.effect.MobEffectCategory;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+        } else if projectile.impact.as_ref().is_some_and(|profile| profile.rules.iter().any(|rule| rule.apply_target_effect_duration.is_some())) {
+            imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
         }
         if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
             imports.push_str(&format!("import {package}.registry.ModItems;\n"));
@@ -11912,6 +12073,52 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn recovers_effect_consumption_and_application_for_projectile_damage_branches() {
+        let source = r#"
+            class EntityConditionalShockProjectile {
+                protected void func_70184_a(RayTraceResult result) {
+                    EntityLivingBase hit = (EntityLivingBase) result.field_72308_g;
+                    if (hit.func_70644_a(PotionInit.SHOCKED)) {
+                        if (IMaxAttack.dealMaxHealth(this, hit, 4, 5.0F).didSuccessfulHit()) {
+                            hit.func_184589_d(PotionInit.SHOCKED);
+                        }
+                    } else if (IMaxAttack.dealMaxHealth(this, hit, 4, 3.0F).didSuccessfulHit()) {
+                        hit.func_70690_d(new PotionEffect(PotionInit.SHOCKED, 100));
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeMap::from([
+            ("SHOCKED".to_owned(), "lis:shocked".to_owned()),
+        ]);
+        let impact = projectile_impact_profile_with_effects(source, &effects).unwrap();
+        assert_eq!(impact.rules.len(), 2);
+        let consumed = impact.rules.iter().find(|rule| rule.target_effect_required == Some(true)).unwrap();
+        assert_eq!(consumed.divisor, 4);
+        assert_eq!(consumed.multiplier, 5.0);
+        assert!(consumed.consume_target_effect);
+        let applied = impact.rules.iter().find(|rule| rule.target_effect_required == Some(false)).unwrap();
+        assert_eq!(applied.divisor, 4);
+        assert_eq!(applied.multiplier, 3.0);
+        assert_eq!(applied.apply_target_effect_duration, Some(100));
+
+        let projectile = ProjectileRecord {
+            id: "conditional_shock".into(),
+            class_name: "EntityConditionalShockProjectile".into(),
+            source_path: "EntityConditionalShockProjectile.java".into(),
+            bound_item: Some("conditional_shock".into()),
+            bound_items: vec!["conditional_shock".into()],
+            impact: Some(impact),
+        };
+        let java = generate_projectile_impact_methods(&projectile);
+        assert!(java.contains("target.hasEffect(targetEffect)"));
+        assert!(java.contains("target.removeEffect(targetEffect)"));
+        assert!(java.contains("new MobEffectInstance(targetEffect, rule.applyTargetEffectDuration(), 0)"));
+        assert!(java.contains("damageResult.didSuccessfulHit()"));
+        assert!(java.contains("lis:shocked"));
+    }
+
+    #[test]
     fn recovers_conditional_true_and_max_health_projectile_damage() {
         let source = r#"
             protected void func_70184_a(RayTraceResult result) {
@@ -11966,6 +12173,8 @@ mod projectile_impact_tests {
                     damage_classes: Vec::new(),
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
                     target_min_fraction: None, target_max_fraction: None,
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
                 }],
             }),
         };
@@ -11991,6 +12200,8 @@ mod projectile_impact_tests {
                     damage_classes: Vec::new(),
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
                     target_min_fraction: None, target_max_fraction: None,
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
                 },
                 ProjectileImpactRule {
                     form: 1, divisor: 20, multiplier: 6.0,
@@ -11999,6 +12210,8 @@ mod projectile_impact_tests {
                     damage_classes: Vec::new(),
                     attacker_min_fraction: None, attacker_max_fraction: None,
                     target_min_fraction: None, target_max_fraction: Some(0.5),
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
                 },
             ],
         };
