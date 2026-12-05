@@ -195,6 +195,8 @@ pub struct NativeRightClickTrueDamageRule {
     pub ray_tolerance: f32,
     pub cooldown_ticks: u32,
     pub target_players_only: bool,
+    #[serde(default)]
+    pub track_players_while_held: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1969,6 +1971,15 @@ fn source_right_click_true_damage_rule(
                 .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
         }).unwrap_or(0);
         let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+        let packet_update = Regex::new(
+            r"(?is)\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*Update\s*\("
+        ).ok();
+        let track_players_while_held = source_method_bodies(&source).iter().any(|(name, body)| {
+            name.eq_ignore_ascii_case("heldTick")
+                && player_loop.is_match(body)
+                && body.contains("sendToPlayer")
+                && packet_update.as_ref().is_some_and(|regex| regex.is_match(body))
+        });
         return Some(NativeRightClickTrueDamageRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
@@ -1977,6 +1988,7 @@ fn source_right_click_true_damage_rule(
             ray_tolerance: tolerance,
             cooldown_ticks,
             target_players_only: true,
+            track_players_while_held,
         });
     }
     None
@@ -4484,9 +4496,10 @@ pub fn generate_right_click_true_damage_java(
     rules: &[NativeRightClickTrueDamageRule],
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {})",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {}, {})",
         rule.registry_name.replace('"', "").replace('\\', ""),
-        rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks
+        rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks,
+        rule.track_players_while_held
     )).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
@@ -4510,7 +4523,7 @@ public final class RightClickTrueDamage {{
     );
 
     private record Rule(ResourceLocation item, float multiplier, double range,
-        float tolerance, int cooldownTicks) {{}}
+        float tolerance, int cooldownTicks, boolean trackPlayersWhileHeld) {{}}
 
     private RightClickTrueDamage() {{}}
 
@@ -4551,6 +4564,224 @@ public final class RightClickTrueDamage {{
         } else {
             entries
         }
+    )
+}
+
+pub fn generate_headhunter_tracker_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeRightClickTrueDamageRule],
+) -> String {
+    let items = rules.iter().filter(|rule| rule.track_players_while_held)
+        .map(|rule| format!(
+            "ResourceLocation.fromNamespaceAndPath({}, {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name)
+        ))
+        .collect::<Vec<_>>().join(", ");
+    format!(r#"package {package}.combat;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import {package}.NeoForgeMod;
+
+/** Server-side location feed for source-detected held player trackers. */
+public final class HeadHunterTracker {{
+    private static final java.util.List<ResourceLocation> TRACKER_ITEMS = java.util.List.of(
+        {items}
+    );
+    private static final Map<UUID, Marker> POSITIONS = new ConcurrentHashMap<>();
+
+    public record Marker(String name, double x, double y, double z) {{}}
+
+    public record PositionPayload(String playerUuid, String playerName,
+        double x, double y, double z, boolean clear) implements CustomPacketPayload {{
+        public static final CustomPacketPayload.Type<PositionPayload> TYPE =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(
+                "{mod_id}", "headhunter_position"
+            ));
+        public static final StreamCodec<ByteBuf, PositionPayload> STREAM_CODEC =
+            StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, PositionPayload::playerUuid,
+                ByteBufCodecs.STRING_UTF8, PositionPayload::playerName,
+                ByteBufCodecs.DOUBLE, PositionPayload::x,
+                ByteBufCodecs.DOUBLE, PositionPayload::y,
+                ByteBufCodecs.DOUBLE, PositionPayload::z,
+                ByteBufCodecs.BOOL, PositionPayload::clear,
+                PositionPayload::new
+            );
+
+        @Override
+        public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {{
+            return TYPE;
+        }}
+    }}
+
+    private HeadHunterTracker() {{}}
+
+    public static Map<UUID, Marker> positions() {{
+        return Map.copyOf(POSITIONS);
+    }}
+
+    public static void handle(PositionPayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> {{
+            if (payload.clear()) {{
+                POSITIONS.clear();
+            }} else {{
+                try {{
+                    POSITIONS.put(UUID.fromString(payload.playerUuid()),
+                        new Marker(payload.playerName(), payload.x(), payload.y(), payload.z()));
+                }} catch (IllegalArgumentException ignored) {{
+                    // Ignore malformed or stale player identifiers.
+                }}
+            }}
+        }});
+    }}
+
+    private static boolean holdsTracker(Player player) {{
+        return isTracker(player.getMainHandItem()) || isTracker(player.getOffhandItem());
+    }}
+
+    private static boolean isTracker(ItemStack stack) {{
+        if (stack.isEmpty()) return false;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return id != null && TRACKER_ITEMS.contains(id);
+    }}
+
+    @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+    public static final class PayloadRegistration {{
+        private PayloadRegistration() {{}}
+
+        @SubscribeEvent
+        public static void register(RegisterPayloadHandlersEvent event) {{
+            PayloadRegistrar registrar = event.registrar("1");
+            registrar.playToClient(PositionPayload.TYPE, PositionPayload.STREAM_CODEC,
+                HeadHunterTracker::handle);
+        }}
+    }}
+
+    @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+    public static final class ServerEvents {{
+        private ServerEvents() {{}}
+
+        @SubscribeEvent
+        public static void onPlayerTick(PlayerTickEvent.Post event) {{
+            if (!(event.getEntity() instanceof ServerPlayer viewer) || !holdsTracker(viewer)) return;
+            if (viewer.tickCount % 4 != 0 || viewer.getServer() == null) return;
+            PacketDistributor.sendToPlayer(viewer,
+                new PositionPayload("", "", 0.0D, 0.0D, 0.0D, true));
+            for (ServerPlayer target : viewer.getServer().getPlayerList().getPlayers()) {{
+                if (target == viewer) continue;
+                PacketDistributor.sendToPlayer(viewer, new PositionPayload(
+                    target.getUUID().toString(), target.getGameProfile().getName(),
+                    target.getX(), target.getY(), target.getZ(), false
+                ));
+            }}
+        }}
+    }}
+}}
+"#,
+        items=if items.is_empty() { "        // No tracked items.".to_owned() } else { items }
+    )
+}
+
+pub fn generate_headhunter_tracker_client_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeRightClickTrueDamageRule],
+) -> String {
+    let items = rules.iter().filter(|rule| rule.track_players_while_held)
+        .map(|rule| format!(
+            "ResourceLocation.fromNamespaceAndPath({}, {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name)
+        ))
+        .collect::<Vec<_>>().join(", ");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import {package}.NeoForgeMod;
+
+/** Compact directional HUD for players reported by the held tracker. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
+public final class HeadHunterTrackerClient {{
+    private static final List<ResourceLocation> TRACKER_ITEMS = List.of(
+        {items}
+    );
+
+    private HeadHunterTrackerClient() {{}}
+
+    private static boolean holdsTracker(Player player) {{
+        return isTracker(player.getMainHandItem()) || isTracker(player.getOffhandItem());
+    }}
+
+    private static boolean isTracker(ItemStack stack) {{
+        if (stack.isEmpty()) return false;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return id != null && TRACKER_ITEMS.contains(id);
+    }}
+
+    @SubscribeEvent
+    public static void render(RenderGuiEvent.Post event) {{
+        Minecraft minecraft = Minecraft.getInstance();
+        Player viewer = minecraft.player;
+        if (viewer == null) return;
+        if (!holdsTracker(viewer)) return;
+
+        var graphics = event.getGuiGraphics();
+        int width = graphics.guiWidth();
+        int height = graphics.guiHeight();
+        int centerX = width / 2;
+        int centerY = height / 2;
+        int index = 0;
+        for (HeadHunterTracker.Marker marker : HeadHunterTracker.positions().values()) {{
+            double dx = marker.x() - viewer.getX();
+            double dy = marker.y() + 1.0D - viewer.getEyeY();
+            double dz = marker.z() - viewer.getZ();
+            double horizontal = Math.sqrt(dx * dx + dz * dz);
+            double distance = Math.sqrt(horizontal * horizontal + dy * dy);
+            float bearing = (float)Math.toDegrees(Math.atan2(-dx, dz));
+            float relativeYaw = Mth.wrapDegrees(bearing - viewer.getYRot());
+            float elevation = (float)Math.toDegrees(Math.atan2(dy, Math.max(0.001D, horizontal)));
+            float relativePitch = Mth.wrapDegrees(elevation - viewer.getXRot());
+            int x = centerX + (int)(Math.sin(Math.toRadians(relativeYaw)) * (width * 0.44D));
+            int y = centerY - (int)(Math.sin(Math.toRadians(relativePitch)) * (height * 0.38D));
+            String label = "◎ " + marker.name() + "  " + Math.round(distance) + "m";
+            x = Mth.clamp(x, 2, Math.max(2, width - minecraft.font.width(label) - 2));
+            y = Mth.clamp(y + index++ * 9, 2, Math.max(2, height - 10));
+            graphics.drawString(minecraft.font, label, x, y, 0xFFFF5555, true);
+        }}
+    }}
+}}
+"#,
+        items=if items.is_empty() { "        // No tracked items.".to_owned() } else { items }
     )
 }
 
@@ -4982,6 +5213,17 @@ pub fn write_native_combat(
         java_root.join("RightClickTrueDamage.java"),
         generate_right_click_true_damage_java(package, mod_id, &plan.right_click_true_damage_items),
     )?;
+
+    if plan.right_click_true_damage_items.iter().any(|rule| rule.track_players_while_held) {
+        fs::write(
+            java_root.join("HeadHunterTracker.java"),
+            generate_headhunter_tracker_java(package, mod_id, &plan.right_click_true_damage_items),
+        )?;
+        fs::write(
+            java_root.join("HeadHunterTrackerClient.java"),
+            generate_headhunter_tracker_client_java(package, mod_id, &plan.right_click_true_damage_items),
+        )?;
+    }
 
     fs::write(
         java_root.join("RightClickMaxHealth.java"),
@@ -7255,6 +7497,15 @@ mod tests {
                     return ActionResult.newResult(EnumActionResult.SUCCESS, stack);
                 }
                 protected int getCooldown() { return 1000; }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (!player.world.isRemote) {
+                        for (EntityPlayer other : player.world.getPlayerList().getPlayers()) {
+                            if (other != player) {
+                                packetHandler.sendToPlayer(player, new PacketHeadHunterUpdate(other));
+                            }
+                        }
+                    }
+                }
             }
         "#;
         let input = NativeHeldItemReductionInput {
@@ -7271,6 +7522,7 @@ mod tests {
         assert_eq!(rule.ray_tolerance,0.3);
         assert_eq!(rule.cooldown_ticks,20);
         assert!(rule.target_players_only);
+        assert!(rule.track_players_while_held);
 
         let java = generate_right_click_true_damage_java("com.example","example",&rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
@@ -7279,6 +7531,15 @@ mod tests {
         assert!(java.contains("player.getLookAngle().scale(rule.range())"));
         assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()"));
         assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
+        assert!(java.contains("boolean trackPlayersWhileHeld"));
+        let tracker = generate_headhunter_tracker_java("com.example", "example", &rules);
+        assert!(tracker.contains("PositionPayload"));
+        assert!(tracker.contains("PacketDistributor.sendToPlayer"));
+        assert!(tracker.contains("PlayerTickEvent.Post"));
+        assert!(tracker.contains("headhunter_position"));
+        let client = generate_headhunter_tracker_client_java("com.example", "example", &rules);
+        assert!(client.contains("RenderGuiEvent.Post"));
+        assert!(client.contains("marker.name()"));
     }
 
     #[test]
