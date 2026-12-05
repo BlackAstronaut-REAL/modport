@@ -11963,7 +11963,7 @@ mod projectile_impact_tests {
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
                     form: 0, divisor: 20, multiplier: 3.0,
-                    attacker_min_fraction:true_damage_multiplier: None,
+                    true_damage_multiplier: None,
                     upgraded_true_damage_multiplier: None,
                     damage_classes: Vec::new(),
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
@@ -11988,7 +11988,7 @@ mod projectile_impact_tests {
             rules: vec![
                 ProjectileImpactRule {
                     form: 0, divisor: 5, multiplier: 2.0,
-                    attacker_min_fraction:true_damage_multiplier: None,
+                    true_damage_multiplier: None,
                     upgraded_true_damage_multiplier: None,
                     damage_classes: Vec::new(),
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
@@ -11996,7 +11996,7 @@ mod projectile_impact_tests {
                 },
                 ProjectileImpactRule {
                     form: 1, divisor: 20, multiplier: 6.0,
-                    attacker_min_fraction:true_damage_multiplier: None,
+                    true_damage_multiplier: None,
                     upgraded_true_damage_multiplier: None,
                     damage_classes: Vec::new(),
                     attacker_min_fraction: None, attacker_max_fraction: None,
