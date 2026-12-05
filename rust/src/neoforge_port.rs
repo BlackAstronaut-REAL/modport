@@ -344,6 +344,7 @@ struct ProjectileImpactRule {
 struct ProjectileImpactProfile {
     area_radius: Option<f32>,
     rules: Vec<ProjectileImpactRule>,
+    boost_negative_effects_on_hit: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -370,53 +371,13 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
     let (body, _) = crate::source::java::extract_balanced(
         &source, body_open, '{', '}'
     ).ok()?;
-    if body.contains("dealTrueDamage") && !body.contains("getForm") {
-        let call_pattern = crate::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
-        let call = call_pattern.find(&body)?;
-        let open = call.end().checked_sub(1)?;
-        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
-        let arguments = crate::source::java::split_top_level(&arguments, ',');
-        let amount = arguments.get(2)?;
-        let maximum_health = crate::regex_cache::cached_regex(
-            r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
-        ).ok()?.captures(amount)?;
-        let (fallback_value, upgraded_value) = if amount.contains('?') {
-            let captures = crate::regex_cache::cached_regex(
-                r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
-            ).ok()?.captures(amount)?;
-            (captures.get(2)?.as_str(), Some(captures.get(1)?.as_str()))
-        } else {
-            (maximum_health.get(1)?.as_str(), None)
-        };
-        let fallback_multiplier = fallback_value.parse::<f32>().ok()
-            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
-        let upgraded_multiplier = upgraded_value.and_then(|value| value.parse::<f32>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0);
-        let damage_classes = arguments.get(3).map(|value| {
-            crate::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
-                .map(|regex| regex.captures_iter(value)
-                    .filter_map(|capture| capture.get(1).map(|part| part.as_str().to_owned()))
-                    .collect::<Vec<_>>())
-                .unwrap_or_default()
-        }).unwrap_or_default();
-        let rule = ProjectileImpactRule {
-            form: 0,
-            divisor: 1,
-            multiplier: 1.0,
-            true_damage_multiplier: Some(fallback_multiplier),
-            upgraded_true_damage_multiplier: upgraded_multiplier,
-            damage_classes,
-            attacker_min_fraction: None,
-            attacker_max_fraction: None,
-            target_min_fraction: None,
-            target_max_fraction: None,
-        };
-        return Some(ProjectileImpactProfile { area_radius: None, rules: vec![rule] });
-    }
-    if !body.contains("getForm") || !body.contains("dealMaxHealth") {
-        return None;
-    }
 
+    let has_any = |needles: &[&str]| needles.iter().any(|needle| body.contains(*needle));
+    let boost_negative_effects_on_hit = has_any(&["getActiveEffects", "func_70651_bq"])
+        && has_any(&["negativeLostEffect", "isBadEffect", "func_76398_f"])
+        && has_any(&["getAmplifier", "func_76458_c"])
+        && has_any(&["getDuration", "func_76459_b"])
+        && has_any(&["addEffect", "addPotionEffect", "func_70690_d"]);
     let area_radius = if body.contains("func_72872_a") {
         crate::regex_cache::cached_regex(
             r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
@@ -426,67 +387,198 @@ fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfil
             .filter(|radius| radius.is_finite() && *radius > 0.0 && *radius <= 128.0)
     } else { None };
 
-    let cases = crate::regex_cache::cached_regex(
-        r"(?is)\bcase\s+(\d+)\s*:(.*?)(?=\bcase\s+\d+\s*:|\bdefault\s*:|$)"
-    ).ok()?;
-    let damage_call = crate::regex_cache::cached_regex(
-        r"(?is)\bdealMaxHealth\s*\("
-    ).ok()?;
-    let condition = crate::regex_cache::cached_regex(
-        r"(?is)\b(attacker|target)\s*\.\s*func_110143_aJ\s*\(\s*\)\s*(>=|<=)\s*(?:(\d+(?:\.\d+)?)\s*[fF]?\s*\*\s*\(\s*(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)|(?:attacker|target)\s*\.\s*func_110138_aP\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?))"
-    ).ok()?;
-    let mut rules = Vec::new();
-    for case in cases.captures_iter(&body) {
-        let form = case.get(1)?.as_str().parse::<u8>().ok()?;
-        let case_body = case.get(2)?.as_str();
-        let Some(call) = damage_call.find(case_body) else { continue; };
-        let call_open = call.end().checked_sub(1)?;
-        let (arguments, _) = crate::source::java::extract_balanced(
-            case_body, call_open, '(', ')'
-        ).ok()?;
-        let arguments = crate::source::java::split_top_level(&arguments, ',');
-        let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
-            .filter(|value| *value > 0)?;
-        let multiplier = arguments.get(3).map(|argument| {
-            let number = crate::regex_cache::cached_regex(r"(?is)(\d+(?:\.\d+)?)\s*[fFdD]?")
-                .ok().and_then(|regex| regex.find(argument))
-                .and_then(|matched| matched.as_str().trim_end_matches(|ch: char| matches!(ch, 'f'|'F'|'d'|'D')).parse::<f32>().ok())
+    let parse_damage_classes = |arguments: &[String], preferred: usize| -> Vec<String> {
+        let candidate = arguments.get(preferred).or_else(|| arguments.get(preferred.saturating_sub(1)));
+        candidate.and_then(|value| {
+            crate::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
+                .map(|regex| regex.captures_iter(value)
+                    .filter_map(|capture| capture.get(1).map(|part| part.as_str().to_owned()))
+                    .collect::<Vec<_>>())
+        }).unwrap_or_default()
+    };
+    let parse_multiplier = |arguments: &[String]| -> f32 {
+        arguments.get(3)
+            .and_then(|argument| crate::regex_cache::cached_regex(
+                r"(?is)(\d+(?:\.\d+)?)\s*[fFdD]?"
+            ).ok().and_then(|regex| regex.captures(argument)))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 1000.0)
+            .unwrap_or(1.0)
+    };
+    let parse_health_conditions = |fragment: &str| -> NativeMaxHealthAttackHealthConditions {
+        let mut conditions = NativeMaxHealthAttackHealthConditions::default();
+        let Ok(pattern) = regex::Regex::new(
+            r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d+)?)\s*[fFdD]?\s*\*\s*\(?\s*(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)?|(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?|(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?)"
+        ) else { return conditions; };
+        for capture in pattern.captures_iter(fragment) {
+            let (Some(subject), Some(operator), Some(max_subject)) =
+                (capture.get(1), capture.get(2), capture.get(1)) else { continue; };
+            let _ = max_subject;
+            let coefficient = capture.get(3)
+                .and_then(|value| value.as_str().parse::<f32>().ok())
                 .unwrap_or(1.0);
-            number
-        }).unwrap_or(1.0);
-        let mut rule = ProjectileImpactRule {
-            form, divisor, multiplier,
-            true_damage_multiplier: None,
-            upgraded_true_damage_multiplier: None,
-            damage_classes: Vec::new(),
-            attacker_min_fraction: None, attacker_max_fraction: None,
-            target_min_fraction: None, target_max_fraction: None,
-        };
-        if let Some(capture) = condition.captures(case_body) {
-            let actor = capture.get(1)?.as_str();
-            let comparator = capture.get(2)?.as_str();
-            let numerator = capture.get(3).and_then(|v| v.as_str().parse::<f32>().ok()).unwrap_or(1.0);
-            let denominator = capture.get(4).or_else(|| capture.get(5))?
-                .as_str().parse::<f32>().ok()?;
-            if denominator > 0.0 {
-                let fraction = numerator / denominator;
-                match (actor, comparator) {
-                    ("attacker", ">=") => rule.attacker_min_fraction = Some(fraction),
-                    ("attacker", "<=") => rule.attacker_max_fraction = Some(fraction),
-                    ("target", ">=") => rule.target_min_fraction = Some(fraction),
-                    ("target", "<=") => rule.target_max_fraction = Some(fraction),
-                    _ => {}
-                }
+            let fraction = if let Some(denominator) = capture.get(4).or_else(|| capture.get(5)) {
+                denominator.as_str().parse::<f32>().ok()
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .map(|value| coefficient / value)
+            } else {
+                capture.get(6).and_then(|value| value.as_str().parse::<f32>().ok())
+                    .map(|value| coefficient * value)
+            };
+            let Some(fraction) = fraction.filter(|value| value.is_finite() && (0.0..=2.0).contains(value)) else {
+                continue;
+            };
+            let minimum = matches!(operator.as_str(), ">=" | ">");
+            match (subject.as_str(), minimum) {
+                ("attacker", true) => conditions.attacker_health_min_fraction = Some(
+                    conditions.attacker_health_min_fraction.unwrap_or(0.0).max(fraction)
+                ),
+                ("attacker", false) => conditions.attacker_health_max_fraction = Some(
+                    conditions.attacker_health_max_fraction.unwrap_or(2.0).min(fraction)
+                ),
+                ("target", true) => conditions.target_health_min_fraction = Some(
+                    conditions.target_health_min_fraction.unwrap_or(0.0).max(fraction)
+                ),
+                ("target", false) => conditions.target_health_max_fraction = Some(
+                    conditions.target_health_max_fraction.unwrap_or(2.0).min(fraction)
+                ),
+                _ => {}
             }
         }
-        rules.push(rule);
+        conditions
+    };
+    let invert_conditions = |mut value: NativeMaxHealthAttackHealthConditions| {
+        let attacker_min = value.attacker_health_min_fraction;
+        let attacker_max = value.attacker_health_max_fraction;
+        let target_min = value.target_health_min_fraction;
+        let target_max = value.target_health_max_fraction;
+        value.attacker_health_min_fraction = attacker_max
+            .map(|fraction| (fraction + 0.000001).min(2.0));
+        value.attacker_health_max_fraction = attacker_min
+            .map(|fraction| (fraction - 0.000001).max(0.0));
+        value.target_health_min_fraction = target_max
+            .map(|fraction| (fraction + 0.000001).min(2.0));
+        value.target_health_max_fraction = target_min
+            .map(|fraction| (fraction - 0.000001).max(0.0));
+        value
+    };
+
+    let mut rules = Vec::new();
+    if body.contains("getForm") {
+        // Shared color projectiles keep one impact rule per form. The item-use
+        // adapter selects the form from the registering item's own registry ID.
+        let cases = crate::regex_cache::cached_regex(
+            r"(?is)\bcase\s+(\d+)\s*:(.*?)(?=\bcase\s+\d+\s*:|\bdefault\s*:|$)"
+        ).ok()?;
+        let damage_call = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        for case in cases.captures_iter(&body) {
+            let form = case.get(1)?.as_str().parse::<u8>().ok()?;
+            let case_body = case.get(2)?.as_str();
+            let Some(call) = damage_call.find(case_body) else { continue; };
+            let call_open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(
+                case_body, call_open, '(', ')'
+            ).ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
+                .filter(|value| *value > 0)?;
+            let multiplier = parse_multiplier(&arguments);
+            let mut rule = ProjectileImpactRule {
+                form, divisor, multiplier,
+                true_damage_multiplier: None,
+                upgraded_true_damage_multiplier: None,
+                damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
+                attacker_min_fraction: None, attacker_max_fraction: None,
+                target_min_fraction: None, target_max_fraction: None,
+            };
+            let condition = parse_health_conditions(case_body);
+            rule.attacker_min_fraction = condition.attacker_health_min_fraction;
+            rule.attacker_max_fraction = condition.attacker_health_max_fraction;
+            rule.target_min_fraction = condition.target_health_min_fraction;
+            rule.target_max_fraction = condition.target_health_max_fraction;
+            rules.push(rule);
+        }
+    } else {
+        // Single-form projectiles use the same source-backed damage rules. This
+        // covers ordinary thrown weapons as well as conditional true-damage shots.
+        let true_call = crate::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+        let max_call = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        let first_true = true_call.find(&body);
+        let first_max = max_call.find(&body);
+        let shared_conditions = parse_health_conditions(&body);
+
+        if let Some(call) = first_true {
+            let call_open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(&body, call_open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let amount = arguments.get(2)?;
+            let maximum_health = crate::regex_cache::cached_regex(
+                r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+            ).ok()?.captures(amount)?;
+            let (fallback_value, upgraded_value) = if amount.contains('?') {
+                let captures = crate::regex_cache::cached_regex(
+                    r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
+                ).ok()?.captures(amount)?;
+                (captures.get(2)?.as_str(), Some(captures.get(1)?.as_str()))
+            } else {
+                (maximum_health.get(1)?.as_str(), None)
+            };
+            let fallback_multiplier = fallback_value.parse::<f32>().ok()
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
+            let upgraded_multiplier = upgraded_value.and_then(|value| value.parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0);
+            let conditions = if first_max.is_some() && first_max.unwrap().start() < call.start() {
+                invert_conditions(shared_conditions.clone())
+            } else {
+                shared_conditions.clone()
+            };
+            rules.push(ProjectileImpactRule {
+                form: 0, divisor: 1, multiplier: 1.0,
+                true_damage_multiplier: Some(fallback_multiplier),
+                upgraded_true_damage_multiplier: upgraded_multiplier,
+                damage_classes: parse_damage_classes(&arguments, 3),
+                attacker_min_fraction: conditions.attacker_health_min_fraction,
+                attacker_max_fraction: conditions.attacker_health_max_fraction,
+                target_min_fraction: conditions.target_health_min_fraction,
+                target_max_fraction: conditions.target_health_max_fraction,
+            });
+        }
+
+        if let Some(call) = first_max {
+            let call_open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(&body, call_open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
+                .filter(|value| *value > 0)?;
+            let multiplier = parse_multiplier(&arguments);
+            let conditions = if first_true.is_some() && first_true.unwrap().start() < call.start() {
+                invert_conditions(shared_conditions.clone())
+            } else {
+                shared_conditions.clone()
+            };
+            rules.push(ProjectileImpactRule {
+                form: 0, divisor, multiplier,
+                true_damage_multiplier: None,
+                upgraded_true_damage_multiplier: None,
+                damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
+                attacker_min_fraction: conditions.attacker_health_min_fraction,
+                attacker_max_fraction: conditions.attacker_health_max_fraction,
+                target_min_fraction: conditions.target_health_min_fraction,
+                target_max_fraction: conditions.target_health_max_fraction,
+            });
+        }
     }
     if rules.is_empty() { return None; }
     rules.sort_by_key(|rule| rule.form);
-    Some(ProjectileImpactProfile { area_radius, rules })
+    Some(ProjectileImpactProfile {
+        area_radius,
+        rules,
+        boost_negative_effects_on_hit,
+    })
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ProjectileLaunchProfile {
     shot_count: u32,
     velocity: f32,
@@ -494,6 +586,8 @@ struct ProjectileLaunchProfile {
     cooldown_ticks: u32,
     weapon_form: Option<u8>,
     upgraded: bool,
+    ammo_tag: Option<String>,
+    maximum_ammo: Option<u32>,
 }
 
 fn parse_projectile_number(value: &str) -> Option<f32> {
@@ -514,6 +608,8 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
         cooldown_ticks: 0,
         weapon_form: None,
         upgraded: false,
+        ammo_tag: None,
+        maximum_ammo: None,
     };
     let Some(method) = crate::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
@@ -562,6 +658,30 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
     profile.upgraded = crate::regex_cache::cached_regex(
         r"(?is)\.setUpgraded\s*\(\s*\)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
+    // Legacy counted projectiles store a finite reserve on the stack, then
+    // decrement it once per use and delete the last item when exhausted.
+    if let Some(initial) = crate::regex_cache::cached_regex(
+        r#"(?is)(?:func_74768_a|putInt)\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#
+    ).ok().and_then(|regex| regex.captures(&body)) {
+        let tag = initial.get(1).map(|value| value.as_str().to_owned());
+        let maximum = initial.get(2).and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=100_000).contains(value));
+        if let (Some(tag), Some(maximum)) = (tag, maximum) {
+            let escaped = regex::escape(&tag);
+            let decrements = crate::regex_cache::cached_regex(&format!(
+                r#"(?is)(?:func_74768_a|putInt)\s*\(\s*"{escaped}"\s*,[\s\S]*?(?:func_74762_e|getInt)\s*\(\s*"{escaped}"\s*\)\s*-\s*1\s*\)"#
+            )).ok().is_some_and(|regex| regex.is_match(&body));
+            let removes_empty_stack = body.contains("func_190918_g(1)")
+                && crate::regex_cache::cached_regex(&format!(
+                    r#"(?is)(?:func_74762_e|getInt)\s*\(\s*"{escaped}"\s*\)\s*(?:==|<=)\s*0"#
+                )).ok().is_some_and(|regex| regex.is_match(&body));
+            if decrements && removes_empty_stack {
+                profile.ammo_tag = Some(tag);
+                profile.maximum_ammo = Some(maximum);
+            }
+        }
+    }
+
 
     let wanted_registry = registry_name.rsplit(':').next().unwrap_or(registry_name);
     if let Some(form) = crate::regex_cache::cached_regex(
@@ -4539,12 +4659,43 @@ fn generate_projectile_launcher_java(
         .flat_map(|line| lore_component_expressions(line))
         .collect();
     let profile = projectile_launch_profile(&item.id, &item.source_text);
+    let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
+    let ammo_import = if has_ammo {
+        "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned()
+    } else { String::new() };
+    let (ammo_setup, ammo_consume, ammo_hover) = if let (Some(tag), Some(maximum)) =
+        (profile.ammo_tag.as_deref(), profile.maximum_ammo) {
+        let tag = tag.replace('\\', "\\\\").replace('"', "\\\"");
+        (
+            format!(r#"            CompoundTag ammoData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!ammoData.contains("{tag}")) ammoData.putInt("{tag}", {maximum});
+            int ammoRemaining = ammoData.getInt("{tag}");
+            if (ammoRemaining <= 0) {{
+                stack.shrink(1);
+                return InteractionResultHolder.fail(stack);
+            }}
+            ammoData.putInt("{tag}", ammoRemaining - 1);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(ammoData));
+            boolean consumeExhaustedStack = ammoRemaining <= 1;
+"#),
+            "            if (consumeExhaustedStack) stack.shrink(1);\n".to_owned(),
+            format!(r#"
+        CompoundTag ammoTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (ammoTooltipData.contains("{tag}")) {{
+            tooltipComponents.add(Component.literal("{tag} Remaining: " + ammoTooltipData.getInt("{tag}"))
+                .withStyle(ChatFormatting.RED));
+        }}
+"#)
+        )
+    } else {
+        (String::new(), String::new(), String::new())
+    };
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
 import {package}.entity.{projectile_class};
 import {package}.registry.ModEntities;
-import net.minecraft.ChatFormatting;
+{ammo_import}import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
@@ -4554,7 +4705,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 public class {class_name} extends Item {{
-"#);
+"#, ammo_import=ammo_import);
     if !components.is_empty() {
         source.push_str("    private static final List<Component> LEGACY_LORE = List.of(\n");
         for (index, component) in components.iter().enumerate() {
@@ -4573,8 +4724,11 @@ public class {class_name} extends Item {{
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
+        if ({cooldown_ticks} > 0 && player.getCooldowns().isOnCooldown(this)) {{
+            return InteractionResultHolder.fail(stack);
+        }}
         if (!level.isClientSide) {{
-            for (int shot = 0; shot < {shot_count}; shot++) {{
+{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
                 {projectile_class} projectile = new {projectile_class}(
                     ModEntities.{entity_field}.get(), player, level
                 );
@@ -4585,7 +4739,7 @@ public class {class_name} extends Item {{
                 );
                 level.addFreshEntity(projectile);
             }}
-            if ({cooldown_ticks} > 0) {{
+{ammo_consume}            if ({cooldown_ticks} > 0) {{
                 player.getCooldowns().addCooldown(this, {cooldown_ticks});
             }}
         }}
@@ -4596,10 +4750,12 @@ public class {class_name} extends Item {{
         velocity=profile.velocity,
         inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
+        ammo_setup=ammo_setup,
+        ammo_consume=ammo_consume,
         form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default(),
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
-    if !components.is_empty() {
+    if !components.is_empty() || has_ammo {
         source.push_str(r#"
     @Override
     public void appendHoverText(
@@ -4609,9 +4765,12 @@ public class {class_name} extends Item {{
         Item.TooltipFlag tooltipFlag
     ) {
         super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
-        tooltipComponents.addAll(LEGACY_LORE);
-    }
 "#);
+        if !components.is_empty() {
+            source.push_str("        tooltipComponents.addAll(LEGACY_LORE);\n");
+        }
+        source.push_str(&ammo_hover);
+        source.push_str("    }\n");
     }
     source.push_str("}\n");
     source
@@ -5726,6 +5885,47 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             nullable(rule.target_max_fraction)
         )
     }).collect::<Vec<_>>().join(",\n");
+
+    let true_damage_call = if profile.boost_negative_effects_on_hit {
+        r#"                var damageResult = CombatDamage.dealTrueDamage(
+                    this, target, target.getMaxHealth() * fraction, rule.damageClasses()
+                );
+                if (damageResult.didSuccessfulHit()) boostNegativeEffects(target);"#.to_owned()
+    } else {
+        "                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());".to_owned()
+    };
+    let max_health_call = if profile.boost_negative_effects_on_hit {
+        r#"                var damageResult = CombatDamage.dealMaxHealthDamage(
+                    this, target, rule.divisor(), rule.multiplier()
+                );
+                if (damageResult.didSuccessfulHit()) boostNegativeEffects(target);"#.to_owned()
+    } else {
+        "                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());".to_owned()
+    };
+    let boost_method = if profile.boost_negative_effects_on_hit {
+        r#"
+    private static void boostNegativeEffects(LivingEntity target) {
+        for (MobEffectInstance effect : new ArrayList<>(target.getActiveEffects())) {
+            boolean negative = effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL;
+            if (!negative) {
+                try {
+                    Object marker = effect.getEffect().value().getClass()
+                        .getMethod("negativeLostEffect").invoke(effect.getEffect().value());
+                    negative = Boolean.TRUE.equals(marker);
+                } catch (ReflectiveOperationException ignored) {
+                    // Ordinary effects without the legacy negative marker are unchanged.
+                }
+            }
+            if (!negative) continue;
+            target.addEffect(new MobEffectInstance(
+                effect.getEffect(), effect.getDuration() + 100,
+                Math.min(9, effect.getAmplifier() + 1)
+            ));
+        }
+    }
+"#.to_owned()
+    } else { String::new() };
+
     let on_hit = if let Some(radius) = profile.area_radius {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
@@ -5777,15 +5977,19 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             if (rule.trueDamageMultiplier() != null) {{
                 float fraction = rule.upgradedTrueDamageMultiplier() != null && this.getUpgraded()
                     ? rule.upgradedTrueDamageMultiplier() : rule.trueDamageMultiplier();
-                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());
+{true_damage_call}
             }} else {{
-                CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());
+{max_health_call}
             }}
         }}
     }}
 
+{boost_method}
 {on_hit}"#,
         rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
+        true_damage_call=true_damage_call,
+        max_health_call=max_health_call,
+        boost_method=boost_method,
         on_hit=on_hit
     )
 }
@@ -5801,7 +6005,11 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         String::new()
     };
     let impact_import = if projectile.impact.is_some() {
-        format!("import {package}.combat.CombatDamage;\n")
+        let mut imports = format!("import {package}.combat.CombatDamage;\n");
+        if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
+            imports.push_str("import java.util.ArrayList;\nimport net.minecraft.world.effect.MobEffectCategory;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+        }
+        imports
     } else {
         String::new()
     };
@@ -11421,6 +11629,78 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn recovers_single_form_max_health_projectile_and_successful_hit_potion_upgrade() {
+        let knife = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit != null && result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase hit = (EntityLivingBase)result.entityHit;
+                    if (!hit.equals(this.func_85052_h())
+                        && IMaxAttack.dealMaxHealth(this, hit, 5, 2.0F).didSuccessfulHit()) {
+                        for (Potion potion : (List<Potion>)hit.func_70651_bq().stream()
+                            .map(PotionEffect::func_188419_a).collect(Collectors.toList())) {
+                            boolean flag = false;
+                            if (potion instanceof PotionBasic) {
+                                flag = ((PotionBasic)potion).negativeLostEffect();
+                            } else if (potion.func_76398_f()) {
+                                flag = true;
+                            }
+                            if (flag) {
+                                int amplifier = Math.min(9, hit.func_70660_b(potion).func_76458_c() + 1);
+                                int duration = hit.func_70660_b(potion).func_76459_b();
+                                hit.func_70690_d(new PotionEffect(potion, duration + 100, amplifier));
+                            }
+                        }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(knife).unwrap();
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 5);
+        assert_eq!(profile.rules[0].multiplier, 2.0);
+        assert!(profile.boost_negative_effects_on_hit);
+        let projectile = ProjectileRecord {
+            id: "launched_knife".into(),
+            class_name: "EntityLaunchedKnife".into(),
+            source_path: "EntityLaunchedKnife.java".into(),
+            bound_item: Some("knife_gun".into()),
+            bound_items: vec!["knife_gun".into()],
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("damageResult.didSuccessfulHit()"));
+        assert!(java.contains("boostNegativeEffects(target)"));
+        assert!(java.contains("Math.min(9, effect.getAmplifier() + 1)"));
+        assert!(java.contains("effect.getDuration() + 100"));
+        assert!(java.contains("negativeLostEffect"));
+    }
+
+    #[test]
+    fn recovers_conditional_true_and_max_health_projectile_damage() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase target = (EntityLivingBase)result.entityHit;
+                    if (target.func_110143_aJ() <= target.func_110138_aP() * 0.25F) {
+                        IMaxAttack.dealTrueDamage(this, target,
+                            target.func_110138_aP() * 0.5F, Arrays.asList("Darkborn"));
+                    } else {
+                        IMaxAttack.dealMaxHealth(this, target, 2, Arrays.asList("Darkborn"));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.rules.len(), 2);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.5));
+        assert_eq!(profile.rules[0].target_max_fraction, Some(0.25));
+        assert_eq!(profile.rules[0].damage_classes, vec!["Darkborn"]);
+        assert_eq!(profile.rules[1].divisor, 2);
+        assert_eq!(profile.rules[1].target_min_fraction, Some(0.250001));
+        assert_eq!(profile.rules[1].damage_classes, vec!["Darkborn"]);
+    }
+
+    #[test]
     fn generates_area_bomb_impact_runtime_without_block_explosion_damage() {
         let projectile = ProjectileRecord {
             id: "galaxy_bomb".into(),
@@ -11430,6 +11710,7 @@ mod projectile_impact_tests {
             bound_items: vec!["moonglow_galaxy_bomb".into()],
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
+                boost_negative_effects_on_hit: false,
                 rules: vec![ProjectileImpactRule {
                     form: 0, divisor: 20, multiplier: 3.0,
                     attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
@@ -11449,6 +11730,7 @@ mod projectile_impact_tests {
     fn generates_projectile_impact_runtime_for_color_forms() {
         let profile = ProjectileImpactProfile {
             area_radius: None,
+            boost_negative_effects_on_hit: false,
             rules: vec![
                 ProjectileImpactRule {
                     form: 0, divisor: 5, multiplier: 2.0,
@@ -11576,6 +11858,68 @@ mod projectile_launcher_profile_tests {
     }
 
     #[test]
+    fn recovers_finite_projectile_ammo_and_emits_remaining_count_tooltip() {
+        let source = r#"
+            public class ItemCountedLauncher extends ItemCooldown {
+                public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.func_184586_b(hand);
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74768_a("Bombs", 400);
+                    }
+                    EntityGalaxyBomb bomb = new EntityGalaxyBomb(world, player);
+                    bomb.func_184538_a(player, 0, 0, 0.0F, 1.5F, 0.0F);
+                    stack.func_77978_p().func_74768_a("Bombs",
+                        stack.func_77978_p().func_74762_e("Bombs") - 1);
+                    if (stack.func_77978_p().func_74762_e("Bombs") == 0) {
+                        stack.func_190918_g(1);
+                    }
+                    return super.func_77659_a(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let profile = projectile_launch_profile("galaxy_bomb", source);
+        assert_eq!(profile.ammo_tag.as_deref(), Some("Bombs"));
+        assert_eq!(profile.maximum_ammo, Some(400));
+        assert_eq!(profile.cooldown_ticks, 10);
+
+        let item = ItemRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "ItemCountedLauncher".into(),
+            source_path: "ItemCountedLauncher.java".into(),
+            source_text: source.into(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: vec![],
+            projectile_entity: Some("galaxy_bomb".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: vec![],
+        };
+        let projectile = ProjectileRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "EntityGalaxyBomb".into(),
+            source_path: "EntityGalaxyBomb.java".into(),
+            bound_item: Some("galaxy_bomb".into()),
+            bound_items: vec!["galaxy_bomb".into()],
+            impact: None,
+        };
+        let java = generate_projectile_launcher_java(
+            "com.example", "ProjectileLauncherGalaxyBomb", &item, &projectile
+        );
+        assert!(java.contains("ammoData.putInt(\"Bombs\", 400)"));
+        assert!(java.contains("ammoData.putInt(\"Bombs\", ammoRemaining - 1)"));
+        assert!(java.contains("if (consumeExhaustedStack) stack.shrink(1)"));
+        assert!(java.contains("Bombs Remaining: "));
+        assert!(java.contains("isOnCooldown(this)"));
+    }
+
+    #[test]
     fn generated_launcher_uses_source_recovered_multishot_and_cooldown() {
         let source = r#"
             public class ItemInkShotgun extends ItemCooldown {
@@ -11623,6 +11967,7 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("shot < 5"));
         assert!(java.contains("1F, 15F"));
         assert!(java.contains("addCooldown(this, 20)"));
+        assert!(java.contains("isOnCooldown(this)"));
         assert!(java.contains("setWeaponForm(1)"));
     }
 
