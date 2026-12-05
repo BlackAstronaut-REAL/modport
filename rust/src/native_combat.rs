@@ -4926,7 +4926,7 @@ pub fn generate_phantom_blade_ability_java(
     rules: &[NativePhantomBladeRule],
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        r#"        new Rule(ResourceLocation.fromNamespaceAndPath("{mod_id}", "{}"), {}D, {}F, {}, {})"#,
+        r#"        new Rule(ResourceLocation.fromNamespaceAndPath("{mod_id}", "{}"), {}D, {}, {}, {})"#,
         rule.registry_name.replace('\\', "").replace('"', ""),
         rule.range, java_float_literal(rule.ray_tolerance), rule.cooldown_ticks, rule.damage_divisor
     )).collect::<Vec<_>>().join(",\n");
@@ -7608,6 +7608,8 @@ mod tests {
         assert!(java.contains("(float)transfer.size()"));
         assert!(java.contains("traced.addEffect(new MobEffectInstance(effect))"));
         assert!(java.contains("phase_dagger"));
+        assert!(java.contains("), 25D, 0.3F, 10, 10)"), "float literals must have exactly one Java suffix: {java}");
+        assert!(!java.contains("0.3FF"), "generated Java must not duplicate float suffixes: {java}");
     }
 
     #[test]
