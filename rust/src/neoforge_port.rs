@@ -2002,6 +2002,17 @@ pub fn port_to_neoforge(
                     }
                 }
 
+                match crate::legacy_vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
+                    Ok(files) => {
+                        if !files.is_empty() {
+                            for file in files {
+                                if file.ends_with(".java") { generated_java_files.push(file); } else { generated_resource_files.push(file); }
+                            }
+                            warnings.push("Legacy workbench and furnace blocks were rebuilt on the vanilla crafting table and furnace so their GUIs, recipes and fuel work.".to_owned());
+                        }
+                    }
+                    Err(error) => warnings.push(format!("Could not rebuild legacy workbench/furnace blocks: {error:#}")),
+                }
                 if crate::legacy_skylands::has_island_generator(&index) {
                     if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
                         let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
