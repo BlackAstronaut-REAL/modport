@@ -196,8 +196,9 @@ pub fn build_living_entity_element(
     definition.insert("mobLabel".to_owned(), json!(""));
     definition.insert("mobModelName".to_owned(), json!(model_class));
     definition.insert("mobModelTexture".to_owned(), json!(texture_name));
+    let recovered_scale = metadata.behavior.render_scale.unwrap_or(registration.visual_scale);
     set_fixed_value(&mut definition, "visualScale", json!(
-        if registration.visual_scale == 0.0 { 1.0 } else { registration.visual_scale }
+        if recovered_scale.is_finite() && recovered_scale > 0.0 { recovered_scale } else { 1.0 }
     ));
     set_fixed_value(&mut definition, "boundingBoxScale", json!(1.0));
     definition.insert("modelWidth".to_owned(), json!(metadata.width.max(0.01)));

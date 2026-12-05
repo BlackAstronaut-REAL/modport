@@ -19,15 +19,19 @@ pub fn flying_entity_classes(index: &CompiledRegistryIndex) -> BTreeSet<String> 
             let Some(c) = current else { break };
             if let Some(sup) = c.super_name() {
                 let s = simple(sup);
-                if matches!(s, "EntityFlying" | "EntityBat" | "EntityGhast" | "EntityDragon" | "EntityAmbientCreature") { chain_flies = true; }
+                let lower = s.to_ascii_lowercase();
+                if ["flying", "floating", "hover", "entitybat", "entityghast", "entitydragon", "ambientcreature"]
+                    .iter().any(|token| lower.contains(token)) {
+                    chain_flies = true;
+                }
             }
             current = c.super_name().and_then(|sup| index.parsed_classes.values().find(|p| p.this_name() == Some(sup)).cloned());
         }
         let no_fall_damage = class.methods.iter().any(|m| {
-            m.name == "func_70069_a" && m.descriptor == "(F)V"
+            matches!(m.name.as_str(), "func_70069_a" | "func_180430_e" | "onFall" | "causeFallDamage") && m.descriptor.contains('V')
                 && m.code.as_ref().and_then(|c| decode_instructions(&c.code).ok()).is_some_and(|ins| ins.first().is_some_and(|i| i.opcode == 0xb1))
         });
-        let writes_motion_y = class.methods.iter().filter(|m| matches!(m.name.as_str(), "func_70636_d" | "func_70619_bc" | "func_70071_h_" | "func_70626_be")).any(|m| {
+        let writes_motion_y = class.methods.iter().filter(|m| matches!(m.name.as_str(), "func_70636_d" | "func_70619_bc" | "func_70071_h_" | "func_70626_be" | "func_191986_a" | "moveEntityWithHeading")).any(|m| {
             // Jumpers write motionY too, but only after checking they stand on the ground.
             m.code.as_ref().and_then(|c| decode_instructions(&c.code).ok()).is_some_and(|ins| {
                 let field_op = |i: &crate::bytecode::Instruction, op: u8, wanted: &str| i.opcode == op

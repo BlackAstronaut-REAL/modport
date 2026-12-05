@@ -167,6 +167,10 @@ pub struct NativeEntityPlan {
     pub height: f64,
     pub ai_classes: Vec<String>,
     pub ai_tasks: Vec<AiTask>,
+    pub flying_mob: bool,
+    pub water_mob: bool,
+    pub render_scale: Option<f64>,
+    pub spawn_rules: crate::mod_graph::SpawnBehavior,
     pub generated_as: String,
     pub warnings: Vec<String>,
 }
@@ -2224,8 +2228,22 @@ pub fn port_to_neoforge(
         height: entity.height,
         ai_classes: entity.ai_classes.clone(),
         ai_tasks: entity.behavior.tasks.clone(),
+        flying_mob: entity.flying_mob,
+        water_mob: entity.water_mob,
+        render_scale: entity.behavior.render_scale,
+        spawn_rules: entity.behavior.spawn_rules.clone(),
         generated_as: if entity.behavior.tasks.is_empty() {
-            "native PathfinderMob subclass with recovered attributes and conservative fallback goals".to_owned()
+            if entity.flying_mob {
+                "native flying PathfinderMob with flying navigation and conservative fallback goals".to_owned()
+            } else if entity.water_mob {
+                "native aquatic PathfinderMob with water navigation and conservative fallback goals".to_owned()
+            } else {
+                "native PathfinderMob subclass with recovered attributes and conservative fallback goals".to_owned()
+            }
+        } else if entity.flying_mob {
+            "native flying PathfinderMob with inherited/source-ordered AI goals where supported".to_owned()
+        } else if entity.water_mob {
+            "native aquatic PathfinderMob with inherited/source-ordered AI goals where supported".to_owned()
         } else {
             "native PathfinderMob subclass with recovered attributes and source-ordered AI goals where supported".to_owned()
         },
@@ -4420,6 +4438,11 @@ fn write_native_registries(
         if !entities.is_empty() {
             fs::write(entity_root.join("ModEntityAttributes.java"), generate_entity_attributes_java(package, entities))?;
             generated.push(format!("src/main/java/{}/entity/ModEntityAttributes.java", package.replace('.', "/")));
+            fs::write(
+                entity_root.join("ModEntitySpawnPlacements.java"),
+                generate_entity_spawn_placements_java(package, entities)
+            )?;
+            generated.push(format!("src/main/java/{}/entity/ModEntitySpawnPlacements.java", package.replace('.', "/")));
 
             for entity in entities {
                 let class_name = generated_entity_class(entity);
@@ -6394,6 +6417,9 @@ fn generated_entity_class(entity: &EntityMetadata) -> String {
 fn entity_category(entity: &EntityMetadata) -> &'static str {
     let combined = format!("{} {} {}", entity.class_name, entity.superclass, entity.ai_classes.join(" "))
         .to_ascii_lowercase();
+    if entity.water_mob {
+        return "WATER_CREATURE";
+    }
     if ["animal", "passive", "creature", "ambient", "wateranimal", "fish"]
         .iter().any(|token| combined.contains(token)) {
         if combined.contains("ambient") { "AMBIENT" }
@@ -6908,9 +6934,11 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!("new {g}.WaterAvoidingRandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
             "WaterAvoidingRandomFlyingGoal" =>
                 Some(format!("new {g}.WaterAvoidingRandomFlyingGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIRandomFly" | "RandomFlyingGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomFlyingGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAIWatchClosest" | "EntityAIWatchClosest2" | "LookAtPlayerGoal" =>
                 Some(format!("new {g}.LookAtPlayerGoal(this, {target_class}, {:?}F)", speed(0, 8.0))),
-            "EntityAILookIdle" | "RandomLookAroundGoal" =>
+            "EntityAILookAround" | "EntityAILookIdle" | "RandomLookAroundGoal" =>
                 Some(format!("new {g}.RandomLookAroundGoal(this)")),
             "EntityAIPanic" | "PanicGoal" =>
                 Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
@@ -6927,9 +6955,9 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             "EntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
                 Some(format!("new {g}.AvoidEntityGoal<>(this, {target_class}, {:?}F, {:?}D, {:?}D)",
                     numbers[0], numbers[1], numbers[2])),
-            "RandomSwimmingGoal" =>
+            "EntityAISwimming" | "RandomSwimmingGoal" =>
                 Some(format!("new {g}.RandomSwimmingGoal(this, {:?}D, {})",
-                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(10.0) as i32)),
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(40.0) as i32)),
             "EatBlockGoal" =>
                 Some(format!("new {g}.EatBlockGoal(this)")),
             _ if lower.contains("wander") || lower.contains("stroll") =>
@@ -7177,12 +7205,14 @@ fn generate_entity_java(
     sounds.push_str(&sound_method(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()"));
     sounds.push_str(&sound_method(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)"));
     sounds.push_str(&sound_method(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()"));
-    let (flight_members, flight_ctor) = if entity.flying_mob {
-        // Flyers steer with flying navigation, take no fall damage and wander through the air.
+    let (movement_members, movement_ctor) = if entity.flying_mob {
         goals = goals.replace(
             "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
             "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal(this, 1.0D)",
         );
+        if !goals.contains("WaterAvoidingRandomFlyingGoal") {
+            goals.push_str("        this.goalSelector.addGoal(5, new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal(this, 1.0D));\n");
+        }
         ("
     @Override
     protected net.minecraft.world.entity.ai.navigation.PathNavigation createNavigation(Level level) {
@@ -7195,6 +7225,11 @@ fn generate_entity_java(
     }
 
     @Override
+    public boolean isNoGravity() {
+        return true;
+    }
+
+    @Override
     public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {
         return false;
     }
@@ -7203,7 +7238,36 @@ fn generate_entity_java(
     protected void checkFallDamage(double y, boolean onGround, net.minecraft.world.level.block.state.BlockState state, net.minecraft.core.BlockPos pos) {
     }
 ".to_owned(), "        this.moveControl = new net.minecraft.world.entity.ai.control.FlyingMoveControl(this, 20, true);\n".to_owned())
+    } else if entity.water_mob {
+        goals = goals.replace(
+            "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
+            "new net.minecraft.world.entity.ai.goal.RandomSwimmingGoal(this, 1.0D, 40)",
+        );
+        if !goals.contains("RandomSwimmingGoal") {
+            goals.push_str("        this.goalSelector.addGoal(5, new net.minecraft.world.entity.ai.goal.RandomSwimmingGoal(this, 1.0D, 40));\n");
+        }
+        ("
+    @Override
+    protected net.minecraft.world.entity.ai.navigation.PathNavigation createNavigation(Level level) {
+        net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation navigation =
+            new net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation(this, level);
+        navigation.setCanFloat(true);
+        return navigation;
+    }
+".to_owned(),
+"        this.moveControl = new net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl(this, 85, 10, 1.0F, 1.0F, false);\n".to_owned())
     } else { (String::new(), String::new()) };
+
+    let supported_path_types = [
+        "BLOCKED", "OPEN", "WALKABLE", "WATER", "LAVA", "DANGER_FIRE", "DAMAGE_FIRE",
+        "DANGER_OTHER", "DAMAGE_OTHER", "DOOR_WOOD_CLOSED", "DOOR_IRON_CLOSED",
+        "FENCE", "RAIL", "UNPASSABLE_RAIL", "POWDER_SNOW"
+    ];
+    let pathfinding_malus = behavior.pathfinding_malus.iter()
+        .filter(|(kind, value)| supported_path_types.contains(&kind.as_str()) && value.is_finite())
+        .map(|(kind, value)| format!(
+            "        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType::{kind}, {value}F);\n"
+        )).collect::<String>();
     format!(r#"package {package}.entity;
 
 import net.minecraft.world.entity.EntityType;
@@ -7213,14 +7277,68 @@ import net.minecraft.world.level.Level;
 public final class {class_name} extends PathfinderMob {{
     public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
         super(entityType, level);
-{flight_ctor}    }}
-{flight_members}
+{movement_ctor}{pathfinding_malus}    }}
+{movement_members}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
 {goals}    }}
 {sounds}}}
 "#)
+}
+
+fn generate_entity_spawn_placements_java(package: &str, entities: &[EntityMetadata]) -> String {
+    let mut body = format!(r#"package {package}.entity;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModEntities;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.SpawnPlacementTypes;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.RegisterSpawnPlacementsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+public final class ModEntitySpawnPlacements {{
+    private ModEntitySpawnPlacements() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterSpawnPlacementsEvent event) {{
+"#);
+    for entity in entities {
+        let field = java_field_name(&entity.registry_name, "ENTITY");
+        let (placement, heightmap) = if entity.flying_mob {
+            ("NO_RESTRICTIONS", "WORLD_SURFACE")
+        } else if entity.water_mob {
+            ("IN_WATER", "OCEAN_FLOOR")
+        } else {
+            ("ON_GROUND", "MOTION_BLOCKING_NO_LEAVES")
+        };
+        let mut conditions = vec![
+            "Mob.checkMobSpawnRules(type, level, reason, pos, random)".to_owned()
+        ];
+        let spawn = &entity.behavior.spawn_rules;
+        if spawn.reject_peaceful {
+            conditions.push("level.getDifficulty() != Difficulty.PEACEFUL".to_owned());
+        }
+        if spawn.dimension_id == Some(0) {
+            conditions.push("level.getLevel().dimension() == Level.OVERWORLD".to_owned());
+        }
+        if let Some(chance) = spawn.random_chance_one_in.filter(|value| *value > 0) {
+            conditions.push(format!("random.nextInt({chance}) == 0"));
+        }
+        let predicate = conditions.join(" &&\n                ");
+        body.push_str(&format!(
+            "        event.register(ModEntities.{field}.get(), SpawnPlacementTypes.{placement}, Heightmap.Types.{heightmap},\n            (type, level, reason, pos, random) -> {predicate},\n            RegisterSpawnPlacementsEvent.Operation.REPLACE);\n"
+        ));
+    }
+    body.push_str("    }\n}\n");
+    body
 }
 
 fn generate_entity_attributes_java(package: &str, entities: &[EntityMetadata]) -> String {
@@ -7474,15 +7592,22 @@ public final class ModEntityRenderers {
         } else {
             texture.clone()
         };
-        let scale_override = raw_pickup.map(|pickup| format!(
-            r#"
+        let render_scale = raw_pickup.map(|pickup| pickup.visual_scale)
+            .or(entity.behavior.render_scale)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0)
+            .clamp(0.01, 8.0);
+        let scale_override = if (render_scale - 1.0).abs() > 1e-6 {
+            format!(
+                r#"
             @Override
             protected void scale({class_name} entity, PoseStack poseStack, float partialTickTime) {{
-                poseStack.scale({scale}F, {scale}F, {scale}F);
+                poseStack.scale({render_scale}F, {render_scale}F, {render_scale}F);
             }}
-"#,
-            scale = pickup.visual_scale.clamp(0.01, 8.0),
-        )).unwrap_or_default();
+"#)
+        } else {
+            String::new()
+        };
         let biped_layer = match texture_path.as_ref() {
             None => "LEGACY_BIPED_64X64",
             Some(path) => match png_dimensions(&resources_root.join("assets").join(mod_id).join(path)) {
@@ -10461,6 +10586,85 @@ mod tests {
             Some("lostinfinity:items/abyssal_curse"),
             "a legacy Item-prefixed class should match its lowercase texture basename"
         );
+    }
+
+    #[test]
+    fn emits_flying_and_swimming_navigation_goals_and_path_malus() {
+        let mut flyer = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: vec!["EntityAIRandomFly".to_owned()], warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        flyer.behavior.pathfinding_malus.insert("WATER".to_owned(), -1.0);
+        let generated_flyer = generate_entity_java("com.example", &flyer, None);
+        assert!(generated_flyer.contains("FlyingPathNavigation"));
+        assert!(generated_flyer.contains("FlyingMoveControl"));
+        assert!(generated_flyer.contains("isNoGravity"));
+        assert!(generated_flyer.contains("WaterAvoidingRandomFlyingGoal"));
+        assert!(generated_flyer.contains("PathType.WATER"));
+
+        let mut swimmer = flyer.clone();
+        swimmer.class_name = "EntityDeepFish".to_owned();
+        swimmer.registry_name = "deep_fish".to_owned();
+        swimmer.superclass = "EntityWaterAnimal".to_owned();
+        swimmer.flying_mob = false;
+        swimmer.water_mob = true;
+        swimmer.behavior.pathfinding_malus.clear();
+        let generated_swimmer = generate_entity_java("com.example", &swimmer, None);
+        assert!(generated_swimmer.contains("WaterBoundPathNavigation"));
+        assert!(generated_swimmer.contains("SmoothSwimmingMoveControl"));
+        assert!(generated_swimmer.contains("RandomSwimmingGoal"));
+        assert!(!generated_swimmer.contains("FlyingPathNavigation"));
+    }
+
+    #[test]
+    fn emits_spawn_placement_and_source_specific_dimension_difficulty_and_chance_rules() {
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
+        };
+        entity.behavior.spawn_rules = crate::mod_graph::SpawnBehavior {
+            dimension_id: Some(0), reject_peaceful: true, random_chance_one_in: Some(5),
+        };
+        let generated = generate_entity_spawn_placements_java("com.example", &[entity]);
+        assert!(generated.contains("SpawnPlacementTypes.NO_RESTRICTIONS"));
+        assert!(generated.contains("Heightmap.Types.WORLD_SURFACE"));
+        assert!(generated.contains("level.getLevel().dimension() == Level.OVERWORLD"));
+        assert!(generated.contains("level.getDifficulty() != Difficulty.PEACEFUL"));
+        assert!(generated.contains("random.nextInt(5) == 0"));
+        assert!(generated.contains("RegisterSpawnPlacementsEvent.Operation.REPLACE"));
+    }
+
+    #[test]
+    fn applies_renderer_scale_to_regular_mob_models_without_resizing_hitbox() {
+        let temp = tempdir().unwrap();
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
+        };
+        entity.behavior.render_scale = Some(3.0);
+        let generated = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[]
+        );
+        assert!(generated.contains("poseStack.scale(3F, 3F, 3F)"));
     }
 
     #[test]
