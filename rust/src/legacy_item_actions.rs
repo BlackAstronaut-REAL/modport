@@ -69,6 +69,19 @@ pub struct LegacyRandomDimensionGrid {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyRandomSameDimensionGrid {
+    pub random_bound_x: i32,
+    pub random_bound_z: i32,
+    pub coordinate_base_x: i32,
+    pub coordinate_spacing_x: i32,
+    pub coordinate_base_z: i32,
+    pub coordinate_spacing_z: i32,
+    pub equal_y: i32,
+    pub unequal_y: i32,
+    pub requires_not_sneaking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacyCoordinatorBlock {
     pub registry_name: String,
     pub color: i32,
@@ -100,6 +113,7 @@ pub struct LegacyBlockActionPlan {
     pub jump_routes: Vec<LegacyJumpTeleport>,
     pub same_dimension_teleport: Option<LegacySameDimensionTeleport>,
     pub random_dimension_grid: Option<LegacyRandomDimensionGrid>,
+    pub random_same_dimension_grid: Option<LegacyRandomSameDimensionGrid>,
     pub dimensionalizer_puzzle: Option<LegacyDimensionalizerPuzzle>,
     pub warnings: Vec<String>,
 }
@@ -781,6 +795,146 @@ fn scan_labyrinth_grid(
     })
 }
 
+fn scan_random_same_dimension_grid(block: &BlockSource) -> Option<LegacyRandomSameDimensionGrid> {
+    let position_methods = ["func_70634_a", "setPos", "setPosition"];
+    let random_declaration = Regex::new(
+        r"\bint\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?\.nextInt\s*\(\s*(\d+)\s*\)\s*;"
+    ).ok()?;
+    let equality = Regex::new(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+
+    for method in named_method_bodies(
+        &block.source_text,
+        &["onBlockActivated", "func_180639_a", "use", "onUse", "useWithoutItem"],
+    ) {
+        for (condition, activation_body, _) in if_else_bodies(&method) {
+            if !position_methods.iter().any(|name| activation_body.contains(name))
+                || !activation_body.contains("nextInt")
+            {
+                continue;
+            }
+            if condition.contains("||") {
+                continue;
+            }
+            let mut recognized_guard = false;
+            let mut requires_not_sneaking = false;
+            let mut valid_guard = true;
+            for clause in condition.split("&&").map(str::trim) {
+                let clause_lower = clause.to_ascii_lowercase();
+                if clause_lower.contains("func_70093_af")
+                    || clause_lower.contains("issneaking")
+                    || clause_lower.contains("iscrouching")
+                {
+                    recognized_guard = true;
+                    let if_branch_is_not_sneaking = clause_lower.trim_start().starts_with('!')
+                        || clause_lower.contains("== false")
+                        || clause_lower.contains("==false")
+                        || clause_lower.contains("!= true")
+                        || clause_lower.contains("!=true");
+                    if !if_branch_is_not_sneaking {
+                        valid_guard = false;
+                        break;
+                    }
+                    requires_not_sneaking = true;
+                } else if is_logical_server_guard(clause) {
+                    recognized_guard = true;
+                } else {
+                    valid_guard = false;
+                    break;
+                }
+            }
+            if !recognized_guard || !valid_guard {
+                continue;
+            }
+
+            let randoms = random_declaration.captures_iter(&activation_body)
+                .filter_map(|capture| Some((
+                    capture.get(1)?.as_str().to_owned(),
+                    capture.get(2)?.as_str().parse::<i32>().ok()?,
+                )))
+                .collect::<Vec<_>>();
+            if randoms.len() < 2 {
+                continue;
+            }
+
+            let position_call = calls_named(&activation_body, &position_methods)
+                .into_iter()
+                .find(|(_, arguments)| arguments.len() == 3
+                    && randoms.iter().any(|(name, _)| arguments[0].contains(name))
+                    && randoms.iter().any(|(name, _)| arguments[2].contains(name)));
+            let Some((_, arguments)) = position_call else {
+                continue;
+            };
+            let Some((x_name, x_bound)) = randoms.iter()
+                .find(|(name, _)| arguments[0].contains(name)).cloned() else {
+                continue;
+            };
+            let Some((z_name, z_bound)) = randoms.iter()
+                .find(|(name, _)| name != &x_name && arguments[2].contains(name)).cloned() else {
+                continue;
+            };
+            let coordinate = |expression: &str, variable: &str| -> Option<(i32, i32)> {
+                let pattern = Regex::new(&format!(
+                    r"(?is)(-?\d+)(?:\.0+)?[fFdD]?\s*\+\s*(?:\(\s*(?:double|float|int)\s*\)\s*)?\(?\s*(\d+)\s*\*\s*{}\b",
+                    regex::escape(variable)
+                )).ok()?;
+                let capture = pattern.captures(expression)?;
+                Some((
+                    capture.get(1)?.as_str().parse().ok()?,
+                    capture.get(2)?.as_str().parse().ok()?,
+                ))
+            };
+            let Some((coordinate_base_x, coordinate_spacing_x)) =
+                coordinate(&arguments[0], &x_name) else { continue };
+            let Some((coordinate_base_z, coordinate_spacing_z)) =
+                coordinate(&arguments[2], &z_name) else { continue };
+
+            let y_identifier = Regex::new(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
+            let Some(y_variable) = y_identifier.captures(&arguments[1])
+                .and_then(|capture| capture.get(1)).map(|value| value.as_str()) else {
+                continue;
+            };
+            let y_assignment = |body: &str| -> Option<i32> {
+                let pattern = Regex::new(&format!(
+                    r"\b{}\s*=\s*(?:\(\s*(?:double|float|int)\s*\)\s*)?(-?\d+)(?:\.0+)?[fFdD]?",
+                    regex::escape(y_variable)
+                )).ok()?;
+                pattern.captures(body)?.get(1)?.as_str().parse().ok()
+            };
+            let mut y_values = None;
+            for (y_condition, equal_body, unequal_body) in if_else_bodies(&activation_body) {
+                let Some(pair) = equality.captures(&y_condition) else { continue };
+                let left = pair.get(1)?.as_str();
+                let right = pair.get(2)?.as_str();
+                if !((left == x_name && right == z_name) || (left == z_name && right == x_name)) {
+                    continue;
+                }
+                let Some(unequal_body) = unequal_body.as_deref() else { continue };
+                if let (Some(equal_y), Some(unequal_y)) =
+                    (y_assignment(&equal_body), y_assignment(unequal_body))
+                {
+                    y_values = Some((equal_y, unequal_y));
+                    break;
+                }
+            }
+            let Some((equal_y, unequal_y)) = y_values else {
+                continue;
+            };
+            return Some(LegacyRandomSameDimensionGrid {
+                random_bound_x: x_bound,
+                random_bound_z: z_bound,
+                coordinate_base_x,
+                coordinate_spacing_x,
+                coordinate_base_z,
+                coordinate_spacing_z,
+                equal_y,
+                unequal_y,
+                requires_not_sneaking,
+            });
+        }
+    }
+    None
+}
+
 fn scan_jump_routes(
     block: &BlockSource,
     sources: &[JavaSource],
@@ -959,6 +1113,7 @@ pub fn scan_legacy_block_actions(
         let random_dimension_grid = scan_labyrinth_grid(
             block, &sources, &dimensions, source_mod_id, target_mod_id
         );
+        let random_same_dimension_grid = scan_random_same_dimension_grid(block);
         let dimensionalizer_puzzle = scan_dimensionalizer_puzzle(
             block, &sources, &dimensions, source_mod_id, target_mod_id
         );
@@ -973,6 +1128,7 @@ pub fn scan_legacy_block_actions(
             && jump_routes.is_empty()
             && same_dimension_teleport.is_none()
             && random_dimension_grid.is_none()
+            && random_same_dimension_grid.is_none()
             && dimensionalizer_puzzle.is_none()
             && warnings.is_empty()
         {
@@ -986,6 +1142,7 @@ pub fn scan_legacy_block_actions(
             jump_routes,
             same_dimension_teleport,
             random_dimension_grid,
+            random_same_dimension_grid,
             dimensionalizer_puzzle,
             warnings,
         });
@@ -1297,6 +1454,74 @@ mod tests {
         assert_eq!(actions[0].use_routes[0].destination_dimension, "converted:nonexistence");
         assert_eq!(actions[0].use_routes[0].destination_position, Some([776, 41, 348]));
         assert_eq!(actions[0].use_routes[0].condition_matches_dimension, Some(true));
+    }
+
+    #[test]
+    fn recovers_crouch_sensitive_labyrinth_gate_exit_to_overworld() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        let block = block_source("BlockLabGate", "lab_gate", r#"
+            class BlockLabGate extends BlockBasic {
+                public boolean func_180639_a(World worldIn, BlockPos pos, IBlockState state,
+                    EntityPlayer playerIn, EnumHand hand, EnumFacing facing,
+                    float hitX, float hitY, float hitZ) {
+                    if (!playerIn.func_70093_af()) {
+                        DimensionActivator.transferEntity(playerIn, DimensionType.OVERWORLD);
+                    }
+                    return true;
+                }
+            }
+        "#);
+        let actions = scan_legacy_block_actions(
+            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+        );
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].use_routes.len(), 1);
+        let route = &actions[0].use_routes[0];
+        assert_eq!(route.destination_dimension, "minecraft:overworld");
+        assert!(route.requires_not_sneaking);
+        assert_eq!(route.condition_dimension, None);
+    }
+
+    #[test]
+    fn recovers_random_same_dimension_labyrinth_room_teleporter() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        let block = block_source("BlockLabTeleporter", "lab_teleporter", r#"
+            class BlockLabTeleporter extends BlockBasic {
+                public boolean func_180639_a(World worldIn, BlockPos pos, IBlockState state,
+                    EntityPlayer playerIn, EnumHand hand, EnumFacing facing,
+                    float hitX, float hitY, float hitZ) {
+                    if (!playerIn.func_70093_af() && !worldIn.field_72995_K) {
+                        int roomRand_X = worldIn.field_73012_v.nextInt(8);
+                        int roomRand_Z = worldIn.field_73012_v.nextInt(8);
+                        double yPlace;
+                        if (roomRand_X == roomRand_Z) {
+                            yPlace = (double)35.0F;
+                        } else {
+                            yPlace = (double)26.0F;
+                        }
+                        playerIn.func_70634_a((double)1295.0F + (double)(160 * roomRand_X),
+                            yPlace, (double)1295.0F + (double)(160 * roomRand_Z));
+                    }
+                    return true;
+                }
+            }
+        "#);
+        let actions = scan_legacy_block_actions(
+            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+        );
+        assert_eq!(actions.len(), 1);
+        let grid = actions[0].random_same_dimension_grid.as_ref().unwrap();
+        assert_eq!(grid.random_bound_x, 8);
+        assert_eq!(grid.random_bound_z, 8);
+        assert_eq!(grid.coordinate_base_x, 1295);
+        assert_eq!(grid.coordinate_spacing_x, 160);
+        assert_eq!(grid.coordinate_base_z, 1295);
+        assert_eq!(grid.coordinate_spacing_z, 160);
+        assert_eq!(grid.equal_y, 35);
+        assert_eq!(grid.unequal_y, 26);
+        assert!(grid.requires_not_sneaking);
     }
 
     #[test]

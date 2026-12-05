@@ -4420,6 +4420,7 @@ fn write_native_registries(
                 || !action.jump_routes.is_empty()
                 || action.same_dimension_teleport.is_some()
                 || action.random_dimension_grid.is_some()
+                || action.random_same_dimension_grid.is_some()
                 || action.dimensionalizer_puzzle.is_some()
         })
     {
@@ -4602,6 +4603,7 @@ fn write_native_registries(
                     || !action.jump_routes.is_empty()
                     || action.same_dimension_teleport.is_some()
                     || action.random_dimension_grid.is_some()
+                    || action.random_same_dimension_grid.is_some()
                     || action.dimensionalizer_puzzle.is_some()
             });
     if has_legacy_dimension_events {
@@ -4834,6 +4836,7 @@ public final class LegacyItemEvents {{
         if !action.use_routes.is_empty()
             || action.same_dimension_teleport.is_some()
             || action.random_dimension_grid.is_some()
+            || action.random_same_dimension_grid.is_some()
             || action.dimensionalizer_puzzle.is_some()
         {
             body.push_str(&format!(
@@ -4893,6 +4896,7 @@ public final class LegacyItemEvents {{
         if action.use_routes.is_empty()
             && action.same_dimension_teleport.is_none()
             && action.random_dimension_grid.is_none()
+            && action.random_same_dimension_grid.is_none()
             && action.dimensionalizer_puzzle.is_none()
         { continue; }
         let field = java_field_name(&action.registry_name, "BLOCK");
@@ -4904,8 +4908,13 @@ public final class LegacyItemEvents {{
         body.push_str(&format!(
             "    private static void onRightClickPortal{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if ({hand_guard}) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{field}.get())) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
         ));
-        if action.use_routes.iter().any(|route| route.requires_not_sneaking) {
+        if action.use_routes.iter().any(|route| route.requires_not_sneaking)
+            || action.random_same_dimension_grid.as_ref().is_some_and(|grid| grid.requires_not_sneaking)
+        {
             body.push_str("        if (player.isCrouching()) return;\n");
+        }
+        if let Some(grid) = &action.random_same_dimension_grid {
+            body.push_str(&legacy_random_same_dimension_grid_body(grid));
         }
         if let Some(grid) = &action.random_dimension_grid {
             body.push_str(&legacy_random_dimension_grid_body(grid));
@@ -5007,6 +5016,18 @@ fn legacy_same_dimension_teleport_body(
         "        if (sourceDimension.equals({})) {{\n            player.teleportTo(player.serverLevel(), {}.0D, {}.0D, {}.0D, Set.of(), player.getYRot(), player.getXRot());\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n",
         java_string_literal(&route.condition_dimension),
         route.destination_position[0], route.destination_position[1], route.destination_position[2]
+    )
+}
+
+fn legacy_random_same_dimension_grid_body(
+    route: &crate::legacy_item_actions::LegacyRandomSameDimensionGrid,
+) -> String {
+    format!(
+        "        int roomRandX = player.level().getRandom().nextInt({});\n        int roomRandZ = player.level().getRandom().nextInt({});\n        double destinationY = roomRandX == roomRandZ ? {}.0D : {}.0D;\n        player.teleportTo(player.serverLevel(), {}.0D + {}.0D * roomRandX, destinationY, {}.0D + {}.0D * roomRandZ, Set.of(), player.getYRot(), player.getXRot());\n        event.setCancellationResult(InteractionResult.SUCCESS);\n        event.setCanceled(true);\n        return;\n",
+        route.random_bound_x, route.random_bound_z,
+        route.equal_y, route.unequal_y,
+        route.coordinate_base_x, route.coordinate_spacing_x,
+        route.coordinate_base_z, route.coordinate_spacing_z
     )
 }
 
