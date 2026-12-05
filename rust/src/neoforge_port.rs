@@ -4927,7 +4927,7 @@ fn generate_legacy_mob_interaction_methods_java(
         for action in &interactions.deviator_items {
             let item_field = java_field_name(&action.registry_name, "ITEM");
             body.push_str(&format!(
-                "        if (held.is(ModItems.{}.get())) {{\n",
+                "        if (held.is(ModItems.{}.get())) {{\n            event.setCanceled(true);\n",
                 item_field
             ));
             if action.deviates {
@@ -4936,7 +4936,7 @@ fn generate_legacy_mob_interaction_methods_java(
                     let Some(replacement) = entities.iter().find(|entity| entity.class_name == transform.replacement_entity_class) else { continue };
                     let replacement_field = java_field_name(&replacement.registry_name, "ENTITY");
                     body.push_str(&format!(
-                        "            if (target.getType() == {source_type}) {{\n                event.setCanceled(true);\n                Entity replacement = ModEntities.{replacement_field}.get().create(level);\n                if (replacement != null) {{\n                    replacement.moveTo(target.getX(), target.getY(), target.getZ(), target.getYRot(), target.getXRot());\n                    target.discard();\n                    level.addFreshEntity(replacement);\n                }}\n                return;\n            }}\n"
+                        "            if (target.getType() == {source_type}) {{\n                Entity replacement = ModEntities.{replacement_field}.get().create(level);\n                if (replacement != null) {{\n                    replacement.moveTo(target.getX(), target.getY(), target.getZ(), target.getYRot(), target.getXRot());\n                    target.discard();\n                    level.addFreshEntity(replacement);\n                }}\n                return;\n            }}\n"
                     ));
                 }
             }
@@ -4944,13 +4944,13 @@ fn generate_legacy_mob_interaction_methods_java(
                 for class_name in &action.supported_deviants {
                     let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
                     body.push_str(&format!(
-                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    event.setCanceled(true);\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                }}\n                return;\n            }}\n"
+                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                }}\n                return;\n            }}\n"
                     ));
                 }
                 for class_name in &action.prime_deviants {
                     let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
                     body.push_str(&format!(
-                        "            if (target.getType() == {entity_type}) {{\n                event.setCanceled(true);\n                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(\"The deviant resists the power from the supermutation rod.\"));\n                return;\n            }}\n"
+                        "            if (target.getType() == {entity_type}) {{\n                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(\"The deviant resists the power from the supermutation rod.\"));\n                return;\n            }}\n"
                     ));
                 }
             }

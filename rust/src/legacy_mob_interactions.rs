@@ -283,7 +283,7 @@ fn scan_analyzer(
     spawned.sort();
     spawned.dedup();
 
-    let position_var = Regex::new(r"func_70107_b\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\.field_70165_t")
+    let position_var = Regex::new(r"(?:func_70107_b\s*\(\s*(?:\(double\)\s*)?[A-Za-z_$][A-Za-z0-9_$]*\.field_70165_t|setPos\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.getX\s*\()")
         .expect("analyzer replacement position regex");
     let replaces_each = position_var.is_match(&body);
     let replace_each_entity = replaces_each.then(|| spawned.first().cloned()).flatten();
@@ -351,7 +351,7 @@ fn scan_specific_block_interaction(
         "getArenaAABB", "func_72872_a", "getEntitiesOfClass",
     ].iter().any(|marker| body.contains(marker));
     let required_item_expr = Regex::new(
-        r"(?:func_77973_b\s*\(\s*\)\s*(?:\.\s*equals\s*\(\s*)?|==\s*)ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?:(?:func_77973_b|getItem)\s*\(\s*\)\s*(?:\.\s*equals\s*\(\s*|==\s*)|==\s*)ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("block required item regex");
     let required_item = first_resolved_registry_field(&body, &required_item_expr, fields);
 
