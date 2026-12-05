@@ -309,6 +309,43 @@ fn dimension_condition(
         .map(|dimension| (dimension, equals))
 }
 
+
+
+fn is_logical_server_guard(condition: &str) -> bool {
+    let lower = condition.to_ascii_lowercase();
+    lower.contains("isremote")
+        || lower.contains("isclientside")
+        || lower.contains("field_72995_k")
+}
+
+fn dimension_condition_with_server_guard(
+    condition: &str,
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<(String, bool)> {
+    if let Some(value) = dimension_condition(condition, dimensions, source_mod_id, target_mod_id) {
+        return Some(value);
+    }
+    if condition.contains("||") || !condition.contains("&&") {
+        return None;
+    }
+    let clauses = condition.split("&&").map(str::trim).collect::<Vec<_>>();
+    let dimension_clauses = clauses.iter().filter_map(|clause| {
+        dimension_condition(clause, dimensions, source_mod_id, target_mod_id)
+    }).collect::<Vec<_>>();
+    if dimension_clauses.len() != 1 {
+        return None;
+    }
+    if clauses.iter().filter(|clause| {
+        dimension_condition(clause, dimensions, source_mod_id, target_mod_id).is_none()
+    }).all(|clause| is_logical_server_guard(clause)) {
+        dimension_clauses.into_iter().next()
+    } else {
+        None
+    }
+}
+
 fn resolve_block_position(
     method_body: &str,
     arguments: &[String],
@@ -434,27 +471,35 @@ fn guarded_transfer_routes(
                 if !if_has_transfer && !else_has_transfer { continue; }
                 guarded_transfer_branch = true;
 
-                let dimension_test = dimension_condition(
+                let dimension_test = dimension_condition_with_server_guard(
                     condition, dimensions, source_mod_id, target_mod_id
                 );
                 let lower = condition.to_ascii_lowercase();
                 let compound_guard = lower.contains("&&") || lower.contains("||");
-                let side_guard = !compound_guard
-                    && (lower.contains("isremote") || lower.contains("isclientside"));
+                let side_guard = !compound_guard && is_logical_server_guard(condition);
                 let sneak_guard = lower.contains("func_70093_af")
                     || lower.contains("issneaking")
                     || lower.contains("iscrouching");
                 if let Some(test) = dimension_test {
+                    let nested_if = Regex::new(r"\bif\s*\(").ok();
                     if if_has_transfer {
-                        routes.extend(parse_transfer_routes(
-                            if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
-                        ));
+                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body)) {
+                            unsupported_guard = true;
+                        } else {
+                            routes.extend(parse_transfer_routes(
+                                if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
+                            ));
+                        }
                     }
                     if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
-                        routes.extend(parse_transfer_routes(
-                            else_body, sources, dimensions, source_mod_id, target_mod_id,
-                            Some((test.0, !test.1))
-                        ));
+                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(else_body)) {
+                            unsupported_guard = true;
+                        } else {
+                            routes.extend(parse_transfer_routes(
+                                else_body, sources, dimensions, source_mod_id, target_mod_id,
+                                Some((test.0, !test.1))
+                            ));
+                        }
                     }
                 } else if sneak_guard {
                     let if_means_not_sneaking =
@@ -484,19 +529,18 @@ fn guarded_transfer_routes(
                     let positive_is_server =
                         lower.contains("== false") || lower.trim_start().starts_with('!');
                     let nested_if = Regex::new(r"\bif\s*\(").ok();
-                    if if_has_transfer {
-                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body)) {
-                            unsupported_guard = true;
-                        } else if positive_is_server {
-                            routes.extend(parse_transfer_routes(
-                                if_body, sources, dimensions, source_mod_id, target_mod_id, None
-                            ));
-                        }
+                    if if_has_transfer
+                        && !nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body))
+                        && positive_is_server
+                    {
+                        routes.extend(parse_transfer_routes(
+                            if_body, sources, dimensions, source_mod_id, target_mod_id, None
+                        ));
                     }
                     if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
-                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(else_body)) {
-                            unsupported_guard = true;
-                        } else if !positive_is_server {
+                        if !nested_if.as_ref().is_some_and(|regex| regex.is_match(else_body))
+                            && !positive_is_server
+                        {
                             routes.extend(parse_transfer_routes(
                                 else_body, sources, dimensions, source_mod_id, target_mod_id, None
                             ));
@@ -619,13 +663,10 @@ fn dimension_from_guard(
     source_mod_id: &str,
     target_mod_id: &str,
 ) -> Option<(String, bool)> {
-    if let Some(value) = dimension_condition(condition, dimensions, source_mod_id, target_mod_id) {
+    if let Some(value) = dimension_condition_with_server_guard(
+        condition, dimensions, source_mod_id, target_mod_id
+    ) {
         return Some(value);
-    }
-    for clause in condition.split("&&").map(str::trim) {
-        if let Some(value) = dimension_condition(clause, dimensions, source_mod_id, target_mod_id) {
-            return Some(value);
-        }
     }
     None
 }
