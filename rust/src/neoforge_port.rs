@@ -22,7 +22,7 @@ use crate::mcreator_block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
 };
 use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
-use crate::legacy_item_actions::{scan_legacy_item_actions, LegacyItemActionPlan, LegacyTeleportRoute};
+use crate::legacy_item_actions::{scan_legacy_item_actions, scan_legacy_block_actions, LegacyItemActionPlan, LegacyBlockActionPlan, LegacyTeleportRoute};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
@@ -229,6 +229,7 @@ pub struct NeoForgePortReport {
     pub projectiles: Vec<String>,
     pub native_projectiles: Vec<NativeProjectilePlan>,
     pub legacy_item_actions: Vec<LegacyItemActionPlan>,
+    pub legacy_block_actions: Vec<LegacyBlockActionPlan>,
     pub resource_files_copied: usize,
     pub native_recipes: NativeRecipeReport,
     pub machine_recipes: Vec<NativeMachineRecipePlan>,
@@ -1642,11 +1643,23 @@ pub fn port_to_neoforge(
     );
     if !legacy_item_actions.is_empty() {
         warnings.push(format!(
-            "Recovered {} registered item teleport behavior(s): {} item-use route(s), {} block-break trigger(s).",
+            "Recovered {} registered item dimension-action plan(s): {} item-use route(s), {} block-break trigger(s).",
             legacy_item_actions.len(),
             legacy_item_actions.iter().map(|action| action.use_routes.len()).sum::<usize>(),
             legacy_item_actions.iter().filter(|action| action.block_break.is_some()).count()
         ));
+        warnings.extend(legacy_item_actions.iter().flat_map(|action| action.warnings.iter().cloned()));
+    }
+    let legacy_block_actions = scan_legacy_block_actions(
+        roots, &block_sources, &source_mod_id, &target_mod_id
+    );
+    if !legacy_block_actions.is_empty() {
+        let routes = legacy_block_actions.iter().map(|action| action.use_routes.len()).sum::<usize>();
+        warnings.push(format!(
+            "Recovered {} registered portal/gate block action plan(s) with {routes} server-side activation route(s).",
+            legacy_block_actions.len()
+        ));
+        warnings.extend(legacy_block_actions.iter().flat_map(|action| action.warnings.iter().cloned()));
     }
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
         let mut warnings = Vec::new();
@@ -1698,6 +1711,7 @@ pub fn port_to_neoforge(
         &native_entity_model_sources,
         &native_armor_models,
         &legacy_item_actions,
+        &legacy_block_actions,
     )?;
     if let Some(life) = native_multi_life.as_ref() {
         generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
@@ -2320,6 +2334,7 @@ pub fn port_to_neoforge(
         projectiles,
         native_projectiles,
         legacy_item_actions,
+        legacy_block_actions,
         resource_files_copied,
         native_recipes: native_recipes.clone(),
         machine_recipes: native_machine_recipes.clone(),
@@ -4162,6 +4177,7 @@ fn write_native_registries(
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
+    block_actions: &[LegacyBlockActionPlan],
 ) -> Result<Vec<String>> {
     let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
     let registry_root = java_base.join("registry");
@@ -4370,7 +4386,9 @@ fn write_native_registries(
         }
     }
 
-    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() || native_combat.is_some() {
+    if !armors.is_empty() || !entities.is_empty() || !projectiles.is_empty() || !active_block_entities.is_empty() || !fluids.is_empty() || health_overlay.is_some() || multi_life.is_some() || native_combat.is_some()
+        || item_actions.iter().any(|action| action.block_break.is_some())
+        || block_actions.iter().any(|action| !action.use_routes.is_empty()) {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
             mod_id,
@@ -4543,12 +4561,14 @@ fn write_native_registries(
         }
     }
 
-    if item_actions.iter().any(|action| action.block_break.is_some()) {
+    let has_legacy_dimension_events = item_actions.iter().any(|action| action.block_break.is_some())
+        || block_actions.iter().any(|action| !action.use_routes.is_empty());
+    if has_legacy_dimension_events {
         let event_root = java_base.join("event");
         fs::create_dir_all(&event_root)?;
         fs::write(
             event_root.join("LegacyItemEvents.java"),
-            generate_legacy_item_events_java(package, item_actions)
+            generate_legacy_item_events_java(package, item_actions, block_actions)
         )?;
         generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
 
@@ -4566,13 +4586,13 @@ fn write_native_registries(
                     let insert_at = position + constructor.len();
                     entry_source.insert_str(insert_at, "\n        LegacyItemEvents.register();");
                 } else {
-                    anyhow::bail!("Could not locate NeoForgeMod constructor to register recovered legacy item events");
+                    anyhow::bail!("Could not locate NeoForgeMod constructor to register recovered legacy dimension events");
                 }
             }
             fs::write(&entrypoint, entry_source)?;
             generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
         } else {
-            anyhow::bail!("NeoForgeMod.java is missing; cannot register recovered legacy item events");
+            anyhow::bail!("NeoForgeMod.java is missing; cannot register recovered legacy dimension events");
         }
     }
 
@@ -4726,11 +4746,15 @@ public class {class_name} extends {parent_class} {{
 fn generate_legacy_item_events_java(
     package: &str,
     actions: &[LegacyItemActionPlan],
+    block_actions: &[LegacyBlockActionPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.event;
 
 import java.util.Set;
 import {package}.registry.ModItems;
+import {package}.registry.ModBlocks;
+import net.minecraft.world.InteractionHand;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -4752,6 +4776,13 @@ public final class LegacyItemEvents {{
         body.push_str(&format!(
             "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onBlockBreak{index});\n"
         ));
+    }
+    for (index, action) in block_actions.iter().enumerate() {
+        if !action.use_routes.is_empty() {
+            body.push_str(&format!(
+                "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onRightClickPortal{index});\n"
+            ));
+        }
     }
     body.push_str("    }\n\n");
     for (index, (action, rule)) in break_actions.iter().enumerate() {
@@ -4796,7 +4827,53 @@ public final class LegacyItemEvents {{
         }
         body.push_str("    }\n\n");
     }
+    for (index, action) in block_actions.iter().enumerate() {
+        if action.use_routes.is_empty() { continue; }
+        let field = java_field_name(&action.registry_name, "BLOCK");
+        body.push_str(&format!(
+            "    private static void onRightClickPortal{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{field}.get())) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
+        ));
+        for route in &action.use_routes {
+            body.push_str(&legacy_block_route_body(route));
+        }
+        body.push_str("    }\n\n");
+    }
     body.push_str("}\n");
+    body
+}
+
+fn legacy_block_route_body(route: &LegacyTeleportRoute) -> String {
+    let mut body = String::new();
+    if let (Some(dimension), Some(matches)) = (
+        route.condition_dimension.as_deref(),
+        route.condition_matches_dimension,
+    ) {
+        body.push_str(&format!(
+            "        if (sourceDimension.equals({}) == {}) {{\n",
+            java_string_literal(dimension), matches
+        ));
+    } else {
+        body.push_str("        {\n");
+    }
+    let indent = "            ";
+    let key = dimension_key_expression(&route.destination_dimension);
+    body.push_str(&format!(
+        "{indent}ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
+    ));
+    let inner = format!("{indent}    ");
+    let (x, y, z) = if let Some([x, y, z]) = route.destination_position {
+        (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
+    } else if route.destination_dimension == "minecraft:overworld" {
+        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+    } else {
+        body.push_str(&format!("{inner}BlockPos spawn = destination.getSharedSpawnPos();\n"));
+        ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
+    };
+    body.push_str(&format!(
+        "{inner}player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n{inner}event.setCanceled(true);\n{inner}return;\n"
+    ));
+    body.push_str(&format!("{indent}}}\n"));
+    body.push_str("        }\n");
     body
 }
 

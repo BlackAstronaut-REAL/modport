@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::mcreator_equipment::EquipmentSource;
+use crate::mcreator_block::BlockSource;
 use crate::source::java::{extract_balanced, split_top_level};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -38,6 +39,15 @@ pub struct LegacyItemActionPlan {
     pub source_path: String,
     pub use_routes: Vec<LegacyTeleportRoute>,
     pub block_break: Option<LegacyBlockBreakTeleport>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyBlockActionPlan {
+    pub registry_name: String,
+    pub block_class: String,
+    pub source_path: String,
+    pub use_routes: Vec<LegacyTeleportRoute>,
     pub warnings: Vec<String>,
 }
 
@@ -329,49 +339,160 @@ fn parse_transfer_routes(
     routes
 }
 
+
+/// Recover only transfers whose control-flow guards can be represented by the
+/// generated event. Unknown requirements are withheld rather than flattened
+/// into unconditional portal activation.
+fn guarded_transfer_routes(
+    source_text: &str,
+    method_names: &[&str],
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
+    let mut routes = Vec::new();
+    let mut warnings = Vec::new();
+    for method_name in method_names {
+        for body in named_method_bodies(source_text, &[*method_name]) {
+            let branches = if_else_bodies(&body);
+            let mut guarded_transfer_branch = false;
+
+            for (condition, if_body, else_body) in branches {
+                let if_has_transfer = if_body.contains("transferEntity");
+                let else_has_transfer = else_body.as_deref().is_some_and(|body| body.contains("transferEntity"));
+                if !if_has_transfer && !else_has_transfer { continue; }
+                guarded_transfer_branch = true;
+
+                let dimension_test = dimension_condition(
+                    &condition, dimensions, source_mod_id, target_mod_id
+                );
+                let lower = condition.to_ascii_lowercase();
+                let side_guard = lower.contains("isremote") || lower.contains("isclientside");
+                if let Some(test) = dimension_test {
+                    if if_has_transfer {
+                        routes.extend(parse_transfer_routes(
+                            &if_body, sources, dimensions, source_mod_id, target_mod_id, Some(test.clone())
+                        ));
+                    }
+                    if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
+                        routes.extend(parse_transfer_routes(
+                            else_body, sources, dimensions, source_mod_id, target_mod_id,
+                            Some((test.0, !test.1))
+                        ));
+                    }
+                } else if side_guard {
+                    let positive_is_server = lower.contains("== false") || lower.trim_start().starts_with('!');
+                    if if_has_transfer && positive_is_server {
+                        routes.extend(parse_transfer_routes(
+                            &if_body, sources, dimensions, source_mod_id, target_mod_id, None
+                        ));
+                    }
+                    if let Some(else_body) = else_body.as_deref().filter(|body| body.contains("transferEntity")) {
+                        if !positive_is_server {
+                            routes.extend(parse_transfer_routes(
+                                else_body, sources, dimensions, source_mod_id, target_mod_id, None
+                            ));
+                        }
+                    }
+                } else {
+                    warnings.push(format!(
+                        "A transfer in {method_name} is guarded by a condition that is not mapped to a target-side requirement; the route was withheld to avoid bypassing its activation requirement."
+                    ));
+                }
+            }
+
+            if !guarded_transfer_branch && body.contains("transferEntity") {
+                let has_if = Regex::new(r"\bif\s*\(").ok().is_some_and(|regex| regex.is_match(&body));
+                if has_if {
+                    warnings.push(format!(
+                        "A transfer in {method_name} has an unparsed conditional guard; the route was withheld."
+                    ));
+                } else {
+                    routes.extend(parse_transfer_routes(
+                        &body, sources, dimensions, source_mod_id, target_mod_id, None
+                    ));
+                }
+            }
+        }
+    }
+    routes.sort_by(|a, b| {
+        a.condition_dimension.cmp(&b.condition_dimension)
+            .then(a.condition_matches_dimension.cmp(&b.condition_matches_dimension))
+            .then(a.destination_dimension.cmp(&b.destination_dimension))
+            .then(a.destination_position.cmp(&b.destination_position))
+    });
+    routes.dedup();
+    warnings.sort();
+    warnings.dedup();
+    (routes, warnings)
+}
+
 fn parse_item_use_routes(
     item: &EquipmentSource,
     sources: &[JavaSource],
     dimensions: &BTreeMap<String, String>,
     source_mod_id: &str,
     target_mod_id: &str,
-) -> Vec<LegacyTeleportRoute> {
-    let mut routes = Vec::new();
-    let bodies = named_method_bodies(
+) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
+    guarded_transfer_routes(
         &item.source_text,
-        &["onItemRightClick", "func_77659_a", "use", "onItemUse"],
-    );
-    for body in bodies {
-        let branches = if_else_bodies(&body);
-        let mut branch_routes_found = false;
-        for (condition, if_body, else_body) in branches {
-            let Some(dimension_test) = dimension_condition(
-                &condition, dimensions, source_mod_id, target_mod_id
-            ) else { continue };
-            let if_routes = parse_transfer_routes(
-                &if_body, sources, dimensions, source_mod_id, target_mod_id,
-                Some(dimension_test.clone())
-            );
-            let else_routes = else_body.map(|else_body| {
-                parse_transfer_routes(
-                    &else_body, sources, dimensions, source_mod_id, target_mod_id,
-                    Some((dimension_test.0.clone(), !dimension_test.1))
-                )
-            }).unwrap_or_default();
-            if !if_routes.is_empty() || !else_routes.is_empty() {
-                branch_routes_found = true;
-                routes.extend(if_routes);
-                routes.extend(else_routes);
-            }
-        }
-        if !branch_routes_found {
-            routes.extend(parse_transfer_routes(
-                &body, sources, dimensions, source_mod_id, target_mod_id, None
-            ));
-        }
-    }
-    routes
+        &["onItemRightClick", "func_77659_a", "onItemUseFirst", "onItemUse", "useOn", "use"],
+        sources, dimensions, source_mod_id, target_mod_id
+    )
 }
+
+fn scan_block_use_routes(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> (Vec<LegacyTeleportRoute>, Vec<String>) {
+    guarded_transfer_routes(
+        &block.source_text,
+        &["onBlockActivated", "func_180639_a", "use", "onUse", "useWithoutItem", "onBlockClicked"],
+        sources, dimensions, source_mod_id, target_mod_id
+    )
+}
+
+pub fn scan_legacy_block_actions(
+    roots: &[PathBuf],
+    blocks: &[BlockSource],
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Vec<LegacyBlockActionPlan> {
+    if blocks.is_empty() { return Vec::new(); }
+    let sources = java_sources(roots);
+    let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
+    let mut actions = Vec::new();
+    for block in blocks {
+        let (mut use_routes, warnings) = scan_block_use_routes(
+            block, &sources, &dimensions, source_mod_id, target_mod_id
+        );
+        use_routes.sort_by(|a, b| {
+            a.condition_dimension.cmp(&b.condition_dimension)
+                .then(a.condition_matches_dimension.cmp(&b.condition_matches_dimension))
+                .then(a.destination_dimension.cmp(&b.destination_dimension))
+        });
+        use_routes.dedup();
+        if use_routes.is_empty() && warnings.is_empty() { continue; }
+        actions.push(LegacyBlockActionPlan {
+            registry_name: block.registry_name.clone(),
+            block_class: block.class_name.clone(),
+            source_path: block.source_path.clone(),
+            use_routes,
+            warnings,
+        });
+    }
+    actions.sort_by(|a, b| a.registry_name.cmp(&b.registry_name).then(a.block_class.cmp(&b.block_class)));
+    actions
+}
+
+fn source_item_for_field<'a>(
+    field: &str,
+    equipment: &'a [EquipmentSource],
+) -> Option<&'a EquipmentSource> {
 
 fn source_item_for_field<'a>(
     field: &str,
@@ -480,11 +601,16 @@ pub fn scan_legacy_item_actions(
     let mut actions = BTreeMap::<String, LegacyItemActionPlan>::new();
 
     for item in equipment {
-        let use_routes = parse_item_use_routes(
+        let (use_routes, use_warnings) = parse_item_use_routes(
             item, &sources, &dimensions, source_mod_id, target_mod_id
         );
-        if !use_routes.is_empty() {
+        if !use_routes.is_empty() || !use_warnings.is_empty() {
             add_or_merge_action(&mut actions, item, use_routes, None);
+            if let Some(action) = actions.get_mut(&item.registry_name) {
+                action.warnings.extend(use_warnings);
+                action.warnings.sort();
+                action.warnings.dedup();
+            }
         }
     }
 
@@ -622,4 +748,79 @@ mod tests {
         assert_eq!(action.destination_dimension, "minecraft:overworld");
         assert!(action.cancel_event);
     }
+
+    fn block_source(class_name: &str, id: &str, source: &str) -> BlockSource {
+        BlockSource {
+            class_name: class_name.to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: id.to_owned(),
+            source_path: format!("{class_name}.java"),
+            source_text: source.to_owned(),
+        }
+    }
+
+    #[test]
+    fn recovers_dimension_portal_block_activation_and_static_destination() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("DimensionInit.java"), r#"
+            class DimensionInit {
+                static DimensionType nonexistence;
+                static void register() {
+                    nonexistence = DimensionType.register("lostinfinity:nonexistence", "_nonexistence", 7, WorldProviderNonexistence.class, false);
+                }
+            }
+        "#).unwrap();
+        let block = block_source("BlockGalaxyPortal", "galaxy_portal", r#"
+            class BlockGalaxyPortal extends Block {
+                public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) {
+                    if (world.provider.getDimensionType().equals(DimensionInit.nonexistence)) {
+                        DimensionActivator.transferEntityWithCoords(player, DimensionInit.nonexistence, 776, 41, 348);
+                    }
+                    return true;
+                }
+            }
+        "#);
+        let actions = scan_legacy_block_actions(
+            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+        );
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].registry_name, "galaxy_portal");
+        assert_eq!(actions[0].use_routes.len(), 1);
+        assert_eq!(actions[0].use_routes[0].destination_dimension, "converted:nonexistence");
+        assert_eq!(actions[0].use_routes[0].destination_position, Some([776, 41, 348]));
+        assert_eq!(actions[0].use_routes[0].condition_matches_dimension, Some(true));
+    }
+
+    #[test]
+    fn withholds_portal_transfer_when_map_or_puzzle_guard_is_unmapped() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("DimensionInit.java"), r#"
+            class DimensionInit {
+                static DimensionType celestialVoid;
+                static void register() {
+                    celestialVoid = DimensionType.register("lostinfinity:celestial_void", "_celestial_void", 8, WorldProviderVoid.class, false);
+                }
+            }
+        "#).unwrap();
+        let block = block_source("BlockDimensionalizer", "dimensionalizer", r#"
+            class BlockDimensionalizer extends Block {
+                public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) {
+                    if (hasCompletedMap(player) && coordinatorPuzzleSolved(world, pos)) {
+                        DimensionActivator.transferEntity(player, DimensionInit.celestialVoid);
+                    }
+                    return true;
+                }
+            }
+        "#);
+        let actions = scan_legacy_block_actions(
+            &[temp.path().to_path_buf()], &[block], "lostinfinity", "converted"
+        );
+        assert_eq!(actions.len(), 1);
+        assert!(actions[0].use_routes.is_empty());
+        assert!(actions[0].warnings.iter().any(|warning| warning.contains("not mapped")));
+    }
+
+
 }
