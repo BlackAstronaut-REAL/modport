@@ -4420,6 +4420,7 @@ fn write_native_registries(
                 || !action.jump_routes.is_empty()
                 || action.same_dimension_teleport.is_some()
                 || action.random_dimension_grid.is_some()
+                || action.dimensionalizer_puzzle.is_some()
         })
     {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
@@ -4601,6 +4602,7 @@ fn write_native_registries(
                     || !action.jump_routes.is_empty()
                     || action.same_dimension_teleport.is_some()
                     || action.random_dimension_grid.is_some()
+                    || action.dimensionalizer_puzzle.is_some()
             });
     if has_legacy_dimension_events {
         let event_root = java_base.join("event");
@@ -4927,11 +4929,18 @@ public final class LegacyItemEvents {{
         ));
         for route in &action.jump_routes {
             let distance = route.block_below_distance;
-            body.push_str(&format!(
-                "        if (player.level().getBlockState(player.blockPosition().below({distance})).is(ModBlocks.{field}.get())) {{\n"
-            ));
+            let trigger = if distance > 1 {
+                format!(
+                    "(player.level().getBlockState(player.blockPosition().below(1)).is(ModBlocks.{field}.get()) || player.level().getBlockState(player.blockPosition().below({distance})).is(ModBlocks.{field}.get()))"
+                )
+            } else {
+                format!(
+                    "player.level().getBlockState(player.blockPosition().below(1)).is(ModBlocks.{field}.get())"
+                )
+            };
+            body.push_str(&format!("        if ({trigger}) {{\\n"));
             body.push_str(&legacy_jump_route_body(&route.route));
-            body.push_str("        }\n");
+            body.push_str("        }\\n");
         }
         body.push_str("    }\n\n");
     }
