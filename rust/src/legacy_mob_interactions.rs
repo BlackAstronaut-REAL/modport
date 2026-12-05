@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use walkdir::WalkDir;
 
 use crate::mcreator_block::BlockSource;
@@ -167,10 +167,12 @@ fn first_method_body(source: &str, names: &[&str]) -> Option<String> {
 fn returned_item_field(source: &str, method_names: &[&str]) -> Option<String> {
     let expression = Regex::new(r"\breturn\s+ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*;")
         .expect("ItemInit return regex");
-    first_method_body(source, method_names)
-        .and_then(|body| expression.captures(&body))
-        .and_then(|capture| capture.get(1))
-        .map(|value| value.as_str().to_owned())
+    first_method_body(source, method_names).and_then(|body| {
+        expression
+            .captures(&body)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())
+    })
 }
 
 fn registry_id(fields: &RegistryFields, field: &str) -> Option<String> {
@@ -740,7 +742,7 @@ mod tests {
             source_text: r#"
                 class BlockVoidFlower extends Block {
                     boolean func_180639_a(World worldIn, BlockPos pos, State state, Player player, Hand hand) {
-                        if (player.getHeldItem(hand).func_77973_b().equals(ItemInit.vacuumContainer)) {
+                        if (!playerIn.func_70093_af() && player.getHeldItem(hand).func_77973_b().equals(ItemInit.vacuumContainer)) {
                             worldIn.func_175656_a(pos, BlockInit.voidVacuum.getDefaultState());
                             player.getHeldItem(hand).shrink(1);
                         }
