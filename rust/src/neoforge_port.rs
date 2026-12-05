@@ -1461,8 +1461,15 @@ pub fn port_to_neoforge(
             ));
         }
         combat.right_click_true_damage_items = right_click_attacks;
-        let right_click_max_health = crate::native_combat::discover_right_click_max_health_items(
-            &held_item_reduction_inputs
+        let mut projectile_effect_registry_names =
+            crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
+        for registry_name in projectile_effect_registry_names.values_mut() {
+            if !registry_name.contains(':') {
+                *registry_name = format!("{target_mod_id}:{registry_name}");
+            }
+        }
+        let right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
+            &held_item_reduction_inputs, &projectile_effect_registry_names
         );
         if !right_click_max_health.is_empty() {
             warnings.push(format!(
@@ -1603,13 +1610,6 @@ pub fn port_to_neoforge(
     // their own generated classes and should not be pointed at a launcher class
     // that would conflict with their specialized constructor.
     let launchable_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
-    let mut projectile_effect_registry_names =
-        crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
-    for registry_name in projectile_effect_registry_names.values_mut() {
-        if !registry_name.contains(':') {
-            *registry_name = format!("{target_mod_id}:{registry_name}");
-        }
-    }
     let mut native_projectile_records = collect_native_projectiles(
         &projectile_sources, &equipment, &launchable_item_ids, &projectile_effect_registry_names
     );
