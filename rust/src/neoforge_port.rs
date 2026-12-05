@@ -2013,6 +2013,17 @@ pub fn port_to_neoforge(
                     }
                     Err(error) => warnings.push(format!("Could not rebuild legacy workbench/furnace blocks: {error:#}")),
                 }
+                {
+                    let loot = crate::legacy_chest_loot::LootIndex::scan(&index, &target_mod_id);
+                    match crate::legacy_chest_loot::write_hooks(output_root, &target_package, &loot) {
+                        Ok(files) if !files.is_empty() => {
+                            generated_java_files.extend(files);
+                            warnings.push("Items the legacy mod added to vanilla chest categories are appended to the vanilla loot tables.".to_owned());
+                        }
+                        Ok(_) => {}
+                        Err(error) => warnings.push(format!("Could not emit chest loot hooks: {error:#}")),
+                    }
+                }
                 match crate::legacy_enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
                     Ok(files) => {
                         if !files.is_empty() {

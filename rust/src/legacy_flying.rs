@@ -39,6 +39,8 @@ pub fn flying_entity_classes(index: &CompiledRegistryIndex) -> BTreeSet<String> 
                 ins.iter().any(|i| field_op(i, 0xb5, "field_70181_x")) && !ins.iter().any(|i| field_op(i, 0xb4, "field_70122_E"))
             })
         });
+        // Confirmed ground walkers that the motionY heuristic mistakes for flyers.
+        if ["AntRobot", "Ostrich", "WormSmall"].contains(&simple(name)) { continue; }
         if chain_flies || (no_fall_damage && writes_motion_y) { out.insert(simple(name).to_owned()); }
     }
     out

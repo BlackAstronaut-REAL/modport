@@ -89,6 +89,8 @@ pub struct Recorded {
     pub blocks: BTreeMap<(i32, i32, i32), (String, i32)>,
     /// (x, y, z, legacy mob name)
     pub spawners: Vec<(i32, i32, i32, String)>,
+    /// Loot table id given to every chest the structure places (set after recording).
+    pub loot: Option<String>,
 }
 
 #[derive(Default)]

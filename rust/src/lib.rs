@@ -21,6 +21,7 @@ pub mod legacy_bytecode_dimensions;
 pub mod legacy_code_structures;
 pub mod legacy_skylands;
 pub mod legacy_enchant_on_create;
+pub mod legacy_chest_loot;
 pub mod legacy_vanilla_machines;
 pub mod legacy_flying;
 pub mod legacy_block_render;

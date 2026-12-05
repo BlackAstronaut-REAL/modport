@@ -215,6 +215,8 @@ fn os_state(index: &CompiledRegistryIndex, field: &str) -> String {
 /// features that is far denser and overlaps, so every structure chance is stretched by this factor.
 const STRUCTURE_RARITY: i32 = 4;
 
+static STRUCTURE_LOOT: std::sync::Mutex<BTreeMap<String, crate::legacy_chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
+
 static ENTITY_IDS: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
 
 fn compact_name(name: &str) -> String {
@@ -299,6 +301,12 @@ fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced
             spawn.insert("SpawnData".to_owned(), Value::Compound(data.into_iter().collect()));
             spawn.insert("id".to_owned(), Value::String("minecraft:mob_spawner".into()));
             entry.insert("nbt".to_owned(), Value::Compound(spawn.into_iter().collect()));
+        }
+        if let (Some(table), true) = (&recorded.loot, key == "field_150486_ae") {
+            let mut chest = BTreeMap::new();
+            chest.insert("id".to_owned(), Value::String("minecraft:chest".into()));
+            chest.insert("LootTable".to_owned(), Value::String(table.clone()));
+            entry.insert("nbt".to_owned(), Value::Compound(chest.into_iter().collect()));
         }
         blocks.push(Value::Compound(entry.into_iter().collect()));
     }
@@ -478,6 +486,7 @@ fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
 /// Runs every parameterless OreSpawn builder and bakes the ones that complete.
 pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
     let rules = placement_rules(index);
+    let loot = crate::legacy_chest_loot::LootIndex::scan(index, mod_id);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for class in BUILDER_CLASSES {
@@ -486,9 +495,13 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
             .filter(|m| m.name.starts_with("make") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
             .map(|m| m.name.clone()).collect();
         for method in methods {
-            let Some(recorded) = record_structure_builder(index, class, &method, &[]) else { continue };
-            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else { continue };
+            let Some(mut recorded) = record_structure_builder(index, class, &method, &[]) else { continue };
             let name = structure_name(class, &method);
+            if let Some(table) = loot.table_for(class, &method) {
+                recorded.loot = Some(format!("{mod_id}:chests/{name}"));
+                STRUCTURE_LOOT.lock().unwrap().insert(name.clone(), table);
+            }
+            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else { continue };
             if !seen.insert(name.clone()) { continue; }
             let rule = rules.get(&format!("{class}.{method}"));
             let (biomes, tag) = match rule {
@@ -516,6 +529,7 @@ const TREE_VARIANTS: u64 = 6;
 /// Records the chunk providers' tree builders under several seeds, so the generated world mixes
 /// a handful of pre-baked shapes instead of running block-by-block code at generation time.
 pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
+    let loot = crate::legacy_chest_loot::LootIndex::scan(index, mod_id);
     let mut out: Vec<CodeStructure> = Vec::new();
     for provider in TREE_PROVIDERS {
         let Some(class) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(provider))) else { continue };
@@ -529,9 +543,16 @@ pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Ve
                 .collect();
             let Some(lo) = runs.iter().filter_map(kept_min)
                 .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
+            let name = format!("tree_{}", snake(&method));
+            // Trees that place a chest use the lists of the helper they call (e.g. Trees.addSomething).
+            let table = loot.table_for(provider, &method);
+            let runs: Vec<Recorded> = runs.into_iter().map(|mut r| {
+                if table.is_some() { r.loot = Some(format!("{mod_id}:chests/{name}")); }
+                r
+            }).collect();
             let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
             if baked.is_empty() { continue; }
-            let name = format!("tree_{}", snake(&method));
+            if let Some(table) = table { STRUCTURE_LOOT.lock().unwrap().insert(name.clone(), table); }
             // The same tree code ships in several providers; share one set of templates.
             if let Some(existing) = out.iter_mut().find(|s| s.name == name && s.provider.is_some()) {
                 existing.shared_with.push(provider.to_owned());
@@ -700,6 +721,9 @@ pub fn write_code_structures(
             ] {
                 files.push((path, serde_json::to_vec_pretty(&value)?));
             }
+        }
+        if let Some(table) = STRUCTURE_LOOT.lock().unwrap().get(&s.name) {
+            files.push((format!("data/{mod_id}/loot_table/chests/{}.json", s.name), serde_json::to_vec_pretty(&crate::legacy_chest_loot::table_json(table))?));
         }
         for (relative, bytes) in files {
             let path = resources_root.join(&relative);
