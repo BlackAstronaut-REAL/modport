@@ -4799,6 +4799,11 @@ import {package}.registry.ModItems;
 import {package}.registry.ModBlocks;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEvent;
 import net.minecraft.core.BlockPos;
@@ -4827,6 +4832,7 @@ public final class LegacyItemEvents {{
         if !action.use_routes.is_empty()
             || action.same_dimension_teleport.is_some()
             || action.random_dimension_grid.is_some()
+            || action.dimensionalizer_puzzle.is_some()
         {
             body.push_str(&format!(
                 "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onRightClickPortal{index});\n"
@@ -4885,6 +4891,7 @@ public final class LegacyItemEvents {{
         if action.use_routes.is_empty()
             && action.same_dimension_teleport.is_none()
             && action.random_dimension_grid.is_none()
+            && action.dimensionalizer_puzzle.is_none()
         { continue; }
         let field = java_field_name(&action.registry_name, "BLOCK");
         body.push_str(&format!(
@@ -4895,6 +4902,9 @@ public final class LegacyItemEvents {{
         }
         if let Some(grid) = &action.random_dimension_grid {
             body.push_str(&legacy_random_dimension_grid_body(grid));
+        }
+        if let Some(puzzle) = &action.dimensionalizer_puzzle {
+            body.push_str(&legacy_dimensionalizer_puzzle_body(puzzle));
         }
         if let Some(route) = &action.same_dimension_teleport {
             body.push_str(&legacy_same_dimension_teleport_body(route));
@@ -4924,6 +4934,57 @@ public final class LegacyItemEvents {{
     body
 }
 
+
+
+fn legacy_dimensionalizer_puzzle_body(
+    puzzle: &crate::legacy_item_actions::LegacyDimensionalizerPuzzle,
+) -> String {
+    let mut body = String::new();
+    if puzzle.requires_not_sneaking {
+        body.push_str("        if (player.isCrouching()) return;\n");
+    }
+    body.push_str("        ItemStack mapStack = player.getMainHandItem();\n        boolean validMap = false;\n");
+    for item in &puzzle.map_items {
+        let field = java_field_name(item, "ITEM");
+        body.push_str(&format!("        validMap |= mapStack.is(ModItems.{field}.get());\n"));
+    }
+    body.push_str("        if (!validMap) return;\n        CustomData customData = mapStack.get(DataComponents.CUSTOM_DATA);\n        if (customData == null) return;\n        CompoundTag mapData = customData.copyTag();\n");
+    body.push_str(&format!(
+        "        if (!mapData.contains({}, Tag.TAG_INT) || mapData.getInt({}) != {}) return;\n",
+        java_string_literal(&puzzle.map_progress_tag),
+        java_string_literal(&puzzle.map_progress_tag),
+        puzzle.map_progress_value
+    ));
+    body.push_str("        int[] requiredGoals = new int[] {");
+    for (index, tag) in puzzle.goal_tags.iter().enumerate() {
+        if index > 0 { body.push_str(", "); }
+        body.push_str(&format!("mapData.getInt({})", java_string_literal(tag)));
+    }
+    body.push_str("};\n        for (int row = 0; row < 4; row++) {\n            int total = 0;\n            for (int column = 0; column < ");
+    body.push_str(&puzzle.row_length.to_string());
+    body.push_str("; column++) {\n                BlockPos checkPos = switch (row) {\n");
+    body.push_str(&format!(
+        "                    case 0 -> event.getPos().offset(-{} + column, 0, {});\n                    case 1 -> event.getPos().offset(-{} + column, 0, -{});\n                    case 2 -> event.getPos().offset({}, 0, -{} + column);\n                    default -> event.getPos().offset(-{}, 0, -{} + column);\n                }};\n",
+        puzzle.row_half_span, puzzle.row_distance, puzzle.row_half_span, puzzle.row_distance,
+        puzzle.row_distance, puzzle.row_half_span, puzzle.row_distance, puzzle.row_half_span
+    ));
+    body.push_str("                var coordinatorState = player.level().getBlockState(checkPos);\n                int contribution = Integer.MIN_VALUE;\n");
+    for coordinator in &puzzle.coordinators {
+        let field = java_field_name(&coordinator.registry_name, "BLOCK");
+        body.push_str(&format!(
+            "                if (coordinatorState.is(ModBlocks.{field}.get())) contribution = {};\n",
+            coordinator.color * coordinator.shape
+        ));
+    }
+    body.push_str("                if (contribution == Integer.MIN_VALUE) return;\n                total += contribution;\n            }\n            if (total != requiredGoals[row]) return;\n        }\n");
+    let key = dimension_key_expression(&puzzle.destination_dimension);
+    let token = java_field_name(&puzzle.token_item, "ITEM");
+    let [x,y,z] = puzzle.destination_position;
+    body.push_str(&format!(
+        "        ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n        if (destination == null) return;\n        mapStack.shrink(1);\n        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.{token}.get()));\n        player.teleportTo(destination, {x}.0D, {y}.0D, {z}.0D, Set.of(), player.getYRot(), player.getXRot());\n        event.setCancellationResult(InteractionResult.SUCCESS);\n        event.setCanceled(true);\n        return;\n"
+    ));
+    body
+}
 
 fn legacy_same_dimension_teleport_body(
     route: &crate::legacy_item_actions::LegacySameDimensionTeleport,
