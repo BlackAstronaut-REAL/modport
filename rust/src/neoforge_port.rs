@@ -4882,7 +4882,7 @@ fn java_health_fraction(value: f32) -> String {
 }
 
 fn max_health_attack_condition_java(
-    conditions: &crate::native_combat::ProjectileHealthConditions,
+    conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
 ) -> Option<String> {
     let mut predicates = Vec::new();
     if let Some(value) = conditions.attacker_health_min_fraction {
@@ -4916,7 +4916,7 @@ fn generate_max_health_attack_item_java(
     multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
-    health_conditions: &crate::native_combat::ProjectileHealthConditions,
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
     target_effect_count_multiplier: bool,
@@ -5002,7 +5002,7 @@ fn generate_max_health_attack_tool_java(
     multiplier: f32,
     hit_return_value: Option<bool>,
     post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
-    health_conditions: &crate::native_combat::ProjectileHealthConditions,
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
     target_effect_count_multiplier: bool,
@@ -9448,7 +9448,7 @@ mod tests {
             multiplier: 1.0,
             hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
-            health_conditions: crate::native_combat::ProjectileHealthConditions::default(),
+            health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
             health_exchange: false,
             health_exchange_target_players_only: false,
             target_effect_count_multiplier: false,
@@ -9468,7 +9468,7 @@ mod tests {
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
             "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[],
-            &crate::native_combat::ProjectileHealthConditions {
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions {
                 target_health_max_fraction: Some(0.5),
                 ..Default::default()
             },
@@ -9484,7 +9484,7 @@ mod tests {
         let effect_scaled = generate_max_health_attack_item_java(
             "com.example", "example", "EffectScaledVenomBlade",
             "net.minecraft.world.item.Item", 5, 1.0, Some(true), &[],
-            &crate::native_combat::ProjectileHealthConditions::default(),
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
             false, false, true, Some("bane_mode")
         );
         assert!(effect_scaled.contains("DataComponents.CUSTOM_DATA"));
@@ -9496,7 +9496,7 @@ mod tests {
         let exchanged = generate_max_health_attack_item_java(
             "com.example", "example", "HealthExchangeBlade",
             "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
-            &crate::native_combat::ProjectileHealthConditions::default(),
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
             true, true, false, None
         );
         assert!(exchanged.contains("target instanceof Player"));
