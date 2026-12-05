@@ -185,6 +185,16 @@ pub struct NativeRightClickMaxHealthRule {
     pub require_block_target: bool,
     #[serde(default)]
     pub area_radius: f32,
+    #[serde(default)]
+    pub target_effect: Option<String>,
+    #[serde(default)]
+    pub effect_level_offset: Option<i32>,
+    #[serde(default)]
+    pub effect_base_level: Option<i32>,
+    #[serde(default)]
+    pub apply_target_effect_duration: Option<u32>,
+    #[serde(default)]
+    pub apply_effect_level_from_multiplier: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2032,8 +2042,55 @@ fn source_tooltip_max_health_attack_profile(
     Some((damage_percent, conditions))
 }
 
+fn source_right_click_effect_level_profile(
+    source: &str,
+    damage_source: &str,
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Option<(String, i32, i32, u32)> {
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?.find(damage_source)?;
+    let open = damage_call.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(damage_source, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    let multiplier_expression = arguments.get(3)?.trim();
+    let variable = Regex::new(
+        r"(?is)^(?:\(\s*(?:float|double|int)\s*\)\s*)?([A-Za-z_$][A-Za-z0-9_$]*)$"
+    ).ok()?.captures(multiplier_expression)?.get(1)?.as_str().to_owned();
+
+    let field_assignment = Regex::new(&format!(
+        r"(?is)\b{}\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70660_b|getActivePotionEffect|getEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:func_76458_c|getAmplifier)\s*\(\s*\)\s*\+\s*(\d+)",
+        regex::escape(&variable)
+    )).ok()?;
+    let assignment = field_assignment.captures(source)?;
+    let field = assignment.get(1)?.as_str();
+    let offset = assignment.get(2)?.as_str().parse::<i32>().ok()
+        .filter(|value| (-32..=32).contains(value))?;
+    let effect_id = effect_registry_names.get(field)?.clone();
+
+    let initial_level = Regex::new(&format!(
+        r"(?is)\b(?:int|Integer)\s+{}\s*=\s*(\d+)\s*;",
+        regex::escape(&variable)
+    )).ok()?.captures(source)?
+        .get(1)?.as_str().parse::<i32>().ok()
+        .filter(|value| (0..=255).contains(value))?;
+
+    let effect_check = Regex::new(&format!(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)",
+        regex::escape(field)
+    )).ok()?;
+    if !effect_check.is_match(source) { return None; }
+
+    let effect_apply = Regex::new(&format!(
+        r"(?is)\bnew\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)\s*,\s*{}\s*\)",
+        regex::escape(field), regex::escape(&variable)
+    )).ok()?;
+    let duration = effect_apply.captures(source)?.get(1)?.as_str().parse::<u32>().ok()
+        .filter(|value| (1..=72_000).contains(value))?;
+    Some((effect_id, offset, initial_level, duration))
+}
+
 fn source_right_click_max_health_rule(
     item: &NativeHeldItemReductionInput,
+    effect_registry_names: &BTreeMap<String, String>,
 ) -> Option<NativeRightClickMaxHealthRule> {
     let variant_source = crate::native_lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
@@ -2042,7 +2099,7 @@ fn source_right_click_max_health_rule(
     let methods = source_method_bodies(&source);
     let (_, use_body) = methods.iter()
         .find(|(name, _)| is_legacy_item_use_hook(name))?;
-    let trace_pattern = Regex::new(r"(?is)\bstandardFXTrace\s*\(").ok()?;
+    let trace_pattern = Regex::new(r"(?is)\b(?:standardFXTrace|entityTrace)\s*\(").ok()?;
     let trace = trace_pattern.find(use_body)?;
     let open = trace.end().checked_sub(1)?;
     let (trace_args, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
@@ -2077,6 +2134,9 @@ fn source_right_click_max_health_rule(
     }
     let divisor = divisor?;
     let target_effect_count_multiplier = source_max_health_attack_uses_target_effect_count(damage_source);
+    let effect_level_profile = source_right_click_effect_level_profile(
+        &source, damage_source, effect_registry_names
+    );
 
     let mode_tag = source_stack_boolean_tag(&source, use_body);
     let required_stack_boolean_value = mode_tag.as_ref().and_then(|_| {
@@ -2130,7 +2190,9 @@ fn source_right_click_max_health_rule(
     let (tooltip_percent, health_conditions) =
         source_tooltip_max_health_attack_profile(&source)
             .unwrap_or((0.0, NativeMaxHealthAttackHealthConditions::default()));
-    let (divisor, damage_multiplier) = if tooltip_percent > 0.0 {
+    let (divisor, damage_multiplier) = if effect_level_profile.is_some() {
+        (divisor, 1.0)
+    } else if tooltip_percent > 0.0 {
         (100, tooltip_percent)
     } else {
         (divisor, 1.0)
@@ -2151,6 +2213,11 @@ fn source_right_click_max_health_rule(
         require_not_sneaking: use_body.contains("func_70093_af") || use_body.contains("isShiftKeyDown"),
         require_block_target: false,
         area_radius: 0.0,
+        target_effect: effect_level_profile.as_ref().map(|profile| profile.0.clone()),
+        effect_level_offset: effect_level_profile.as_ref().map(|profile| profile.1),
+        effect_base_level: effect_level_profile.as_ref().map(|profile| profile.2),
+        apply_target_effect_duration: effect_level_profile.as_ref().map(|profile| profile.3),
+        apply_effect_level_from_multiplier: effect_level_profile.is_some(),
     })
 }
 
@@ -2300,7 +2367,15 @@ pub fn discover_mining_bonus_drops(
 pub fn discover_right_click_max_health_items(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeRightClickMaxHealthRule> {
-    let mut rules = items.iter().filter_map(source_right_click_max_health_rule)
+    discover_right_click_max_health_items_with_effects(items, &BTreeMap::new())
+}
+
+pub fn discover_right_click_max_health_items_with_effects(
+    items: &[NativeHeldItemReductionInput],
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Vec<NativeRightClickMaxHealthRule> {
+    let mut rules = items.iter()
+        .filter_map(|item| source_right_click_max_health_rule(item, effect_registry_names))
         .collect::<Vec<_>>();
     rules.extend(items.iter().filter_map(source_right_click_block_area_rule));
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -2393,6 +2468,11 @@ fn source_right_click_block_area_rule(
         require_not_sneaking: false,
         require_block_target: true,
         area_radius: radius,
+        target_effect: None,
+        effect_level_offset: None,
+        effect_base_level: None,
+        apply_target_effect_duration: None,
+        apply_effect_level_from_multiplier: false,
     })
 }
 
@@ -4331,7 +4411,7 @@ pub fn generate_right_click_max_health_java(
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D)",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {})",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, java_float_literal(rule.damage_multiplier),
             nullable_float(condition.attacker_health_min_fraction),
@@ -4340,7 +4420,12 @@ pub fn generate_right_click_max_health_java(
             nullable_float(condition.target_health_max_fraction),
             rule.range, rule.cooldown_ticks, tag, mode_value,
             rule.target_effect_count_multiplier, rule.chain_radius, rule.chain_extra_targets,
-            rule.require_not_sneaking, rule.require_block_target, rule.area_radius
+            rule.require_not_sneaking, rule.require_block_target, rule.area_radius,
+            rule.target_effect.as_ref().map(|value| java_string_literal(value)).unwrap_or_else(|| "null".to_owned()),
+            rule.effect_level_offset.unwrap_or(0),
+            rule.effect_base_level.unwrap_or(1),
+            rule.apply_target_effect_duration.unwrap_or(0),
+            rule.apply_effect_level_from_multiplier
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -4377,7 +4462,9 @@ public final class RightClickMaxHealth {{
         Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
         double range, int cooldownTicks, String modeTag, Boolean modeValue,
         boolean effectCountMultiplier, double chainRadius, int chainExtraTargets,
-        boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius) {{}}
+        boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius,
+        String targetEffect, int effectLevelOffset, int effectBaseLevel,
+        int applyTargetEffectDuration, boolean applyEffectLevelFromMultiplier) {{}}
 
     private RightClickMaxHealth() {{}}
 
@@ -4469,13 +4556,34 @@ public final class RightClickMaxHealth {{
             }}
 
             for (LivingEntity target : targets) {{
+                if (!healthCondition(rule, player, target)) continue;
+                if (rule.targetEffect() != null) {{
+                    var effectHolder = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolder(
+                        net.minecraft.resources.ResourceLocation.parse(rule.targetEffect())
+                    );
+                    if (effectHolder.isEmpty()) continue;
+                    var activeEffect = target.getEffect(effectHolder.get());
+                    float multiplier = activeEffect == null
+                        ? rule.effectBaseLevel()
+                        : activeEffect.getAmplifier() + rule.effectLevelOffset();
+                    var damageResult = CombatDamage.dealMaxHealthDamage(
+                        player, target, rule.divisor(), multiplier
+                    );
+                    if (damageResult.didSuccessfulHit()
+                        && rule.applyTargetEffectDuration() > 0
+                        && rule.applyEffectLevelFromMultiplier()) {{
+                        target.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                            effectHolder.get(), rule.applyTargetEffectDuration(),
+                            Math.max(0, Math.round(multiplier))
+                        ));
+                    }}
+                    continue;
+                }}
                 int effectCount = target.getActiveEffects().size();
                 if (effectCount <= 0) continue;
                 float multiplier = rule.effectCountMultiplier()
                     ? effectCount * rule.multiplier() : rule.multiplier();
-                if (healthCondition(rule, player, target)) {{
-                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier);
-                }}
+                CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier);
             }}
             return;
         }}
@@ -7981,6 +8089,11 @@ mod tests {
             require_not_sneaking: true,
             require_block_target: false,
             area_radius: 0.0,
+            target_effect: None,
+            effect_level_offset: None,
+            effect_base_level: None,
+            apply_target_effect_duration: None,
+            apply_effect_level_from_multiplier: false,
         }];
         let java = generate_right_click_max_health_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
@@ -7993,6 +8106,54 @@ mod tests {
         assert!(java.contains("target.getActiveEffects().size()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier)"));
         assert!(java.contains("chain_of_venoms"));
+    }
+
+    #[test]
+    fn discovers_effect_level_scaled_ray_weapon_and_successful_stack_growth() {
+        let source = r#"
+            class ArcZapper {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    CustomRayTraceResult result = this.entityTrace(worldIn, playerIn, 45, EntityLivingBase.class);
+                    if (result != null && result.getResultEntity() != null) {
+                        EntityLivingBase hit_entity = (EntityLivingBase)result.getResultEntity();
+                        int level = 1;
+                        if (hit_entity.func_70644_a(PotionInit.SHOCKED)) {
+                            level = hit_entity.func_70660_b(PotionInit.SHOCKED).func_76458_c() + 1;
+                        }
+                        if (IMaxAttack.dealMaxHealth(playerIn, hit_entity, 10, (float)level).didSuccessfulHit()) {
+                            hit_entity.func_70690_d(new PotionEffect(PotionInit.SHOCKED, 80, level));
+                        }
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 100; }
+            }
+        "#;
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lis:arc_zapper".into(),
+            class_name: "ItemArcZapper".into(),
+            source_text: source.into(),
+        };
+        let effects = BTreeMap::from([
+            ("SHOCKED".to_owned(), "shocked".to_owned()),
+        ]);
+        let rule = source_right_click_max_health_rule(&item, &effects).unwrap();
+        assert_eq!(rule.registry_name, "arc_zapper");
+        assert_eq!(rule.divisor, 10);
+        assert_eq!(rule.range, 45.0);
+        assert_eq!(rule.cooldown_ticks, 2);
+        assert_eq!(rule.target_effect.as_deref(), Some("shocked"));
+        assert_eq!(rule.effect_level_offset, Some(1));
+        assert_eq!(rule.effect_base_level, Some(1));
+        assert_eq!(rule.apply_target_effect_duration, Some(80));
+        assert!(rule.apply_effect_level_from_multiplier);
+
+        let java = generate_right_click_max_health_java("com.example", "lis", &[rule]);
+        assert!(java.contains("target.getEffect(effectHolder.get())"));
+        assert!(java.contains("activeEffect.getAmplifier() + rule.effectLevelOffset()"));
+        assert!(java.contains("new net.minecraft.world.effect.MobEffectInstance("));
+        assert!(java.contains("applyTargetEffectDuration() > 0"));
+        assert!(java.contains("arc_zapper"));
     }
 
     #[test]
