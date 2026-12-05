@@ -4415,7 +4415,12 @@ fn write_native_registries(
         || multi_life.is_some()
         || native_combat.is_some()
         || item_actions.iter().any(|action| action.block_break.is_some())
-        || block_actions.iter().any(|action| !action.use_routes.is_empty())
+        || block_actions.iter().any(|action| {
+            !action.use_routes.is_empty()
+                || !action.jump_routes.is_empty()
+                || action.same_dimension_teleport.is_some()
+                || action.random_dimension_grid.is_some()
+        })
     {
         fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
             package,
@@ -4591,7 +4596,12 @@ fn write_native_registries(
 
     let has_legacy_dimension_events =
         item_actions.iter().any(|action| action.block_break.is_some())
-            || block_actions.iter().any(|action| !action.use_routes.is_empty());
+            || block_actions.iter().any(|action| {
+                !action.use_routes.is_empty()
+                    || !action.jump_routes.is_empty()
+                    || action.same_dimension_teleport.is_some()
+                    || action.random_dimension_grid.is_some()
+            });
     if has_legacy_dimension_events {
         let event_root = java_base.join("event");
         fs::create_dir_all(&event_root)?;
@@ -4675,7 +4685,9 @@ fn legacy_route_body(route: &LegacyTeleportRoute) -> String {
         "{indent}ServerLevel destination = serverPlayer.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
     ));
     let inner = format!("{indent}    ");
-    let (x, y, z) = if let Some([x, y, z]) = route.destination_position {
+    let (x, y, z) = if route.preserve_source_position {
+        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+    } else if let Some([x, y, z]) = route.destination_position {
         (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
     } else if route.destination_dimension == "minecraft:overworld" {
         ("serverPlayer.getX()".to_owned(), "serverPlayer.getY()".to_owned(), "serverPlayer.getZ()".to_owned())
@@ -4785,6 +4797,7 @@ import {package}.registry.ModBlocks;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.entity.living.LivingEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -4808,9 +4821,17 @@ public final class LegacyItemEvents {{
         ));
     }
     for (index, action) in block_actions.iter().enumerate() {
-        if !action.use_routes.is_empty() {
+        if !action.use_routes.is_empty()
+            || action.same_dimension_teleport.is_some()
+            || action.random_dimension_grid.is_some()
+        {
             body.push_str(&format!(
                 "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onRightClickPortal{index});\n"
+            ));
+        }
+        if !action.jump_routes.is_empty() {
+            body.push_str(&format!(
+                "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onPlayerJump{index});\n"
             ));
         }
     }
@@ -4858,17 +4879,100 @@ public final class LegacyItemEvents {{
         body.push_str("    }\n\n");
     }
     for (index, action) in block_actions.iter().enumerate() {
-        if action.use_routes.is_empty() { continue; }
+        if action.use_routes.is_empty()
+            && action.same_dimension_teleport.is_none()
+            && action.random_dimension_grid.is_none()
+        { continue; }
         let field = java_field_name(&action.registry_name, "BLOCK");
         body.push_str(&format!(
             "    private static void onRightClickPortal{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{field}.get())) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
         ));
+        if action.use_routes.iter().any(|route| route.requires_not_sneaking) {
+            body.push_str("        if (player.isCrouching()) return;\n");
+        }
+        if let Some(grid) = &action.random_dimension_grid {
+            body.push_str(&legacy_random_dimension_grid_body(grid));
+        }
+        if let Some(route) = &action.same_dimension_teleport {
+            body.push_str(&legacy_same_dimension_teleport_body(route));
+        }
         for route in &action.use_routes {
             body.push_str(&legacy_block_route_body(route));
         }
         body.push_str("    }\n\n");
     }
+    for (index, action) in block_actions.iter().enumerate() {
+        if action.jump_routes.is_empty() { continue; }
+        let field = java_field_name(&action.registry_name, "BLOCK");
+        body.push_str(&format!(
+            "    private static void onPlayerJump{index}(LivingEvent.LivingJumpEvent event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player) || player.level().isClientSide()) return;\n        String sourceDimension = player.level().dimension().location().toString();\n"
+        ));
+        for route in &action.jump_routes {
+            let distance = route.block_below_distance;
+            body.push_str(&format!(
+                "        if (player.level().getBlockState(player.blockPosition().below({distance})).is(ModBlocks.{field}.get())) {{\n"
+            ));
+            body.push_str(&legacy_jump_route_body(&route.route));
+            body.push_str("        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
     body.push_str("}\n");
+    body
+}
+
+
+fn legacy_same_dimension_teleport_body(
+    route: &crate::legacy_item_actions::LegacySameDimensionTeleport,
+) -> String {
+    format!(
+        "        if (sourceDimension.equals({})) {{\n            player.teleportTo(player.serverLevel(), {}.0D, {}.0D, {}.0D, Set.of(), player.getYRot(), player.getXRot());\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n",
+        java_string_literal(&route.condition_dimension),
+        route.destination_position[0], route.destination_position[1], route.destination_position[2]
+    )
+}
+
+fn legacy_random_dimension_grid_body(
+    route: &crate::legacy_item_actions::LegacyRandomDimensionGrid,
+) -> String {
+    format!(
+        "        int roomRandX = player.level().getRandom().nextInt({}) - {} / 2;\n        int roomRandZ = player.level().getRandom().nextInt({}) - {} / 2;\n        double destinationY = roomRandX == roomRandZ ? {}.0D : {}.0D;\n        String destinationId = {} == 0 ? {} : {};\n        ResourceKey<Level> destinationKey = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(destinationId));\n        ServerLevel destination = player.serverLevel().getServer().getLevel(destinationKey);\n        if (destination != null) {{\n            player.teleportTo(destination, {}.0D + {}.0D * roomRandX, destinationY, {}.0D + {}.0D * roomRandZ, Set.of(), player.getYRot(), player.getXRot());\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n",
+        route.random_bound, route.random_bound, route.random_bound, route.random_bound,
+        route.equal_y, route.unequal_y, route.portal_location,
+        java_string_literal(&route.mid_dimension), java_string_literal(&route.bottom_dimension),
+        route.coordinate_base, route.coordinate_spacing, route.coordinate_base, route.coordinate_spacing
+    )
+}
+
+fn legacy_jump_route_body(route: &LegacyTeleportRoute) -> String {
+    let mut body = String::new();
+    if let (Some(dimension), Some(matches)) = (
+        route.condition_dimension.as_deref(), route.condition_matches_dimension,
+    ) {
+        body.push_str(&format!(
+            "            if (sourceDimension.equals({}) == {}) {{\n",
+            java_string_literal(dimension), matches
+        ));
+    } else {
+        body.push_str("            {\n");
+    }
+    let key = dimension_key_expression(&route.destination_dimension);
+    body.push_str(&format!(
+        "                ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n                if (destination != null) {{\n"
+    ));
+    let (x, y, z) = if route.preserve_source_position {
+        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+    } else if let Some([x, y, z]) = route.destination_position {
+        (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
+    } else if route.destination_dimension == "minecraft:overworld" {
+        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+    } else {
+        body.push_str("                    BlockPos spawn = destination.getSharedSpawnPos();\n");
+        ("spawn.getX() + 0.5D".to_owned(), "spawn.getY()".to_owned(), "spawn.getZ() + 0.5D".to_owned())
+    };
+    body.push_str(&format!(
+        "                    player.teleportTo(destination, {x}, {y}, {z}, Set.of(), player.getYRot(), player.getXRot());\n                    return;\n                }\n            }\n"
+    ));
     body
 }
 
@@ -4885,13 +4989,18 @@ fn legacy_block_route_body(route: &LegacyTeleportRoute) -> String {
     } else {
         body.push_str("        {\n");
     }
+    if route.requires_not_sneaking {
+        body.push_str("        if (player.isCrouching()) return;\n");
+    }
     let indent = "            ";
     let key = dimension_key_expression(&route.destination_dimension);
     body.push_str(&format!(
         "{indent}ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n{indent}if (destination != null) {{\n"
     ));
     let inner = format!("{indent}    ");
-    let (x, y, z) = if let Some([x, y, z]) = route.destination_position {
+    let (x, y, z) = if route.preserve_source_position {
+        ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
+    } else if let Some([x, y, z]) = route.destination_position {
         (format!("{x}.0D"), format!("{y}.0D"), format!("{z}.0D"))
     } else if route.destination_dimension == "minecraft:overworld" {
         ("player.getX()".to_owned(), "player.getY()".to_owned(), "player.getZ()".to_owned())
