@@ -105,6 +105,16 @@ pub struct LegacyDimensionalizerPuzzle {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyTieredGatePlan {
+    pub required_level: i32,
+    pub qualifying_pass_items: Vec<String>,
+    pub effect_registry_name: String,
+    pub effect_field_name: String,
+    pub effect_duration: u32,
+    pub effect_amplifier: i32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacyBlockActionPlan {
     pub registry_name: String,
     pub block_class: String,
@@ -115,6 +125,7 @@ pub struct LegacyBlockActionPlan {
     pub random_dimension_grid: Option<LegacyRandomDimensionGrid>,
     pub random_same_dimension_grid: Option<LegacyRandomSameDimensionGrid>,
     pub dimensionalizer_puzzle: Option<LegacyDimensionalizerPuzzle>,
+    pub security_gate: Option<LegacyTieredGatePlan>,
     pub warnings: Vec<String>,
 }
 
@@ -1083,6 +1094,121 @@ fn scan_dimensionalizer_puzzle(
     })
 }
 
+
+fn constructor_argument_lists(sources: &[JavaSource], class_name: &str) -> Vec<Vec<String>> {
+    let wanted = normalized(class_name.rsplit('.').next().unwrap_or(class_name));
+    let Ok(constructor) = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") else {
+        return Vec::new();
+    };
+    let mut arguments = Vec::new();
+    for source in sources {
+        let source_text = crate::source::java::strip_java_comments(&source.text);
+        for capture in constructor.captures_iter(&source_text) {
+            let Some(raw_class) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            if normalized(raw_class.rsplit('.').next().unwrap_or(raw_class)) != wanted {
+                continue;
+            }
+            let Some(matched) = capture.get(0) else { continue; };
+            let open = matched.end().saturating_sub(1);
+            if let Ok((raw_arguments, _)) = extract_balanced(&source_text, open, '(', ')') {
+                arguments.push(split_top_level(&raw_arguments, ','));
+            }
+        }
+    }
+    arguments
+}
+
+fn first_string_literal(expression: &str) -> Option<String> {
+    let pattern = Regex::new(r#""([^"]+)""#).ok()?;
+    pattern.captures(expression)?.get(1).map(|value| value.as_str().to_owned())
+}
+
+fn integer_literal(expression: &str) -> Option<i32> {
+    let pattern = Regex::new(
+        r"^\s*(?:\(\s*(?:int|short|byte|long)\s*\)\s*)?(-?\d+)\s*[lLfFdD]?\s*$"
+    ).ok()?;
+    pattern.captures(expression)?.get(1)?.as_str().parse().ok()
+}
+
+fn scan_tiered_security_gate(
+    block: &BlockSource,
+    sources: &[JavaSource],
+    potion_fields: &BTreeMap<String, String>,
+) -> Option<LegacyTieredGatePlan> {
+    let source = crate::source::java::strip_java_comments(&block.source_text);
+    let pass_type_pattern =
+        Regex::new(r"\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
+    let pass_type = pass_type_pattern.captures(&source)?.get(1)?.as_str();
+    let pass_class = pass_type.rsplit('.').next().unwrap_or(pass_type);
+
+    // Recover the pass-level getter and the gate field it is compared against.
+    // The parser deliberately recognizes behavior, not LIS-specific class names.
+    let getter_pattern = Regex::new(
+        r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
+    ).ok()?;
+    let getter = getter_pattern.captures(&source)?;
+    let pass_level_variable = getter.get(1)?.as_str();
+    let level_getter = getter.get(2)?.as_str();
+    let comparison_pattern = Regex::new(&format!(
+        r"\b{}\s*>=\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)",
+        regex::escape(pass_level_variable)
+    )).ok()?;
+    let level_field = comparison_pattern.captures(&source)?.get(1)?.as_str();
+
+    let wanted_block_id = block.registry_name.rsplit(':').next().unwrap_or(&block.registry_name);
+    let gate_arguments = constructor_argument_lists(sources, &block.class_name)
+        .into_iter()
+        .find(|arguments| {
+            arguments.first()
+                .and_then(|value| first_string_literal(value))
+                .is_some_and(|registry| normalized(&registry) == normalized(wanted_block_id))
+        })?;
+    let required_level = integer_literal(gate_arguments.get(1)?)?;
+
+    let mut qualifying_pass_items = Vec::new();
+    for arguments in constructor_argument_lists(sources, pass_class) {
+        if arguments.len() < 2 { continue; }
+        let Some(registry_name) = first_string_literal(&arguments[0]) else { continue; };
+        let Some(pass_level) = integer_literal(&arguments[1]) else { continue; };
+        if pass_level >= required_level {
+            qualifying_pass_items.push(
+                registry_name.rsplit(':').next().unwrap_or(&registry_name).to_owned()
+            );
+        }
+    }
+    qualifying_pass_items.sort();
+    qualifying_pass_items.dedup();
+    if qualifying_pass_items.is_empty() { return None; }
+
+    let effect_call = calls_named(&source, &["PotionEffect"])
+        .into_iter()
+        .find(|(_, arguments)| arguments.len() >= 3)?;
+    let effect_reference = &effect_call.1[0];
+    let field_pattern = Regex::new(
+        r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\b"
+    ).ok()?;
+    let effect_field_name = field_pattern.captures(effect_reference)?
+        .get(1)?.as_str().to_owned();
+    let effect_registry_name = potion_fields.get(&effect_field_name)?
+        .rsplit(':').next()?.to_ascii_lowercase();
+    let effect_duration = integer_literal(&effect_call.1[1])?.try_into().ok()?;
+    let effect_amplifier = if effect_call.1[2].contains(level_field) {
+        required_level
+    } else {
+        integer_literal(&effect_call.1[2])?
+    };
+    if level_getter.is_empty() { return None; }
+
+    Some(LegacyTieredGatePlan {
+        required_level,
+        qualifying_pass_items,
+        effect_registry_name,
+        effect_field_name,
+        effect_duration,
+        effect_amplifier,
+    })
+}
+
 pub fn scan_legacy_block_actions(
     roots: &[PathBuf],
     blocks: &[BlockSource],
@@ -1094,6 +1220,9 @@ pub fn scan_legacy_block_actions(
     }
     let sources = java_sources(roots);
     let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
+    let potion_fields = crate::native_combat::discover_potion_field_registry_names(
+        roots, &BTreeMap::new()
+    );
     let mut actions = Vec::new();
     for block in blocks {
         let (mut use_routes, mut warnings) = scan_block_use_routes(
@@ -1117,6 +1246,7 @@ pub fn scan_legacy_block_actions(
         let dimensionalizer_puzzle = scan_dimensionalizer_puzzle(
             block, &sources, &dimensions, source_mod_id, target_mod_id
         );
+        let security_gate = scan_tiered_security_gate(block, &sources, &potion_fields);
         use_routes.sort_by(|a, b| {
             a.condition_dimension
                 .cmp(&b.condition_dimension)
@@ -1130,6 +1260,7 @@ pub fn scan_legacy_block_actions(
             && random_dimension_grid.is_none()
             && random_same_dimension_grid.is_none()
             && dimensionalizer_puzzle.is_none()
+            && security_gate.is_none()
             && warnings.is_empty()
         {
             continue;
@@ -1144,6 +1275,7 @@ pub fn scan_legacy_block_actions(
             random_dimension_grid,
             random_same_dimension_grid,
             dimensionalizer_puzzle,
+            security_gate,
             warnings,
         });
     }
@@ -1560,4 +1692,92 @@ mod tests {
             .iter()
             .any(|warning| warning.contains("not mapped")));
     }
+
+    #[test]
+    fn recovers_tiered_security_gate_clearance_and_qualifying_passes() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("BlockSecurityGate.java"), r#"
+            class BlockSecurityGate extends BlockBasic {
+                private int securityLevel = 0;
+                public BlockSecurityGate(String name, int security) {
+                    this.securityLevel = security;
+                }
+                public boolean func_180639_a(World world, BlockPos pos, EntityPlayer player) {
+                    if (!world.isRemote) {
+                        Item held = player.getHeldItemMainhand().getItem();
+                        if (held instanceof ItemSecurityPass) {
+                            ItemSecurityPass pass = (ItemSecurityPass) held;
+                            int passLevel = pass.getSecurityLevel();
+                            if (passLevel >= this.securityLevel) {
+                                player.addPotionEffect(new PotionEffect(
+                                    PotionInit.SECURITY_CLEARANCE, 300, this.securityLevel));
+                            }
+                        }
+                    }
+                    return true;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("BlockInit.java"), r#"
+            class BlockInit {
+                static Block securityGate1 = new BlockSecurityGate("security_gate_1", 0);
+                static Block securityGate2 = new BlockSecurityGate("security_gate_2", 1);
+                static Block securityGate3 = new BlockSecurityGate("security_gate_3", 2);
+                static Block securityGate4 = new BlockSecurityGate("security_gate_4", 3);
+                static Block securityGate5 = new BlockSecurityGate("security_gate_5", 4);
+                static Block securityGate6 = new BlockSecurityGate("security_gate_6", 5);
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemSecurityPass.java"), r#"
+            class ItemSecurityPass extends ItemBasic {
+                private int security;
+                public ItemSecurityPass(String name, int level) { this.security = level; }
+                public int getSecurityLevel() { return this.security; }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemInit.java"), r#"
+            class ItemInit {
+                static Item pass1 = new ItemSecurityPass("security_pass_1", 0);
+                static Item pass2 = new ItemSecurityPass("security_pass_2", 1);
+                static Item pass3 = new ItemSecurityPass("security_pass_3", 2);
+                static Item pass4 = new ItemSecurityPass("security_pass_4", 3);
+                static Item pass5 = new ItemSecurityPass("security_pass_5", 4);
+                static Item pass6 = new ItemSecurityPass("security_pass_6", 5);
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("PotionInit.java"), r#"
+            class PotionInit {
+                public static final Potion SECURITY_CLEARANCE =
+                    new PotionBasic("security_clearance", false, 16711757, 0, 0);
+            }
+        "#).unwrap();
+
+        let gate_source = fs::read_to_string(temp.path().join("BlockSecurityGate.java")).unwrap();
+        let blocks = (1..=6).map(|tier| block_source(
+            "BlockSecurityGate",
+            &format!("security_gate_{tier}"),
+            &gate_source,
+        )).collect::<Vec<_>>();
+        let actions = scan_legacy_block_actions(
+            &[temp.path().to_path_buf()], &blocks, "legacy", "ported"
+        );
+        assert_eq!(actions.len(), 6);
+        let first = actions.iter().find(|action| action.registry_name == "security_gate_1")
+            .unwrap().security_gate.as_ref().unwrap();
+        assert_eq!(first.required_level, 0);
+        assert_eq!(first.qualifying_pass_items.len(), 6);
+        assert_eq!(first.effect_registry_name, "security_clearance");
+        assert_eq!(first.effect_field_name, "SECURITY_CLEARANCE");
+        assert_eq!(first.effect_duration, 300);
+        assert_eq!(first.effect_amplifier, 0);
+
+        let final_gate = actions.iter().find(|action| action.registry_name == "security_gate_6")
+            .unwrap().security_gate.as_ref().unwrap();
+        assert_eq!(final_gate.required_level, 5);
+        assert_eq!(final_gate.qualifying_pass_items, vec!["security_pass_6"]);
+        assert_eq!(final_gate.effect_amplifier, 5);
+    }
+
+
 }

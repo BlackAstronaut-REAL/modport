@@ -79,6 +79,32 @@ pub struct NativeLegacyPotionEffect {
     pub icon_y: i32,
 }
 
+pub fn legacy_effect_java_field_name(field_name: &str, registry_name: &str) -> String {
+    let value = if field_name.trim().is_empty() { registry_name } else { field_name };
+    let mut name = String::new();
+    let mut previous_lower_or_digit = false;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && previous_lower_or_digit && !name.is_empty()
+                && !name.ends_with('_') {
+                name.push('_');
+            }
+            name.push(ch.to_ascii_uppercase());
+            previous_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !name.is_empty() && !name.ends_with('_') { name.push('_'); }
+            previous_lower_or_digit = false;
+        }
+    }
+    let name = name.trim_matches('_');
+    let name = if name.is_empty() || name.as_bytes()[0].is_ascii_digit() {
+        format!("N_{name}")
+    } else {
+        name.to_owned()
+    };
+    format!("EFFECT_{name}")
+}
+
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct NativeMaxHealthAttackHealthConditions {
     #[serde(default)]
@@ -1150,7 +1176,8 @@ pub fn generate_legacy_potion_effect_registry_java(
 ) -> String {
     let registrations = effects.iter().map(|effect| {
         format!(
-            "        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
+            "    public static final DeferredHolder<MobEffect, MobEffect> {} =\n        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
+            legacy_effect_java_field_name(&effect.field_name, &effect.registry_name),
             effect.registry_name,
             effect.negative_lost_effect,
             effect.liquid_color
@@ -1162,6 +1189,7 @@ import {package}.effect.LegacyMobEffect;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.effect.MobEffect;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /** Registrations reconstructed from legacy static Potion fields. */
@@ -1169,9 +1197,7 @@ public final class ModEffects {{
     public static final DeferredRegister<MobEffect> EFFECTS =
         DeferredRegister.create(Registries.MOB_EFFECT, "{mod_id}");
 
-    static {{
 {registrations}
-    }}
 
     private ModEffects() {{}}
 
@@ -7027,6 +7053,7 @@ mod tests {
             temp.path().join("src/main/java/com/example/registry/ModEffects.java")
         ).unwrap();
         assert!(registry.contains("EFFECTS.register(\"blood_toxin\""));
+        assert!(registry.contains("DeferredHolder<MobEffect, MobEffect> EFFECT_BLOOD_TOXIN"));
         let entrypoint = java_root.join("NeoForgeMod.java");
         let source = fs::read_to_string(&entrypoint).unwrap();
         assert!(source.contains("import com.example.registry.ModEffects;"));

@@ -1671,8 +1671,11 @@ pub fn port_to_neoforge(
             .iter()
             .map(|action| action.use_routes.len())
             .sum::<usize>();
+        let tiered_gates = legacy_block_actions.iter()
+            .filter(|action| action.security_gate.is_some())
+            .count();
         warnings.push(format!(
-            "Recovered {} registered portal/gate block action plan(s) with {routes} server-side activation route(s).",
+            "Recovered {} registered portal/gate block action plan(s), including {tiered_gates} tiered clearance gate(s), with {routes} server-side activation route(s).",
             legacy_block_actions.len()
         ));
         warnings.extend(
@@ -4605,6 +4608,7 @@ fn write_native_registries(
                     || action.random_dimension_grid.is_some()
                     || action.random_same_dimension_grid.is_some()
                     || action.dimensionalizer_puzzle.is_some()
+                    || action.security_gate.is_some()
             });
     if has_legacy_dimension_events {
         let event_root = java_base.join("event");
@@ -4796,6 +4800,11 @@ fn generate_legacy_item_events_java(
     actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
 ) -> String {
+    let tiered_gate_imports = if block_actions.iter().any(|action| action.security_gate.is_some()) {
+        format!("import {package}.registry.ModEffects;\nimport net.minecraft.world.effect.MobEffectInstance;")
+    } else {
+        String::new()
+    };
     let mut body = format!(r#"package {package}.event;
 
 import java.util.Set;
@@ -4820,6 +4829,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+{tiered_gate_imports}
 
 public final class LegacyItemEvents {{
     private LegacyItemEvents() {{}}
@@ -4841,6 +4851,11 @@ public final class LegacyItemEvents {{
         {
             body.push_str(&format!(
                 "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onRightClickPortal{index});\n"
+            ));
+        }
+        if action.security_gate.is_some() {
+            body.push_str(&format!(
+                "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onRightClickSecurityGate{index});\n"
             ));
         }
         if !action.jump_routes.is_empty() {
@@ -4929,6 +4944,21 @@ public final class LegacyItemEvents {{
             body.push_str(&legacy_block_route_body(route));
         }
         body.push_str("    }\n\n");
+    }
+    for (index, action) in block_actions.iter().enumerate() {
+        let Some(gate) = action.security_gate.as_ref() else { continue; };
+        let block_field = java_field_name(&action.registry_name, "BLOCK");
+        let effect_field = crate::native_combat::legacy_effect_java_field_name(
+            &gate.effect_field_name, &gate.effect_registry_name
+        );
+        let pass_conditions = gate.qualifying_pass_items.iter()
+            .map(|item| format!("player.getMainHandItem().is(ModItems.{}.get())", java_field_name(item, "ITEM")))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        body.push_str(&format!(
+            "    private static void onRightClickSecurityGate{index}(PlayerInteractEvent.RightClickBlock event) {{\n        if (event.getHand() != InteractionHand.MAIN_HAND || event.getLevel().isClientSide()) return;\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (!event.getLevel().getBlockState(event.getPos()).is(ModBlocks.{block_field}.get())) return;\n        if (!({pass_conditions})) return;\n        player.addEffect(new MobEffectInstance(ModEffects.{effect_field}.get(), {}, {}));\n    }}\n\n",
+            gate.effect_duration, gate.effect_amplifier
+        ));
     }
     for (index, action) in block_actions.iter().enumerate() {
         if action.jump_routes.is_empty() { continue; }
