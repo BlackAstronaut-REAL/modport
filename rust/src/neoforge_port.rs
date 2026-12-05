@@ -10076,12 +10076,16 @@ mod tests {
                 destination_position: Some([776, 41, 348]),
                 condition_dimension: Some("demo:nonexistence".into()),
                 condition_matches_dimension: Some(false),
+                preserve_source_position: false,
+                requires_not_sneaking: false,
             },
             LegacyTeleportRoute {
                 destination_dimension: "minecraft:overworld".into(),
                 destination_position: None,
                 condition_dimension: Some("demo:nonexistence".into()),
                 condition_matches_dimension: Some(true),
+                preserve_source_position: false,
+                requires_not_sneaking: false,
             },
         ];
         let source = generate_legacy_action_item_java(
