@@ -1114,6 +1114,44 @@ pub fn source_field_registered_names(
         }
     }
 
+    // Legacy block initialization uses the same direct-constructor pattern,
+    // but block classes do not start with "Item". Resolve these fields too so
+    // use-on-block handlers can bind source BlockInit fields to ModBlocks.
+    let block_constructor_assignment = crate::regex_cache::cached_regex(
+        r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+Block[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
+    ).expect("static legacy block constructor assignment regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = class_name_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned())
+            .or_else(|| path.file_stem().and_then(|value| value.to_str()).map(str::to_owned))
+            .unwrap_or_default();
+        for capture in block_constructor_assignment.captures_iter(&source) {
+            let Some(field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(constructor) = capture.get(0) else { continue };
+            let open = constructor.end().saturating_sub(1);
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else { continue };
+            let Some(raw_registry) = java_string_literals(&arguments).first().cloned() else { continue };
+            let registry = if let Some((namespace, path)) = raw_registry.split_once(':') {
+                if !namespace.eq_ignore_ascii_case(source_modid) { continue; }
+                path
+            } else {
+                raw_registry.as_str()
+            };
+            let registry = snake_name(registry);
+            if !registry.is_empty() {
+                field_map.entry(field.to_owned()).or_default().insert(registry.clone());
+                if !class_name.is_empty() {
+                    field_map.entry(format!("{class_name}.{field}"))
+                        .or_default()
+                        .insert(registry);
+                }
+            }
+        }
+    }
+
     // Legacy armor sets often register their four concrete items through
     // registerAll(set.getArmor()) instead of registerItem(field, name).
     // Recover the qualified ArmorSet field and its constructor name so

@@ -26,6 +26,10 @@ use crate::legacy_item_actions::{
     scan_legacy_block_actions, scan_legacy_item_actions, LegacyBlockActionPlan,
     LegacyItemActionPlan, LegacyTeleportRoute,
 };
+use crate::legacy_mob_interactions::{
+    scan_legacy_mob_interactions, scan_legacy_specific_block_interactions,
+    LegacyDeviantEntityInput, LegacyMobInteractionReport,
+};
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
@@ -238,6 +242,7 @@ pub struct NeoForgePortReport {
     pub native_projectiles: Vec<NativeProjectilePlan>,
     pub legacy_item_actions: Vec<LegacyItemActionPlan>,
     pub legacy_block_actions: Vec<LegacyBlockActionPlan>,
+    pub legacy_mob_interactions: LegacyMobInteractionReport,
     pub resource_files_copied: usize,
     pub native_recipes: NativeRecipeReport,
     pub machine_recipes: Vec<NativeMachineRecipePlan>,
@@ -1653,6 +1658,28 @@ pub fn port_to_neoforge(
             creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
         ));
     }
+    let mut legacy_mob_interactions = scan_legacy_mob_interactions(
+        roots, &equipment, &native_registry_fields, &native_entities
+    );
+    let (block_interactions, block_interaction_warnings) =
+        scan_legacy_specific_block_interactions(&block_sources, &native_registry_fields);
+    legacy_mob_interactions.block_interactions = block_interactions;
+    legacy_mob_interactions.warnings.extend(block_interaction_warnings);
+    legacy_mob_interactions.warnings.sort();
+    legacy_mob_interactions.warnings.dedup();
+    if !legacy_mob_interactions.is_empty() {
+        warnings.push(format!(
+            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), and {} simple block-use interaction(s).",
+            legacy_mob_interactions.deviator_items.len(),
+            legacy_mob_interactions.analyzers.len(),
+            legacy_mob_interactions.deviant_entity_inputs.len(),
+            legacy_mob_interactions.block_interactions.len()
+        ));
+        warnings.extend(legacy_mob_interactions.warnings.iter().cloned());
+        if legacy_mob_interactions.deviator_items.iter().any(|item| item.supermutates) {
+            warnings.push("Supermutation stores the legacy mutation level on the generated mob. Source-specific updateSupermutationAI overrides and nonstandard mutation progression still require dedicated AI adapters.".to_owned());
+        }
+    }
     let legacy_item_actions = scan_legacy_item_actions(
         roots, &equipment, &source_mod_id, &target_mod_id
     );
@@ -1747,6 +1774,7 @@ pub fn port_to_neoforge(
         &native_armor_models,
         &legacy_item_actions,
         &legacy_block_actions,
+        &legacy_mob_interactions,
     )?;
     if let Some(life) = native_multi_life.as_ref() {
         generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
@@ -2409,6 +2437,7 @@ pub fn port_to_neoforge(
         native_projectiles,
         legacy_item_actions,
         legacy_block_actions,
+        legacy_mob_interactions,
         resource_files_copied,
         native_recipes: native_recipes.clone(),
         machine_recipes: native_machine_recipes.clone(),
@@ -4252,6 +4281,7 @@ fn write_native_registries(
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
+    mob_interactions: &LegacyMobInteractionReport,
 ) -> Result<Vec<String>> {
     let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
     let registry_root = java_base.join("registry");
@@ -4449,7 +4479,11 @@ fn write_native_registries(
                 let raw_pickup = raw_cube_pickups.iter().find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
                 fs::write(
                     entity_root.join(format!("{class_name}.java")),
-                    generate_entity_java(package, entity, raw_pickup)
+                    generate_entity_java(
+                        package, entity, raw_pickup,
+                        mob_interactions.deviant_entity_inputs.iter()
+                            .find(|interaction| interaction.entity_class == entity.class_name)
+                    )
                 )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
             }
@@ -4474,6 +4508,7 @@ fn write_native_registries(
         || multi_life.is_some()
         || native_combat.is_some()
         || item_actions.iter().any(|action| action.block_break.is_some())
+        || mob_interactions.needs_event_handlers()
         || block_actions.iter().any(|action| {
             !action.use_routes.is_empty()
                 || !action.jump_routes.is_empty()
@@ -4656,7 +4691,8 @@ fn write_native_registries(
     }
 
     let has_legacy_dimension_events =
-        item_actions.iter().any(|action| action.block_break.is_some())
+        mob_interactions.needs_event_handlers()
+            || item_actions.iter().any(|action| action.block_break.is_some())
             || block_actions.iter().any(|action| {
                 !action.use_routes.is_empty()
                     || !action.jump_routes.is_empty()
@@ -4671,7 +4707,7 @@ fn write_native_registries(
         fs::create_dir_all(&event_root)?;
         fs::write(
             event_root.join("LegacyItemEvents.java"),
-            generate_legacy_item_events_java(package, item_actions, block_actions)
+            generate_legacy_item_events_java(package, item_actions, block_actions, mob_interactions, entities)
         )?;
         generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
 
@@ -4851,13 +4887,222 @@ public class {class_name} extends {parent_class} {{
     source
 }
 
+
+fn legacy_mob_entity_type_expression(
+    class_name: &str,
+    entities: &[EntityMetadata],
+) -> Option<String> {
+    if let Some(entity) = entities.iter().find(|entity| entity.class_name == class_name) {
+        return Some(format!(
+            "ModEntities.{}.get()",
+            java_field_name(&entity.registry_name, "ENTITY")
+        ));
+    }
+    crate::legacy_mob_interactions::vanilla_entity_type_field(class_name)
+        .map(|field| format!("EntityType.{field}"))
+}
+
+fn legacy_mob_spawn_expression(
+    class_name: &str,
+    entities: &[EntityMetadata],
+) -> Option<String> {
+    legacy_mob_entity_type_expression(class_name, entities)
+        .map(|entity_type| format!("{entity_type}.create(level)"))
+}
+
+fn generate_legacy_mob_interaction_methods_java(
+    package: &str,
+    interactions: &LegacyMobInteractionReport,
+    entities: &[EntityMetadata],
+) -> String {
+    let mut body = String::new();
+    if !interactions.deviator_items.is_empty() {
+        body.push_str(r#"
+    private static void onDeviatorRodAttack(AttackEntityEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!(event.getTarget() instanceof LivingEntity target)) return;
+        ItemStack held = player.getItemInHand(event.getHand());
+        ServerLevel level = player.serverLevel();
+"#);
+        for action in &interactions.deviator_items {
+            let item_field = java_field_name(&action.registry_name, "ITEM");
+            body.push_str(&format!(
+                "        if (held.is(ModItems.{}.get())) {{\n",
+                item_field
+            ));
+            if action.deviates {
+                for transform in &action.transforms {
+                    let Some(source_type) = legacy_mob_entity_type_expression(&transform.source_entity_class, entities) else { continue };
+                    let Some(replacement) = entities.iter().find(|entity| entity.class_name == transform.replacement_entity_class) else { continue };
+                    let replacement_field = java_field_name(&replacement.registry_name, "ENTITY");
+                    body.push_str(&format!(
+                        "            if (target.getType() == {source_type}) {{\n                event.setCanceled(true);\n                Entity replacement = ModEntities.{replacement_field}.get().create(level);\n                if (replacement != null) {{\n                    replacement.moveTo(target.getX(), target.getY(), target.getZ(), target.getYRot(), target.getXRot());\n                    target.discard();\n                    level.addFreshEntity(replacement);\n                }}\n                return;\n            }}\n"
+                    ));
+                }
+            }
+            if action.supermutates {
+                for class_name in &action.supported_deviants {
+                    let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
+                    body.push_str(&format!(
+                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    event.setCanceled(true);\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                }}\n                return;\n            }}\n"
+                    ));
+                }
+                for class_name in &action.prime_deviants {
+                    let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
+                    body.push_str(&format!(
+                        "            if (target.getType() == {entity_type}) {{\n                event.setCanceled(true);\n                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(\"The deviant resists the power from the supermutation rod.\"));\n                return;\n            }}\n"
+                    ));
+                }
+            }
+            body.push_str("            return;\n        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
+
+    if !interactions.analyzers.is_empty() {
+        body.push_str(r#"
+    private static void onMobAnalyzerUse(PlayerInteractEvent.RightClickItem event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ServerLevel level = player.serverLevel();
+        ItemStack held = player.getItemInHand(event.getHand());
+"#);
+        for analyzer in &interactions.analyzers {
+            let charged_field = java_field_name(&analyzer.charged_item, "ITEM");
+            let analyzer_item_field = java_field_name(&analyzer.registry_name, "ITEM");
+            let required_types = analyzer.required_entity_classes.iter()
+                .filter_map(|class_name| {
+                    legacy_mob_entity_type_expression(class_name, entities)
+                        .map(|expression| (class_name.clone(), expression))
+                })
+                .collect::<Vec<_>>();
+            if required_types.len() != analyzer.required_entity_classes.len() || required_types.is_empty() {
+                continue;
+            }
+            let index_prefix = java_field_name(&analyzer.registry_name, "ANALYZER").to_ascii_lowercase();
+            body.push_str(&format!(
+                "        if (held.is(ModItems.{analyzer_item_field}.get())) {{\n            java.util.List<LivingEntity> nearby = level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate({:.2}D));\n",
+                analyzer.scan_radius
+            ));
+            for (index, _) in required_types.iter().enumerate() {
+                body.push_str(&format!("            boolean {index_prefix}_found_{index} = false;\n"));
+            }
+            body.push_str("            for (LivingEntity candidate : nearby) {\n");
+            for (index, (_, entity_type)) in required_types.iter().enumerate() {
+                body.push_str(&format!(
+                    "                if (candidate.getType() == {entity_type}) {{\n"
+                ));
+                if analyzer.requires_max_mutation {
+                    body.push_str("                    if (candidate.getPersistentData().getInt(\"modport_legacy_mutation\") < 3) continue;\n");
+                }
+                body.push_str(&format!("                    {index_prefix}_found_{index} = true;\n                }}\n"));
+            }
+            let all_found = (0..required_types.len())
+                .map(|index| format!("{index_prefix}_found_{index}"))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            body.push_str(&format!(
+                "            }}\n            if ({all_found}) {{\n                player.setItemInHand(event.getHand(), new ItemStack(ModItems.{charged_field}.get()));\n                event.setCanceled(true);\n"
+            ));
+            if analyzer.consumes_required_entities {
+                let remove_condition = required_types.iter()
+                    .map(|(_, entity_type)| format!("candidate.getType() == {entity_type}"))
+                    .collect::<Vec<_>>()
+                    .join(" || ");
+                body.push_str(&format!(
+                    "                for (LivingEntity candidate : nearby) {{\n                    if ({remove_condition}) {{\n"
+                ));
+                if let Some(replacement_class) = analyzer.replace_each_required_entity_with.as_deref() {
+                    if let Some(replacement_expr) = legacy_mob_spawn_expression(replacement_class, entities) {
+                        body.push_str(&format!(
+                            "                        Entity replacement = {replacement_expr};\n                        if (replacement != null) {{\n                            replacement.moveTo(candidate.getX(), candidate.getY(), candidate.getZ(), candidate.getYRot(), candidate.getXRot());\n                            level.addFreshEntity(replacement);\n                        }}\n"
+                        ));
+                    }
+                }
+                body.push_str("                        candidate.discard();\n                    }\n                }\n");
+            }
+            if let Some(spawn_class) = analyzer.spawn_entity.as_deref() {
+                if let Some(spawn_expression) = legacy_mob_spawn_expression(spawn_class, entities) {
+                    body.push_str(&format!(
+                        "                Entity spawned = {spawn_expression};\n                if (spawned != null) {{\n                    spawned.moveTo(player.getX(), player.getY() + {:.2}D, player.getZ(), player.getYRot(), player.getXRot());\n                    level.addFreshEntity(spawned);\n                }}\n",
+                        analyzer.spawn_y_offset
+                    ));
+                }
+            }
+            body.push_str("                return;\n            }\n            return;\n        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
+
+
+    if !interactions.block_interactions.is_empty() {
+        body.push_str(r#"
+    private static void onSpecificBlockItemUse(PlayerInteractEvent.RightClickBlock event) {
+        if (event.getLevel().isClientSide()) return;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ServerLevel level = player.serverLevel();
+        BlockPos pos = event.getPos();
+        net.minecraft.world.level.block.state.BlockState state = level.getBlockState(pos);
+        ItemStack held = player.getItemInHand(event.getHand());
+"#);
+        for (index, interaction) in interactions.block_interactions.iter().enumerate() {
+            let block_field = java_field_name(&interaction.registry_name, "BLOCK");
+            body.push_str(&format!(
+                "        if (state.is(ModBlocks.{block_field}.get())) {{\n"
+            ));
+            if interaction.requires_not_sneaking {
+                body.push_str("            if (player.isCrouching()) return;\n");
+            }
+            if let Some(item) = interaction.required_item.as_deref() {
+                let item_field = java_field_name(item, "ITEM");
+                body.push_str(&format!(
+                    "            if (!held.is(ModItems.{item_field}.get())) return;\n"
+                ));
+            }
+            if interaction.consumes_item {
+                body.push_str("            held.shrink(1);\n");
+            }
+            if let Some(item) = interaction.output_item.as_deref() {
+                let item_field = java_field_name(item, "ITEM");
+                body.push_str(&format!(
+                    "            ItemStack reward_{index} = new ItemStack(ModItems.{item_field}.get());\n            if (!player.getInventory().add(reward_{index})) {{\n                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 1.0D, pos.getZ() + 0.5D, reward_{index}));\n            }}\n"
+                ));
+            }
+            if let Some(block) = interaction.replacement_block.as_deref() {
+                let replacement_field = java_field_name(block, "BLOCK");
+                body.push_str(&format!(
+                    "            level.setBlockAndUpdate(pos, ModBlocks.{replacement_field}.get().defaultBlockState());\n"
+                ));
+            } else if interaction.removes_block {
+                body.push_str("            level.removeBlock(pos, false);\n");
+            }
+            body.push_str("            event.setCanceled(true);\n            return;\n        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
+
+    let _ = package;
+    body
+}
+
 fn generate_legacy_item_events_java(
     package: &str,
     actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
+    mob_interactions: &LegacyMobInteractionReport,
+    entities: &[EntityMetadata],
 ) -> String {
     let tiered_gate_imports = if block_actions.iter().any(|action| action.security_gate.is_some()) {
         format!("import {package}.registry.ModEffects;\nimport net.minecraft.world.effect.MobEffectInstance;")
+    } else {
+        String::new()
+    };
+    let mob_imports = if mob_interactions.needs_mob_event_handlers() {
+        let mod_entities = if entities.is_empty() {
+            String::new()
+        } else {
+            format!("import {package}.registry.ModEntities;\n")
+        };
+        format!("{mod_entities}import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EntityType;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.neoforged.neoforge.event.entity.player.AttackEntityEvent;")
     } else {
         String::new()
     };
@@ -4886,6 +5131,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
 {tiered_gate_imports}
+{mob_imports}
 
 public final class LegacyItemEvents {{
     private LegacyItemEvents() {{}}
@@ -4919,6 +5165,15 @@ public final class LegacyItemEvents {{
                 "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onPlayerJump{index});\n"
             ));
         }
+    }
+    if !mob_interactions.deviator_items.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onDeviatorRodAttack);\n");
+    }
+    if !mob_interactions.analyzers.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onMobAnalyzerUse);\n");
+    }
+    if !mob_interactions.block_interactions.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);\n");
     }
     body.push_str("    }\n\n");
     for (index, (action, rule)) in break_actions.iter().enumerate() {
@@ -5039,6 +5294,7 @@ public final class LegacyItemEvents {{
         }
         body.push_str("    }\n\n");
     }
+    body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities));
     body.push_str("}\n");
     body
 }
@@ -7156,6 +7412,7 @@ fn generate_entity_java(
     package: &str,
     entity: &EntityMetadata,
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
+    deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
         return generate_raw_cube_entity_java(package, entity, pickup);
@@ -7268,6 +7525,35 @@ fn generate_entity_java(
         .map(|(kind, value)| format!(
             "        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType::{kind}, {value}F);\n"
         )).collect::<String>();
+
+    let deviant_interaction = if let Some(trade) = deviant_input {
+        let input_field = java_field_name(&trade.input_item, "ITEM");
+        let output_field = java_field_name(&trade.output_item, "ITEM");
+        let source = r#"
+    @Override
+    public net.minecraft.world.InteractionResult mobInteract(
+        net.minecraft.world.entity.player.Player player,
+        net.minecraft.world.InteractionHand hand
+    ) {
+        net.minecraft.world.item.ItemStack input = player.getItemInHand(hand);
+        if (this.getPersistentData().getInt("modport_legacy_mutation") >= 3
+                && input.is(__INPUT_ITEM__)) {
+            if (!this.level().isClientSide()) {
+                this.spawnAtLocation(new net.minecraft.world.item.ItemStack(__OUTPUT_ITEM__));
+                this.getPersistentData().putInt("modport_legacy_mutation", 1);
+            }
+            input.shrink(1);
+            return net.minecraft.world.InteractionResult.sidedSuccess(this.level().isClientSide());
+        }
+        return super.mobInteract(player, hand);
+    }
+"#;
+        source
+            .replace("__INPUT_ITEM__", &format!("{package}.registry.ModItems.{input_field}.get()"))
+            .replace("__OUTPUT_ITEM__", &format!("{package}.registry.ModItems.{output_field}.get()"))
+    } else {
+        String::new()
+    };
     format!(r#"package {package}.entity;
 
 import net.minecraft.world.entity.EntityType;
@@ -7279,6 +7565,7 @@ public final class {class_name} extends PathfinderMob {{
         super(entityType, level);
 {movement_ctor}{pathfinding_malus}    }}
 {movement_members}
+{deviant_interaction}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
