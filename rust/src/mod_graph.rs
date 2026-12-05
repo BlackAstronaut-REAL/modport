@@ -655,6 +655,79 @@ fn source_sound_event_fields(source_texts: &HashMap<PathBuf, String>) -> HashMap
     names
 }
 
+/// Recover source-ordered goal registrations from legacy Forge and modern Mojmap entities.
+/// The parser intentionally extracts constructor arguments as simple constant tokens; expressions
+/// that cannot be represented safely are kept as "?" rather than guessed.
+fn source_ai_argument(value: &str) -> String {
+    let raw = value.trim();
+    if raw == "this" || raw == "null" { return "?".to_owned(); }
+    if raw.ends_with(".class") {
+        return simple_name(raw.trim_end_matches(".class")).to_owned();
+    }
+    if raw.starts_with('"') && raw.ends_with('"') {
+        return unquote_java_string(raw);
+    }
+    if let Some(number) = java_scalar(raw).as_f64() {
+        return if number.fract() == 0.0 { format!("{number:.1}") } else { number.to_string() };
+    }
+    if raw == "true" || raw == "false" { return raw.to_owned(); }
+    if raw.starts_with("new ") {
+        let constructor = cached_regex(r"^\s*new\s+([A-Za-z_$][A-Za-z0-9_$.]*)")
+            .expect("AI constructor class regex");
+        if let Some(class_name) = constructor.captures(raw).and_then(|capture| capture.get(1)) {
+            return simple_name(class_name.as_str()).to_owned();
+        }
+    }
+    "?".to_owned()
+}
+
+fn source_ai_priority(value: &str) -> Option<i32> {
+    let raw = value.trim().strip_prefix("(int)").unwrap_or(value.trim()).trim();
+    java_scalar(raw).as_f64().map(|number| number as i32)
+}
+
+fn source_ai_tasks(text: &str) -> Vec<AiTask> {
+    let source = strip_java_comments(text);
+    let calls = cached_regex(
+        r"\b(?:this\s*\.\s*)?(tasks|targetTasks|goalSelector|targetSelector)\s*\.\s*(?:addTask|addGoal|func_75776_a)\s*\("
+    ).expect("entity goal registration regex");
+    let constructor = cached_regex(
+        r"^\s*new\s+([A-Za-z_$][A-Za-z0-9_$.]*)(?:\s*<[^>]*>)?\s*\("
+    ).expect("entity goal constructor regex");
+    let mut tasks = Vec::new();
+
+    for found in calls.captures_iter(&source) {
+        let Some(full_call) = found.get(0) else { continue; };
+        let Some(selector) = found.get(1).map(|value| value.as_str()) else { continue; };
+        let Some(open) = full_call.as_str().rfind('(').map(|offset| full_call.start() + offset) else { continue; };
+        let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue; };
+        let arguments = split_top_level(&arguments, ',');
+        if arguments.len() != 2 { continue; }
+
+        let Some(priority) = source_ai_priority(&arguments[0]) else { continue; };
+        let Some(goal_match) = constructor.captures(&arguments[1]) else { continue; };
+        let Some(class_name) = goal_match.get(1).map(|value| simple_name(value.as_str()).to_owned()) else { continue; };
+        let Some(constructor_open) = goal_match.get(0).and_then(|value| value.as_str().rfind('('))
+            .map(|offset| goal_match.get(0).unwrap().start() + offset) else { continue; };
+        let Ok((constructor_args, _)) = extract_balanced(&arguments[1], constructor_open, '(', ')') else { continue; };
+
+        let args = if constructor_args.trim().is_empty() {
+            Vec::new()
+        } else {
+            split_top_level(&constructor_args, ',').iter()
+                .map(|argument| source_ai_argument(argument))
+                .collect()
+        };
+        tasks.push(AiTask {
+            target: selector == "targetTasks" || selector == "targetSelector",
+            priority,
+            class_name,
+            args,
+        });
+    }
+    tasks
+}
+
 fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Option<&str>) -> Result<EntityMetadata> {
     let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
         .expect("fixed entity class regex");
@@ -738,6 +811,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         .expect("entity AI constructor regex");
     metadata.ai_classes = ai.captures_iter(&text).map(|v| v[1].to_owned()).collect::<HashSet<_>>().into_iter().collect();
     metadata.ai_classes.sort();
+    metadata.behavior.tasks = source_ai_tasks(&text);
 
     let sound_slots = source_entity_sound_slots(&text);
     metadata.behavior.living_sound = sound_slots[0].clone();
@@ -1513,7 +1587,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                     let field = compiled_u16(&instruction.operands, 0)
                         .and_then(|index| class.member_reference(index))
                         .map(|(_, name, _)| name)
-                        .filter(|name| matches!(name.as_str(), "field_70714_bg" | "field_70715_bh" | "tasks" | "targetTasks"));
+                        .filter(|name| matches!(name.as_str(), "field_70714_bg" | "field_70715_bh" | "tasks" | "targetTasks" | "goalSelector" | "targetSelector"));
                     stack.push(field.map(CompiledValue::Field).unwrap_or(CompiledValue::Null));
                 }
                 0xb3 => { let _ = compiled_pop(&mut stack); }
@@ -1545,9 +1619,9 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                                 object.arguments = arguments;
                             }
                         }
-                    } else if matches!(name.as_str(), "addTask" | "func_75776_a") && arguments.len() == 2 {
+                    } else if matches!(name.as_str(), "addTask" | "addGoal" | "func_75776_a") && arguments.len() == 2 {
                         if let (CompiledValue::Number(priority), CompiledValue::Object(object_index)) = (&arguments[0], &arguments[1]) {
-                            let target = matches!(&receiver, CompiledValue::Field(f) if f == "field_70715_bh" || f == "targetTasks");
+                            let target = matches!(&receiver, CompiledValue::Field(f) if f == "field_70715_bh" || f == "targetTasks" || f == "targetSelector");
                             if let Some(object) = objects.get(*object_index) {
                                 metadata.behavior.tasks.push(AiTask {
                                     target,
@@ -2065,6 +2139,37 @@ mod tests {
         assert!(metadata.fire_immune);
         assert!(metadata.flying_mob);
         assert!(metadata.ai_classes.contains(&"EntityAIAttackMelee".to_owned()));
+    }
+
+    #[test]
+    fn recovers_ordered_legacy_and_modern_ai_goal_registrations_from_source() {
+        let source = r#"
+            public class MixedMob extends EntityMob {
+                protected void initEntityAI() {
+                    tasks.addTask(3, new EntityAIWander(this, 1.25D));
+                    targetTasks.addTask(1, new EntityAIHurtByTarget(this));
+                    this.goalSelector.addGoal(4, new WaterAvoidingRandomStrollGoal(this, 0.8D));
+                    this.targetSelector.addGoal(2, new HurtByTargetGoal(this));
+                }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(
+            source, Path::new("MixedMob.java"), Some("mixed_mob")
+        ).unwrap();
+
+        assert_eq!(metadata.behavior.tasks.len(), 4);
+        assert_eq!(metadata.behavior.tasks[0].class_name, "EntityAIWander");
+        assert_eq!(metadata.behavior.tasks[0].priority, 3);
+        assert!(!metadata.behavior.tasks[0].target);
+        assert_eq!(metadata.behavior.tasks[0].args, vec!["?", "1.25"]);
+        assert_eq!(metadata.behavior.tasks[1].class_name, "EntityAIHurtByTarget");
+        assert_eq!(metadata.behavior.tasks[1].priority, 1);
+        assert!(metadata.behavior.tasks[1].target);
+        assert_eq!(metadata.behavior.tasks[2].class_name, "WaterAvoidingRandomStrollGoal");
+        assert_eq!(metadata.behavior.tasks[2].priority, 4);
+        assert_eq!(metadata.behavior.tasks[2].args, vec!["?", "0.8"]);
+        assert_eq!(metadata.behavior.tasks[3].class_name, "HurtByTargetGoal");
+        assert!(metadata.behavior.tasks[3].target);
     }
 
     #[test]

@@ -166,6 +166,7 @@ pub struct NativeEntityPlan {
     pub width: f64,
     pub height: f64,
     pub ai_classes: Vec<String>,
+    pub ai_tasks: Vec<AiTask>,
     pub generated_as: String,
     pub warnings: Vec<String>,
 }
@@ -2222,10 +2223,27 @@ pub fn port_to_neoforge(
         width: entity.width,
         height: entity.height,
         ai_classes: entity.ai_classes.clone(),
-        generated_as: "native PathfinderMob subclass with recovered attributes, conservative goals, and fallback humanoid renderer".to_owned(),
-        warnings: vec![
-            "The source mob is emitted as a PathfinderMob placeholder with recovered attributes and generic goals; exact AI parameters, attacks, custom superclass logic, animations, and model geometry remain incomplete.".to_owned()
-        ],
+        ai_tasks: entity.behavior.tasks.clone(),
+        generated_as: if entity.behavior.tasks.is_empty() {
+            "native PathfinderMob subclass with recovered attributes and conservative fallback goals".to_owned()
+        } else {
+            "native PathfinderMob subclass with recovered attributes and source-ordered AI goals where supported".to_owned()
+        },
+        warnings: {
+            let recovered = entity.behavior.tasks.len();
+            let mapped = entity.behavior.tasks.iter()
+                .filter(|task| map_ai_task(task).0.is_some()).count();
+            if recovered == 0 {
+                vec!["No ordered goal registrations were recovered; conservative fallback goals are emitted from the detected AI class evidence.".to_owned()]
+            } else if mapped < recovered {
+                vec![format!(
+                    "{mapped} of {recovered} recovered AI goal registration(s) were mapped to NeoForge; {} unsupported/custom goal(s) remain as TODO comments and in ai_tasks analysis.",
+                    recovered - mapped
+                )]
+            } else {
+                vec![format!("All {recovered} recovered source AI goal registration(s) were emitted with their original selector and priority.")]
+            }
+        },
     }).collect();
 
     let armor_sets: Vec<NativeArmorPlan> = native_armors.iter().map(|armor| {
@@ -2306,7 +2324,15 @@ pub fn port_to_neoforge(
         warnings.push("No registered Java/bytecode item or block subclasses were recovered. The project contains copied resources and source analysis only.".to_owned());
     }
     if !entities.is_empty() {
-        warnings.push(format!("{} entity class(es) were registered as basic native PathfinderMob placeholders; exact source AI and custom render models remain incomplete.", entities.len()));
+        let recovered_tasks: usize = native_entities.iter()
+            .map(|entity| entity.behavior.tasks.len()).sum();
+        let mapped_tasks: usize = native_entities.iter()
+            .flat_map(|entity| entity.behavior.tasks.iter())
+            .filter(|task| map_ai_task(task).0.is_some()).count();
+        warnings.push(format!(
+            "{} entity class(es) were emitted as native PathfinderMob subclasses; {mapped_tasks}/{recovered_tasks} recovered ordered AI goal registration(s) have direct NeoForge mappings. Unmapped tasks and source evidence remain in port-analysis.json.",
+            entities.len()
+        ));
     }
     if !armor_sets.is_empty() {
         warnings.push(format!("{} armor set(s) were emitted as wearable native ArmorMaterial/ArmorItem registrations; source-specific repair recipes, special effects and armor attributes remain partial.", armor_sets.len()));
@@ -2324,7 +2350,7 @@ pub fn port_to_neoforge(
     if block_records.iter().any(|block| block.properties.contains_key("custom_drop")) {
         warnings.push("Custom block drop expressions were detected, but loot-table or getDrops adapters are not yet generated.".to_owned());
     }
-    warnings.push("Custom Java methods, event handlers, networking, capabilities, AI goals, block entities, and renderer/model behavior are not copied blindly; they require dedicated API-aware adapters.".to_owned());
+    warnings.push("Unsupported custom Java methods, event handlers, networking, capabilities, custom goal implementations, block entities, and renderer/model behavior are not copied blindly; they require dedicated API-aware adapters.".to_owned());
 
     let source_file_counts = scan.root_scans.iter().flat_map(|root| root.file_counts.iter())
         .fold(BTreeMap::<String, usize>::new(), |mut counts, (extension, count)| {
@@ -6841,56 +6867,89 @@ fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
     out
 }
 
-/// Map a recovered 1.7.10 `EntityAI*` task onto a 1.21 goal expression.
-/// Returns (java expression, comment) — unmapped tasks yield only a comment.
+/// Map recovered legacy Forge or Mojmap goal registrations to NeoForge 1.21.1.
+/// Returns (Java expression, note); unsupported tasks remain visible as TODO comments and in analysis.
 fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
-    let numbers: Vec<f64> = task.args.iter().filter_map(|a| a.parse::<f64>().ok()).collect();
-    let class_arg = task.args.iter().find(|a| a.starts_with("Entity") || a.ends_with("Player"));
-    let is_player = class_arg.map(|c| c.contains("Player")).unwrap_or(true);
-    let target_class = if is_player { "net.minecraft.world.entity.player.Player.class" } else { "net.minecraft.world.entity.LivingEntity.class" };
+    let numbers: Vec<f64> = task.args.iter().filter_map(|arg| arg.parse::<f64>().ok()).collect();
+    let class_arg = task.args.iter().find(|arg| {
+        arg.starts_with("Entity") || arg.ends_with("Player") || arg.ends_with("Villager")
+    });
+    let target_class = match class_arg.map(|value| value.to_ascii_lowercase()) {
+        Some(value) if value.contains("player") => "net.minecraft.world.entity.player.Player.class",
+        Some(value) if value.contains("villager") => "net.minecraft.world.entity.npc.Villager.class",
+        Some(value) if value.contains("animal") => "net.minecraft.world.entity.animal.Animal.class",
+        _ => "net.minecraft.world.entity.LivingEntity.class",
+    };
     let g = "net.minecraft.world.entity.ai.goal";
     let name = task.class_name.as_str();
     let lower = name.to_ascii_lowercase();
-    let speed = |i: usize, d: f64| numbers.get(i).copied().unwrap_or(d);
-    let expr = if task.target {
+    let speed = |index: usize, default: f64| numbers.get(index).copied().unwrap_or(default);
+
+    let expression = if task.target {
         match name {
-            "EntityAIHurtByTarget" => Some(format!("new {g}.target.HurtByTargetGoal(this)")),
-            "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" =>
+            "EntityAIHurtByTarget" | "HurtByTargetGoal" =>
+                Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" |
+            "NearestAttackableTargetGoal" =>
                 Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
-            _ if lower.contains("hurtby") => Some(format!("new {g}.target.HurtByTargetGoal(this)")),
-            _ if lower.contains("target") => Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)")),
+            _ if lower.contains("hurtby") =>
+                Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            _ if lower.contains("nearestattackabletarget") || lower.contains("targetgoal") =>
+                Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
             _ => None,
         }
     } else {
         match name {
-            "EntityAISwimming" => Some(format!("new {g}.FloatGoal(this)")),
-            "EntityAIWander" => Some(format!("new {g}.RandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
-            "EntityAIWatchClosest" | "EntityAIWatchClosest2" =>
+            "EntityAISwimming" | "FloatGoal" =>
+                Some(format!("new {g}.FloatGoal(this)")),
+            "EntityAIWander" | "RandomStrollGoal" =>
+                Some(format!("new {g}.RandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIWanderAvoidWater" | "WaterAvoidingRandomStrollGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
+            "WaterAvoidingRandomFlyingGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomFlyingGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIWatchClosest" | "EntityAIWatchClosest2" | "LookAtPlayerGoal" =>
                 Some(format!("new {g}.LookAtPlayerGoal(this, {target_class}, {:?}F)", speed(0, 8.0))),
-            "EntityAILookIdle" => Some(format!("new {g}.RandomLookAroundGoal(this)")),
-            "EntityAIPanic" => Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
-            "EntityAIAttackOnCollide" | "EntityAIAttackMelee" => {
-                let s = numbers.iter().rev().nth(0).copied();
-                let _ = s;
-                Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", numbers.first().copied().unwrap_or(1.0)))
-            }
-            "EntityAIOpenDoor" => Some(format!("new {g}.OpenDoorGoal(this, true)")),
-            "EntityAIMoveTowardsRestriction" => Some(format!("new {g}.MoveTowardsRestrictionGoal(this, {:?}D)", speed(0, 1.0))),
-            "EntityAIAvoidEntity" if is_player && numbers.len() >= 3 =>
-                Some(format!("new {g}.AvoidEntityGoal<>(this, net.minecraft.world.entity.player.Player.class, {:?}F, {:?}D, {:?}D)", numbers[0], numbers[1], numbers[2])),
-            _ if lower.contains("wander") || lower.contains("stroll") => Some(format!("new {g}.RandomStrollGoal(this, 1.0D)")),
-            _ if lower.contains("attack") || lower.contains("melee") => Some(format!("new {g}.MeleeAttackGoal(this, 1.0D, true)")),
-            _ if lower.contains("swim") => Some(format!("new {g}.FloatGoal(this)")),
+            "EntityAILookIdle" | "RandomLookAroundGoal" =>
+                Some(format!("new {g}.RandomLookAroundGoal(this)")),
+            "EntityAIPanic" | "PanicGoal" =>
+                Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
+            "EntityAIAttackOnCollide" | "EntityAIAttackMelee" | "MeleeAttackGoal" =>
+                Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", speed(0, 1.0))),
+            "EntityAIOpenDoor" | "OpenDoorGoal" =>
+                Some(format!("new {g}.OpenDoorGoal(this, true)")),
+            "EntityAIMoveTowardsRestriction" | "MoveTowardsRestrictionGoal" =>
+                Some(format!("new {g}.MoveTowardsRestrictionGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIFleeSun" | "FleeSunGoal" =>
+                Some(format!("new {g}.FleeSunGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAILeapAtTarget" | "LeapAtTargetGoal" =>
+                Some(format!("new {g}.LeapAtTargetGoal(this, {:?}F)", speed(0, 0.4))),
+            "EntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
+                Some(format!("new {g}.AvoidEntityGoal<>(this, {target_class}, {:?}F, {:?}D, {:?}D)",
+                    numbers[0], numbers[1], numbers[2])),
+            "RandomSwimmingGoal" =>
+                Some(format!("new {g}.RandomSwimmingGoal(this, {:?}D, {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(10.0) as i32)),
+            "EatBlockGoal" =>
+                Some(format!("new {g}.EatBlockGoal(this)")),
+            _ if lower.contains("wander") || lower.contains("stroll") =>
+                Some(format!("new {g}.RandomStrollGoal(this, 1.0D)")),
+            _ if lower.contains("attack") || lower.contains("melee") =>
+                Some(format!("new {g}.MeleeAttackGoal(this, 1.0D, true)")),
+            _ if lower.contains("swim") =>
+                Some(format!("new {g}.FloatGoal(this)")),
             _ => None,
         }
     };
-    let note = match &expr {
-        Some(_) if name.starts_with("EntityAI") => String::new(),
+
+    let note = match &expression {
+        Some(_) if name.starts_with("EntityAI") || name.ends_with("Goal") => String::new(),
         Some(_) => format!(" // approximates custom AI {name}"),
         None => format!(" // TODO: no 1.21 equivalent mapped for {name}"),
     };
-    (expr, note)
+    (expression, note)
 }
+
 
 
 fn generate_raw_cube_entity_java(
@@ -10189,6 +10248,12 @@ mod tests {
         assert!(expr.unwrap().contains("HurtByTargetGoal"));
         let (expr, note) = map_ai_task(&task(false, 3, "WeirdThing", &[]));
         assert!(expr.is_none() && note.contains("TODO"));
+        let (expr, _) = map_ai_task(&task(false, 4, "WaterAvoidingRandomStrollGoal", &["?", "0.8"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal(this, 0.8D)");
+        let (expr, _) = map_ai_task(&task(false, 5, "LeapAtTargetGoal", &["?", "0.6"]));
+        assert!(expr.unwrap().contains("LeapAtTargetGoal(this, 0.6F)"));
+        let (expr, _) = map_ai_task(&task(true, 2, "NearestAttackableTargetGoal", &["?", "EntityVillager"]));
+        assert!(expr.unwrap().contains("Villager.class"));
         assert_eq!(entity_sound_id("orespawn:Alo_Hurt").as_deref(), Some("alo_hurt"));
         assert_eq!(entity_sound_id("mob.cow.say"), None);
     }
@@ -11972,10 +12037,13 @@ mod tests {
         assert_eq!(report.entities.len(), 1);
         assert_eq!(report.entities[0].registry_name, "ruby_beast");
         assert!(report.entities[0].generated_as.contains("PathfinderMob"));
+        assert_eq!(report.entities[0].ai_tasks.len(), 1);
+        assert_eq!(report.entities[0].ai_tasks[0].priority, 1);
+        assert_eq!(report.entities[0].ai_tasks[0].class_name, "EntityAIAttackMelee");
         let java = output.join("src/main/java/com/modport/entitymod");
         let entity = fs::read_to_string(java.join("entity/ConvertedEntityRubyBeast.java")).unwrap();
         assert!(entity.contains("extends PathfinderMob"));
-        assert!(entity.contains("MeleeAttackGoal"));
+        assert!(entity.contains("goalSelector.addGoal(1, new net.minecraft.world.entity.ai.goal.MeleeAttackGoal(this, 1.0D, true))"));
         let registry = fs::read_to_string(java.join("registry/ModEntities.java")).unwrap();
         assert!(registry.contains("ENTITY_RUBY_BEAST"));
         assert!(registry.contains("EntityType.Builder.<ConvertedEntityRubyBeast>of(ConvertedEntityRubyBeast::new"));
