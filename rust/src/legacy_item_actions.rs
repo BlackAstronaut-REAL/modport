@@ -573,11 +573,6 @@ fn source_item_for_field<'a>(
     field: &str,
     equipment: &'a [EquipmentSource],
 ) -> Option<&'a EquipmentSource> {
-
-fn source_item_for_field<'a>(
-    field: &str,
-    equipment: &'a [EquipmentSource],
-) -> Option<&'a EquipmentSource> {
     let wanted = normalized(field);
     equipment.iter().find(|item| {
         normalized(&item.registry_name) == wanted
