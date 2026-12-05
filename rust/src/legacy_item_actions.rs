@@ -1146,14 +1146,21 @@ fn scan_tiered_security_gate(
     let getter_pattern = Regex::new(
         r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?;
-    let getter = getter_pattern.captures(&source)?;
-    let pass_level_variable = getter.get(1)?.as_str();
-    let level_getter = getter.get(2)?.as_str();
-    let comparison_pattern = Regex::new(&format!(
-        r"\b{}\s*>=\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)",
-        regex::escape(pass_level_variable)
-    )).ok()?;
-    let level_field = comparison_pattern.captures(&source)?.get(1)?.as_str();
+    // Do not assume the first method-valued assignment belongs to the pass:
+    // decompiled hooks often read the held item before reading the pass tier.
+    // Select the getter whose result is actually compared with the gate's tier.
+    let (pass_level_variable, level_getter, level_field) = getter_pattern
+        .captures_iter(&source)
+        .find_map(|getter| {
+            let variable = getter.get(1)?.as_str();
+            let method = getter.get(2)?.as_str();
+            let comparison_pattern = Regex::new(&format!(
+                r"\b{}\s*>=\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)",
+                regex::escape(variable)
+            )).ok()?;
+            let field = comparison_pattern.captures(&source)?.get(1)?.as_str().to_owned();
+            Some((variable.to_owned(), method.to_owned(), field))
+        })?;
 
     let wanted_block_id = block.registry_name.rsplit(':').next().unwrap_or(&block.registry_name);
     let gate_arguments = constructor_argument_lists(sources, &block.class_name)
@@ -1211,7 +1218,7 @@ fn scan_tiered_security_gate(
     let effect_registry_name = potion_fields.get(&effect_field_name)?
         .rsplit(':').next()?.to_ascii_lowercase();
     let effect_duration = integer_literal(&effect_call.1[1])?.try_into().ok()?;
-    let effect_amplifier = if effect_call.1[2].contains(level_field) {
+    let effect_amplifier = if effect_call.1[2].contains(level_field.as_str()) {
         required_level
     } else {
         integer_literal(&effect_call.1[2])?
