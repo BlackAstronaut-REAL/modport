@@ -114,6 +114,18 @@ fn part_field_target(name: &str) -> Option<(&'static str, bool)> {
     })
 }
 
+/// Entity queries the legacy models make while posing: render-state holders and mood flags.
+fn entity_call(name: &str, desc: &str, receiver: &str) -> Option<Ex> {
+    match (name, desc) {
+        ("getRenderInfo", d) if d.starts_with("()L") && d.ends_with("/RenderInfo;") => Some(Ex::new(format!("this.lm_info({receiver})"), Ty::R)),
+        ("getAttacking", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),
+        ("func_70906_o", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.TamableAnimal t_ && t_.isInSittingPose()) ? 1 : 0)"), Ty::I)),
+        ("func_70631_g_", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity e_ && e_.isBaby()) ? 1 : 0)"), Ty::I)),
+        ("func_70090_H", "()Z") => Some(Ex::new(format!("({receiver}.isInWater() ? 1 : 0)"), Ty::I)),
+        _ => None,
+    }
+}
+
 fn entity_field(name: &str, receiver: &str) -> Option<Ex> {
     Some(match name {
         "field_70173_k" => Ex::new(format!("{receiver}.tickCount"), Ty::I),
@@ -469,7 +481,10 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                 let (owner, name, desc) = ctx.class.member_reference(idx).ok_or("getfield ref")?;
                 let receiver = pop!();
                 let field_type = crate::bytecode::descriptor::parse_field_descriptor(&desc).map_err(|e| e.to_string())?;
-                if owner == ctx.this_name && desc == PART_DESC {
+                if owner.ends_with("/RenderInfo") && receiver.code.starts_with("this.lm_info(") {
+                    let ty = ty_of(&field_type).ok_or("renderinfo field type")?;
+                    stack.push(Ex::new(format!("{}.{name}", receiver.code), ty));
+                } else if owner == ctx.this_name && desc == PART_DESC {
                     match ctx.parts.get(&name) {
                         Some(identifier) => stack.push(Ex { code: format!("this.{identifier}"), ty: Ty::R, part: true }),
                         None => stack.push(Ex::new("null", Ty::R)),
@@ -498,7 +513,11 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                 let idx = u16_at(operands, 0).ok_or("putfield")?;
                 let (owner, name, desc) = ctx.class.member_reference(idx).ok_or("putfield ref")?;
                 let value = pop!(); let receiver = pop!();
-                if receiver.part && part_field_target(&name).is_some() && desc != PART_DESC {
+                if owner.ends_with("/RenderInfo") && receiver.code.starts_with("this.lm_info(") {
+                    let jt = if desc == "I" { "int" } else { "float" };
+                    let cast = if (jt == "int" && value.ty == Ty::I) || (jt == "float" && value.ty == Ty::F) { String::new() } else { format!("({jt}) ") };
+                    out.push(format!("{}{}.{name} = {cast}{};", pad(indent), receiver.code, value.code));
+                } else if receiver.part && part_field_target(&name).is_some() && desc != PART_DESC {
                     let (target, inverted) = part_field_target(&name).unwrap();
                     if target == "visible" {
                         let rhs = if inverted { format!("{} == 0", value.code) } else { format!("{} != 0", value.code) };
@@ -538,6 +557,9 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                         if returns { result = Some(Ex::new(call, ty_of(&parsed.return_type).ok_or("ret")?)); }
                         else { out.push(format!("{}{call};", pad(indent))); }
                     }
+                    handled = true;
+                } else if receiver.as_ref().is_some_and(|r| r.code.starts_with('l') && r.ty == Ty::R) && entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or("")).is_some() {
+                    result = entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or(""));
                     handled = true;
                 } else if op == 0xb8 && owner == "net/minecraft/util/MathHelper" {
                     if let Some((ex, _)) = math_helper(&name, &args) { result = Some(ex); handled = true; }
@@ -740,6 +762,9 @@ pub fn translate_model_motion(
             members.push_str(&format!("\tprivate {jt} lm_{} = ({jt}) {value};\n", sanitize(name)));
         }
     }
+    members.push_str("\tprivate static final class LmInfo { int ri1, ri2, ri3, ri4; float rf1, rf2, rf3, rf4; }\n");
+    members.push_str("\tprivate final java.util.Map<Entity, LmInfo> lm_infos = new java.util.WeakHashMap<>();\n");
+    members.push_str("\tprivate LmInfo lm_info(Entity entity) { return lm_infos.computeIfAbsent(entity, key -> new LmInfo()); }\n");
     members.push('\n');
     for text in translated.values() { members.push_str(text); members.push('\n'); }
 
