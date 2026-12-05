@@ -1306,7 +1306,7 @@ pub fn write_legacy_potion_effects(
     ))
 }
 
-fn discover_potion_field_registry_names(
+pub fn discover_potion_field_registry_names(
     roots: &[PathBuf],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> BTreeMap<String, String> {
