@@ -1081,6 +1081,7 @@ fn add_or_merge_action(
         source_path: item.source_path.clone(),
         use_routes: Vec::new(),
         block_break: None,
+            soulbound_on_dimension_change: false,
         warnings: Vec::new(),
     });
     action.use_routes.extend(use_routes);
