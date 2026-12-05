@@ -89,12 +89,32 @@ pub struct AiTask {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SpawnBehavior {
+    /// Legacy dimension ID from getCanSpawnHere/func_70601_bi, when it is a literal.
+    #[serde(default)]
+    pub dimension_id: Option<i32>,
+    /// The legacy predicate explicitly rejects Peaceful difficulty.
+    #[serde(default)]
+    pub reject_peaceful: bool,
+    /// A legacy nextInt(N) == 0 gate, represented as a one-in-N chance.
+    #[serde(default)]
+    pub random_chance_one_in: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EntityBehavior {
     pub tasks: Vec<AiTask>,
     pub living_sound: Option<String>,
     pub hurt_sound: Option<String>,
     pub death_sound: Option<String>,
     pub step_sound: Option<String>,
+    /// Renderer-side model scale; does not change the entity collision dimensions.
+    #[serde(default)]
+    pub render_scale: Option<f64>,
+    #[serde(default)]
+    pub pathfinding_malus: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub spawn_rules: SpawnBehavior,
     /// Entity texture named by the mod's own renderer class (`ns:path.png` or `path.png`).
     #[serde(default)]
     pub texture_hint: Option<String>,
@@ -689,7 +709,7 @@ fn source_ai_priority(value: &str) -> Option<i32> {
 fn source_ai_tasks(text: &str) -> Vec<AiTask> {
     let source = strip_java_comments(text);
     let calls = cached_regex(
-        r"\b(?:this\s*\.\s*)?(tasks|targetTasks|goalSelector|targetSelector)\s*\.\s*(?:addTask|addGoal|func_75776_a)\s*\("
+        r"\b(?:this\s*\.\s*)?(tasks|targetTasks|goalSelector|targetSelector|field_70714_bg|field_70715_bh)\s*\.\s*(?:addTask|addGoal|func_75776_a)\s*\("
     ).expect("entity goal registration regex");
     let constructor = cached_regex(
         r"^\s*new\s+([A-Za-z_$][A-Za-z0-9_$.]*)(?:\s*<[^>]*>)?\s*\("
@@ -719,13 +739,52 @@ fn source_ai_tasks(text: &str) -> Vec<AiTask> {
                 .collect()
         };
         tasks.push(AiTask {
-            target: selector == "targetTasks" || selector == "targetSelector",
+            target: selector == "targetTasks" || selector == "targetSelector" || selector == "field_70715_bh",
             priority,
             class_name,
             args,
         });
     }
     tasks
+}
+
+fn source_spawn_behavior(text: &str) -> SpawnBehavior {
+    let source = strip_java_comments(text);
+    let method = cached_regex(
+        r"(?s)\b(?:public|protected)\s+(?:final\s+)?boolean\s+(?:func_70601_bi|getCanSpawnHere|checkSpawnRules)\s*\([^)]*\)\s*\{"
+    ).expect("entity spawn predicate signature regex");
+    let Some(found) = method.find(&source) else { return SpawnBehavior::default(); };
+    let Some(open) = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset) else {
+        return SpawnBehavior::default();
+    };
+    let Ok((body, _)) = extract_balanced(&source, open, '{', '}') else { return SpawnBehavior::default(); };
+
+    let reject_peaceful = cached_regex(
+        r"(?is)(?:!=\s*(?:EnumDifficulty|Difficulty)\s*\.\s*PEACEFUL|(?:EnumDifficulty|Difficulty)\s*\.\s*PEACEFUL\s*!=)"
+    ).expect("peaceful spawn restriction regex").is_match(&body);
+    let dimension_id = cached_regex(
+        r"(?is)(?:getDimension|dimensionId)\s*\(\s*\)\s*==\s*(-?\d+)"
+    ).expect("legacy dimension spawn restriction regex").captures(&body)
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse::<i32>().ok());
+    let random_chance_one_in = cached_regex(
+        r"(?is)nextInt\s*\(\s*(\d+)\s*\)\s*==\s*0"
+    ).expect("legacy random spawn chance regex").captures(&body)
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| *value > 0);
+
+    SpawnBehavior { dimension_id, reject_peaceful, random_chance_one_in }
+}
+
+fn source_pathfinding_malus(text: &str) -> BTreeMap<String, f64> {
+    let source = strip_java_comments(text);
+    let pattern = cached_regex(
+        r"(?is)(?:func_184644_a|setPathfindingMalus)\s*\(\s*(?:PathNodeType|PathType)\s*\.\s*([A-Za-z0-9_]+)\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)[fFdD]?\s*\)"
+    ).expect("pathfinding malus assignment regex");
+    pattern.captures_iter(&source).filter_map(|capture| {
+        let name = capture.get(1)?.as_str().to_owned();
+        let value = capture.get(2)?.as_str().parse::<f64>().ok()?;
+        value.is_finite().then_some((name, value))
+    }).collect()
 }
 
 fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Option<&str>) -> Result<EntityMetadata> {
@@ -750,8 +809,10 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         follow_range: default_follow(),
         xp: 0,
         fire_immune: text.contains("fireImmune") || text.contains("fire_immune"),
-        water_mob: ["WaterMob","Squid","Fish"].iter().any(|v| superclass.contains(v)),
-        flying_mob: ["Flying","Ambient","Bat"].iter().any(|v| superclass.contains(v)),
+        water_mob: ["watermob", "wateranimal", "watercreature", "squid", "fish"]
+            .iter().any(|v| superclass.to_ascii_lowercase().contains(v)),
+        flying_mob: ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
+            .iter().any(|v| superclass.to_ascii_lowercase().contains(v)),
         ai_classes: Vec::new(),
         warnings: Vec::new(),
      behavior: Default::default(), };
@@ -812,6 +873,11 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
     metadata.ai_classes = ai.captures_iter(&text).map(|v| v[1].to_owned()).collect::<HashSet<_>>().into_iter().collect();
     metadata.ai_classes.sort();
     metadata.behavior.tasks = source_ai_tasks(&text);
+    let ai_traits = metadata.ai_classes.join(" ").to_ascii_lowercase();
+    metadata.flying_mob |= ["randomfly", "flyinggoal", "floatmovehelper"].iter().any(|token| ai_traits.contains(token));
+    metadata.water_mob |= ["randomswimming", "swimminggoal", "waterbound"].iter().any(|token| ai_traits.contains(token));
+    metadata.behavior.spawn_rules = source_spawn_behavior(&text);
+    metadata.behavior.pathfinding_malus = source_pathfinding_malus(&text);
 
     let sound_slots = source_entity_sound_slots(&text);
     metadata.behavior.living_sound = sound_slots[0].clone();
@@ -882,6 +948,51 @@ fn compiled_constant(class: &ClassFile, instruction: &Instruction) -> Option<Com
         ConstantValue::String(value) => Some(CompiledValue::Text(value)),
         ConstantValue::Class(value) => Some(CompiledValue::Class(value)),
     }
+}
+
+fn compiled_entity_spawn_behavior(class: &ClassFile) -> SpawnBehavior {
+    let mut result = SpawnBehavior::default();
+    for method in &class.methods {
+        if !matches!(method.name.as_str(), "func_70601_bi" | "getCanSpawnHere" | "checkSpawnRules") { continue; }
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode == 0xb2 && instruction.operands.len() >= 2 {
+                let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((owner, name, _)) = class.member_reference(member_index) {
+                    if owner.ends_with("EnumDifficulty") && name == "PEACEFUL" {
+                        result.reject_peaceful = true;
+                    }
+                }
+            }
+            if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) && instruction.operands.len() >= 2 {
+                let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let Some((_, name, _)) = class.member_reference(member_index) else { continue; };
+                if name == "nextInt" {
+                    let start = index.saturating_sub(5);
+                    for previous in instructions[start..index].iter().rev() {
+                        if let Some(CompiledValue::Number(number)) = compiled_constant(class, previous) {
+                            let chance = number as u32;
+                            if chance > 0 && (chance as f64 - number).abs() < f64::EPSILON {
+                                result.random_chance_one_in = Some(chance);
+                                break;
+                            }
+                        }
+                    }
+                } else if name == "getDimension" || name == "dimensionId" {
+                    for following in instructions.iter().skip(index + 1).take(5) {
+                        if let Some(CompiledValue::Number(number)) = compiled_constant(class, following) {
+                            if (number as f64 - number).abs() < f64::EPSILON {
+                                result.dimension_id = Some(number as i32);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
 fn compiled_local(instruction: &Instruction) -> Option<(usize, bool)> {
@@ -1123,6 +1234,25 @@ pub fn renderer_texture_hint(class: &ClassFile) -> Option<String> {
             if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
             if let Some(CompiledValue::Text(text)) = compiled_constant(class, instruction) {
                 if text.to_ascii_lowercase().ends_with(".png") { return Some(text); }
+            }
+        }
+    }
+    None
+}
+
+/// Recover a renderer's explicit scale field from its constructor bytecode.
+pub fn renderer_visual_scale(class: &ClassFile) -> Option<f64> {
+    let init = class.methods.iter().find(|method| method.name == "<init>" && method.code.is_some())?;
+    let instructions = decode_instructions(&init.code.as_ref()?.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xb5 || instruction.operands.len() < 2 { continue; }
+        let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, field_name, _)) = class.member_reference(member_index) else { continue; };
+        if !field_name.to_ascii_lowercase().contains("scale") { continue; }
+        let start = index.saturating_sub(4);
+        for value_instruction in instructions[start..index].iter().rev() {
+            if let Some(CompiledValue::Number(value)) = compiled_constant(class, value_instruction) {
+                if value.is_finite() && value > 0.0 && value <= 16.0 { return Some(value); }
             }
         }
     }
@@ -1436,6 +1566,86 @@ fn default_entity_metadata(class_name: &str, registry: Option<&str>) -> EntityMe
     }
 }
 
+fn inherit_entity_behaviors(
+    entities: &mut BTreeMap<String, EntityMetadata>,
+    java_files: &BTreeMap<String, PathBuf>,
+    java_texts: &HashMap<PathBuf, String>,
+    class_files: &BTreeMap<String, PathBuf>,
+) {
+    for entity in entities.values_mut() {
+        let mut parent_name = entity.superclass.clone();
+        let mut seen = HashSet::new();
+        let mut inherited_tasks = Vec::new();
+        let mut inherited_ai = Vec::new();
+        let mut inherited_pathfinding = BTreeMap::new();
+        let mut inherited_flying = false;
+        let mut inherited_water = false;
+        let mut inherited_spawn = SpawnBehavior::default();
+
+        for _ in 0..10 {
+            let simple_parent = simple_name(&parent_name).to_owned();
+            if simple_parent.is_empty() || !seen.insert(simple_parent.clone()) { break; }
+            let source_path = java_files.get(&simple_parent)
+                .or_else(|| java_files.iter().find(|(name, _)| compact_name(name) == compact_name(&simple_parent)).map(|(_, path)| path));
+            let bytecode_path = class_files.get(&simple_parent)
+                .or_else(|| class_files.iter().find(|(name, _)| compact_name(name) == compact_name(&simple_parent)).map(|(_, path)| path));
+            let parent_metadata = if let Some(path) = source_path {
+                java_texts.get(path).and_then(|text| {
+                    parse_entity_source_metadata_from_text(text, path, None).ok()
+                })
+            } else if let Some(path) = bytecode_path {
+                Some(parse_entity_class_metadata(path, &simple_parent, None))
+            } else {
+                None
+            };
+            let Some(parent) = parent_metadata else { break; };
+
+            inherited_flying |= parent.flying_mob;
+            inherited_water |= parent.water_mob;
+            inherited_ai.extend(parent.ai_classes.iter().cloned());
+            inherited_tasks.extend(parent.behavior.tasks.iter().cloned());
+            for (kind, malus) in &parent.behavior.pathfinding_malus {
+                inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
+            }
+            inherited_spawn.reject_peaceful |= parent.behavior.spawn_rules.reject_peaceful;
+            if inherited_spawn.dimension_id.is_none() {
+                inherited_spawn.dimension_id = parent.behavior.spawn_rules.dimension_id;
+            }
+            if inherited_spawn.random_chance_one_in.is_none() {
+                inherited_spawn.random_chance_one_in = parent.behavior.spawn_rules.random_chance_one_in;
+            }
+            parent_name = parent.superclass;
+        }
+
+        let local_tasks = std::mem::take(&mut entity.behavior.tasks);
+        inherited_tasks.extend(local_tasks);
+        let mut task_seen = HashSet::new();
+        inherited_tasks.retain(|task| task_seen.insert((
+            task.target, task.priority, task.class_name.clone(), task.args.clone()
+        )));
+        entity.behavior.tasks = inherited_tasks;
+        entity.ai_classes.extend(inherited_ai);
+        entity.ai_classes.sort();
+        entity.ai_classes.dedup();
+        entity.flying_mob |= inherited_flying;
+        entity.water_mob |= inherited_water;
+        for (kind, malus) in inherited_pathfinding {
+            entity.behavior.pathfinding_malus.entry(kind).or_insert(malus);
+        }
+        entity.behavior.spawn_rules.reject_peaceful |= inherited_spawn.reject_peaceful;
+        if entity.behavior.spawn_rules.dimension_id.is_none() {
+            entity.behavior.spawn_rules.dimension_id = inherited_spawn.dimension_id;
+        }
+        if entity.behavior.spawn_rules.random_chance_one_in.is_none() {
+            entity.behavior.spawn_rules.random_chance_one_in = inherited_spawn.random_chance_one_in;
+        }
+    }
+}
+
+fn compact_name(value: &str) -> String {
+    value.chars().filter(|ch| ch.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
 fn parse_entity_class_metadata(path: &Path, class_name: &str, registry: Option<&str>) -> EntityMetadata {
     let parsed = fs::read(path).ok().and_then(|bytes| ClassFile::parse(&bytes).ok());
     let Some(class) = parsed else {
@@ -1452,8 +1662,11 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     let mut metadata = default_entity_metadata(class_name, registry);
     metadata.superclass = class.super_name().map(simple_name).unwrap_or("").to_owned();
     let superclass = metadata.superclass.to_ascii_lowercase();
-    metadata.water_mob = ["watermob", "squid", "fish"].iter().any(|token| superclass.contains(token));
-    metadata.flying_mob = ["flying", "ambient", "bat"].iter().any(|token| superclass.contains(token));
+    metadata.water_mob = ["watermob", "wateranimal", "watercreature", "squid", "fish"]
+        .iter().any(|token| superclass.contains(token));
+    metadata.flying_mob = ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
+        .iter().any(|token| superclass.contains(token));
+    metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
         _ => None,
@@ -1958,12 +2171,26 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         .collect();
     let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
     resolve_sound_event_fields(&compiled_content, &java_texts, &mut entities);
-    for registration in &registrations {
+    inherit_entity_behaviors(&mut entities, &java_files, &java_texts, &class_files);
+    for registration in &mut registrations {
         let Some(path) = class_files.get(&registration.renderer_class) else { continue };
         let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
+        if let Some(scale) = renderer_visual_scale(class.as_ref()) {
+            if scale.is_finite() && scale > 0.0 && scale <= 16.0 {
+                registration.visual_scale = scale;
+            }
+        }
         if let Some(hint) = renderer_texture_hint(class.as_ref()) {
             if let Some(entity) = entities.get_mut(&registration.entity_class) {
                 entity.behavior.texture_hint.get_or_insert(hint);
+            }
+        }
+    }
+    for registration in &registrations {
+        if let Some(entity) = entities.get_mut(&registration.entity_class) {
+            if registration.visual_scale.is_finite() && registration.visual_scale > 0.0
+                && (registration.visual_scale - 1.0).abs() > 1e-6 {
+                entity.behavior.render_scale.get_or_insert(registration.visual_scale);
             }
         }
     }
@@ -2358,6 +2585,77 @@ mod tests {
         assert_eq!((metadata.width, metadata.height), (1.2, 1.4));
         assert_eq!(metadata.health, 42.0);
         assert!(metadata.ai_classes.contains(&"EntityAIAttackMelee".to_owned()));
+    }
+
+    #[test]
+    fn recovers_floating_skyworm_traits_renderer_scale_and_spawn_restrictions() {
+        let source = r#"
+            public class EntityDeviantSkyworm extends EntityFloatingDeviant {
+                public EntityDeviantSkyworm(World world) {
+                    this.func_70105_a(2.5F, 2.8F);
+                    this.func_184644_a(PathNodeType.WATER, -1.0F);
+                }
+                public boolean func_70601_bi() {
+                    return this.rand.nextInt(5) == 0
+                        && this.world.getDifficulty() != EnumDifficulty.PEACEFUL
+                        && this.world.provider.getDimension() == 0;
+                }
+            }
+        "#;
+        let entity = parse_entity_source_metadata_from_text(
+            source, Path::new("EntityDeviantSkyworm.java"), Some("deviant_skyworm")
+        ).unwrap();
+        assert!(entity.flying_mob, "floating legacy bases should be treated as flying entities");
+        assert_eq!((entity.width, entity.height), (2.5, 2.8));
+        assert_eq!(entity.behavior.spawn_rules.dimension_id, Some(0));
+        assert!(entity.behavior.spawn_rules.reject_peaceful);
+        assert_eq!(entity.behavior.spawn_rules.random_chance_one_in, Some(5));
+        assert_eq!(entity.behavior.pathfinding_malus.get("WATER"), Some(&-1.0));
+    }
+
+    #[test]
+    fn inherits_base_mob_ai_goals_and_recovers_renderer_scale() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("src/main/java/demo/mob")).unwrap();
+        fs::create_dir_all(root.join("src/main/java/demo/client")).unwrap();
+        fs::write(root.join("src/main/java/demo/mob/EntityDeviantSkyworm.java"), r#"
+            public class EntityDeviantSkyworm extends EntityFloatingDeviant {
+                public EntityDeviantSkyworm(World world) { super(world); }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/mob/EntityFloatingDeviant.java"), r#"
+            public class EntityFloatingDeviant extends EntityFlyingDeviant {
+                protected void func_184651_r() {
+                    this.field_70714_bg.func_75776_a(5, new EntityAIRandomFly(this));
+                    this.field_70714_bg.func_75776_a(7, new EntityAILookAround(this));
+                    this.field_70715_bh.func_75776_a(1, new EntityAINearestAttackableTarget(this, EntityPlayer.class, false));
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderDeviantSkyworm.java"), r#"
+            public class RenderDeviantSkyworm {
+                private float scale = 3.0F;
+                public RenderDeviantSkyworm(Object manager) { new ModelDeviantSkyworm(); }
+                public void preRender() { GlStateManager.func_179152_a(this.scale, this.scale, this.scale); }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelDeviantSkyworm.java"), "public class ModelDeviantSkyworm {}").unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderRegistry.java"), r#"
+            public class RenderRegistry {
+                void register() {
+                    RenderingRegistry.registerEntityRenderingHandler(EntityDeviantSkyworm.class, new RenderDeviantSkyworm(null));
+                }
+            }
+        "#).unwrap();
+
+        let graph = scan_mod_graph(root, &[]).unwrap();
+        let entity = graph.entities.get("EntityDeviantSkyworm").unwrap();
+        assert!(entity.flying_mob);
+        assert!(entity.behavior.tasks.iter().any(|task| task.class_name == "EntityAIRandomFly"));
+        assert!(entity.behavior.tasks.iter().any(|task| task.class_name == "EntityAINearestAttackableTarget" && task.target));
+        assert_eq!(entity.behavior.render_scale, Some(3.0));
+        assert_eq!(graph.registrations[0].visual_scale, 3.0);
     }
 
     #[test]
