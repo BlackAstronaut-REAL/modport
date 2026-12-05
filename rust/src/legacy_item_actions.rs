@@ -313,9 +313,15 @@ fn dimension_condition(
 
 fn is_logical_server_guard(condition: &str) -> bool {
     let lower = condition.to_ascii_lowercase();
-    lower.contains("isremote")
+    let references_side = lower.contains("isremote")
         || lower.contains("isclientside")
-        || lower.contains("field_72995_k")
+        || lower.contains("field_72995_k");
+    references_side
+        && (lower.trim_start().starts_with('!')
+            || lower.contains("== false")
+            || lower.contains("==false")
+            || lower.contains("!= true")
+            || lower.contains("!=true"))
 }
 
 fn dimension_condition_with_server_guard(
@@ -477,9 +483,10 @@ fn guarded_transfer_routes(
                 let lower = condition.to_ascii_lowercase();
                 let compound_guard = lower.contains("&&") || lower.contains("||");
                 let side_guard = !compound_guard && is_logical_server_guard(condition);
-                let sneak_guard = lower.contains("func_70093_af")
-                    || lower.contains("issneaking")
-                    || lower.contains("iscrouching");
+                let sneak_guard = !compound_guard
+                    && (lower.contains("func_70093_af")
+                        || lower.contains("issneaking")
+                        || lower.contains("iscrouching"));
                 if let Some(test) = dimension_test {
                     let nested_if = Regex::new(r"\bif\s*\(").ok();
                     if if_has_transfer {
@@ -511,13 +518,18 @@ fn guarded_transfer_routes(
                     } else {
                         else_body.as_deref().filter(|body| body.contains("transferEntity"))
                     };
+                    let nested_if = Regex::new(r"\\bif\\s*\\(").ok();
                     if let Some(selected) = selected_body {
-                        let before = routes.len();
-                        routes.extend(parse_transfer_routes(
-                            selected, sources, dimensions, source_mod_id, target_mod_id, None
-                        ));
-                        for route in routes.iter_mut().skip(before) {
-                            route.requires_not_sneaking = true;
+                        if nested_if.as_ref().is_some_and(|regex| regex.is_match(selected)) {
+                            // Let nested requirement branches be analyzed on their own.
+                        } else {
+                            let before = routes.len();
+                            routes.extend(parse_transfer_routes(
+                                selected, sources, dimensions, source_mod_id, target_mod_id, None
+                            ));
+                            for route in routes.iter_mut().skip(before) {
+                                route.requires_not_sneaking = true;
+                            }
                         }
                     } else {
                         unsupported_guard = true;
@@ -526,8 +538,7 @@ fn guarded_transfer_routes(
                         ));
                     }
                 } else if side_guard {
-                    let positive_is_server =
-                        lower.contains("== false") || lower.trim_start().starts_with('!');
+                    let positive_is_server = is_logical_server_guard(condition);
                     let nested_if = Regex::new(r"\bif\s*\(").ok();
                     if if_has_transfer
                         && !nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body))
