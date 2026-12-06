@@ -1499,7 +1499,12 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
     let mut registry_map = collect_source_registries(&texts);
     let mut instance_lore = collect_source_instance_lore(&texts);
     for (class, registries) in &compiled.registries {
-        registry_map.entry(class.clone()).or_default().extend(registries.iter().cloned());
+        // The compiled registration is the real registry name (`registerItem(item, "OreSpawn_Acid")`); the
+        // source scan also sees unlocalized names (`func_77655_b("acid")`) as registry ids, which
+        // registered every item twice when a decompiled root was supplied next to the compiled one.
+        if !registries.is_empty() {
+            registry_map.insert(class.clone(), registries.iter().cloned().collect());
+        }
     }
     // Static ItemInit holders often initialize several instances of a shared
     // ItemBasicDescription class. Recover per-field registry IDs and lore from
