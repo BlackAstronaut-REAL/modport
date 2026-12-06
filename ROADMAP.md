@@ -270,18 +270,27 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 
 ## 9. Lost Infinity port follow-ups
 
-**Current status:** the latest user gameplay report confirms several previously listed world-generation, block-model, texture, and lore issues are fixed. The remaining work is now concentrated on identifying one unnamed dimension problem, a few block/fluid outliers, transparent-block face visibility, and in-game verification of the more complex behavior.
+**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, and Celestial Void (the user's "Empty Void") are working. Shadow Sea appears to work. Cross-checking the original compiled `DimensionInit.class` identifies **Infinite Murk** as the eighth registered dimension and the likely unnamed dimension reported as broken; confirm that diagnosis in-game. Several block/model/texture and lore issues previously listed are also fixed.
 
 Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
 
-### Dimensions and world generation
+### Registered dimensions
 
-- [x] **Nonexistence:** reported working. The skipped-tile placement issue has been fixed.
-- [x] **Grandmaster Outpost (GO) dimension:** reported working.
-- [x] **Cartographer realms (top/middle/bottom):** reported working; include all three in the final in-game regression pass.
-- [x] **Empty Void:** reported working.
-- [x] **Shadow Sea:** appears to be working; confirm during the gameplay pass.
-- [ ] **One additional dimension:** a dimension other than the ones above still does not work. Its name is currently unknown; identify it from the in-game dimension list/source registry and capture its failure log before implementing a fix.
+The original `xol.lostinfinity.init.DimensionInit` registers these eight dimensions:
+
+| Dimension | Registry ID | Current reported status |
+|---|---|---|
+| Nonexistence | `lostinfinity:nonexistence` | [x] Working; skipped-tile placement fixed |
+| Grandmaster Outpost | `lostinfinity:grandmasteroutpost` | [x] Working |
+| Cartographer Realm — Top | `lostinfinity:cartographerrealmtop` | [x] Working |
+| Cartographer Realm — Mid | `lostinfinity:cartographerrealmmid` | [x] Working |
+| Cartographer Realm — Bot | `lostinfinity:cartographerrealmbot` | [x] Working |
+| Celestial Void (user calls it Empty Void) | `lostinfinity:celestialvoid` | [x] Working |
+| Shadow Sea | `lostinfinity:shadowsea` | [x] Appears to work; verify in gameplay pass |
+| Infinite Murk | `lostinfinity:infinitemurk` | [ ] Likely the unnamed broken dimension; confirm in-game |
+
+Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate dimension.
+
 - [?] **`holodeckpiece` template:** the earlier note that this template is missing and relates to 49 Grandmaster placements is unconfirmed. Identify what the template represents and whether it is still needed before treating it as an active defect.
 
 ### Blocks, fluids, and rendering
@@ -292,7 +301,7 @@ Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identifi
 - [x] Block properties (light, hardness, sounds) are recovered from bytecode.
 - [ ] Three block/fluid outliers remain. **Empty Hivenite** is one confirmed example; identify the other two and track each separately.
 - [ ] Transparent full blocks: transparency itself works, but face visibility/mipmap behavior still needs to match the original mod. In particular, determine when the other faces/sides should be hidden based on the source block's original texture/render settings.
-- [ ] Recheck the previously noted concentrated-acid fluid texture and determine whether it is one of the three remaining outliers or a separate issue.
+- [x] Concentrated acid fluid works; removed from the outstanding fluid issues.
 
 ### Items, lore, and equipment
 
@@ -306,7 +315,7 @@ Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identifi
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 
-**Next LIS milestone:** finish identifying the unknown dimension and remaining block/fluid defects, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
+**Next LIS milestone:** confirm and fix Infinite Murk, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
 
 ---
 
