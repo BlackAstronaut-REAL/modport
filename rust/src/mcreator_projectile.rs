@@ -592,18 +592,18 @@ fn apply_projectile_renderer_to_element(
     element_name: &str,
     element: &mut Value,
     renderer: &ProjectileRendererInfo,
-) -> Result<bool> {
+) -> Result<Option<ProjectileModelExport>> {
     let Some(model) = write_projectile_model_and_texture(
         workspace_root, source_roots, target_modid, element_name, target_generator, renderer
-    )? else { return Ok(false); };
+    )? else { return Ok(None); };
     let Some(definition) = element.get_mut("definition").and_then(Value::as_object_mut) else {
-        return Ok(false);
+        return Ok(None);
     };
     definition.insert("entityModel".to_owned(), json!(model.model_class));
     definition.insert("customModelTexture".to_owned(), json!(model.texture_name));
     definition.insert("modelWidth".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
     definition.insert("modelHeight".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
-    Ok(true)
+    Ok(Some(model))
 }
 
 fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Option<&'a str> {
@@ -777,7 +777,7 @@ pub fn export_projectiles_to_workspace(
                 let element_path = output_elements.join(format!("{element_name}.mod.json"));
                 if let Ok(bytes) = fs::read(&element_path) {
                     if let Ok(mut element) = serde_json::from_slice::<Value>(&bytes) {
-                        if apply_projectile_renderer_to_element(
+                        if let Some(model) = apply_projectile_renderer_to_element(
                             &workspace_root, source_roots, &target_modid, target_generator,
                             element_name, &mut element, renderer
                         )? {
@@ -786,15 +786,12 @@ pub fn export_projectiles_to_workspace(
                                 if let Some(descriptor) = descriptors.iter_mut().find(|item| {
                                     item.get("name").and_then(Value::as_str) == Some(element_name.as_str())
                                 }) {
-                                    let metadata = descriptor.get_mut("metadata");
-                                    if metadata.is_none() { descriptor["metadata"] = json!({"files":[]}); }
-                                    let files = descriptor["metadata"].get_mut("files");
-                                    if files.is_none() { descriptor["metadata"]["files"] = json!([]); }
-                                    let list = descriptor["metadata"]["files"].as_array_mut().unwrap();
-                                    for file in [
-                                        format!("models/mojmap-1.21.x/Model{}Projectile.java", element_name),
-                                        format!("src/main/resources/assets/{target_modid}/textures/entities/projectiles/{}_model.png", snake(element_name)),
-                                    ] {
+                                    let descriptor_object = descriptor.as_object_mut().unwrap();
+                                    let metadata = descriptor_object.entry("metadata".to_owned()).or_insert_with(|| json!({}));
+                                    let metadata_object = metadata.as_object_mut().unwrap();
+                                    let files = metadata_object.entry("files".to_owned()).or_insert_with(|| json!([]));
+                                    let list = files.as_array_mut().unwrap();
+                                    for file in model.files {
                                         let value = Value::String(file);
                                         if !list.contains(&value) { list.push(value); }
                                     }
