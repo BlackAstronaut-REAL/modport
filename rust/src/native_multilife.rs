@@ -252,6 +252,7 @@ import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
@@ -259,6 +260,7 @@ public final class MultiLifeEvents {{
     public static final String LIVES_USED_KEY = "modport_lives_used";
     private MultiLifeEvents() {{}}
 
+    @SubscribeEvent
     public static void onLivingDeath(LivingDeathEvent event) {{
         LivingEntity entity = event.getEntity();
         if (entity.level().isClientSide) return;
@@ -450,6 +452,8 @@ mod tests {
         assert!(!java.contains("if (used < maxLives)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)"));
+        assert!(java.contains("import net.neoforged.bus.api.SubscribeEvent;"));
+        assert!(java.contains("@SubscribeEvent\\n    public static void onLivingDeath(LivingDeathEvent event)"));
         assert!(java.contains("if (entity.level().isClientSide) return;"));
     }
 }
