@@ -635,6 +635,13 @@ fn source_sound_return_value(expression: &str) -> Option<String> {
     if value.starts_with('"') && value.ends_with('"') {
         return Some(unquote_java_string(value));
     }
+    // `random.nextInt(4) == 0 ? "mod:mob_living" : null` -- the literal is the sound, the condition is gating.
+    if value.contains('?') {
+        let literal = cached_regex(r#""([^"\\]+)""#).expect("fixed sound literal regex");
+        if let Some(found) = literal.captures(value).and_then(|c| c.get(1)) {
+            return Some(found.as_str().to_owned());
+        }
+    }
     value = value.strip_suffix(".get()").unwrap_or(value).trim();
     value = value.strip_suffix(".value()").unwrap_or(value).trim();
     let identifier_re = cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$")
