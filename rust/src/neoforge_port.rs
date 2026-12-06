@@ -1900,6 +1900,26 @@ pub fn port_to_neoforge(
                 let mut active_grid_plans = Vec::new();
                 let mut active_cartographer_plans = Vec::new();
                 let mut active_random_template_plans = Vec::new();
+                let detected_mirror_plans =
+                    crate::legacy_dimension_mirror::scan_legacy_dimension_mirror_plans(roots, &index, &dimensions);
+                let mut active_mirror_plans = Vec::new();
+                if !detected_mirror_plans.is_empty() {
+                    match crate::legacy_dimension_mirror::write_legacy_dimension_mirror_java(
+                        output_root, &target_package, &target_mod_id, &detected_mirror_plans
+                    ) {
+                        Ok(files) => {
+                            generated_java_files.extend(files);
+                            active_mirror_plans = detected_mirror_plans.clone();
+                            warnings.push(format!(
+                                "{} legacy chunk-mirroring dimension handler(s) were translated from chunk-load behavior.",
+                                active_mirror_plans.len()
+                            ));
+                        }
+                        Err(error) => warnings.push(format!(
+                            "Could not emit legacy chunk-mirroring dimension handler; affected dimensions retain the void fallback: {error:#}"
+                        )),
+                    }
+                }
                 let needs_grid_codec = !detected_grid_plans.is_empty()
                     || !detected_cartographer_plans.is_empty()
                     || !detected_random_template_plans.is_empty()
@@ -2064,6 +2084,12 @@ pub fn port_to_neoforge(
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
                 }
+                match crate::legacy_dimension_mirror::write_mirror_dimension_types(
+                    &resources_root, &target_mod_id, &dimensions, &active_mirror_plans
+                ) {
+                    Ok(files) => generated_resource_files.extend(files),
+                    Err(error) => warnings.push(format!("Could not apply legacy mirrored-dimension height settings: {error:#}")),
+                }
                 {
                     let flats = crate::legacy_bytecode_dimensions::scan_flat_dimensions(&index, &dimensions, &target_mod_id);
                     if !flats.is_empty() {
@@ -2092,7 +2118,12 @@ pub fn port_to_neoforge(
                     }
                 }
                 for dim in &dimensions {
-                    if let Some(plan) = active_cartographer_plans.iter().find(|plan| {
+                    if let Some(plan) = active_mirror_plans.iter().find(|plan| plan.dimension_slug == dim.slug) {
+                        warnings.push(format!(
+                            "Dimension '{}' recovered a chunk-load mirror handler from {}. New chunks copy the matching Overworld terrain and remap its blocks, including the original deep ore bands.",
+                            dim.slug, plan.handler_class
+                        ));
+                    } else if let Some(plan) = active_cartographer_plans.iter().find(|plan| {
                         dim.chunk_generator.as_deref().is_some_and(|class_name| {
                             class_name.eq_ignore_ascii_case(&plan.generator_class)
                         })
