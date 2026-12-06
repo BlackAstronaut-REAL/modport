@@ -455,7 +455,7 @@ fn decode_projectile_png(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
 }
 
 fn resize_projectile_frame(width: u32, height: u32, pixels: &[u8], side: u32) -> Vec<u8> {
-    let scale = (side as f64 / width.max(height) as f64).min(1.0);
+    let scale = side as f64 / width.max(height) as f64;
     let target_width = ((width as f64 * scale).round() as u32).max(1).min(side);
     let target_height = ((height as f64 * scale).round() as u32).max(1).min(side);
     let left = (side - target_width) / 2;
