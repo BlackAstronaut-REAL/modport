@@ -432,12 +432,12 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     updates
 }
 
-fn ranged_updates(text: &str, definition: &Map<String, Value>) -> Map<String, Value> {
+fn ranged_updates(text: &str, _definition: &Map<String, Value>, force_ranged: bool) -> Map<String, Value> {
     let mut updates = Map::new();
-    let is_bow = text.contains("UseAnim.BOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*BOW")
-        .is_ok_and(|regex| regex.is_match(text));
     let is_crossbow = text.contains("UseAnim.CROSSBOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*CROSSBOW")
         .is_ok_and(|regex| regex.is_match(text));
+    let is_bow = !is_crossbow && (force_ranged || text.contains("UseAnim.BOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*BOW")
+        .is_ok_and(|regex| regex.is_match(text)));
     if !is_bow && !is_crossbow {
         return updates;
     }
@@ -519,7 +519,7 @@ pub fn build_item_element(
         updates.insert("guiTexture".to_owned(), json!(texture));
     }
     updates.extend(food_updates(source_text, superclass));
-    updates.extend(ranged_updates(source_text, &definition));
+    updates.extend(ranged_updates(source_text, &definition, false));
     if updates.get("isFood").and_then(Value::as_bool) == Some(true) {
         updates.insert("creativeTabs".to_owned(), json!(["FOOD"]));
     }
@@ -675,6 +675,9 @@ pub fn build_tool_element(
         updates.insert("guiTexture".to_owned(), json!(texture));
     }
     warnings.push("Material-specific mining speed, repair ingredient, and special behavior were not fully reconstructed.".to_owned());
+    // Many legacy guns, launchers and channeling weapons extend Item rather than
+    // ItemBow, so they need ranged fields based on their recovered tool category.
+    updates.extend(ranged_updates(source_text, &definition, tool_type == "Bow"));
 
     let mut element = finish_element("tool", template, imported_fv, simple_class, registry, updates);
     if let Some(definition) = element.get_mut("definition").and_then(Value::as_object_mut) {
@@ -1009,14 +1012,21 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     // Legacy ranged weapons do not always use ItemBow or put "gun" in the
     // concrete class name. Look for projectile-launch behavior paired with
     // a standard item-use entry point, including SRG-era Minecraft methods.
+    let constructs_entity = crate::regex_cache::cached_regex(
+        r"\bnew\s+Entity[A-Z_$][A-Za-z0-9_$]*\s*\("
+    ).is_ok_and(|regex| regex.is_match(source_text));
+    let world_spawns_entity = [
+        "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+    ].iter().any(|token| text.contains(token));
     let projectile_behavior = [
         "entityarrow", "entityprojectile", "setthrowableheading", "shootprojectile",
         "fireprojectile", "spawnentity", "onplayerstoppedusing", "func_77615_a",
         "getprojectile", "projectileitem",
-    ].iter().any(|token| text.contains(token));
+    ].iter().any(|token| text.contains(token)) || (constructs_entity && world_spawns_entity);
     let ranged_item_use = [
         "onitemrightclick", "func_77659_a", "getmaxitemuseduration",
         "getitemuseaction", "onplayerstoppedusing", "func_77615_a",
+        "chargestart", "onusingtick", "releaseusing", "startusing",
     ].iter().any(|token| text.contains(token));
     if projectile_behavior && ranged_item_use {
         return Some("Bow".to_owned());
@@ -2663,6 +2673,34 @@ mod tests {
         assert_eq!(element["definition"]["attackSpeed"], 1.6);
         assert_eq!(element["definition"]["creativeTabs"], json!(["COMBAT"]));
         assert!(warnings.iter().any(|warning| warning.contains("repair ingredient")));
+    }
+
+    #[test]
+    fn custom_item_ranged_tools_emit_projectile_fields_without_bow_animation() {
+        let source = r#"
+            public class ItemLaserGun extends ItemChanneling {
+                public ActionResult<ItemStack> chargeStart(World world, EntityPlayer player) {
+                    EntityLaserGunBeam beam = new EntityLaserGunBeam(world);
+                    world.spawnEntity(beam);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        assert_eq!(custom_weapon_tool_type("ItemLaserGun", source), Some("Bow".to_owned()));
+        let (element, _) = build_tool_element(
+            None, "ItemLaserGun", "ItemChanneling", source,
+            "laser_gun", "laser_gun.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["toolType"], "Bow");
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["projectile"], "Arrow");
+        assert_eq!(element["definition"]["animation"], "bow");
+    }
+
+    #[test]
+    fn crossbow_animation_is_not_overridden_by_bow_tool_fallback() {
+        let updates = ranged_updates("UseAnim.CROSSBOW", &Map::new(), true);
+        assert_eq!(updates.get("animation").and_then(Value::as_str), Some("crossbow"));
     }
 
     #[test]

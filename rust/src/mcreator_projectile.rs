@@ -4,8 +4,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
+use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
+
+use crate::model::{Cube, ParsedModel, Part};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectileSource {
@@ -15,6 +18,23 @@ pub struct ProjectileSource {
     pub source_path: String,
     #[serde(skip)]
     pub source_text: String,
+}
+
+#[derive(Debug, Clone)]
+struct ProjectileRendererInfo {
+    renderer_class: String,
+    texture_resources: Vec<(String, String)>,
+    scale: f64,
+    alternating: bool,
+    frame_time: u32,
+}
+
+#[derive(Debug, Clone)]
+struct ProjectileModelExport {
+    model_class: String,
+    texture_name: String,
+    scale: f64,
+    files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -185,9 +205,98 @@ fn source_instantiations(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn resource_location_pairs(source: &str) -> Vec<(String, String)> {
+    let mut resources = Vec::new();
+    let two_part = crate::regex_cache::cached_regex(
+        r#"new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    for capture in two_part.captures_iter(source) {
+        if let (Some(namespace), Some(path)) = (capture.get(1), capture.get(2)) {
+            let value = (namespace.as_str().to_owned(), path.as_str().trim_start_matches('/').to_owned());
+            if !resources.contains(&value) { resources.push(value); }
+        }
+    }
+    let one_part = crate::regex_cache::cached_regex(
+        r#"new\s+ResourceLocation\s*\(\s*"([a-z0-9_.-]+):([^"]+)"\s*\)"#
+    ).unwrap();
+    for capture in one_part.captures_iter(source) {
+        if let (Some(namespace), Some(path)) = (capture.get(1), capture.get(2)) {
+            let value = (namespace.as_str().to_owned(), path.as_str().trim_start_matches('/').to_owned());
+            if !resources.contains(&value) { resources.push(value); }
+        }
+    }
+    resources
+}
+
+fn projectile_renderer_registry(source_roots: &[PathBuf]) -> BTreeMap<String, ProjectileRendererInfo> {
+    let files = java_files(source_roots);
+    let mut source_by_stem = BTreeMap::<String, String>::new();
+    for path in &files {
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else { continue };
+        let Ok(bytes) = fs::read(path) else { continue };
+        source_by_stem.entry(stem.to_owned())
+            .or_insert_with(|| strip_comments(&String::from_utf8_lossy(&bytes)));
+    }
+
+    let registration = crate::regex_cache::cached_regex(
+        r#"(?s)\bregisterRender\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\.class\s*,\s*(.*?)\)\s*;"#
+    ).unwrap();
+    let constructor_renderer = crate::regex_cache::cached_regex(
+        r#"\bnew\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\("#
+    ).unwrap();
+    let reference_renderer = crate::regex_cache::cached_regex(
+        r#"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*::\s*new\b"#
+    ).unwrap();
+    let scale_regex = crate::regex_cache::cached_regex(
+        r#"(?s)\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"#
+    ).unwrap();
+    let integer_regex = crate::regex_cache::cached_regex(r#"\b([2-9]|[1-9][0-9]+)\s*\)"#).unwrap();
+
+    let mut output = BTreeMap::new();
+    for registry_text in source_by_stem.values() {
+        if !registry_text.contains("registerRender") { continue; }
+        for capture in registration.captures_iter(registry_text) {
+            let Some(entity) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue };
+            let body = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+            let renderer = constructor_renderer.captures(body)
+                .and_then(|capture| capture.get(1))
+                .or_else(|| reference_renderer.captures(body).and_then(|capture| capture.get(1)))
+                .map(|value| value.as_str().to_owned())
+                .unwrap_or_else(|| "UnknownRenderer".to_owned());
+            let mut textures = resource_location_pairs(body);
+            if textures.is_empty() {
+                if let Some(renderer_source) = source_by_stem.get(&renderer) {
+                    textures = resource_location_pairs(renderer_source);
+                }
+            }
+            let scale = scale_regex.captures(body)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(1.0);
+            let alternating = renderer.to_ascii_lowercase().contains("alternating");
+            let frame_time = if alternating && textures.len() > 1 {
+                integer_regex.captures_iter(body)
+                    .filter_map(|capture| capture.get(1))
+                    .filter_map(|value| value.as_str().parse::<u32>().ok())
+                    .last().unwrap_or(5).clamp(1, 40)
+            } else { 5 };
+            output.insert(entity, ProjectileRendererInfo {
+                renderer_class: renderer,
+                texture_resources: textures,
+                scale,
+                alternating,
+                frame_time,
+            });
+        }
+    }
+    output
+}
+
 /// Discover concrete Java projectile subclasses. Registry metadata wins; otherwise
 /// the source class name is used only when another source class directly instantiates it.
 pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<ProjectileSource>> {
+    let renderer_registry = projectile_renderer_registry(source_roots);
     let files = java_files(source_roots);
     let mut class_texts = BTreeMap::<String,String>::new();
     let mut class_paths = BTreeMap::<String,PathBuf>::new();
@@ -239,6 +348,12 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
         let is_instantiated = instantiated.contains(class);
         let source_text = class_texts.get(class).cloned().unwrap_or_default();
         let Some(source_path) = class_paths.get(class) else {continue};
+        let path_lower = source_path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let has_projectile_renderer = renderer_registry.contains_key(class)
+            && path_lower.contains("/projectile/");
+        if !is_projectile_super(superclass,&parents,0) && !has_projectile_renderer {
+            continue;
+        }
         if registered.is_none() && !is_instantiated {
             continue;
         }
@@ -297,6 +412,198 @@ fn unique_element_name(base: &str, used: &mut HashSet<String>) -> String {
         suffix+=1;
     }
     name
+}
+
+fn projectile_texture_file(source_roots: &[PathBuf], namespace: &str, resource_path: &str) -> Option<PathBuf> {
+    let relative = Path::new("assets").join(namespace).join(resource_path);
+    source_roots.iter().map(|root| root.join(&relative)).find(|path| path.is_file())
+}
+
+fn decode_projectile_png(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
+    let file = fs::File::open(path).with_context(|| format!("Opening projectile texture {}", path.display()))?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().with_context(|| format!("Reading projectile texture {}", path.display()))?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buffer)
+        .with_context(|| format!("Decoding projectile texture {}", path.display()))?;
+    let bytes = &buffer[..info.buffer_size()];
+    let channels = match info.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Grayscale => 1,
+        png::ColorType::Indexed => 0,
+    };
+    if channels == 0 { anyhow::bail!("Indexed projectile texture was not expanded: {}", path.display()); }
+    let mut rgba = Vec::with_capacity((info.width * info.height * 4) as usize);
+    for pixel in bytes.chunks_exact(channels) {
+        match info.color_type {
+            png::ColorType::Rgba => rgba.extend_from_slice(pixel),
+            png::ColorType::Rgb => rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]),
+            png::ColorType::GrayscaleAlpha => rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]),
+            png::ColorType::Grayscale => rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], 255]),
+            png::ColorType::Indexed => unreachable!(),
+        }
+    }
+    Ok((info.width, info.height, rgba))
+}
+
+fn resize_projectile_frame(width: u32, height: u32, pixels: &[u8], side: u32) -> Vec<u8> {
+    let scale = (side as f64 / width.max(height) as f64).min(1.0);
+    let target_width = ((width as f64 * scale).round() as u32).max(1).min(side);
+    let target_height = ((height as f64 * scale).round() as u32).max(1).min(side);
+    let left = (side - target_width) / 2;
+    let top = (side - target_height) / 2;
+    let mut output = vec![0u8; (side * side * 4) as usize];
+    for y in 0..target_height {
+        for x in 0..target_width {
+            let source_x = (x as u64 * width as u64 / target_width as u64).min(width.saturating_sub(1) as u64) as u32;
+            let source_y = (y as u64 * height as u64 / target_height as u64).min(height.saturating_sub(1) as u64) as u32;
+            let source = ((source_y * width + source_x) * 4) as usize;
+            let target = (((top + y) * side + left + x) * 4) as usize;
+            output[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
+        }
+    }
+    output
+}
+
+fn write_projectile_model_and_texture(
+    workspace_root: &Path,
+    source_roots: &[PathBuf],
+    target_modid: &str,
+    element_name: &str,
+    target_generator: &str,
+    renderer: &ProjectileRendererInfo,
+) -> Result<Option<ProjectileModelExport>> {
+    if renderer.texture_resources.is_empty() { return Ok(None); }
+    let mut frames = Vec::<(u32, u32, Vec<u8>)>::new();
+    for (namespace, resource_path) in &renderer.texture_resources {
+        let Some(path) = projectile_texture_file(source_roots, namespace, resource_path) else { continue };
+        if let Ok(frame) = decode_projectile_png(&path) { frames.push(frame); }
+        if !renderer.alternating && !frames.is_empty() { break; }
+    }
+    if frames.is_empty() { return Ok(None); }
+
+    let side = (16.0 * renderer.scale.clamp(0.5, 4.0)).round().clamp(16.0, 64.0) as u32;
+    let frame_height = side + 2;
+    let texture_width = side * 2 + 4;
+    let frame_count = frames.len() as u32;
+    let texture_height = frame_height * frame_count;
+    let mut atlas = vec![0u8; (texture_width * texture_height * 4) as usize];
+    for (frame_index, (width, height, pixels)) in frames.iter().enumerate() {
+        let sprite = resize_projectile_frame(*width, *height, pixels, side);
+        let frame_y = frame_index as u32 * frame_height + 1;
+        for y in 0..side {
+            for x in 0..side {
+                let source = ((y * side + x) * 4) as usize;
+                for frame_x in [1, side + 2] {
+                    let target = (((frame_y + y) * texture_width + frame_x + x) * 4) as usize;
+                    atlas[target..target + 4].copy_from_slice(&sprite[source..source + 4]);
+                }
+            }
+        }
+    }
+
+    let mut model_class = format!("Model{}Projectile", element_name);
+    model_class = model_class.chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' { ch } else { '_' })
+        .collect();
+    let model_dir = workspace_root.join("models/mojmap-1.21.x");
+    let model_path = model_dir.join(format!("{model_class}.java"));
+    if model_path.exists() {
+        let existing = fs::read_to_string(&model_path).unwrap_or_default();
+        if !existing.contains("Generated by MojModelBridge native Rust") {
+            let base = model_class.clone();
+            let mut suffix = 2usize;
+            loop {
+                let candidate = format!("{base}{suffix}");
+                if !model_dir.join(format!("{candidate}.java")).exists() {
+                    model_class = candidate;
+                    break;
+                }
+                suffix += 1;
+            }
+        }
+    }
+
+    let cube = Cube {
+        x: -(side as f64) / 2.0, y: -(side as f64) / 2.0, z: -0.5,
+        dx: side as f64, dy: side as f64, dz: 1.0, uv_x: 0, uv_y: 0,
+        mirror: false, inflate: 0.0, name: "projectile_sprite".to_owned(),
+    };
+    let make_part = |name: &str, rotation: [f64; 3], index: usize| Part {
+        name: name.to_owned(), variable: name.to_owned(), parent_variable: "root".to_owned(),
+        offset: [0.0; 3], rotation, cubes: vec![cube.clone()], parent: None, children: Vec::new(),
+        source_index: index, source_name: name.to_owned(), render_instance_index: 0,
+        render_instance_spec: Value::Null, origin: [0.0; 3], group_uuid: String::new(),
+    };
+    let model = ParsedModel::new(
+        model_class.clone(), texture_width, texture_height,
+        vec![
+            make_part("projectile_front_back", [0.0, 0.0, 0.0], 0),
+            make_part("projectile_cross_plane", [0.0, std::f64::consts::FRAC_PI_2, 0.0], 1),
+        ], Vec::new()
+    );
+    let model_export = crate::mcreator_model::export_parsed_model_sources(
+        &model, Path::new("generated-projectile-renderer"), workspace_root,
+        target_modid, Some(&model_class), target_generator, true
+    )?;
+
+    let texture_name = format!("projectiles/{}_model.png", snake(element_name));
+    let texture_path = workspace_root.join("src/main/resources/assets")
+        .join(target_modid).join("textures/entities").join(&texture_name);
+    if let Some(parent) = texture_path.parent() { fs::create_dir_all(parent)?; }
+    let file = fs::File::create(&texture_path)
+        .with_context(|| format!("Creating projectile atlas {}", texture_path.display()))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), texture_width, texture_height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&atlas)?;
+
+    let mut files = Vec::new();
+    if let Ok(relative) = model_export.model_path.strip_prefix(workspace_root) {
+        files.push(relative.to_string_lossy().replace('\\', "/"));
+    }
+    if let Ok(relative) = texture_path.strip_prefix(workspace_root) {
+        files.push(relative.to_string_lossy().replace('\\', "/"));
+    }
+    if renderer.alternating && frame_count > 1 {
+        let mcmeta = texture_path.with_extension("png.mcmeta");
+        let contents = format!(
+            "{{\n  \"animation\": {{ \"width\": {texture_width}, \"height\": {frame_height}, \"frametime\": {}, \"frames\": [{}] }}\n}}\n",
+            renderer.frame_time,
+            (0..frame_count).map(|index| index.to_string()).collect::<Vec<_>>().join(", ")
+        );
+        fs::write(&mcmeta, contents)?;
+        if let Ok(relative) = mcmeta.strip_prefix(workspace_root) {
+            files.push(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(Some(ProjectileModelExport { model_class, texture_name, scale: renderer.scale, files }))
+}
+
+fn apply_projectile_renderer_to_element(
+    workspace_root: &Path,
+    source_roots: &[PathBuf],
+    target_modid: &str,
+    target_generator: &str,
+    element_name: &str,
+    element: &mut Value,
+    renderer: &ProjectileRendererInfo,
+) -> Result<bool> {
+    let Some(model) = write_projectile_model_and_texture(
+        workspace_root, source_roots, target_modid, element_name, target_generator, renderer
+    )? else { return Ok(false); };
+    let Some(definition) = element.get_mut("definition").and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    definition.insert("entityModel".to_owned(), json!(model.model_class));
+    definition.insert("customModelTexture".to_owned(), json!(model.texture_name));
+    definition.insert("modelWidth".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
+    definition.insert("modelHeight".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
+    Ok(true)
 }
 
 fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Option<&'a str> {
@@ -434,6 +741,9 @@ pub fn export_projectiles_to_workspace(
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let template=template_for(&workspace_root)?;
     let bindings=binding_items(&workspace,source_roots,&import_modid,&projectiles);
+    let renderers = projectile_renderer_registry(source_roots);
+    let target_generator = workspace.get("workspaceSettings").and_then(|value| value.get("currentGenerator"))
+        .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("neoforge-1.21.1");
 
     let mut report=ProjectileWorkspaceExportReport{
         workspace_file:workspace_file.clone(),discovered:projectiles.len(),exported:0,skipped:0,
@@ -459,13 +769,86 @@ pub fn export_projectiles_to_workspace(
     fs::create_dir_all(&output_elements)?;
     for source in &projectiles {
         let registry=source.registry_name.to_ascii_lowercase();
-        if existing.contains(&registry){report.skipped+=1;continue;}
+        if existing.contains(&registry) {
+            report.skipped += 1;
+            if let (Some(element_name), Some(renderer)) =
+                (class_to_element.get(&source.class_name), renderers.get(&source.class_name))
+            {
+                let element_path = output_elements.join(format!("{element_name}.mod.json"));
+                if let Ok(bytes) = fs::read(&element_path) {
+                    if let Ok(mut element) = serde_json::from_slice::<Value>(&bytes) {
+                        if apply_projectile_renderer_to_element(
+                            &workspace_root, source_roots, &target_modid, target_generator,
+                            element_name, &mut element, renderer
+                        )? {
+                            fs::write(&element_path, format!("{}\n", serde_json::to_string_pretty(&element)?))?;
+                            if let Some(descriptors) = workspace.get_mut("mod_elements").and_then(Value::as_array_mut) {
+                                if let Some(descriptor) = descriptors.iter_mut().find(|item| {
+                                    item.get("name").and_then(Value::as_str) == Some(element_name.as_str())
+                                }) {
+                                    let metadata = descriptor.get_mut("metadata");
+                                    if metadata.is_none() { descriptor["metadata"] = json!({"files":[]}); }
+                                    let files = descriptor["metadata"].get_mut("files");
+                                    if files.is_none() { descriptor["metadata"]["files"] = json!([]); }
+                                    let list = descriptor["metadata"]["files"].as_array_mut().unwrap();
+                                    for file in [
+                                        format!("models/mojmap-1.21.x/Model{}Projectile.java", element_name),
+                                        format!("src/main/resources/assets/{target_modid}/textures/entities/projectiles/{}_model.png", snake(element_name)),
+                                    ] {
+                                        let value = Value::String(file);
+                                        if !list.contains(&value) { list.push(value); }
+                                    }
+                                }
+                            }
+                            report.warnings.push(format!(
+                                "Updated existing projectile {element_name} with its recovered renderer model and texture."
+                            ));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let element_base=pascal(&source.class_name);
         let element_name=unique_element_name(&element_base,&mut used);
         let bound_item=bindings.get(&source.class_name).cloned();
         let mut definition=template.get("definition").and_then(Value::as_object).cloned().unwrap_or_default();
         definition.insert("projectileItem".to_owned(),json!(bound_item.as_ref().map(|name|format!("CUSTOM:{name}")).unwrap_or_default()));
+        definition.insert("entityModel".to_owned(),json!("Default"));
         definition.insert("customModelTexture".to_owned(),json!(""));
+        let mut metadata_files = Vec::<String>::new();
+        let mut visual_model_linked = false;
+        if let Some(renderer) = renderers.get(&source.class_name) {
+            if let Some(model) = write_projectile_model_and_texture(
+                &workspace_root, source_roots, &target_modid, &element_name, target_generator, renderer
+            )? {
+                definition.insert("entityModel".to_owned(), json!(model.model_class));
+                definition.insert("customModelTexture".to_owned(), json!(model.texture_name));
+                definition.insert("modelWidth".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
+                definition.insert("modelHeight".to_owned(), json!((0.5 * model.scale).clamp(0.1, 8.0)));
+                metadata_files = model.files;
+                visual_model_linked = true;
+            } else {
+                report.warnings.push(format!(
+                    "{} has renderer {} but no usable source texture was found; leaving the built-in projectile model.",
+                    source.class_name, renderer.renderer_class
+                ));
+            }
+            if !matches!(renderer.renderer_class.as_str(),
+                "RenderInfinityThrowable" | "RenderAlternatingThrowable" | "RenderSpecialArrow"
+                | "RenderAlternatingArrow" | "RenderProjectileBase")
+            {
+                report.warnings.push(format!(
+                    "{} uses {}; its original special render behavior is approximated with a textured projectile model.",
+                    source.class_name, renderer.renderer_class
+                ));
+            }
+        } else {
+            report.warnings.push(format!(
+                "{} has no recovered client renderer registration; leaving the built-in projectile model.",
+                source.class_name
+            ));
+        }
         definition.insert("actionSound".to_owned(),json!(projectile_sound(&source.source_text,&template)));
         let display = localization.translated_name(&registry, &projectile_display(&registry));
         if definition.contains_key("name") {
@@ -491,7 +874,7 @@ pub fn export_projectiles_to_workspace(
             "compiles":true,
             "locked_code":false,
             "registry_name":registry,
-            "metadata":{"files":[]},
+            "metadata":{"files":metadata_files},
             "path":format!("~/{}/Projectiles",import_modid.replace('-',"_")),
             "mojmodelbridge_generated":true,
             "mojmodelbridge_source_modid":import_modid,
@@ -500,6 +883,9 @@ pub fn export_projectiles_to_workspace(
         }));
         class_to_element.insert(source.class_name.clone(),element_name.clone());
         let mut warnings=Vec::new();
+        if visual_model_linked {
+            warnings.push("Recovered a textured cross-plane model from the source renderer texture.".to_owned());
+        }
         if source.source_text.trim().is_empty() {
             warnings.push("Projectile class and registry ID were recovered from compiled bytecode only; custom hit logic, pickup behavior, and renderer details may require manual reconstruction.".to_owned());
         }
@@ -555,6 +941,83 @@ mod tests{
         assert_eq!(found.len(),1);
         assert_eq!(found[0].class_name,"RubyArrow");
         assert_eq!(found[0].registry_name,"ruby_arrow");
+    }
+
+    #[test]
+    fn discovers_custom_entity_projectiles_from_renderer_registration() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let projectile_dir = root.join("xol/projectile/entity");
+        let client_dir = root.join("xol/client");
+        fs::create_dir_all(&projectile_dir).unwrap();
+        fs::create_dir_all(&client_dir).unwrap();
+        fs::write(projectile_dir.join("LaserBeam.java"), "public class LaserBeam extends Entity { }").unwrap();
+        fs::write(root.join("ItemLaserGun.java"), r#"
+            public class ItemLaserGun extends ItemChanneling {
+                public void chargeStart(World world, EntityPlayer player) {
+                    LaserBeam beam = new LaserBeam(world);
+                    world.spawnEntity(beam);
+                }
+            }
+        "#).unwrap();
+        fs::write(client_dir.join("ModelRegistry.java"), r#"
+            public class ModelRegistry {
+                void register() {
+                    registerRender(LaserBeam.class, (manager) -> new RenderInfinityThrowable(
+                        manager, 2.0F, new ResourceLocation("demo", "textures/projectiles/laser.png")));
+                }
+            }
+        "#).unwrap();
+
+        let renderer = projectile_renderer_registry(&[root.to_path_buf()]);
+        assert_eq!(renderer["LaserBeam"].renderer_class, "RenderInfinityThrowable");
+        assert_eq!(renderer["LaserBeam"].scale, 2.0);
+        assert_eq!(renderer["LaserBeam"].texture_resources[0].1, "textures/projectiles/laser.png");
+        let found = discover_projectile_sources(&[root.to_path_buf()]).unwrap();
+        assert!(found.iter().any(|projectile| projectile.class_name == "LaserBeam"));
+    }
+
+    #[test]
+    fn generates_custom_projectile_java_model_texture_and_animation_metadata() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let workspace = temp.path().join("workspace");
+        let assets = source.join("assets/demo/textures/projectiles");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        for (name, rgba) in [("beam_a.png", [255, 0, 0, 255]), ("beam_b.png", [0, 0, 255, 255])] {
+            let file = fs::File::create(assets.join(name)).unwrap();
+            let mut encoder = png::Encoder::new(file, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgba.repeat(4)).unwrap();
+        }
+        let renderer = ProjectileRendererInfo {
+            renderer_class: "RenderAlternatingThrowable".to_owned(),
+            texture_resources: vec![
+                ("demo".to_owned(), "textures/projectiles/beam_a.png".to_owned()),
+                ("demo".to_owned(), "textures/projectiles/beam_b.png".to_owned()),
+            ],
+            scale: 2.0,
+            alternating: true,
+            frame_time: 3,
+        };
+        let exported = write_projectile_model_and_texture(
+            &workspace, &[source], "converted", "LaserBeam", "neoforge-1.21.1", &renderer
+        ).unwrap().unwrap();
+        assert_eq!(exported.model_class, "ModelLaserBeamProjectile");
+        assert!(exported.files.iter().any(|file| file.ends_with("ModelLaserBeamProjectile.java")));
+        assert!(exported.files.iter().any(|file| file.ends_with("laser_beam_model.png")));
+        assert!(exported.files.iter().any(|file| file.ends_with("laser_beam_model.png.mcmeta")));
+        let texture = workspace.join("src/main/resources/assets/converted/textures/entities")
+            .join(&exported.texture_name);
+        assert!(texture.is_file());
+        let metadata: Value = serde_json::from_slice(
+            &fs::read(texture.with_extension("png.mcmeta")).unwrap()
+        ).unwrap();
+        assert_eq!(metadata["animation"]["frametime"], 3);
+        assert_eq!(metadata["animation"]["frames"].as_array().unwrap().len(), 2);
     }
 
     #[test]
