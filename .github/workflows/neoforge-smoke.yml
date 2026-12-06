@@ -314,8 +314,72 @@ jobs:
           $lisSourceFixture = Join-Path $lisWorldgenFixture "source/xol"
           Copy-Item -Path $lisSourceFixture -Destination $source -Recurse -Force
 
-          .\rust\target\release\mojmodelbridge.exe port-neoforge "$output" "$source"
+          # Exercise the legacy chunk-load mirror path in the generated Java/Gradle smoke build.
+          $murkEventDir = Join-Path $source "xol/lostinfinity/common/events"
+          New-Item -ItemType Directory -Force -Path $murkEventDir | Out-Null
+          @'
+          package xol.lostinfinity.common.events;
+          class EventsMurk {
+              public void ChunkLoad(ChunkEvent.Load event) {
+                  World world = event.getWorld();
+                  if (world != null && !world.isRemote &&
+                      world.getMinecraftServer().getWorld(0) != null &&
+                      world.provider.getDimension() == DimensionInit.infiniteMurk) {
+                      Chunk chunk = event.getChunk();
+                      Chunk overworldChunk = world.getMinecraftServer().getWorld(0)
+                          .getChunkFromChunkCoords(chunk.x, chunk.z);
+                      for (int x = 0; x < 16; x++) {
+                          for (int z = 0; z < 16; z++) {
+                              for (int y = 0; y < 256; y++) {
+                                  chunk.setBlockState(new BlockPos(x, y, z),
+                                      getBlockToPlace(overworldChunk.getBlockState(x, y, z), y));
+                              }
+                          }
+                      }
+                  }
+              }
+              static IBlockState getBlockToPlace(IBlockState state, int y) {
+                  if (y < 25) return BlockInit.darksteelOre.getDefaultState();
+                  if (y < 65) return BlockInit.atomiteOre.getDefaultState();
+                  switch (y & 15) {
+                      case 0: return BlockInit.murksoil.getDefaultState();
+                      case 1: return BlockInit.murkdirt.getDefaultState();
+                      case 2: return BlockInit.murkcore.getDefaultState();
+                      case 3: return BlockInit.logsMurk.getDefaultState();
+                      case 4: return BlockInit.leavesMurk.getDefaultState();
+                      case 5: return BlockInit.murkglass.getDefaultState();
+                      case 6: return BlockInit.murkplanks.getDefaultState();
+                      case 7: return BlockInit.murkbricks.getDefaultState();
+                      case 8: return BlockInit.murkplankStairs.getDefaultState();
+                      case 9: return BlockInit.murkbrickStairs.getDefaultState();
+                      case 10: return BlockInit.murkplankHalf.getDefaultState();
+                      case 11: return BlockInit.murkbrickHalf.getDefaultState();
+                      case 12: return BlockInit.murkice.getDefaultState();
+                      case 13: return BlockInit.igneousMurkstone.getDefaultState();
+                      case 14: return BlockInit.multiversiteMurk.getDefaultState();
+                      default: return BlockInit.murkstone.getDefaultState();
+                  }
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $murkEventDir "EventsMurk.java")
+
+          .\\rust\\target\\release\\mojmodelbridge.exe port-neoforge "$output" "$source"
           if ($LASTEXITCODE -ne 0) { throw "The Rust port-neoforge command failed." }
+
+          $murkMirrorHandlerPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyDimensionMirrorHandler.java"
+          if (!(Test-Path $murkMirrorHandlerPath)) { throw "Infinite Murk did not emit its Overworld chunk-mirroring handler." }
+          $murkMirrorHandler = Get-Content -Raw $murkMirrorHandlerPath
+          if ($murkMirrorHandler -notmatch 'event\.isNewChunk\(\)' -or
+              $murkMirrorHandler -notmatch 'isEntirelyAir\(chunk\)' -or
+              $murkMirrorHandler -notmatch 'getChunk\(pos\.x, pos\.z\)') {
+              throw "Infinite Murk chunk mirroring did not preserve new/empty-chunk handling and Overworld copying."
+          }
+          $murkDimensionTypePath = Join-Path $output "src/main/resources/data/smoke_mod/dimension_type/infinite_murk.json"
+          if (!(Test-Path $murkDimensionTypePath)) { throw "Infinite Murk dimension type JSON was not generated." }
+          $murkDimensionType = Get-Content -Raw $murkDimensionTypePath | ConvertFrom-Json
+          if ($murkDimensionType.min_y -ne 0 -or $murkDimensionType.height -ne 256 -or $murkDimensionType.logical_height -ne 256) {
+              throw "Infinite Murk did not retain the original 0..255 world height."
+          }
 
           $legacyNoiseGeneratorPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyNoiseChunkGenerator.java"
           if (!(Test-Path $legacyNoiseGeneratorPath)) { throw "Lost Infinity Shadow Sea did not emit its native custom chunk generator." }
