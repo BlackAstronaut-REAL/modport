@@ -7795,10 +7795,12 @@ fn collect_native_entity_models(
                 ));
                 continue;
             }
-            let source = graph.java_files.iter()
+            // Prefer the compiled class: only it yields the keyframe clips and the motion translation, and
+            // the decompiled .java supplies identical cubes.
+            let source = graph.class_files.iter()
                 .find(|(name, _)| compact(name) == compact(&resolved_model_class))
                 .map(|(_, path)| path)
-                .or_else(|| graph.class_files.iter()
+                .or_else(|| graph.java_files.iter()
                     .find(|(name, _)| compact(name) == compact(&resolved_model_class))
                     .map(|(_, path)| path));
             let Some(source) = source else {

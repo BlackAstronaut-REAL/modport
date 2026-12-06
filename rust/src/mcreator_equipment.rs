@@ -1020,9 +1020,12 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     ].iter().any(|token| text.contains(token));
     let projectile_behavior = [
         "entityarrow", "entityprojectile", "setthrowableheading", "shootprojectile",
-        "fireprojectile", "spawnentity", "onplayerstoppedusing", "func_77615_a",
+        "fireprojectile", "onplayerstoppedusing", "func_77615_a",
         "getprojectile", "projectileitem",
-    ].iter().any(|token| text.contains(token)) || (constructs_entity && world_spawns_entity);
+    ].iter().any(|token| text.contains(token))
+        || (constructs_entity && world_spawns_entity
+            && ["gun", "launcher", "cannon", "blaster", "shooter", "rifle", "pistol", "staff", "wand"]
+                .iter().any(|token| normalized_name.contains(token)));
     let ranged_item_use = [
         "onitemrightclick", "func_77659_a", "getmaxitemuseduration",
         "getitemuseaction", "onplayerstoppedusing", "func_77615_a",
