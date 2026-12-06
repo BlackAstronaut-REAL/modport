@@ -461,38 +461,44 @@ public final class LegacyDimensionMirrorHandler {{
     }}
 
     private static BlockState convert(BlockState state, int y, RandomSource random, MirrorSpec spec) {{
-        if (!state.getFluidState().isEmpty()) return state;
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
         String fullId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+
+        // The legacy handler treated non-full blocks separately: preserve fluids,
+        // keep only its special stairs/slabs/glass/flower cases, and otherwise air them.
+        if (!state.isSolid()) {{
+            if (state.getBlock() instanceof StairBlock) {{
+                return mapped(state, target(spec, state.is(BlockTags.WOODEN_STAIRS) ? "murkplank_stairs" : "murkbrick_stairs"));
+            }}
+            if (state.getBlock() instanceof SlabBlock) {{
+                return mapped(state, target(spec, state.is(BlockTags.WOODEN_SLABS) ? "murkplank_half" : "murkbrick_half"));
+            }}
+            if (path.contains("glass")) return mapped(state, target(spec, "murkglass"));
+            if (!state.getFluidState().isEmpty()) return state;
+            if (path.endsWith("moon_flower") && isMature(state)) {{
+                return mapped(state, target(spec, "void_flower"));
+            }}
+            return Blocks.AIR.defaultBlockState();
+        }}
+
+        // ISpecialMurkMeta blocks retain their registered state until a
+        // block-specific metadata adapter is available.
         if (spec.preserveSourceBlocks().contains(fullId)) return state;
-
-        if (state.getBlock() instanceof StairBlock) {{
-            return mapped(state, target(spec, state.is(BlockTags.WOODEN_STAIRS) ? "murkplank_stairs" : "murkbrick_stairs"));
-        }}
-        if (state.getBlock() instanceof SlabBlock) {{
-            return mapped(state, target(spec, state.is(BlockTags.WOODEN_SLABS) ? "murkplank_half" : "murkbrick_half"));
-        }}
-        if (path.contains("glass")) return mapped(state, target(spec, "murkglass"));
-
-        if (path.endsWith("moon_flower") && isMature(state)) {{
-            return mapped(state, target(spec, "void_flower"));
-        }}
-        if (state.is(BlockTags.LEAVES)) return mapped(state, target(spec, "leaves_murk"));
-        if (state.is(BlockTags.LOGS)) return mapped(state, target(spec, "logs_murk"));
-        if (state.is(BlockTags.PLANKS)) return mapped(state, target(spec, "murkplanks"));
+        if (path.contains("leaves") && state.is(BlockTags.LEAVES)) return mapped(state, target(spec, "leaves_murk"));
+        if (path.contains("log") && state.is(BlockTags.LOGS)) return mapped(state, target(spec, "logs_murk"));
+        if (path.contains("planks")) return mapped(state, target(spec, "murkplanks"));
         if (path.contains("ice")) return mapped(state, target(spec, "murkice"));
         if (path.contains("grass")) return mapped(state, target(spec, "murksoil"));
         if (state.is(BlockTags.DIRT)) return mapped(state, target(spec, "murkdirt"));
         if (path.contains("brick")) return mapped(state, target(spec, "murkbricks"));
         if (path.contains("obsidian")) return mapped(state, target(spec, "igneous_murkstone"));
-        if (state.is(Blocks.BEDROCK)) {{
+        if (path.contains("bedrock")) {{
             if (y < 15 && random.nextInt(20) == 0) return target(spec, "multiversite_murk").defaultBlockState();
             return target(spec, "murkcore").defaultBlockState();
         }}
         if (y < 25 && random.nextInt(100) == 0) return target(spec, "darksteel_ore").defaultBlockState();
         if (y < 65 && random.nextInt(150) == 0) return target(spec, "atomite_ore").defaultBlockState();
-        if (state.isSolid()) return mapped(state, target(spec, "murkstone"));
-        return Blocks.AIR.defaultBlockState();
+        return mapped(state, target(spec, "murkstone"));
     }}
 
     private static boolean isMature(BlockState state) {{
