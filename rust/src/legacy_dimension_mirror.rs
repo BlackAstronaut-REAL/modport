@@ -83,7 +83,7 @@ fn source_files(roots: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         }
         if !root.is_dir() { continue; }
-        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
             let path = entry.path();
             if entry.file_type().is_file()
                 && path.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("java"))
