@@ -4599,7 +4599,9 @@ fn write_native_registries(
         || health_overlay.is_some()
         || multi_life.is_some()
         || native_combat.is_some()
-        || item_actions.iter().any(|action| action.block_break.is_some())
+        || item_actions.iter().any(|action| {
+            action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
+        })
         || mob_interactions.needs_event_handlers()
         || block_actions.iter().any(|action| {
             !action.use_routes.is_empty()
@@ -4784,7 +4786,9 @@ fn write_native_registries(
 
     let has_legacy_dimension_events =
         mob_interactions.needs_event_handlers()
-            || item_actions.iter().any(|action| action.block_break.is_some())
+            || item_actions.iter().any(|action| {
+                action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
+            })
             || block_actions.iter().any(|action| {
                 !action.use_routes.is_empty()
                     || !action.jump_routes.is_empty()
@@ -5328,9 +5332,17 @@ public final class LegacyItemEvents {{
     public static void register() {{
 "#);
     let break_actions = actions.iter().filter_map(|action| action.block_break.as_ref().map(|rule| (action, rule))).collect::<Vec<_>>();
+    let lava_actions = actions.iter().flat_map(|action| {
+        action.fluid_contact_routes.iter().map(move |route| (action, route))
+    }).collect::<Vec<_>>();
     for index in 0..break_actions.len() {
         body.push_str(&format!(
             "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onBlockBreak{index});\n"
+        ));
+    }
+    for index in 0..lava_actions.len() {
+        body.push_str(&format!(
+            "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onLavaContact{index});\n"
         ));
     }
     for (index, action) in block_actions.iter().enumerate() {
@@ -5411,6 +5423,35 @@ public final class LegacyItemEvents {{
         }
         if rule.cancel_event {
             body.push_str("        event.setCanceled(true);\n");
+        }
+        body.push_str("    }\n\n");
+    }
+    for (index, (action, route)) in lava_actions.iter().enumerate() {
+        body.push_str(&format!(
+            "    private static void onLavaContact{index}(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (player.level().isClientSide() || !player.isInLava()) return;\n"
+        ));
+        if let Some(dimension) = route.source_dimension.as_deref() {
+            body.push_str(&format!(
+                "        if (!player.level().dimension().location().toString().equals({})) return;\n",
+                java_string_literal(dimension)
+            ));
+        }
+        let item_field = java_field_name(&action.registry_name, "ITEM");
+        body.push_str(&format!(
+            "        if (!player.getMainHandItem().is(ModItems.{item_field}.get())) return;\n"
+        ));
+        let key = dimension_key_expression(&route.destination_dimension);
+        body.push_str(&format!(
+            "        ServerLevel destination = player.serverLevel().getServer().getLevel({key});\n        if (destination == null || player.serverLevel() == destination) return;\n"
+        ));
+        if let Some([x, y, z]) = route.destination_position {
+            body.push_str(&format!(
+                "        player.teleportTo(destination, {x}.0D, {y}.0D, {z}.0D, Set.of(), player.getYRot(), player.getXRot());\n"
+            ));
+        } else {
+            body.push_str(
+                "        BlockPos spawn = destination.getSharedSpawnPos();\n        player.teleportTo(destination, spawn.getX() + 0.5D, spawn.getY(), spawn.getZ() + 0.5D, Set.of(), player.getYRot(), player.getXRot());\n"
+            );
         }
         body.push_str("    }\n\n");
     }

@@ -35,12 +35,21 @@ pub struct LegacyBlockBreakTeleport {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyFluidContactTeleport {
+    pub source_dimension: Option<String>,
+    pub fluid: String,
+    pub destination_dimension: String,
+    pub destination_position: Option<[i32; 3]>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacyItemActionPlan {
     pub registry_name: String,
     pub item_class: String,
     pub source_path: String,
     pub use_routes: Vec<LegacyTeleportRoute>,
     pub block_break: Option<LegacyBlockBreakTeleport>,
+    pub fluid_contact_routes: Vec<LegacyFluidContactTeleport>,
     pub warnings: Vec<String>,
 }
 
@@ -1327,7 +1336,7 @@ fn source_item_for_field<'a>(
 fn block_registry_id(field: &str) -> Option<String> {
     let upper = field.to_ascii_uppercase();
     let resolved = match upper.as_str() {
-        "FIELD_189877_DF" => "BEDROCK",
+        "FIELD_189877_DF" => "MAGMA",
         "FIELD_150350_A" => "AIR",
         "FIELD_150348_B" => "STONE",
         _ if !upper.starts_with("FIELD_") => upper.as_str(),
@@ -1378,11 +1387,67 @@ fn parse_break_action(
     })
 }
 
+fn contains_lava_contact(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("isinlava")
+        || (lower.contains("isinsideofmaterial")
+            && (lower.contains("material.lava") || lower.contains("field_151587_i")))
+        || (lower.contains("getmaterial")
+            && (lower.contains("material.lava") || lower.contains("field_151587_i")))
+        || lower.contains("blocks.lava")
+        || lower.contains("blocks.flowing_lava")
+        || lower.contains("field_150353_l")
+        || lower.contains("field_150356_k")
+}
+
+fn parse_lava_contact(
+    body: &str,
+    sources: &[JavaSource],
+    dimensions: &BTreeMap<String, String>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> Option<LegacyFluidContactTeleport> {
+    if !contains_lava_contact(body) {
+        return None;
+    }
+    let calls = calls_named(body, &["transferEntity", "transferEntityWithCoords"]);
+    let (name, arguments) = calls.first()?;
+    if arguments.len() < 2 {
+        return None;
+    }
+    let destination_expression = resolve_local_initializer(body, &arguments[1]);
+    let destination_dimension = dimension_from_expression(
+        &destination_expression, dimensions, source_mod_id, target_mod_id
+    )?;
+    let source_dimension = if_else_bodies(body).iter().find_map(|(condition, _, _)| {
+        if condition.contains("||") {
+            return None;
+        }
+        condition.split("&&").find_map(|clause| {
+            dimension_condition(clause, dimensions, source_mod_id, target_mod_id)
+                .map(|(dimension, matches)| if matches { Some(dimension) } else { None })
+                .flatten()
+        })
+    });
+    let destination_position = if name == "transferEntityWithCoords" {
+        resolve_block_position(body, arguments, sources)
+    } else {
+        None
+    };
+    Some(LegacyFluidContactTeleport {
+        source_dimension,
+        fluid: "lava".to_owned(),
+        destination_dimension,
+        destination_position,
+    })
+}
+
 fn add_or_merge_action(
     actions: &mut BTreeMap<String, LegacyItemActionPlan>,
     item: &EquipmentSource,
     mut use_routes: Vec<LegacyTeleportRoute>,
     block_break: Option<LegacyBlockBreakTeleport>,
+    fluid_contact: Option<LegacyFluidContactTeleport>,
 ) {
     use_routes.sort_by(|a, b| {
         a.condition_dimension.cmp(&b.condition_dimension)
@@ -1396,6 +1461,7 @@ fn add_or_merge_action(
         source_path: item.source_path.clone(),
         use_routes: Vec::new(),
         block_break: None,
+        fluid_contact_routes: Vec::new(),
         warnings: Vec::new(),
     });
     action.use_routes.extend(use_routes);
@@ -1406,6 +1472,11 @@ fn add_or_merge_action(
     });
     action.use_routes.dedup();
     if block_break.is_some() { action.block_break = block_break; }
+    if let Some(route) = fluid_contact {
+        if !action.fluid_contact_routes.contains(&route) {
+            action.fluid_contact_routes.push(route);
+        }
+    }
 }
 
 pub fn scan_legacy_item_actions(
@@ -1424,11 +1495,49 @@ pub fn scan_legacy_item_actions(
             item, &sources, &dimensions, source_mod_id, target_mod_id
         );
         if !use_routes.is_empty() || !use_warnings.is_empty() {
-            add_or_merge_action(&mut actions, item, use_routes, None);
+            add_or_merge_action(&mut actions, item, use_routes, None, None);
             if let Some(action) = actions.get_mut(&item.registry_name) {
                 action.warnings.extend(use_warnings);
                 action.warnings.sort();
                 action.warnings.dedup();
+            }
+        }
+    }
+
+    // Item update hooks can implement fluid-triggered travel without any block
+    // interaction event. Scan the item itself as well as event subscribers.
+    for item in equipment {
+        for body in all_method_bodies(&item.source_text) {
+            if let Some(route) = parse_lava_contact(
+                &body, &sources, &dimensions, source_mod_id, target_mod_id
+            ) {
+                add_or_merge_action(&mut actions, item, Vec::new(), None, Some(route));
+            }
+        }
+    }
+
+    for source in &sources {
+        for body in all_method_bodies(&source.text) {
+            if let Some(route) = parse_lava_contact(
+                &body, &sources, &dimensions, source_mod_id, target_mod_id
+            ) {
+                let field_re = Regex::new(
+                    r"\b[A-Za-z_$][A-Za-z0-9_$]*Init\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+                ).unwrap();
+                let mut matched = Vec::new();
+                for capture in field_re.captures_iter(&body) {
+                    let Some(field) = capture.get(1) else { continue };
+                    if let Some(item) = source_item_for_field(field.as_str(), equipment) {
+                        matched.push(item);
+                    }
+                }
+                matched.sort_by(|a, b| a.registry_name.cmp(&b.registry_name));
+                matched.dedup_by(|a, b| a.registry_name == b.registry_name);
+                for item in matched {
+                    add_or_merge_action(
+                        &mut actions, item, Vec::new(), None, Some(route.clone())
+                    );
+                }
             }
         }
     }
@@ -1454,7 +1563,7 @@ pub fn scan_legacy_item_actions(
             matched.dedup_by(|a, b| a.registry_name == b.registry_name);
             for item in matched {
                 add_or_merge_action(
-                    &mut actions, item, Vec::new(), Some(block_break.clone())
+                    &mut actions, item, Vec::new(), Some(block_break.clone()), None
                 );
             }
         }
@@ -1563,9 +1672,50 @@ mod tests {
         assert_eq!(actions.len(), 1);
         let action = actions[0].block_break.as_ref().unwrap();
         assert_eq!(action.source_dimension.as_deref(), Some("lostinfinity:nonexistence"));
-        assert_eq!(action.required_block.as_deref(), Some("minecraft:bedrock"));
+        assert_eq!(action.required_block.as_deref(), Some("minecraft:magma"));
         assert_eq!(action.destination_dimension, "minecraft:overworld");
         assert!(action.cancel_event);
+    }
+
+    #[test]
+    fn recovers_lava_contact_transfer_for_held_forgefire_pickaxe() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("DimensionInit.java"), r#"
+            class DimensionInit {
+                static DimensionType nonexistence;
+                static void register() {
+                    nonexistence = DimensionType.register("lostinfinity:nonexistence", "_nonexistence", 7, WorldProviderNonexistence.class, false);
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("EventsDimensional.java"), r#"
+            class EventsDimensional {
+                @SubscribeEvent
+                public void enterNonexistence(LivingEvent.LivingUpdateEvent event) {
+                    EntityPlayer player = event.getEntityLiving();
+                    if (player.isInLava() && player.world.provider.getDimensionType().equals(DimensionType.OVERWORLD)) {
+                        if (player.getHeldItemMainhand().getItem().equals(ItemInit.forgeFirePickaxe)) {
+                            DimensionActivator.transferEntity(player, DimensionInit.nonexistence);
+                        }
+                    }
+                }
+            }
+        "#).unwrap();
+        let item = equipment(
+            "ItemForgefirePickaxe",
+            "forgefirepickaxe",
+            "class ItemForgefirePickaxe extends ItemPickaxe {}"
+        );
+        let actions = scan_legacy_item_actions(
+            &[temp.path().to_path_buf()], &[item], "lostinfinity", "lostinfinity"
+        );
+        assert_eq!(actions.len(), 1);
+        let route = actions[0].fluid_contact_routes.first().unwrap();
+        assert_eq!(route.fluid, "lava");
+        assert_eq!(route.source_dimension.as_deref(), Some("minecraft:overworld"));
+        assert_eq!(route.destination_dimension, "lostinfinity:nonexistence");
+        assert!(actions[0].block_break.is_none());
     }
 
     fn block_source(class_name: &str, id: &str, source: &str) -> BlockSource {
