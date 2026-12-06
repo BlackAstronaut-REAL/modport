@@ -5052,8 +5052,9 @@ fn generate_legacy_mob_interaction_methods_java(
     }
 
     if !interactions.deviant_relocator_items.is_empty() {
+        // The original relocator captures EntityDeviantMob / EntityFloatingDeviant,
+        // not EntityDeviantPrime. Floating deviants inherit the former base.
         let mut deviant_classes = interactions.deviant_entity_classes.clone();
-        deviant_classes.extend(interactions.prime_entity_classes.iter().cloned());
         deviant_classes.sort();
         deviant_classes.dedup();
         body.push_str(r#"
