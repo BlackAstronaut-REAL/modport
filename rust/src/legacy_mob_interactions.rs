@@ -51,6 +51,22 @@ pub struct LegacyMobAnalyzerAction {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyDeviantRelocatorItem {
+    pub registry_name: String,
+    pub item_class: String,
+    pub source_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacySupermutationAiBehavior {
+    pub entity_class: String,
+    pub movement_speed_base: Option<f64>,
+    pub movement_speed_per_mutation: Option<f64>,
+    pub ranged_attack_delay_base: Option<f64>,
+    pub ranged_attack_delay_per_mutation: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacySpecificBlockInteraction {
     pub registry_name: String,
     pub block_class: String,
@@ -73,24 +89,30 @@ pub struct LegacyDeviantEntityInput {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct LegacyMobInteractionReport {
     pub deviator_items: Vec<LegacyDeviatorItemAction>,
+    pub deviant_relocator_items: Vec<LegacyDeviantRelocatorItem>,
     pub analyzers: Vec<LegacyMobAnalyzerAction>,
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
+    pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
     pub warnings: Vec<String>,
 }
 
 impl LegacyMobInteractionReport {
     pub fn is_empty(&self) -> bool {
         self.deviator_items.is_empty()
+            && self.deviant_relocator_items.is_empty()
             && self.analyzers.is_empty()
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
+            && self.supermutation_ai.is_empty()
     }
 
     pub fn needs_mob_event_handlers(&self) -> bool {
-        !self.deviator_items.is_empty() || !self.analyzers.is_empty()
+        !self.deviator_items.is_empty()
+            || !self.deviant_relocator_items.is_empty()
+            || !self.analyzers.is_empty()
     }
 
     pub fn needs_event_handlers(&self) -> bool {
@@ -227,6 +249,44 @@ fn resolve_deviator_transforms(classes: &BTreeMap<String, JavaClassSource>) -> V
             && a.replacement_entity_class == b.replacement_entity_class
     });
     transforms
+}
+
+fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
+    let linear = Regex::new(
+        r"(?is)^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*([+-])\s*(\d+(?:\.\d+)?)[fFdD]?\s*\*\s*(?:\(double\)\s*)?(?:this\.)?getMutation\s*\(\s*\)\s*$"
+    ).ok()?;
+    let capture = linear.captures(expression.trim())?;
+    let base = capture.get(1)?.as_str().parse::<f64>().ok()?;
+    let scale = capture.get(3)?.as_str().parse::<f64>().ok()?;
+    let scale = if capture.get(2)?.as_str() == "-" { -scale } else { scale };
+    (base.is_finite() && scale.is_finite()).then_some((base, scale))
+}
+
+fn supermutation_ai_behavior(
+    entity_class: &str,
+    source: &str,
+) -> Option<LegacySupermutationAiBehavior> {
+    let body = first_method_body(source, &["updateSupermutationAI"])?;
+    let speed_setter = Regex::new(
+        r"(?is)(?:field_111263_d|MOVEMENT_SPEED)[^;{}]*?(?:func_111128_a|setBaseValue)\s*\(\s*([^;]+?)\s*\)\s*;"
+    ).ok()?;
+    let movement_speed = speed_setter.captures(&body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|expression| parse_linear_mutation_expression(expression.as_str()));
+    let attack_delay = Regex::new(r"(?is)\bupdateDelay\s*\(\s*([^;]+?)\s*\)\s*;").ok()?
+        .captures(&body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|expression| parse_linear_mutation_expression(expression.as_str()));
+    if movement_speed.is_none() && attack_delay.is_none() {
+        return None;
+    }
+    Some(LegacySupermutationAiBehavior {
+        entity_class: entity_class.to_owned(),
+        movement_speed_base: movement_speed.map(|value| value.0),
+        movement_speed_per_mutation: movement_speed.map(|value| value.1),
+        ranged_attack_delay_base: attack_delay.map(|value| value.0),
+        ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+    })
 }
 
 fn entity_metadata_map(entities: &[EntityMetadata]) -> BTreeMap<String, EntityMetadata> {
@@ -516,6 +576,42 @@ pub fn scan_legacy_mob_interactions(
         }
     }
 
+    let class_list_pattern = Regex::new(r"(?is)\bList\s*<\s*Class\s*<").unwrap();
+    let constructor_pattern = Regex::new(r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(").unwrap();
+    for item in equipment {
+        let class_name = simple_name(&item.class_name);
+        let Some(class_source) = classes.get(class_name) else { continue };
+        let source = &class_source.source;
+        let stores_entity_classes = class_list_pattern.is_match(source)
+            && source.contains("passDeviantList")
+            && source.contains("clear()");
+        let creates_capture_and_deploy_entities = constructor_pattern.captures_iter(source).count() >= 2;
+        if stores_entity_classes && creates_capture_and_deploy_entities {
+            report.deviant_relocator_items.push(LegacyDeviantRelocatorItem {
+                registry_name: item.registry_name.clone(),
+                item_class: item.class_name.clone(),
+                source_path: item.source_path.clone(),
+            });
+        }
+    }
+    report.deviant_relocator_items.sort_by(|a, b| a.registry_name.cmp(&b.registry_name));
+
+    if report.deviator_items.iter().any(|item| item.supermutates) {
+        for class_name in &report.deviant_entity_classes {
+            let Some(class_source) = classes.get(class_name) else { continue };
+            if let Some(behavior) = supermutation_ai_behavior(class_name, &class_source.source) {
+                if behavior.ranged_attack_delay_base.is_some() {
+                    report.warnings.push(format!(
+                        "{} changes a legacy floating-projectile attack delay during supermutation; the mutation level is preserved, but that custom goal delay has no equivalent mutable NeoForge adapter yet.",
+                        class_name
+                    ));
+                }
+                report.supermutation_ai.push(behavior);
+            }
+        }
+    }
+    report.supermutation_ai.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
+
     for (class_name, class_source) in &classes {
         if !class_is_a(class_name, "EntityDeviantMob", &parents) {
             continue;
@@ -659,6 +755,95 @@ mod tests {
         let supermutation = report.deviator_items.iter().find(|item| item.registry_name == "supermutationrod").unwrap();
         assert!(supermutation.supermutates);
         assert_eq!(supermutation.prime_deviants, vec!["EntityAzross"]);
+    }
+
+    #[test]
+    fn discovers_relocator_using_stored_entity_classes_and_capture_deploy_flow() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityDeviantMob.java"),
+            "class EntityDeviantMob extends EntityMultipleLives {}").unwrap();
+        fs::write(temp.path().join("EntityDeviantCow.java"),
+            "class EntityDeviantCow extends EntityDeviantMob {}").unwrap();
+        fs::write(temp.path().join("ItemCreatureRelocator.java"), r#"
+            class ItemCreatureRelocator extends Item {
+                private List<Class<? extends EntityLiving>> stored = new ArrayList<>();
+                void use(World world, Player player) {
+                    EntityCapture capture = new EntityCapture(world, player);
+                    EntityDeploy deploy = new EntityDeploy(world, player);
+                    deploy.giveList(this.stored);
+                    this.stored.clear();
+                }
+                void passDeviantList(List<Class<? extends EntityLiving>> newList) {
+                    this.stored.addAll(newList);
+                }
+            }
+        "#).unwrap();
+        let equipment = vec![equipment("ItemCreatureRelocator", "creature_relocator", "")];
+        let entities = vec![entity("EntityDeviantCow", "deviant_cow", "EntityDeviantMob")];
+        let report = scan_legacy_mob_interactions(
+            &[temp.path().to_path_buf()], &equipment, &BTreeMap::new(), &entities
+        );
+        assert_eq!(report.deviant_relocator_items.len(), 1);
+        assert_eq!(report.deviant_relocator_items[0].registry_name, "creature_relocator");
+        assert!(report.needs_mob_event_handlers());
+    }
+
+    #[test]
+    fn recovers_species_supermutation_movement_and_ranged_attack_scaling() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("IDeviator.java"), r#"
+            interface IDeviator {
+                boolean superMutateCreature() { }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("EntityDeviantMob.java"),
+            "class EntityDeviantMob extends EntityMob {}").unwrap();
+        fs::write(temp.path().join("EntityDeviantBear.java"), r#"
+            class EntityDeviantBear extends EntityDeviantMob {
+                public void updateSupermutationAI() {
+                    this.func_110148_a(SharedMonsterAttributes.field_111263_d)
+                        .func_111128_a(0.54 + 0.3 * (double)this.getMutation());
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("EntityDeviantSlime.java"), r#"
+            class EntityDeviantSlime extends EntityDeviantMob {
+                public void updateSupermutationAI() {
+                    this.func_110148_a(SharedMonsterAttributes.field_111263_d)
+                        .func_111128_a(0.35 + 0.07 * (double)this.getMutation());
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("EntityDeviantGhast.java"), r#"
+            class EntityDeviantGhast extends EntityDeviantMob {
+                public void updateSupermutationAI() {
+                    ((EntityAIFloatAttack) ai).updateDelay(10 - 2 * this.getMutation());
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemSupermutationRod.java"),
+            "class ItemSupermutationRod extends Item { boolean onLeftClickEntity() { this.superMutateCreature(); return true; } }"
+        ).unwrap();
+        let equipment = vec![equipment("ItemSupermutationRod", "supermutationrod", "")];
+        let entities = vec![
+            entity("EntityDeviantBear", "deviant_bear", "EntityDeviantMob"),
+            entity("EntityDeviantSlime", "deviant_slime", "EntityDeviantMob"),
+            entity("EntityDeviantGhast", "deviant_ghast", "EntityDeviantMob"),
+        ];
+        let report = scan_legacy_mob_interactions(
+            &[temp.path().to_path_buf()], &equipment, &BTreeMap::new(), &entities
+        );
+        assert_eq!(report.supermutation_ai.len(), 3);
+        let bear = report.supermutation_ai.iter().find(|entry| entry.entity_class == "EntityDeviantBear").unwrap();
+        assert_eq!(bear.movement_speed_base, Some(0.54));
+        assert_eq!(bear.movement_speed_per_mutation, Some(0.3));
+        let slime = report.supermutation_ai.iter().find(|entry| entry.entity_class == "EntityDeviantSlime").unwrap();
+        assert_eq!(slime.movement_speed_base, Some(0.35));
+        assert_eq!(slime.movement_speed_per_mutation, Some(0.07));
+        let ghast = report.supermutation_ai.iter().find(|entry| entry.entity_class == "EntityDeviantGhast").unwrap();
+        assert_eq!(ghast.ranged_attack_delay_base, Some(10.0));
+        assert_eq!(ghast.ranged_attack_delay_per_mutation, Some(-2.0));
+        assert!(report.warnings.iter().any(|warning| warning.contains("EntityDeviantGhast")));
     }
 
     #[test]

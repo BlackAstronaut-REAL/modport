@@ -1690,7 +1690,15 @@ pub fn port_to_neoforge(
         ));
         warnings.extend(legacy_mob_interactions.warnings.iter().cloned());
         if legacy_mob_interactions.deviator_items.iter().any(|item| item.supermutates) {
-            warnings.push("Supermutation stores the legacy mutation level on the generated mob. Source-specific updateSupermutationAI overrides and nonstandard mutation progression still require dedicated AI adapters.".to_owned());
+            let movement_updates = legacy_mob_interactions.supermutation_ai.iter()
+                .filter(|behavior| behavior.movement_speed_base.is_some())
+                .count();
+            let ranged_updates = legacy_mob_interactions.supermutation_ai.iter()
+                .filter(|behavior| behavior.ranged_attack_delay_base.is_some())
+                .count();
+            warnings.push(format!(
+                "Supermutation now persists mutation state, drives the deviant mutation-dependent multi-life formula, and applies {movement_updates} recovered movement-speed AI update(s) at runtime. {ranged_updates} custom floating-projectile attack-delay override(s) remain analysis-only because their legacy goal has no mutable NeoForge adapter."
+            ));
         }
     }
     let legacy_item_actions = scan_legacy_item_actions(
@@ -5028,7 +5036,7 @@ fn generate_legacy_mob_interaction_methods_java(
                 for class_name in &action.supported_deviants {
                     let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
                     body.push_str(&format!(
-                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                }}\n                return;\n            }}\n"
+                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA, target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(), 12, target.getBbWidth() * 0.5D, target.getBbHeight() * 0.5D, target.getBbWidth() * 0.5D, 0.1D);\n                }}\n                return;\n            }}\n"
                     ));
                 }
                 for class_name in &action.prime_deviants {
@@ -5039,6 +5047,77 @@ fn generate_legacy_mob_interaction_methods_java(
                 }
             }
             body.push_str("            return;\n        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
+
+    if !interactions.deviant_relocator_items.is_empty() {
+        let mut deviant_classes = interactions.deviant_entity_classes.clone();
+        deviant_classes.extend(interactions.prime_entity_classes.iter().cloned());
+        deviant_classes.sort();
+        deviant_classes.dedup();
+        body.push_str(r#"
+    private static boolean isLegacyDeviantType(EntityType<?> type) {
+"#);
+        let checks = deviant_classes.iter()
+            .filter_map(|class_name| legacy_mob_entity_type_expression(class_name, entities))
+            .map(|entity_type| format!("type == {entity_type}"))
+            .collect::<Vec<_>>();
+        if checks.is_empty() {
+            body.push_str("        return false;\n");
+        } else {
+            body.push_str(&format!("        return {};\n", checks.join(" || ")));
+        }
+        body.push_str(r#"    }
+
+    private static void spawnStoredDeviants(ServerPlayer owner, Entity destination, ItemStack stack, boolean supermutate) {
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        net.minecraft.nbt.ListTag stored = data.getList("modport_relocator_deviants", Tag.TAG_STRING);
+        if (stored.isEmpty()) {
+            owner.sendSystemMessage(net.minecraft.network.chat.Component.literal("No deviants are stored in this relocator."));
+            return;
+        }
+        ServerLevel level = owner.serverLevel();
+        for (int i = 0; i < stored.size(); i++) {
+            ResourceLocation id = ResourceLocation.tryParse(stored.getString(i));
+            if (id == null) continue;
+            EntityType<?> type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+            if (type == null) continue;
+            Entity spawned = type.create(level);
+            if (!(spawned instanceof LivingEntity living)) continue;
+            double x = destination.getX() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
+            double z = destination.getZ() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
+            living.moveTo(x, destination.getY(), z, destination.getYRot(), destination.getXRot());
+            if (supermutate) living.getPersistentData().putInt("modport_legacy_mutation", 3);
+            level.addFreshEntity(living);
+        }
+        data.remove("modport_relocator_deviants");
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }
+
+    private static void onDeviantRelocatorUse(PlayerInteractEvent.RightClickItem event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ItemStack held = player.getItemInHand(event.getHand());
+        ServerLevel level = player.serverLevel();
+"#);
+        for item in &interactions.deviant_relocator_items {
+            let item_field = java_field_name(&item.registry_name, "ITEM");
+            body.push_str(&format!(
+                "        if (held.is(ModItems.{item_field}.get())) {{\n            if (player.isCrouching()) {{\n                spawnStoredDeviants(player, player, held, false);\n            }} else {{\n                CompoundTag data = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n                net.minecraft.nbt.ListTag stored = new net.minecraft.nbt.ListTag();\n                for (LivingEntity candidate : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(20.0D))) {{\n                    if (candidate != player && isLegacyDeviantType(candidate.getType())) {{\n                        ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType());\n                        stored.add(net.minecraft.nbt.StringTag.valueOf(id.toString()));\n                        candidate.discard();\n                    }}\n                }}\n                data.put(\"modport_relocator_deviants\", stored);\n                held.set(DataComponents.CUSTOM_DATA, CustomData.of(data));\n                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(\"Stored \" + stored.size() + \" deviant(s).\"));\n            }}\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n"
+            ));
+        }
+        body.push_str("    }\n\n");
+        body.push_str(r#"
+    private static void onDeviantRelocatorEntityUse(PlayerInteractEvent.EntityInteract event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !player.isCrouching()) return;
+        Entity target = event.getTarget();
+        ItemStack held = player.getItemInHand(event.getHand());
+"#);
+        for item in &interactions.deviant_relocator_items {
+            let item_field = java_field_name(&item.registry_name, "ITEM");
+            body.push_str(&format!(
+                "        if (held.is(ModItems.{item_field}.get())) {{\n            spawnStoredDeviants(player, target, held, target instanceof ServerPlayer);\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n"
+            ));
         }
         body.push_str("    }\n\n");
     }
@@ -5117,6 +5196,31 @@ fn generate_legacy_mob_interaction_methods_java(
         body.push_str("    }\n\n");
     }
 
+
+    let movement_ai = interactions.supermutation_ai.iter()
+        .filter_map(|behavior| {
+            Some((
+                behavior.entity_class.as_str(),
+                behavior.movement_speed_base?,
+                behavior.movement_speed_per_mutation?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    if !movement_ai.is_empty() {
+        body.push_str(r#"
+    private static void onSupermutationTick(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {
+        if (!(event.getEntity() instanceof LivingEntity entity)) return;
+        if (entity.level().isClientSide()) return;
+"#);
+        for (class_name, base, per_mutation) in movement_ai {
+            let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
+            body.push_str(&format!(
+                "        if (entity.getType() == {entity_type}) {{\n            int mutation = entity.getPersistentData().getInt(\"modport_legacy_mutation\");\n            if (mutation <= 0) return;\n            var movementSpeed = entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);\n            if (movementSpeed != null) movementSpeed.setBaseValue({}D + {}D * mutation);\n            return;\n        }}\n",
+                base, per_mutation
+            ));
+        }
+        body.push_str("    }\n\n");
+    }
 
     if !interactions.block_interactions.is_empty() {
         body.push_str(r#"
@@ -5252,6 +5356,13 @@ public final class LegacyItemEvents {{
     }
     if !mob_interactions.deviator_items.is_empty() {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onDeviatorRodAttack);\n");
+    }
+    if !mob_interactions.deviant_relocator_items.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onDeviantRelocatorUse);\n");
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onDeviantRelocatorEntityUse);\n");
+    }
+    if mob_interactions.supermutation_ai.iter().any(|behavior| behavior.movement_speed_base.is_some()) {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick);\n");
     }
     if !mob_interactions.analyzers.is_empty() {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onMobAnalyzerUse);\n");
@@ -13630,6 +13741,104 @@ mod projectile_launcher_profile_tests {
 mod legacy_mob_attack_event_regression_tests {
     use super::*;
     use crate::legacy_mob_interactions::{LegacyDeviatorItemAction, LegacyMobInteractionReport};
+
+    #[test]
+    fn supermutation_writes_persistent_state_particles_and_recovered_ai_speed() {
+        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let interactions = LegacyMobInteractionReport {
+            deviator_items: vec![LegacyDeviatorItemAction {
+                registry_name: "supermutationrod".into(),
+                item_class: "ItemSupermutationRod".into(),
+                source_path: "ItemSupermutationRod.java".into(),
+                deviates: false,
+                supermutates: true,
+                supported_deviants: vec!["EntityDeviantBear".into()],
+                prime_deviants: vec!["EntityAzross".into()],
+                transforms: Vec::new(),
+            }],
+            supermutation_ai: vec![LegacySupermutationAiBehavior {
+                entity_class: "EntityDeviantBear".into(),
+                movement_speed_base: Some(0.54),
+                movement_speed_per_mutation: Some(0.3),
+                ranged_attack_delay_base: None,
+                ranged_attack_delay_per_mutation: None,
+            }],
+            ..Default::default()
+        };
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantBear".into(),
+            display_name: "Deviant Bear".into(),
+            registry_name: "deviant_bear".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.6, health: 1200.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let java = generate_legacy_item_events_java(
+            "com.example", &[], &[], &interactions, &[entity]
+        );
+        assert!(java.contains(r#"putInt("modport_legacy_mutation", 1)"#));
+        assert!(java.contains("ParticleTypes.LAVA"));
+        assert!(java.contains("EntityTickEvent.Post"));
+        assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
+        assert!(java.contains("setBaseValue(0.54D + 0.3D * mutation)"));
+        assert!(java.contains("player.sendSystemMessage"));
+    }
+
+    #[test]
+    fn relocator_captures_and_deploys_stack_stored_deviants_with_player_hit_mutation() {
+        use crate::legacy_mob_interactions::LegacyDeviantRelocatorItem;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let interactions = LegacyMobInteractionReport {
+            deviant_relocator_items: vec![LegacyDeviantRelocatorItem {
+                registry_name: "deviant_relocator".into(),
+                item_class: "ItemDeviantRelocator".into(),
+                source_path: "ItemDeviantRelocator.java".into(),
+            }],
+            deviant_entity_classes: vec!["EntityDeviantCow".into()],
+            prime_entity_classes: vec!["EntityAzross".into()],
+            ..Default::default()
+        };
+        let entities = vec![
+            EntityMetadata {
+                class_name: "EntityDeviantCow".into(),
+                display_name: "Deviant Cow".into(),
+                registry_name: "deviant_cow".into(),
+                superclass: "EntityDeviantMob".into(),
+                width: 0.9, height: 1.4, health: 30.0,
+                movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+                follow_range: 16.0, xp: 5, fire_immune: false,
+                water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+                warnings: Vec::new(), behavior: EntityBehavior::default(),
+            },
+            EntityMetadata {
+                class_name: "EntityAzross".into(),
+                display_name: "Azross".into(),
+                registry_name: "azross".into(),
+                superclass: "EntityDeviantPrime".into(),
+                width: 1.0, height: 2.0, health: 1000.0,
+                movement_speed: 0.3, attack_damage: 10.0, armor: 0.0,
+                follow_range: 32.0, xp: 50, fire_immune: false,
+                water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+                warnings: Vec::new(), behavior: EntityBehavior::default(),
+            },
+        ];
+        let java = generate_legacy_item_events_java(
+            "com.example", &[], &[], &interactions, &entities
+        );
+        assert!(java.contains("onDeviantRelocatorUse"));
+        assert!(java.contains("onDeviantRelocatorEntityUse"));
+        assert!(java.contains("modport_relocator_deviants"));
+        assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)"));
+        assert!(java.contains(r#"living.getPersistentData().putInt("modport_legacy_mutation", 3)"#));
+        assert!(java.contains("target instanceof ServerPlayer"));
+        assert!(java.contains("new net.minecraft.nbt.ListTag()"));
+    }
 
     #[test]
     fn attack_event_uses_main_hand_without_nonexistent_event_hand() {

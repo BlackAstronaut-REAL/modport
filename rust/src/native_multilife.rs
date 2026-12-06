@@ -67,12 +67,23 @@ fn persistent_getter_fields(source: &str) -> BTreeMap<String, String> {
     let pattern = Regex::new(
         r#"(?is)(?:putInt|func_74768_a)\s*\(\s*["']([^"']+)["']\s*,\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)"#
     ).unwrap();
-    pattern.captures_iter(source)
+    let mut fields = pattern.captures_iter(source)
         .filter_map(|capture| Some((
             capture.get(2)?.as_str().to_owned(),
             capture.get(1)?.as_str().to_owned(),
         )))
-        .collect()
+        .collect::<BTreeMap<_, _>>();
+    // EntityDeviantMob persists its DataParameter under "Mutation", but the
+    // generated supermutation rod and interaction adapters share this key.
+    // Prefer that runtime key for the mutation getter so numberOfLives() and
+    // other recovered formulas observe the same state as the rod.
+    let mutation_getter_uses_synced_data = Regex::new(
+        r"(?is)\bgetMutation\s*\([^)]*\)\s*\{[^}]*\bMUTATION\b"
+    ).unwrap().is_match(source);
+    if mutation_getter_uses_synced_data {
+        fields.insert("getMutation".to_owned(), "modport_legacy_mutation".to_owned());
+    }
+    fields
 }
 
 fn lives_expression(source: &str, persistent_fields: &BTreeMap<String, String>) -> Option<String> {
@@ -429,6 +440,30 @@ mod tests {
         assert_eq!(
             plan.entities[0].max_lives_expression,
             "entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 5"
+        );
+    }
+
+    #[test]
+    fn mutation_deviants_use_the_supermutation_runtime_key_for_dynamic_lives() {
+        let source = r#"
+            class EntityDeviantMob {
+                private static final DataParameter<Integer> MUTATION;
+                public int getMutation() {
+                    return (Integer)this.dataManager.get(MUTATION);
+                }
+                public int numberOfLives() {
+                    return this.getMutation() == 0 ? 2 : 5;
+                }
+                public void writeToNBT(NBTTagCompound tag) {
+                    tag.setInteger("Mutation", this.getMutation());
+                }
+            }
+        "#;
+        let fields = persistent_getter_fields(source);
+        assert_eq!(fields.get("getMutation").map(String::as_str), Some("modport_legacy_mutation"));
+        assert_eq!(
+            lives_expression(source, &fields).as_deref(),
+            Some("entity.getPersistentData().getInt(\"modport_legacy_mutation\") == 0 ? 2 : 5")
         );
     }
 
