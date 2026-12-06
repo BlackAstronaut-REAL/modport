@@ -7821,7 +7821,14 @@ fn collect_native_entity_models(
             let generated_class = format!("{}Model", generated_entity_class(entity));
             let legacy_class = if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("class")) {
                 fs::read(source).ok().and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
-            } else { None };
+            } else {
+                // A decompiled .java model supplies the cubes, but its motion code is only translated from
+                // the compiled class, so look that up as well when both roots were supplied.
+                graph.class_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&resolved_model_class))
+                    .and_then(|(_, path)| fs::read(path).ok())
+                    .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+            };
             let is_raw_cube_pickup = raw_cube_pickups.iter().any(|pickup| {
                 pickup.entity_registry_name == normalized_id(&entity.registry_name)
             });
