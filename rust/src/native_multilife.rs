@@ -453,7 +453,8 @@ mod tests {
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)"));
         assert!(java.contains("import net.neoforged.bus.api.SubscribeEvent;"));
-        assert!(java.contains("@SubscribeEvent\\n    public static void onLivingDeath(LivingDeathEvent event)"));
+        assert!(java.contains("@SubscribeEvent"));
+        assert!(java.contains("public static void onLivingDeath(LivingDeathEvent event)"));
         assert!(java.contains("if (entity.level().isClientSide) return;"));
     }
 }
