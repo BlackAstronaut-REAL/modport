@@ -9832,12 +9832,31 @@ fn write_native_resources(
             let key = format!("item.{mod_id}.{}", piece.id);
             let source_text = items.iter().find(|item| item.class_name == piece.class_name)
                 .map(|item| item.source_text.as_str()).unwrap_or("");
+            let key_for_name = key.clone();
             localize_generated_entry(&mut localization, key, mod_id, "item", &piece.id, source_text);
+            if localization.get(&key_for_name).and_then(Value::as_str)
+                .is_some_and(|name| name.to_ascii_lowercase().starts_with(&mod_id.to_ascii_lowercase()))
+            {
+                localization.insert(key_for_name, json!(armor_piece_display_name(&piece.class_name)));
+            }
             let model_path = namespace_root.join(format!("models/item/{}.json", piece.id));
             if !model_path.exists() {
+                let piece_icon_aliases = |class: &str| -> Vec<String> {
+                    let (base, part) = [("Body", "Chest"), ("Chestplate", "Chest"), ("Legs", "Leggings"),
+                        ("Leggings", "Leggings"), ("Helmet", "Helmet"), ("Boots", "Boots")].iter()
+                        .find_map(|(from, to)| class.strip_suffix(from).map(|base| (base.to_owned(), (*to).to_owned())))
+                        .unwrap_or((class.to_owned(), String::new()));
+                    let mut bases = vec![base.clone()];
+                    if let Some(rest) = base.strip_prefix("Crystal") { bases.push(rest.to_owned()); }
+                    if let Some(rest) = base.strip_suffix("Feather") { bases.push(rest.to_owned()); }
+                    bases.into_iter().map(|b| format!("{b}{part}")).collect()
+                };
                 let texture = find_item_sprite_reference_for_source_indexed(
                     &texture_index, mod_id, &piece.source_path, "", false
                 ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name))
+                    .or_else(|| piece_icon_aliases(&piece.class_name).into_iter().find_map(|alias| {
+                        find_texture_reference_indexed(&texture_index, mod_id, &alias.to_ascii_lowercase(), &alias)
+                    }))
                     .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
                 write_json_file(&model_path, &json!({
                     "parent": "minecraft:item/generated",
@@ -10702,6 +10721,27 @@ fn find_icon_hint_preferring(textures: &TextureIndex, mod_id: &str, source_text:
         .min_by_key(|p| (!p.to_ascii_lowercase().starts_with(folder), p.len()))?;
     let reference = path.strip_suffix(".png").unwrap_or(path);
     Some(format!("{mod_id}:{reference}"))
+}
+
+/// "AmethystBody" -> "Amethyst Chestplate", "MothScaleLegs" -> "Moth Scale Leggings".
+fn armor_piece_display_name(class_name: &str) -> String {
+    let mut words = Vec::<String>::new();
+    let mut current = String::new();
+    for ch in class_name.chars() {
+        if ch.is_ascii_uppercase() && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() { words.push(current); }
+    for word in &mut words {
+        match word.as_str() {
+            "Body" | "Chest" => *word = "Chestplate".to_owned(),
+            "Legs" => *word = "Leggings".to_owned(),
+            _ => {}
+        }
+    }
+    words.join(" ")
 }
 
 fn find_texture_reference_indexed(

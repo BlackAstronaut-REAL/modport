@@ -2161,7 +2161,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
             let entity_registry_name = entity_registry.get(entity_name).or_else(|| registry.get(entity_name));
             let source = java_files.get(entity_name).or_else(|| java_files.get(simple_name(entity_name)));
             let compiled = class_files.get(entity_name).or_else(|| class_files.get(simple_name(entity_name)));
-            let metadata = if let Some(path) = source {
+            let metadata = if let (Some(path), true) = (source, compiled.is_none()) {
                 java_texts.get(path)
                     .map(|text| parse_entity_source_metadata_from_text(text, path, entity_registry_name.map(String::as_str)))
                     .unwrap_or_else(|| parse_entity_source_metadata(path, entity_registry_name.map(String::as_str)))
