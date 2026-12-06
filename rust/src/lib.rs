@@ -21,6 +21,7 @@ pub mod legacy_mob_interactions;
 pub mod legacy_bytecode_dimensions;
 pub mod legacy_code_structures;
 pub mod legacy_skylands;
+pub mod data_layout_121;
 pub mod legacy_cages;
 pub mod legacy_enchant_on_create;
 pub mod legacy_chest_loot;

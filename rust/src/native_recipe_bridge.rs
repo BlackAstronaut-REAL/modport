@@ -34,7 +34,7 @@ pub fn export_native_recipes(
     source_modid: &str,
     target_modid: &str,
 ) -> Result<NativeRecipeReport> {
-    let recipe_root = resources_root.join("data").join(target_modid).join("recipes");
+    let recipe_root = resources_root.join("data").join(target_modid).join("recipe");
     fs::create_dir_all(&recipe_root)?;
 
     let mut report = NativeRecipeReport { generated: Vec::new(), skipped: Vec::new(), warnings: Vec::new(), brewing: Vec::new() };
@@ -76,7 +76,7 @@ pub fn export_native_recipes(
         let destination = recipe_root.join(&relative);
         write_recipe(&destination, &migrated)?;
         report.generated.push(format!(
-            "data/{target_modid}/recipes/{}",
+            "data/{target_modid}/recipe/{}",
             relative.to_string_lossy().replace('\\', "/")
         ));
     }
@@ -97,7 +97,7 @@ pub fn export_native_recipes(
         let destination = recipe_root.join(&key);
         write_recipe(&destination, &payload)?;
         report.generated.push(format!(
-            "data/{target_modid}/recipes/{}",
+            "data/{target_modid}/recipe/{}",
             key.to_string_lossy().replace('\\', "/")
         ));
         report.warnings.extend(recipe.warnings.into_iter().map(|warning| format!("{}: {warning}", recipe.name)));

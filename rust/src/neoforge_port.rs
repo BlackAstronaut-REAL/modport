@@ -2507,6 +2507,9 @@ pub fn port_to_neoforge(
             *counts.entry(extension.clone()).or_insert(0) += count;
             counts
         });
+    for note in crate::data_layout_121::normalize(output_root) {
+        warnings.push(format!("Data folder renamed to the 1.21 layout: {note}"));
+    }
     let analysis_file = output_root.join("modport/port-analysis.json");
     let target_api_knowledge = target_api_dictionary();
     let report = NeoForgePortReport {
@@ -10023,7 +10026,7 @@ fn write_native_block_data(
         }
 
         let loot_path = resources_root.join("data").join(mod_id)
-            .join("loot_tables/blocks").join(format!("{}.json", block.id));
+            .join("loot_table/blocks").join(format!("{}.json", block.id));
         if !loot_path.exists() {
             write_json_file(&loot_path, &block_loot_table(block, mod_id))?;
             written.push(relative_to(resources_root, &loot_path));
@@ -12442,19 +12445,19 @@ mod tests {
         ).unwrap()).unwrap();
         assert!(iron_required["values"].as_array().unwrap().contains(&json!("oldmod:ruby_ore")));
         let loot: Value = serde_json::from_slice(&fs::read(
-            output.join("src/main/resources/data/oldmod/loot_tables/blocks/ruby_ore.json")
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/ruby_ore.json")
         ).unwrap()).unwrap();
         assert_eq!(loot["pools"][0]["entries"][0]["name"], "oldmod:ruby");
         assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"], 2);
         assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(2));
         let vanilla_loot: Value = serde_json::from_slice(&fs::read(
-            output.join("src/main/resources/data/oldmod/loot_tables/blocks/stone_ore.json")
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/stone_ore.json")
         ).unwrap()).unwrap();
         assert_eq!(vanilla_loot["pools"][0]["entries"][0]["name"], "minecraft:diamond_block");
         assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"], 3);
         assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(3));
         let no_drop_loot: Value = serde_json::from_slice(&fs::read(
-            output.join("src/main/resources/data/oldmod/loot_tables/blocks/no_drop.json")
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/no_drop.json")
         ).unwrap()).unwrap();
         assert_eq!(no_drop_loot["pools"].as_array().unwrap().len(), 0);
         let no_drop = report.blocks.iter().find(|entry| entry.registry_name == "no_drop").unwrap();

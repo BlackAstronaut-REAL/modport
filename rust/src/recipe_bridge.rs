@@ -653,7 +653,7 @@ pub fn copy_recipe_resources(
     target_modid: &str,
 ) -> anyhow::Result<Vec<String>> {
     let target_root = workspace_root.join("src/main/resources/data")
-        .join(target_modid).join("recipes");
+        .join(target_modid).join("recipe");
     let mut outputs = Vec::new();
     for source in recipe_source_files(source_roots) {
         let Some(relative) = recipe_relative_path(&source) else { continue };
@@ -726,7 +726,7 @@ mod export_tests {
 
         let outputs = copy_recipe_resources(&[source], &workspace, "converted").unwrap();
         assert_eq!(outputs.len(), 1);
-        let target = workspace.join("src/main/resources/data/converted/recipes/tools/sword.json");
+        let target = workspace.join("src/main/resources/data/converted/recipe/tools/sword.json");
         assert!(target.is_file());
         let copied: Value = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
         assert_eq!(copied["result"]["item"], "minecraft:stone");
