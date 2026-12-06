@@ -118,7 +118,8 @@ fn part_field_target(name: &str) -> Option<(&'static str, bool)> {
 fn entity_call(name: &str, desc: &str, receiver: &str) -> Option<Ex> {
     match (name, desc) {
         ("getRenderInfo", d) if d.starts_with("()L") && d.ends_with("/RenderInfo;") => Some(Ex::new(format!("this.lm_info({receiver})"), Ty::R)),
-        ("getAttacking", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),
+        // Legacy "activity"/"activated"/head-extension flags are 1 while the mob is attacking or alert.
+        ("getActivity" | "get_is_activated" | "getHead1Ext" | "getHead2Ext" | "getHead3Ext", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),
         ("func_70906_o", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.TamableAnimal t_ && t_.isInSittingPose()) ? 1 : 0)"), Ty::I)),
         ("func_70631_g_", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity e_ && e_.isBaby()) ? 1 : 0)"), Ty::I)),
         ("func_70090_H", "()Z") => Some(Ex::new(format!("({receiver}.isInWater() ? 1 : 0)"), Ty::I)),
@@ -571,6 +572,9 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                             p = pad(indent), r = part.code, x = args[0].code, y = args[1].code, z = args[2].code));
                     }
                     handled = true;
+                }
+                if !handled && std::env::var_os("MODPORT_MOTION_DEBUG").is_some() && !owner.starts_with("net/minecraft/client/model") && !owner.starts_with("java/") {
+                    eprintln!("[motion-unhandled] {}: {owner}.{name}{desc}", ctx.this_name);
                 }
                 let _ = handled;
                 if returns {
