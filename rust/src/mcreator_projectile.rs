@@ -415,8 +415,13 @@ fn unique_element_name(base: &str, used: &mut HashSet<String>) -> String {
 }
 
 fn projectile_texture_file(source_roots: &[PathBuf], namespace: &str, resource_path: &str) -> Option<PathBuf> {
-    let relative = Path::new("assets").join(namespace).join(resource_path);
-    source_roots.iter().map(|root| root.join(&relative)).find(|path| path.is_file())
+    let relative = Path::new(namespace).join(resource_path);
+    source_roots.iter().find_map(|root| {
+        [
+            root.join("assets").join(&relative),
+            root.join("src/main/resources/assets").join(&relative),
+        ].into_iter().find(|path| path.is_file())
+    })
 }
 
 fn decode_projectile_png(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
