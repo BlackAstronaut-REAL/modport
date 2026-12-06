@@ -403,6 +403,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.NeoForge;
@@ -425,15 +426,31 @@ public final class LegacyDimensionMirrorHandler {{
     }}
 
     private static void onChunkLoad(ChunkEvent.Load event) {{
-        if (!event.isNewChunk() || !(event.getLevel() instanceof ServerLevel level)) return;
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        ChunkAccess chunk = event.getChunk();
+        // Also repair old void chunks, but never overwrite chunks containing player edits.
+        if (!event.isNewChunk() && !isEntirelyAir(chunk)) return;
         MirrorSpec spec = SPECS.get(level.dimension().location().toString());
         if (spec == null) return;
 
         ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) return;
-        ChunkPos pos = event.getChunk().getPos();
+        ChunkPos pos = chunk.getPos();
         // Do not synchronously request Overworld chunks from the ChunkEvent.Load callback.
         level.getServer().tell(() -> mirrorChunk(level, overworld, pos, spec));
+    }}
+
+    private static boolean isEntirelyAir(ChunkAccess chunk) {{
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = 0; y < 256; y++) {{
+            for (int x = 0; x < 16; x++) {{
+                for (int z = 0; z < 16; z++) {{
+                    pos.set(chunk.getPos().getMinBlockX() + x, y, chunk.getPos().getMinBlockZ() + z);
+                    if (!chunk.getBlockState(pos).isAir()) return false;
+                }}
+            }}
+        }}
+        return true;
     }}
 
     private static void mirrorChunk(ServerLevel level, ServerLevel overworld, ChunkPos pos, MirrorSpec spec) {{
@@ -642,6 +659,7 @@ mod tests {
         };
         let source = generate_handler("com.example", "ported", &[plan]);
         assert!(source.contains("event.isNewChunk()"));
+        assert!(source.contains("isEntirelyAir(chunk)"));
         assert!(source.contains("level.getServer().tell"));
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
