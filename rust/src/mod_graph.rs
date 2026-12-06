@@ -121,6 +121,12 @@ pub struct EntityBehavior {
     /// Entity texture named by the mod's own renderer class (`ns:path.png` or `path.png`).
     #[serde(default)]
     pub texture_hint: Option<String>,
+    /// Every `.png` the entity class chain keeps as a texture constant (`getTexture()` picks one by type).
+    #[serde(default)]
+    pub texture_variants: Vec<String>,
+    /// Vanilla 1.7.10 model class the renderer uses when the mod ships none (`ModelCow`, `ModelPig`, ...).
+    #[serde(default)]
+    pub vanilla_model: Option<String>,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -2176,6 +2182,20 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
     let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
     resolve_sound_event_fields(&compiled_content, &java_texts, &mut entities);
     inherit_entity_behaviors(&mut entities, &java_files, &java_texts, &class_files);
+    // Registered "entities" that are not mobs: tile entities, fishing hooks and the LaserBall-style projectiles
+    // (their renderer draws an item sprite). They would otherwise become zombie-skinned PathfinderMobs.
+    let non_mobs: Vec<String> = entities.keys().filter(|name| {
+        let mut current = class_files.get(name.as_str()).or_else(|| class_files.get(simple_name(name))).cloned();
+        for _ in 0..10 {
+            let Some(path) = current.take() else { return false };
+            let Some(class) = compiled_content.parsed_class_paths.get(&path) else { return false };
+            let Some(sup) = class.super_name() else { return false };
+            if matches!(simple_name(sup), "TileEntity" | "EntityFishHook" | "LaserBall") { return true; }
+            current = class_files.get(simple_name(sup)).cloned();
+        }
+        false
+    }).cloned().collect();
+    for name in non_mobs { entities.remove(&name); }
     for registration in &mut registrations {
         let Some(path) = class_files.get(&registration.renderer_class) else { continue };
         let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
@@ -2184,11 +2204,40 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 registration.visual_scale = scale;
             }
         }
+        if let (Some(model), Some(entity)) = (Some(registration.model_class.clone()).filter(|m| !m.is_empty()).or_else(|| renderer_model_info(class.as_ref()).0), entities.get_mut(&registration.entity_class)) {
+            if !class_files.contains_key(&model) && !class_files.contains_key(simple_name(&model)) {
+                entity.behavior.vanilla_model.get_or_insert(model);
+            }
+        }
         if let Some(hint) = renderer_texture_hint(class.as_ref()) {
             if let Some(entity) = entities.get_mut(&registration.entity_class) {
                 entity.behavior.texture_hint.get_or_insert(hint);
             }
         }
+    }
+    // Entities that choose their skin in `getTexture()` keep the candidates as static ResourceLocations
+    // on the entity class chain (EntityButterfly.texture5..8, Cockateil.texture1..6, ...).
+    for (name, entity) in entities.iter_mut() {
+        let mut variants: Vec<String> = Vec::new();
+        let mut current = class_files.get(name).or_else(|| class_files.get(simple_name(name))).cloned();
+        for _ in 0..8 {
+            let Some(path) = current.take() else { break };
+            let Some(class) = compiled_content.parsed_class_paths.get(&path) else { break };
+            if let Some(init) = class.methods.iter().find(|m| m.name == "<clinit>") {
+                if let Some(code) = init.code.as_ref() {
+                    if let Ok(ins) = decode_instructions(&code.code) {
+                        for instruction in &ins {
+                            if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
+                            if let Some(CompiledValue::Text(text)) = compiled_constant(class.as_ref(), instruction) {
+                                if text.to_ascii_lowercase().ends_with(".png") && !variants.contains(&text) { variants.push(text); }
+                            }
+                        }
+                    }
+                }
+            }
+            current = class.super_name().and_then(|sup| class_files.get(simple_name(sup))).cloned();
+        }
+        entity.behavior.texture_variants = variants;
     }
     for registration in &registrations {
         if let Some(entity) = entities.get_mut(&registration.entity_class) {

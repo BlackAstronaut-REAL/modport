@@ -7948,7 +7948,24 @@ public final class ModEntityRenderers {
         let texture = texture_path.as_ref()
             .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
             .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/zombie/zombie.png\")".to_owned());
-        let texture_return = if let Some(pickup) = raw_pickup {
+        // `getTexture()` skins: resolve every candidate and pick one per entity (stable by UUID).
+        let variant_paths: Vec<String> = if texture_path.is_none() {
+            let root = resources_root.join("assets").join(mod_id);
+            entity.behavior.texture_variants.iter().filter_map(|raw| {
+                let raw = raw.replace('\\', "/");
+                let name = raw.rsplit('/').next().unwrap_or(&raw).to_owned();
+                let source = find_case_insensitive_file(&root, &name)
+                    .or_else(|| find_case_insensitive_file(&root.join("textures/entity"), &name))?;
+                stage_loose_entity_texture(&root, &source)
+            }).collect::<BTreeSet<_>>().into_iter().collect()
+        } else { Vec::new() };
+        let texture = if let (None, Some(first)) = (texture_path.as_ref(), variant_paths.first()) {
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{first}\")")
+        } else { texture };
+        let texture_return = if raw_pickup.is_none() && variant_paths.len() > 1 {
+            let list = variant_paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", new String[]{{{list}}}[Math.floorMod(entity.getUUID().hashCode(), {})])", variant_paths.len())
+        } else if let Some(pickup) = raw_pickup {
             let default_path = pickup.texture_paths.values().next()
                 .cloned().unwrap_or_else(|| "textures/stone/cube_duality.png".to_owned());
             let mut arms = String::new();
@@ -7998,6 +8015,21 @@ public final class ModEntityRenderers {
 "#,
                 model_class = model.plan.generated_class,
                 shadow = model.shadow_size.clamp(0.0, 8.0),
+            ));
+        } else if let Some((vanilla_class, layer)) = match entity.behavior.vanilla_model.as_deref() {
+            Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
+            Some("ModelPig") => Some(("PigModel", "ModelLayers.PIG")),
+            Some("ModelChicken") => Some(("ChickenModel", "ModelLayers.CHICKEN")),
+            _ => None,
+        } {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}<{class_name}>>(context, new net.minecraft.client.model.{vanilla_class}<>(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#
             ));
         } else {
             body.push_str(&format!(

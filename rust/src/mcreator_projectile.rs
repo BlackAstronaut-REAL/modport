@@ -748,7 +748,8 @@ pub fn export_projectiles_to_workspace(
     let bindings=binding_items(&workspace,source_roots,&import_modid,&projectiles);
     let renderers = projectile_renderer_registry(source_roots);
     let target_generator = workspace.get("workspaceSettings").and_then(|value| value.get("currentGenerator"))
-        .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("neoforge-1.21.1");
+        .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("neoforge-1.21.1").to_owned();
+    let target_generator = target_generator.as_str();
 
     let mut report=ProjectileWorkspaceExportReport{
         workspace_file:workspace_file.clone(),discovered:projectiles.len(),exported:0,skipped:0,
