@@ -579,7 +579,7 @@ pub fn scan_legacy_mob_interactions(
     let class_list_pattern = Regex::new(r"(?is)\bList\s*<\s*Class\s*<").unwrap();
     let constructor_pattern = Regex::new(r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(").unwrap();
     for item in equipment {
-        let class_name = simple_name(&item.class_name);
+        let class_name = item.class_name.rsplit(['/', '.', '$']).next().unwrap_or(&item.class_name);
         let Some(class_source) = classes.get(class_name) else { continue };
         let source = &class_source.source;
         let stores_entity_classes = class_list_pattern.is_match(source)

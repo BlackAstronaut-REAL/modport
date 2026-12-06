@@ -1653,7 +1653,9 @@ pub fn port_to_neoforge(
     for item in &mut item_records {
         item.projectile_entity = native_projectile_records.iter()
             .find(|projectile| projectile.bound_items.iter().any(|item_id| item_id == &item.id))
-            .map(|projectile| projectile.id.clone());
+            .map(|projectile| projectile.id.clone())
+            // Only the empty critter cage is thrown; caged items release their mob when used on a block.
+            .filter(|_| !(item.class_name == "CritterCage" && !item.id.ends_with("cageempty")));
     }
     let creative_tab_catalog = CreativeTabCatalog::load(roots);
     let creative_tab_assignments = native_creative_tab_assignments(
@@ -2060,6 +2062,16 @@ pub fn port_to_neoforge(
                         }
                     }
                     Err(error) => warnings.push(format!("Could not emit held item models: {error:#}")),
+                }
+                if let Some(tables) = crate::legacy_cages::scan(&graph.java_files, &target_mod_id) {
+                    match crate::legacy_cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
+                        &native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))).collect::<Vec<_>>()) {
+                        Ok(files) => {
+                            generated_java_files.extend(files);
+                            warnings.push("Critter cages: thrown empty cages capture mobs and caged items release them, replayed from the decompiled EntityCage/CritterCage tables.".to_owned());
+                        }
+                        Err(error) => warnings.push(format!("Could not emit critter cages: {error:#}")),
+                    }
                 }
                 match crate::legacy_enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
                     Ok(files) => {
@@ -4668,6 +4680,7 @@ fn write_native_registries(
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
                 base_class
             } else if let Some(projectile_id) = item.projectile_entity.as_deref()
+                .filter(|_| !(item.class_name == "CritterCage" && !item.id.ends_with("cageempty")))
                 .filter(|projectile_id| projectiles.iter().any(|projectile| projectile.id == *projectile_id))
             {
                 let projectile = projectiles.iter().find(|projectile| projectile.id == projectile_id).unwrap();
