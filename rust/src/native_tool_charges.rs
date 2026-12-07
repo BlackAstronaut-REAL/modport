@@ -264,7 +264,7 @@ pub fn write_native_tool_charge_events_java(
             .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
             .unwrap_or_else(|| material.material.clone());
         format!(
-            "        int {var_name} = charges.getInt(\"{material}\");\\n        if ({var_name} > 0) {{\\n            event.getToolTip().add(Component.literal(\"{display}: \" + {var_name} + \"/{maximum} charges\"));\\n            hasCharges = true;\\n        }}\\n",
+            "        int {var_name} = charges.getInt(\"{material}\");\n        if ({var_name} > 0) {{\n            event.getToolTip().add(Component.literal(\"{display}: \" + {var_name} + \"/{maximum} charges\"));\n            hasCharges = true;\n        }}\n",
             var_name = material.material.replace(|character: char| !character.is_ascii_alphanumeric(), "_"),
             material = java_escape(&material.material),
             display = java_escape(&display),
