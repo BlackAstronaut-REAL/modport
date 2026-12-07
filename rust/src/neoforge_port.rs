@@ -12306,7 +12306,7 @@ mod tests {
             make_block("spawner", "horizontal_directional"),
             make_block("six_way_rod", "directional"),
         ];
-        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
         assert!(generated.contains("BlockStateProperties.HORIZONTAL_FACING"));
         assert!(generated.contains("BlockStateProperties.FACING"));
         assert!(generated.contains("createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder)"));
@@ -12328,7 +12328,7 @@ mod tests {
             warnings: Vec::new(),
         };
         let blocks = vec![make_block("field_grass", "cross"), make_block("field_crop", "crop")];
-        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
         assert_eq!(generated.matches(".noCollission()").count(), 2);
         assert_eq!(generated.matches(".noOcclusion()").count(), 2);
     }
@@ -12349,7 +12349,7 @@ mod tests {
             source_text: String::new(),
             warnings: Vec::new(),
         };
-        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
         assert!(generated.contains("import net.minecraft.world.level.block.state.properties.IntegerProperty;"));
         assert!(generated.contains("IntegerProperty.create(\"amount\", 0, 15)"));
         assert!(generated.contains("builder.add(AMOUNT);"));
@@ -12378,7 +12378,7 @@ mod tests {
             make_block("glass_slab", "slab"),
             make_block("brick_stairs", "stairs"),
         ];
-        let generated = generate_blocks_java("com.example", "example", &blocks, &[]);
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
         for (id, expected) in [
             ("wood_log", "new RotatedPillarBlock("),
             ("oak_fence", "new FenceBlock("),
@@ -12412,7 +12412,7 @@ mod tests {
             source_text: String::new(),
             warnings: Vec::new(),
         };
-        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
         assert!(generated.contains("protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos)"));
         assert!(generated.contains("return 4;"));
         assert!(generated.contains(".lightLevel(state -> 7)"));
@@ -12506,7 +12506,7 @@ mod tests {
             source_text: String::new(),
             warnings: Vec::new(),
         };
-        let generated = generate_blocks_java("com.example", "example", &[block], &[]);
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
         for expected in [
             ".lightLevel(state -> 13)",
             ".friction(0.91F)",
@@ -12551,7 +12551,7 @@ mod tests {
 
         let without_entity = generate_blocks_java(
             "com.example.machine", "machine", &[make_block()], &[]
-        );
+        , &[]);
         assert!(!without_entity.contains("blockentity"));
 
         let entity = NativeBlockEntityPlan {
@@ -12566,7 +12566,7 @@ mod tests {
         };
         let with_entity = generate_blocks_java(
             "com.example.machine", "machine", &[make_block()], &[entity]
-        );
+        , &[]);
         assert!(!with_entity.contains("import com.example.machine.blockentity.*;"));
         assert!(with_entity.contains(
             "new com.example.machine.blockentity.ConvertedRubyMachineBlockEntity"
@@ -12639,7 +12639,7 @@ mod tests {
             make_block("ruby_stairs", "RubyStairs", "stairs"),
         ];
         let generated = write_native_resources(&resources, "shapes", &[], &[], &blocks, &[], &[]).unwrap();
-        let block_java = generate_blocks_java("com.example.shapes", "shapes", &blocks, &[]);
+        let block_java = generate_blocks_java("com.example.shapes", "shapes", &blocks, &[], &[]);
         assert!(block_java.contains("new SlabBlock("));
         assert!(block_java.contains("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(),"));
 
