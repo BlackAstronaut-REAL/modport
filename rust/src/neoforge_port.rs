@@ -2138,6 +2138,14 @@ pub fn port_to_neoforge(
                     Ok((written, skipped)) => warnings.push(format!("Code-defined crafting recipes: {written} converted from GameRegistry calls, {skipped} skipped (unresolved items, spawn eggs or stack variables).")),
                     Err(error) => warnings.push(format!("Could not convert code-defined recipes: {error:#}")),
                 }
+                match crate::legacy_crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
+                    Ok(Some(files)) => {
+                        generated_java_files.extend(files);
+                        warnings.push("Crystal dimension underground: the 4x4 bedrock maze at y=25 and its scattered chests and spawners are regenerated for every new Crystal chunk.".to_owned());
+                    }
+                    Ok(None) => {}
+                    Err(error) => warnings.push(format!("Could not emit the crystal dungeon: {error:#}")),
+                }
                 if let Some(tables) = crate::legacy_cages::scan(&graph.java_files, &target_mod_id) {
                     match crate::legacy_cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
                         &native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))).collect::<Vec<_>>()) {

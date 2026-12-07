@@ -24,6 +24,7 @@ pub mod legacy_code_structures;
 pub mod legacy_skylands;
 pub mod data_layout_121;
 pub mod legacy_cages;
+pub mod legacy_crystal_dungeon;
 pub mod legacy_recipes;
 pub mod legacy_enchant_on_create;
 pub mod legacy_chest_loot;
