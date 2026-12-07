@@ -95,10 +95,14 @@ jobs:
               public static final Item RUBY = new RubyItem();
               public static final Item ROAST = new ItemFoodRoast();
               public static final Item COMBAT_SWORD = new TestMaxHealthSword();
+              public static final Item FORGEFIRE_PICKAXE = new TestForgefirePickaxe();
+              public static final Item REACTIVE_CRYSTAL_RUBY = new Item();
               public static void register() {
                   GameRegistry.registerItem(RUBY, "ruby");
                   GameRegistry.registerItem(ROAST, "roast");
                   GameRegistry.registerItem(COMBAT_SWORD, "combat_sword");
+                  GameRegistry.registerItem(FORGEFIRE_PICKAXE, "forgefirepickaxe");
+                  GameRegistry.registerItem(REACTIVE_CRYSTAL_RUBY, "reactive_crystal_ruby");
               }
           }
           class RubyItem extends Item {
@@ -116,6 +120,12 @@ jobs:
                   super(6, 0.8F, true);
                   setAlwaysEdible();
                   setPotionEffect(new PotionEffect(Potion.getPotionById(10), 120, 1), 0.25F);
+              }
+          }
+          class TestForgefirePickaxe extends ItemPickaxe {
+              public TestForgefirePickaxe() {
+                  super(ToolMaterial.IRON);
+                  setUnlocalizedName("forgefirePickaxe");
               }
           }
           class TestMaxHealthSword extends ItemSword implements IMaxAttack {
@@ -155,8 +165,10 @@ jobs:
               public static final Block RUBY_MACHINE = new BlockRubyMachine();
               public static final Block FALLING_SAND = new FallingSand();
               public static final Block ACID = new AcidFluidBlock("acid", FluidInit.acid, Material.water);
+              public static final Block PICKAXE_CHARGING_TABLE = new BlockPickaxeChargingTable();
               public static void register() {
                   GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
+                  GameRegistry.registerBlock(PICKAXE_CHARGING_TABLE, "pickaxe_charging_table");
                   GameRegistry.registerBlock(RUBY_MACHINE, "ruby_machine");
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
                   GameRegistry.registerBlock(ACID, "acid");
@@ -188,6 +200,12 @@ jobs:
               AcidFluidBlock(String name, Fluid fluid, Material material) { super(name, fluid, material); }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModBlocks.java")
+
+          @'
+          class BlockPickaxeChargingTable extends Block {
+              ItemStack linkedPickaxe = new ItemStack(ModItems.FORGEFIRE_PICKAXE);
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/BlockPickaxeChargingTable.java")
 
           @'
           public class BlockRubyMachine extends Block {
@@ -440,6 +458,18 @@ jobs:
           if (!(Test-Path $statusPath)) { throw "The converter did not write modport/port-status.json." }
           $status = Get-Content -Raw $statusPath | ConvertFrom-Json
           if ($status.converted.items -lt 1) { throw "Smoke port did not register its sample item." }
+          if ($status.converted.tool_charge_systems -lt 1) { throw "Smoke port did not recover the crystal-charged pickaxe system." }
+          $chargeEventsPath = Join-Path $output "src/main/java/com/modport/smoke_mod/combat/ToolChargeEvents.java"
+          if (!(Test-Path $chargeEventsPath)) { throw "Crystal-charged pickaxe event runtime was not generated." }
+          $chargeEvents = Get-Content -Raw $chargeEventsPath
+          if ($chargeEvents -notmatch 'PlayerInteractEvent\.RightClickBlock' -or
+              $chargeEvents -notmatch 'BlockEvent\.BreakEvent' -or
+              $chargeEvents -notmatch 'BlockDropsEvent' -or
+              $chargeEvents -notmatch 'ItemTooltipEvent' -or
+              $chargeEvents -notmatch 'CHARGES_PER_CRYSTAL = 25' -or
+              $chargeEvents -notmatch 'MAX_CHARGES = 250') {
+              throw "Generated crystal-charge runtime is missing charging, gating, ore-drop, tooltip or cap behavior."
+          }
           $combatRoot = Join-Path $output "src/main/java/com/modport/smoke_mod/combat"
           $combatDamage = Join-Path $combatRoot "CombatDamage.java"
           $equipmentDamage = Join-Path $combatRoot "EquipmentDamageReduction.java"
