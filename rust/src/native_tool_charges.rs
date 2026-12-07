@@ -24,6 +24,10 @@ pub struct NativeToolChargePlan {
     pub station_registry_names: Vec<String>,
     pub charges_per_crystal: u32,
     pub maximum_charges_per_material: u32,
+    /// Legacy depleted placeholder that random-ticks back into one of the Starforge ores.
+    pub depleted_ore_registry_name: Option<String>,
+    /// Registered ore block IDs eligible for random replenishment.
+    pub replenishment_ore_registry_names: Vec<String>,
     pub materials: Vec<NativeToolChargeMaterial>,
 }
 
@@ -152,6 +156,25 @@ pub fn discover_native_tool_charge_systems(
         return Vec::new();
     }
 
+    let replenishment_ore_registry_names = materials.iter()
+        .filter_map(|material| {
+            (material.ore_registry_name.is_some() && material.ore_chunk_registry_name.is_some())
+                .then(|| material.ore_registry_name.clone())
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    let depleted_ore_registry_name = blocks.iter().find_map(|block| {
+        let path = compact(registry_path(&block.registry_name));
+        let class = compact(simple_class_name(&block.class_name));
+        ((path == "depletedore" || (path.contains("depletedore") && class.contains("starforgeore"))))
+            .then(|| registry_path(&block.registry_name).to_owned())
+    });
+    let depleted_ore_registry_name = if replenishment_ore_registry_names.is_empty() {
+        None
+    } else {
+        depleted_ore_registry_name
+    };
+
     let mut station_registry_names = stations.iter()
         .map(|station| registry_path(&station.registry_name).to_owned())
         .collect::<Vec<_>>();
@@ -163,6 +186,8 @@ pub fn discover_native_tool_charge_systems(
         station_registry_names,
         charges_per_crystal: 25,
         maximum_charges_per_material: 250,
+        depleted_ore_registry_name,
+        replenishment_ore_registry_names,
         materials,
     }]
 }
@@ -185,11 +210,30 @@ fn java_item_field_name(value: &str) -> String {
     result
 }
 
+fn java_block_field_name(value: &str) -> String {
+    let mut result = String::from("BLOCK_");
+    let mut last_separator = true;
+    for character in registry_path(value).chars() {
+        if character.is_ascii_alphanumeric() {
+            result.push(character.to_ascii_uppercase());
+            last_separator = false;
+        } else if !last_separator {
+            result.push('_');
+            last_separator = true;
+        }
+    }
+    while result.ends_with('_') {
+        result.pop();
+    }
+    result
+}
+
 fn java_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Emit server-authoritative charging, charge-gated ore mining and ore-chunk drops.
+/// Emit server-authoritative charging, charge-gated ore mining, drops and optional
+/// random-tick Starforge depleted-ore replenishment.
 pub fn write_native_tool_charge_events_java(
     output_root: &Path,
     package: &str,
@@ -218,10 +262,43 @@ pub fn write_native_tool_charge_events_java(
         )
     }).collect::<String>();
 
+    let uses_depleted_ore = plan.depleted_ore_registry_name.is_some()
+        && !plan.replenishment_ore_registry_names.is_empty();
     let ore_break_cases = plan.materials.iter().filter_map(|material| {
         let ore = material.ore_registry_name.as_ref()?;
-        material.ore_chunk_registry_name.as_ref()?;
-        Some(format!(r#"        if ("{mod_id}:{ore}".equals(blockId)) {{
+        let chunk = material.ore_chunk_registry_name.as_ref()?;
+        let item_field = java_item_field_name(chunk);
+        if uses_depleted_ore {
+            let depleted_field = java_block_field_name(plan.depleted_ore_registry_name.as_deref()?);
+            Some(format!(r#"        if ("{mod_id}:{ore}".equals(blockId)) {{
+            if (!TOOL_ID.equals(toolId)) {{
+                event.setCanceled(true);
+                player.displayClientMessage(Component.literal("This ore requires the Forgefire Pickaxe."), true);
+                return;
+            }}
+            if (!player.isCreative()) {{
+                int charge = getCharge(player.getMainHandItem(), "{material}");
+                if (charge <= 0) {{
+                    event.setCanceled(true);
+                    player.displayClientMessage(Component.literal("The Forgefire Pickaxe needs {material} charges."), true);
+                    return;
+                }}
+                setCharge(player.getMainHandItem(), "{material}", charge - 1);
+            }}
+            int fortune = player.getMainHandItem().getEnchantmentLevel(
+                player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FORTUNE));
+            int quantity = 1 + (fortune > 0 ? player.level().getRandom().nextInt(fortune + 1) : 0);
+            event.setCanceled(true);
+            player.level().setBlock(event.getPos(), ModBlocks.{depleted_field}.get().defaultBlockState(), 3);
+            player.level().addFreshEntity(new ItemEntity(player.level(),
+                event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
+                new ItemStack(ModItems.{item_field}.get(), quantity)));
+            return;
+        }}
+"#, mod_id=mod_id, ore=java_escape(ore), material=java_escape(&material.material),
+    depleted_field=depleted_field, item_field=item_field))
+        } else {
+            Some(format!(r#"        if ("{mod_id}:{ore}".equals(blockId)) {{
             if (!TOOL_ID.equals(toolId)) {{
                 event.setCanceled(true);
                 player.displayClientMessage(Component.literal("This ore requires the Forgefire Pickaxe."), true);
@@ -239,9 +316,13 @@ pub fn write_native_tool_charge_events_java(
             return;
         }}
 "#, mod_id=mod_id, ore=java_escape(ore), material=java_escape(&material.material)))
+        }
     }).collect::<String>();
 
-    let ore_drop_cases = plan.materials.iter().filter_map(|material| {
+    let ore_drop_cases = if uses_depleted_ore {
+        String::new()
+    } else {
+        plan.materials.iter().filter_map(|material| {
         let ore = material.ore_registry_name.as_ref()?;
         let chunk = material.ore_chunk_registry_name.as_ref()?;
         let item_field = java_item_field_name(chunk);
@@ -256,7 +337,8 @@ pub fn write_native_tool_charge_events_java(
             return;
         }}
 "#, mod_id=mod_id, ore=java_escape(ore), item_field=item_field))
-    }).collect::<String>();
+        }).collect::<String>()
+    };
 
     let tooltip_lines = plan.materials.iter().map(|material| {
         let mut chars = material.material.chars();
@@ -276,6 +358,7 @@ pub fn write_native_tool_charge_events_java(
 
 import {package}.NeoForgeMod;
 import {package}.registry.ModItems;
+import {package}.registry.ModBlocks;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -433,7 +516,8 @@ mod tests {
                 class_name: "BlockPickaxeChargingTable".into(),
                 source_text: "ItemStack pickaxe = new ItemStack(ItemInit.forgeFirePickaxe);".into(),
             },
-            NativeToolChargeBlockInput { registry_name: "lostinfinity:emberium_ore".into(), class_name: "BlockEmberiumOre".into(), source_text: String::new() },
+            NativeToolChargeBlockInput { registry_name: "lostinfinity:emberium_ore".into(), class_name: "BlockStarforgeOre".into(), source_text: String::new() },
+            NativeToolChargeBlockInput { registry_name: "lostinfinity:depleted_ore".into(), class_name: "BlockStarforgeOre".into(), source_text: "new BlockStarforgeOre(\"depleted_ore\", true)".into() },
         ];
         let plans = discover_native_tool_charge_systems(&items, &blocks);
         assert_eq!(plans.len(), 1);
@@ -442,6 +526,8 @@ mod tests {
         assert_eq!(plan.station_registry_names, vec!["pickchargingtable"]);
         assert_eq!(plan.charges_per_crystal, 25);
         assert_eq!(plan.maximum_charges_per_material, 250);
+        assert_eq!(plan.depleted_ore_registry_name.as_deref(), Some("depleted_ore"));
+        assert_eq!(plan.replenishment_ore_registry_names, vec!["emberium_ore"]);
         assert_eq!(plan.materials.len(), 2);
         let emberium = plan.materials.iter().find(|material| material.material == "emberium").unwrap();
         assert_eq!(emberium.ore_registry_name.as_deref(), Some("emberium_ore"));
@@ -479,7 +565,8 @@ mod tests {
                 class_name: "BlockPickaxeChargingTable".into(),
                 source_text: "ItemInit.forgeFirePickaxe".into(),
             },
-            NativeToolChargeBlockInput { registry_name: "lostinfinity:emberium_ore".into(), class_name: "BlockEmberiumOre".into(), source_text: String::new() },
+            NativeToolChargeBlockInput { registry_name: "lostinfinity:emberium_ore".into(), class_name: "BlockStarforgeOre".into(), source_text: String::new() },
+            NativeToolChargeBlockInput { registry_name: "lostinfinity:depleted_ore".into(), class_name: "BlockStarforgeOre".into(), source_text: "new BlockStarforgeOre(\"depleted_ore\", true)".into() },
         ];
         let plan = discover_native_tool_charge_systems(&items, &blocks).remove(0);
         let temp = tempfile::tempdir().unwrap();
@@ -489,6 +576,9 @@ mod tests {
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
         assert!(java.contains("BlockEvent.BreakEvent"));
         assert!(java.contains("BlockDropsEvent"));
+        assert!(java.contains("ModBlocks.BLOCK_DEPLETED_ORE.get().defaultBlockState()"));
+        assert!(java.contains("event.setCanceled(true)"));
+        assert!(java.contains("player.level().addFreshEntity"));
         assert!(java.contains("ItemTooltipEvent"));
         assert!(java.contains("event.getToolTip().add"));
         assert!(java.contains("CHARGES_PER_CRYSTAL = 25"));

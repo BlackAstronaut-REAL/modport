@@ -1867,7 +1867,7 @@ pub fn port_to_neoforge(
         native_health_overlay.as_ref(),
         native_multi_life.as_ref(),
         native_combat.as_ref(),
-        !native_tool_charge_systems.is_empty(),
+        &native_tool_charge_systems,
         &native_entity_model_sources,
         &native_armor_models,
         &legacy_item_actions,
@@ -4597,7 +4597,7 @@ fn write_native_registries(
     health_overlay: Option<&NativeHealthOverlayPlan>,
     multi_life: Option<&NativeMultiLifePlan>,
     native_combat: Option<&NativeCombatPlan>,
-    tool_charge_systems: bool,
+    tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
@@ -4610,7 +4610,10 @@ fn write_native_registries(
     let registry_root = java_base.join("registry");
     fs::create_dir_all(&registry_root)?;
 
-    fs::write(registry_root.join("ModBlocks.java"), generate_blocks_java(package, mod_id, blocks, block_entities))?;
+    fs::write(
+        registry_root.join("ModBlocks.java"),
+        generate_blocks_java(package, mod_id, blocks, block_entities, tool_charge_systems)
+    )?;
     let mut mod_items_java = generate_items_java(
         package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
         native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])
@@ -4854,7 +4857,7 @@ fn write_native_registries(
         || health_overlay.is_some()
         || multi_life.is_some()
         || native_combat.is_some()
-        || tool_charge_systems
+        || !tool_charge_systems.is_empty()
         || item_actions.iter().any(|action| {
             action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
         })
@@ -8862,7 +8865,49 @@ fn generate_blocks_java(
     _mod_id: &str,
     blocks: &[BlockRecord],
     block_entities: &[NativeBlockEntityPlan],
+    tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
 ) -> String {
+    let starforge_replenishment_ore_fields = tool_charge_systems.iter()
+        .filter(|plan| plan.depleted_ore_registry_name.is_some())
+        .flat_map(|plan| plan.replenishment_ore_registry_names.iter())
+        .map(|ore| java_field_name(ore, "BLOCK"))
+        .collect::<BTreeSet<_>>();
+    let has_starforge_depleted_ore = tool_charge_systems.iter().any(|plan| {
+        plan.depleted_ore_registry_name.as_ref().is_some_and(|depleted| {
+            blocks.iter().any(|block| normalized_id(&block.id) == normalized_id(depleted))
+        }) && !plan.replenishment_ore_registry_names.is_empty()
+    });
+    let depleted_ore_ids = tool_charge_systems.iter()
+        .filter_map(|plan| plan.depleted_ore_registry_name.as_deref())
+        .map(normalized_id)
+        .collect::<BTreeSet<_>>();
+    let starforge_random_tick_imports = if has_starforge_depleted_ore {
+        "import net.minecraft.server.level.ServerLevel;\\nimport net.minecraft.util.RandomSource;\\n"
+    } else {
+        ""
+    };
+    let starforge_depleted_class = if has_starforge_depleted_ore && !starforge_replenishment_ore_fields.is_empty() {
+        let ore_fields = starforge_replenishment_ore_fields.iter()
+            .map(|field| format!("ModBlocks.{field}.get()"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(r#"    public static final class StarforgeDepletedOreBlock extends Block {{
+        public StarforgeDepletedOreBlock(BlockBehaviour.Properties properties) {{
+            super(properties.randomTicks());
+        }}
+
+        @Override
+        public void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {{
+            Block[] ores = new Block[] {{ {ore_fields} }};
+            if (ores.length == 0) return;
+            level.setBlock(pos, ores[random.nextInt(ores.length)].defaultBlockState(), 3);
+        }}
+    }}
+
+"#, ore_fields=ore_fields)
+    } else {
+        String::new()
+    };
     let gravity_imports = if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
         "import net.minecraft.util.ColorRGBA;\nimport net.minecraft.world.level.block.ColoredFallingBlock;\n"
     } else {
@@ -8885,6 +8930,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
+{starforge_random_tick_imports}
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -8925,7 +8971,10 @@ public final class ModBlocks {{
         let jump_factor = block.properties.get("jump_factor").and_then(Value::as_f64).map(|value| value.clamp(0.0, 100.0));
         let light = block.properties.get("light_level").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 15.0) as u32;
         let requires_tool = block.properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false);
-        let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false);
+        let is_starforge_depleted_block = depleted_ore_ids.contains(&normalized_id(&block.id))
+            && has_starforge_depleted_ore;
+        let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false)
+            || is_starforge_depleted_block;
         let light_opacity = block.properties.get("light_opacity").and_then(Value::as_i64)
             .map(|value| value.clamp(0, 15));
         let sound = block.properties.get("step_sound").and_then(Value::as_str)
@@ -9081,7 +9130,9 @@ public final class ModBlocks {{
         } else {
             format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
         };
-        let block_factory = if has_gravity {
+        let block_factory = if is_starforge_depleted_block {
+            format!("new StarforgeDepletedOreBlock({properties}){light_opacity_override}")
+        } else if has_gravity {
             format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties}){light_opacity_override}")
         } else {
             match block.shape.as_str() {
@@ -9162,6 +9213,7 @@ public final class ModBlocks {{
             ));
         }
     }
+    body.push_str(&starforge_depleted_class);
     body.push_str(r#"
     private ModBlocks() {}
 
