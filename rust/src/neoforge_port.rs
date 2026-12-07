@@ -8882,7 +8882,7 @@ fn generate_blocks_java(
         .map(normalized_id)
         .collect::<BTreeSet<_>>();
     let starforge_random_tick_imports = if has_starforge_depleted_ore {
-        "import net.minecraft.server.level.ServerLevel;\\nimport net.minecraft.util.RandomSource;\\n"
+        "import net.minecraft.server.level.ServerLevel;\nimport net.minecraft.util.RandomSource;\n"
     } else {
         ""
     };

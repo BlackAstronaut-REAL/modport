@@ -162,17 +162,22 @@ jobs:
           @'
           public class ModBlocks {
               public static final Block RUBY_ORE = new RubyOre();
+              public static final Block DEPLETED_ORE = new DepletedOre();
               public static final Block RUBY_MACHINE = new BlockRubyMachine();
               public static final Block FALLING_SAND = new FallingSand();
               public static final Block ACID = new AcidFluidBlock("acid", FluidInit.acid, Material.water);
               public static final Block PICKAXE_CHARGING_TABLE = new BlockPickaxeChargingTable();
               public static void register() {
                   GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
+                  GameRegistry.registerBlock(DEPLETED_ORE, "depleted_ore");
                   GameRegistry.registerBlock(PICKAXE_CHARGING_TABLE, "pickaxe_charging_table");
                   GameRegistry.registerBlock(RUBY_MACHINE, "ruby_machine");
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
                   GameRegistry.registerBlock(ACID, "acid");
               }
+          }
+          class DepletedOre extends Block {
+              public DepletedOre() { }
           }
           class RubyOre extends Block {
               public RubyOre() {
@@ -467,8 +472,16 @@ jobs:
               $chargeEvents -notmatch 'BlockDropsEvent' -or
               $chargeEvents -notmatch 'ItemTooltipEvent' -or
               $chargeEvents -notmatch 'CHARGES_PER_CRYSTAL = 25' -or
-              $chargeEvents -notmatch 'MAX_CHARGES = 250') {
-              throw "Generated crystal-charge runtime is missing charging, gating, ore-drop, tooltip or cap behavior."
+              $chargeEvents -notmatch 'MAX_CHARGES = 250' -or
+              $chargeEvents -notmatch 'ModBlocks\.BLOCK_DEPLETED_ORE' -or
+              $chargeEvents -notmatch 'level\(\)\.addFreshEntity') {
+              throw "Generated crystal-charge runtime is missing charging, gating, depleted-ore replacement, ore drops, tooltip or cap behavior."
+          }
+          $generatedBlockRegistry = Get-Content -Raw (Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java")
+          if ($generatedBlockRegistry -notmatch 'StarforgeDepletedOreBlock' -or
+              $generatedBlockRegistry -notmatch 'void randomTick\(BlockState state, ServerLevel level, BlockPos pos, RandomSource random\)' -or
+              $generatedBlockRegistry -notmatch 'BLOCK_RUBY_ORE\.get\(\)') {
+              throw "Depleted Starforge ore is missing its random-tick replenishment into a registered ore."
           }
           $combatRoot = Join-Path $output "src/main/java/com/modport/smoke_mod/combat"
           $combatDamage = Join-Path $combatRoot "CombatDamage.java"
