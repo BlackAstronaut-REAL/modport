@@ -23,6 +23,8 @@ pub struct LegacyHeldItemPlan {
     pub use_sound_volume: f32,
     pub use_sound_pitch: f32,
     pub cooldown_ticks: u32,
+    /// The legacy use hook only activates while the durability bar is hidden.
+    pub use_requires_bar_hidden: bool,
     pub effect_field: Option<String>,
     pub effect_duration_ticks: u32,
     pub effect_amplifier: u32,
@@ -136,6 +138,9 @@ fn source_held_plan(
     let use_body = method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
     let use_sound = sound_call(&use_body);
+    let use_requires_bar_hidden = Regex::new(
+        r"(?is)!\\s*(?:this\\s*\\.\\s*)?showDurabilityBar\\s*\\("
+    ).ok()?.is_match(&use_body);
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok()?.captures(&use_body).and_then(|capture| {
             let field = capture.get(1)?.as_str().to_owned();
@@ -176,6 +181,7 @@ fn source_held_plan(
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
+        use_requires_bar_hidden,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -364,6 +370,7 @@ fn compiled_held_plan(
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         cooldown_ticks,
+        use_requires_bar_hidden: false,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -620,8 +627,13 @@ pub fn generate_held_item_java(
         pitch=plan.held_sound_pitch
     )).unwrap_or_default();
 
-    let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some() || plan.cooldown_ticks > 0;
+    let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some() || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden;
     let use_method = if has_use {
+        let activation_guard = if plan.use_requires_bar_hidden {
+            " && !this.isBarVisible(stack)"
+        } else {
+            ""
+        };
         let sound_call = plan.use_sound_id.as_ref().map(|sound| format!(
             "            level.playSound(null, player.blockPosition(), ModEntities.{}.get(), SoundSource.{}, {}F, {}F);\n",
             sound_field_name(sound), plan.use_sound_category, plan.use_sound_volume, plan.use_sound_pitch
@@ -634,14 +646,14 @@ pub fn generate_held_item_java(
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
-        if (!player.getCooldowns().isOnCooldown(this)) {{
+        if (!player.getCooldowns().isOnCooldown(this){activation_guard}) {{
             player.getCooldowns().addCooldown(this, {cooldown});
             if (!level.isClientSide()) {{
 {sound_call}{effect_call}            }}
         }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
-"#, cooldown=plan.cooldown_ticks, sound_call=sound_call, effect_call=effect_call)
+"#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard, sound_call=sound_call, effect_call=effect_call)
     } else { String::new() };
 
     let lore_method = if lore.is_empty() {
@@ -811,6 +823,9 @@ mod tests {
         assert_eq!(plan.effect_field.as_deref(), Some("UNLEASHING"));
         assert_eq!(plan.effect_duration_ticks, 400);
         assert_eq!(plan.effect_amplifier, 3);
+        assert!(plan.use_requires_bar_hidden);
+        let generated = generate_held_item_java("com.example", "HeldItemEnergeticHeart", &plan, &[]);
+        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack))"));
     }
 
     #[test]
