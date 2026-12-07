@@ -1477,6 +1477,15 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
                 abstract_classes.insert(class);
             }
         }
+        // Legacy registries commonly register a bare `new Item()` instance
+        // without declaring a custom subclass. It still needs a source anchor
+        // and an Item superclass entry so registry discovery can emit it.
+        for (_, class, _) in source_constructor_assignments(&text) {
+            if class == "Item" && !class_paths.contains_key("Item") {
+                class_paths.insert("Item".to_owned(), path.clone());
+                class_parents.insert("Item".to_owned(), "Object".to_owned());
+            }
+        }
         texts.push(text);
     }
 
@@ -2170,6 +2179,26 @@ mod equipment_discovery_tests {
         assert_eq!(found.len(),2);
         assert!(found.iter().any(|source| source.class_name == "ExampleSword" && source.element_type == "tool" && source.tool_type.as_deref() == Some("Sword") && source.registry_name == "iron_sword"));
         assert!(found.iter().any(|source| source.class_name == "CrystalItem" && source.element_type == "item" && source.registry_name == "crystal"));
+    }
+
+    #[test]
+    fn discovers_directly_registered_vanilla_item_instances() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("ModItems.java"), r#"
+            public class ModItems {
+                public static final Item REACTIVE_CRYSTAL = new Item();
+                public static void register() {
+                    GameRegistry.registerItem(REACTIVE_CRYSTAL, "reactive_crystal_ruby");
+                }
+            }
+        "#).unwrap();
+
+        let found = discover_equipment_sources(&[root.to_path_buf()]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].class_name, "Item");
+        assert_eq!(found[0].element_type, "item");
+        assert_eq!(found[0].registry_name, "reactive_crystal_ruby");
     }
 
     #[test]
