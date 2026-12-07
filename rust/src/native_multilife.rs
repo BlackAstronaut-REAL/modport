@@ -363,7 +363,9 @@ mod tests {
             java_files: BTreeMap::from([("DeviantMob".to_owned(), child_path)]),
             ..Default::default()
         };
-        let plan = discover_multi_life_entities(&graph, &[mock_entity("EntityMultipleLives")])
+        let mut entity = mock_entity("EntityMultipleLives");
+        entity.class_name = "DeviantMob".to_owned();
+        let plan = discover_multi_life_entities(&graph, &[entity])
             .expect("the unresolved multiple-lives superclass should still be recognized");
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 7);

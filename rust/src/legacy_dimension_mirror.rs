@@ -437,7 +437,7 @@ public final class LegacyDimensionMirrorHandler {{
         if (overworld == null) return;
         ChunkPos pos = chunk.getPos();
         // Do not synchronously request Overworld chunks from the ChunkEvent.Load callback.
-        level.getServer().tell(() -> mirrorChunk(level, overworld, pos, spec));
+        level.getServer().execute(() -> mirrorChunk(level, overworld, pos, spec));
     }}
 
     private static boolean isEntirelyAir(ChunkAccess chunk) {{

@@ -696,7 +696,7 @@ pub fn generate_held_item_events_java(
     let mut imports = String::new();
     imports.push_str("import net.neoforged.neoforge.event.tick.EntityTickEvent;\n");
     if !effect_ticks.is_empty() {
-        imports.push_str(&format!("import {package}.registry.ModEffects;\nimport {package}.registry.ModEntities;\nimport {package}.registry.ModEntities;\n"));
+        imports.push_str(&format!("import {package}.registry.ModEffects;\nimport {package}.registry.ModEntities;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.minecraft.world.level.Level;\nimport net.minecraft.sounds.SoundSource;\n");
         for effect in effect_ticks {
             let class_name = format!("ConvertedProjectile{}", java_type_name(&effect.projectile_class_name));

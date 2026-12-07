@@ -8281,7 +8281,8 @@ mod tests {
         let java = generate_item_mode_toggle_java("com.example", "example", &[rule.clone()]);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("player.isShiftKeyDown()"));
-        assert!(java.contains("tag.putBoolean(rule.tag(), !tag.getBoolean(rule.tag()))"));
+        assert!(java.contains("boolean nextMode = !tag.getBoolean(rule.tag())"));
+        assert!(java.contains("tag.putBoolean(rule.tag(), nextMode)"));
         assert!(java.contains("CustomData.of(tag)"));
         assert!(java.contains("cane_of_venoms"));
         rule.mode_toggle_tag = None;

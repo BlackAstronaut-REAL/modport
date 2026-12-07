@@ -341,7 +341,7 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
 
     let mut output = Vec::new();
     for (class,superclass) in &parents {
-        if abstract_classes.contains(class) || !is_projectile_super(superclass,&parents,0) {
+        if abstract_classes.contains(class) {
             continue;
         }
         let registered = registry_names.get(class).cloned().filter(|value|!value.trim().is_empty());

@@ -834,7 +834,7 @@ mod workspace_export_tests {
         assert_eq!(descriptor["mod_elements"][0]["registry_name"], "stone_from_dirt");
         assert_eq!(descriptor["mod_elements"][0]["path"], "~/demo/Recipes");
         assert!(workspace_root.join("elements/StoneFromDirtRecipe.mod.json").is_file());
-        assert!(workspace_root.join("src/main/resources/data/converted/recipes/stone_from_dirt.json").is_file());
+        assert!(workspace_root.join("src/main/resources/data/converted/recipe/stone_from_dirt.json").is_file());
     }
 }
 
