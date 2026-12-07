@@ -6,6 +6,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Default)]
 pub struct NativePlayerLifePlan {
     pub life_vessel_item: Option<String>,
+    pub pickle_item: Option<String>,
     pub blightcyst_piece_ids: Vec<String>,
     pub bionic_veggitron_piece_ids: Vec<String>,
     pub pickle_man_entity: Option<String>,
@@ -35,12 +36,15 @@ pub fn discover_player_life_plan(
             lower == "lifevessel" || lower == "life_vessel"
         })
         .cloned();
+    let pickle_item = item_registry_names.iter()
+        .find(|id| path_id(id).eq_ignore_ascii_case("pickle"))
+        .cloned();
 
     let mut blightcyst = BTreeSet::new();
     let mut bionic = BTreeSet::new();
     for (prefix, pieces) in armor_sets {
         let lower = prefix.to_ascii_lowercase();
-        if lower.contains("blightcyst") {
+        if lower.contains("blightcyst") && !lower.contains("prime") {
             blightcyst.extend(pieces.iter().cloned());
         }
         if lower.contains("bionic") && lower.contains("veggitron") {
@@ -48,7 +52,10 @@ pub fn discover_player_life_plan(
         }
     }
     for id in item_registry_names {
-        if is_armor_piece_id(id, "blightcyst") { blightcyst.insert(id.clone()); }
+        let lower = path_id(id).to_ascii_lowercase();
+        if !lower.contains("prime") && is_armor_piece_id(id, "blightcyst") {
+            blightcyst.insert(id.clone());
+        }
         if is_armor_piece_id(id, "bionicveggitron") || is_armor_piece_id(id, "bionic_veggitron") {
             bionic.insert(id.clone());
         }
@@ -63,6 +70,7 @@ pub fn discover_player_life_plan(
 
     NativePlayerLifePlan {
         life_vessel_item,
+        pickle_item,
         blightcyst_piece_ids: blightcyst.into_iter().collect(),
         bionic_veggitron_piece_ids: bionic.into_iter().collect(),
         pickle_man_entity,
@@ -98,6 +106,9 @@ pub fn generate_player_life_events_java(
         .map(|id| resource_location_expression(id, mod_id))
         .unwrap_or_else(|| "null".to_owned());
     let blightcyst = resource_set_expression(&plan.blightcyst_piece_ids, mod_id);
+    let pickle_item = plan.pickle_item.as_deref()
+        .map(|id| resource_location_expression(id, mod_id))
+        .unwrap_or_else(|| "null".to_owned());
     let bionic = resource_set_expression(&plan.bionic_veggitron_piece_ids, mod_id);
     let pickle_man = plan.pickle_man_entity.as_deref()
         .map(|id| resource_location_expression(id, mod_id))
@@ -144,6 +155,7 @@ public final class PlayerLifeEvents {{
     private static final String BLIGHTCYST_STORED_DAMAGE_KEY = "modport_blightcyst_stored_damage";
     private static final String BIONIC_MINION_OWNER_KEY = "modport_bionic_veggitron_owner";
     private static final ResourceLocation LIFE_VESSEL_ITEM = {life_vessel};
+    private static final ResourceLocation PICKLE_ITEM = {pickle_item};
     private static final ResourceLocation PICKLE_MAN_TYPE = {pickle_man};
     private static final Set<ResourceLocation> BLIGHTCYST_PIECES = {blightcyst};
     private static final Set<ResourceLocation> BIONIC_VEGGITRON_PIECES = {bionic};
@@ -163,7 +175,8 @@ public final class PlayerLifeEvents {{
 
     public static void grantExtraLives(Player player, int amount) {{
         if (amount <= 0) return;
-        setExtraLives(player, Math.min(Integer.MAX_VALUE, getExtraLives(player) + amount));
+        long total = (long)getExtraLives(player) + (long)amount;
+        setExtraLives(player, (int)Math.min(Integer.MAX_VALUE, total));
     }}
 
     private static boolean isItem(ItemStack stack, ResourceLocation id) {{
@@ -233,13 +246,19 @@ public final class PlayerLifeEvents {{
             player.getPersistentData().putFloat(BLIGHTCYST_STORED_DAMAGE_KEY, remaining);
         }} else {{
             float penalty = Math.max(1.0F, player.getMaxHealth() * 0.25F);
-            CombatDamage.dealTrueDamage(player, player, penalty, List.of("blightcyst_empty_storage_penalty"));
+            dealDirectTrueDamage(player, penalty);
         }}
     }}
 
     private static boolean isTrueDamage(DamageSource source) {{
         ResourceLocation id = BuiltInRegistries.DAMAGE_TYPE.getKey(source.type().value());
-        return TRUE_DAMAGE_TYPE.equals(id);
+        return TRUE_DAMAGE_TYPE.equals(id)
+            || (id != null && id.getNamespace().equals("minecraft") && id.getPath().equals("magic"));
+    }}
+
+    private static void dealDirectTrueDamage(LivingEntity target, float amount) {{
+        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) return;
+        target.hurt(target.damageSources().magic(), amount);
     }}
 
     private static Mob findOwnedPickleMan(Player owner) {{
@@ -252,8 +271,20 @@ public final class PlayerLifeEvents {{
         return null;
     }}
 
+    private static boolean consumeSpacePickle(Player owner) {{
+        if (PICKLE_ITEM == null) return false;
+        for (ItemStack stack : owner.getInventory().items) {{
+            if (isItem(stack, PICKLE_ITEM)) {{ stack.shrink(1); return true; }}
+        }}
+        for (ItemStack stack : owner.getInventory().offhand) {{
+            if (isItem(stack, PICKLE_ITEM)) {{ stack.shrink(1); return true; }}
+        }}
+        return false;
+    }}
+
     private static void summonPickleMan(Player owner) {{
-        if (PICKLE_MAN_TYPE == null || !(owner.level() instanceof ServerLevel level)) return;
+        if (PICKLE_MAN_TYPE == null || !(owner.level() instanceof ServerLevel level)
+            || !consumeSpacePickle(owner)) return;
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(PICKLE_MAN_TYPE);
         if (type == null) return;
         Entity minion = type.create(level);
@@ -287,9 +318,7 @@ public final class PlayerLifeEvents {{
             double dz = target.getZ() - player.getZ();
             double distance = Math.max(0.001D, Math.sqrt(dx * dx + dz * dz));
             target.push(dx / distance * 2.5D, 0.75D, dz / distance * 2.5D);
-            CombatDamage.dealTrueDamage(
-                player, target, target.getMaxHealth() * 0.70F, List.of("life_vessel_burst")
-            );
+            dealDirectTrueDamage(target, target.getMaxHealth() * 0.70F);
         }}
         player.displayClientMessage(Component.literal("Life Vessel discharged"), true);
     }}
@@ -388,7 +417,7 @@ public final class PlayerLifeEvents {{
         if (player.level().isClientSide || !isLifeVessel(event.getItemStack())
             || !(event.getTarget() instanceof Player target)) return;
         if (bindLifeVessel(player, target)) {{
-            activateLifeVessel(player);
+            player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
         }}
@@ -467,6 +496,7 @@ mod tests {
     fn discovers_life_vessel_armor_sets_and_pickle_man_by_registry_ids() {
         let items = vec![
             "lostinfinity:lifevessel".to_owned(),
+            "lostinfinity:pickle".to_owned(),
             "lostinfinity:blightcyst_helmet".to_owned(),
             "lostinfinity:blightcyst_chestplate".to_owned(),
             "lostinfinity:bionicveggitron_helmet".to_owned(),
@@ -485,6 +515,7 @@ mod tests {
         let entities = vec!["lostinfinity:pickle_man".to_owned()];
         let plan = discover_player_life_plan(&items, &armor_sets, &entities);
         assert_eq!(plan.life_vessel_item.as_deref(), Some("lostinfinity:lifevessel"));
+        assert_eq!(plan.pickle_item.as_deref(), Some("lostinfinity:pickle"));
         assert_eq!(plan.blightcyst_piece_ids.len(), 4);
         assert_eq!(plan.bionic_veggitron_piece_ids.len(), 4);
         assert_eq!(plan.pickle_man_entity.as_deref(), Some("lostinfinity:pickle_man"));
@@ -494,6 +525,7 @@ mod tests {
     fn generated_runtime_covers_player_lives_vessel_and_first_two_armor_sets() {
         let plan = NativePlayerLifePlan {
             life_vessel_item: Some("lostinfinity:lifevessel".to_owned()),
+            pickle_item: Some("lostinfinity:pickle".to_owned()),
             blightcyst_piece_ids: vec![
                 "lostinfinity:blightcyst_helmet".to_owned(),
                 "lostinfinity:blightcyst_chestplate".to_owned(),
@@ -521,6 +553,7 @@ mod tests {
         assert!(java.contains("reduction += 0.25F"));
         assert!(java.contains("reduction += 0.07F"));
         assert!(java.contains("BIONIC_MINION_OWNER_KEY"));
+        assert!(java.contains("consumeSpacePickle(owner)"));
         assert!(java.contains("summonPickleMan"));
     }
 }

@@ -2364,6 +2364,12 @@ pub fn port_to_neoforge(
         );
     }
 
+    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_item.is_none() {
+        warnings.push(
+            "Bionic Veggitron armor was recovered, but no registered Space Pickle item ID was found; Pickle Man minions will not be summoned.".to_owned()
+        );
+    }
+
 if !legacy_potion_effects.is_empty() {
         let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
             output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
