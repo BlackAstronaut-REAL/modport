@@ -251,7 +251,7 @@ public final class PlayerLifeEvents {{
     }}
 
     private static boolean isTrueDamage(DamageSource source) {{
-        ResourceLocation id = BuiltInRegistries.DAMAGE_TYPE.getKey(source.type().value());
+        ResourceLocation id = source.typeHolder().unwrapKey().map(ResourceKey::location).orElse(null);
         return TRUE_DAMAGE_TYPE.equals(id)
             || (id != null && id.getNamespace().equals("minecraft") && id.getPath().equals("magic"));
     }}
@@ -283,12 +283,11 @@ public final class PlayerLifeEvents {{
     }}
 
     private static void summonPickleMan(Player owner) {{
-        if (PICKLE_MAN_TYPE == null || !(owner.level() instanceof ServerLevel level)
-            || !consumeSpacePickle(owner)) return;
+        if (PICKLE_MAN_TYPE == null || !(owner.level() instanceof ServerLevel level)) return;
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(PICKLE_MAN_TYPE);
         if (type == null) return;
         Entity minion = type.create(level);
-        if (minion == null) return;
+        if (minion == null || !consumeSpacePickle(owner)) return;
         minion.moveTo(owner.getX() + 1.0D, owner.getY(), owner.getZ(), owner.getYRot(), 0.0F);
         minion.getPersistentData().putUUID(BIONIC_MINION_OWNER_KEY, owner.getUUID());
         level.addFreshEntity(minion);
@@ -552,6 +551,7 @@ mod tests {
         assert!(java.contains("actualDamage * 0.25F"));
         assert!(java.contains("reduction += 0.25F"));
         assert!(java.contains("reduction += 0.07F"));
+        assert!(java.contains("source.typeHolder().unwrapKey()"));
         assert!(java.contains("BIONIC_MINION_OWNER_KEY"));
         assert!(java.contains("consumeSpacePickle(owner)"));
         assert!(java.contains("summonPickleMan"));
