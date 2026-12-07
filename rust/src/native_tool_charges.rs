@@ -288,12 +288,9 @@ pub fn write_native_tool_charge_events_java(
             event.setCanceled(true);
             player.level().setBlock(event.getPos(), ModBlocks.{depleted_field}.get().defaultBlockState(), 3);
             if (!player.isCreative()) {{
-                int fortune = player.getMainHandItem().getEnchantmentLevel(
-                    player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FORTUNE));
-                int quantity = 1 + (fortune > 0 ? player.level().getRandom().nextInt(fortune + 1) : 0);
                 player.level().addFreshEntity(new ItemEntity(player.level(),
                     event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
-                    new ItemStack(ModItems.{item_field}.get(), quantity)));
+                    new ItemStack(ModItems.{item_field}.get(), 1)));
             }}
             return;
         }}
@@ -330,12 +327,9 @@ pub fn write_native_tool_charge_events_java(
         let item_field = java_item_field_name(chunk);
         Some(format!(r#"        if (TOOL_ID.equals(toolId) && "{mod_id}:{ore}".equals(blockId)) {{
             event.getDrops().clear();
-            int fortune = event.getTool().getEnchantmentLevel(
-                event.getLevel().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FORTUNE));
-            int quantity = 1 + (fortune > 0 ? event.getLevel().getRandom().nextInt(fortune + 1) : 0);
             event.getDrops().add(new ItemEntity(event.getLevel(),
                 event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
-                new ItemStack(ModItems.{item_field}.get(), quantity)));
+                new ItemStack(ModItems.{item_field}.get(), 1)));
             return;
         }}
 "#, mod_id=mod_id, ore=java_escape(ore), item_field=item_field))
@@ -588,6 +582,7 @@ mod tests {
         assert!(java.contains("crystal.shrink(1)"));
         assert!(java.contains("setCharge(player.getMainHandItem(), \"emberium\", charge - 1)"));
         assert!(java.contains("ModItems.ITEM_EMBERIUM.get()"));
-        assert!(java.contains("Enchantments.FORTUNE"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_EMBERIUM.get(), 1)"));
+        assert!(!java.contains("Enchantments.FORTUNE"));
     }
 }
