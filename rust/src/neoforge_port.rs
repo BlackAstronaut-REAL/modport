@@ -7673,6 +7673,20 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
             "EntityAIAttackOnCollide" | "EntityAIAttackMelee" | "MeleeAttackGoal" =>
                 Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", speed(0, 1.0))),
+            "EntityAIMoveThroughVillage" | "MoveThroughVillageGoal" =>
+                Some(format!(
+                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveThroughVillageGoal(this, {:?}D, {}, 4, () -> false) : new {g}.RandomLookAroundGoal(this)",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0)),
+            "EntityAIMoveIndoors" | "MoveIndoorsGoal" =>
+                Some(format!(
+                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveIndoorsGoal(this) : new {g}.RandomLookAroundGoal(this)")),
+            "EntityAITempt" | "TemptGoal" if task.args.iter().any(|arg| arg.starts_with("field_")) => {
+                let item = task.args.iter().find(|arg| arg.starts_with("field_"))
+                    .and_then(|field| crate::legacy_recipes::vanilla_item_for_field(field));
+                item.map(|item| format!(
+                    "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{item}\"))), {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0))
+            }
             "EntityAIOpenDoor" | "OpenDoorGoal" =>
                 Some(format!("new {g}.OpenDoorGoal(this, true)")),
             "EntityAIMoveTowardsRestriction" | "MoveTowardsRestrictionGoal" =>
