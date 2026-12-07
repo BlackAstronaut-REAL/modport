@@ -26,6 +26,7 @@ use crate::legacy_item_actions::{
     scan_legacy_block_actions, scan_legacy_item_actions, LegacyBlockActionPlan,
     LegacyItemActionPlan, LegacyTeleportRoute,
 };
+use crate::legacy_held_items::{LegacyEffectTickPlan, LegacyHeldItemPlan};
 use crate::legacy_mob_interactions::{
     scan_legacy_mob_interactions, scan_legacy_specific_block_interactions,
     LegacyDeviantEntityInput, LegacyMobInteractionReport,
@@ -241,6 +242,8 @@ pub struct NeoForgePortReport {
     pub projectiles: Vec<String>,
     pub native_projectiles: Vec<NativeProjectilePlan>,
     pub legacy_item_actions: Vec<LegacyItemActionPlan>,
+    pub legacy_held_items: Vec<LegacyHeldItemPlan>,
+    pub legacy_effect_ticks: Vec<LegacyEffectTickPlan>,
     pub legacy_block_actions: Vec<LegacyBlockActionPlan>,
     pub legacy_mob_interactions: LegacyMobInteractionReport,
     pub resource_files_copied: usize,
@@ -1703,6 +1706,47 @@ pub fn port_to_neoforge(
             ));
         }
     }
+    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
+    let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
+        .filter(|effect| !effect.field_name.trim().is_empty())
+        .map(|effect| effect.field_name.clone())
+        .collect();
+    let mut legacy_held_items = crate::legacy_held_items::scan_legacy_held_items(
+        roots, &equipment, &legacy_effect_fields
+    );
+    legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
+    if !legacy_held_items.is_empty() {
+        warnings.push(format!(
+            "Recovered {} registered IHeldTick item behavior(s), including {} held-item sound(s) and {} use-triggered sound/effect action(s).",
+            legacy_held_items.len(),
+            legacy_held_items.iter().filter(|plan| plan.held_sound_id.is_some()).count(),
+            legacy_held_items.iter().filter(|plan| plan.use_sound_id.is_some() || plan.effect_field.is_some()).count()
+        ));
+        warnings.extend(legacy_held_items.iter().flat_map(|plan| plan.warnings.iter().cloned()));
+    }
+    let available_projectiles: BTreeMap<String, String> = native_projectile_records.iter()
+        .map(|projectile| (projectile.class_name.clone(), projectile.id.clone()))
+        .collect();
+    let legacy_effect_ticks = crate::legacy_held_items::scan_legacy_effect_tick_runtime(
+        roots, &legacy_effect_fields, &available_projectiles
+    );
+    if !legacy_effect_ticks.is_empty() {
+        warnings.push(format!(
+            "Recovered {} potion-driven projectile tick runtime(s), including escalating burst cadence and source-linked projectiles.",
+            legacy_effect_ticks.len()
+        ));
+        warnings.extend(legacy_effect_ticks.iter().flat_map(|plan| plan.warnings.iter().cloned()));
+    }
+    for item in &legacy_held_items {
+        if let Some(effect) = item.effect_field.as_ref() {
+            if !legacy_effect_ticks.iter().any(|runtime| &runtime.effect_field == effect) {
+                warnings.push(format!(
+                    "Item '{}' applies effect '{}', but its periodic living-tick handler was not recovered from the available sources.",
+                    item.registry_name, effect
+                ));
+            }
+        }
+    }
     let legacy_item_actions = scan_legacy_item_actions(
         roots, &equipment, &source_mod_id, &target_mod_id
     );
@@ -1798,6 +1842,8 @@ pub fn port_to_neoforge(
         &legacy_item_actions,
         &legacy_block_actions,
         &legacy_mob_interactions,
+        &legacy_held_items,
+        &legacy_effect_ticks,
     )?;
     if let Some(life) = native_multi_life.as_ref() {
         generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
@@ -2232,7 +2278,6 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
     if !legacy_potion_effects.is_empty() {
         let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
             output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
@@ -2543,6 +2588,8 @@ pub fn port_to_neoforge(
         projectiles,
         native_projectiles,
         legacy_item_actions,
+        legacy_held_items,
+        legacy_effect_ticks,
         legacy_block_actions,
         legacy_mob_interactions,
         resource_files_copied,
@@ -2604,6 +2651,8 @@ pub fn port_to_neoforge(
             "multi_life_entity_types": report.multi_life.as_ref().map_or(0, |life| life.entities.len()),
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
+            "held_item_behavior_hooks": report.legacy_held_items.len(),
+            "potion_tick_runtimes": report.legacy_effect_ticks.len(),
             "recipes": report.native_recipes.generated.len(),
             "custom_machine_recipes": report.machine_recipes.len(),
             "runtime_machine_recipes": report.machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count(),
@@ -4389,16 +4438,33 @@ fn write_native_registries(
     item_actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
     mob_interactions: &LegacyMobInteractionReport,
+    held_items: &[LegacyHeldItemPlan],
+    effect_ticks: &[LegacyEffectTickPlan],
 ) -> Result<Vec<String>> {
     let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
     let registry_root = java_base.join("registry");
     fs::create_dir_all(&registry_root)?;
 
     fs::write(registry_root.join("ModBlocks.java"), generate_blocks_java(package, mod_id, blocks, block_entities))?;
-    fs::write(registry_root.join("ModItems.java"), generate_items_java(
+    let mut mod_items_java = generate_items_java(
         package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
         native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])
-    ))?;
+    );
+    for plan in held_items {
+        let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
+        let field = java_field_name(&item.id, "ITEM");
+        let Some(previous) = mod_items_java.lines()
+            .find(|line| line.contains(&format!(" {field} = ")))
+            .map(str::to_owned) else { continue };
+        let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+        let replacement = format!(
+            "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));",
+            id = item.id,
+            properties = item_properties_java(item)
+        );
+        mod_items_java = mod_items_java.replacen(&previous, &replacement, 1);
+    }
+    fs::write(registry_root.join("ModItems.java"), mod_items_java)?;
 
     let mut generated = vec![
         format!("src/main/java/{}/registry/ModBlocks.java", package.replace('.', "/")),
@@ -4536,7 +4602,14 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/client/ModArmorModels.java", package.replace('.', "/")));
     }
 
-    if !entities.is_empty() || !projectiles.is_empty() {
+    let mut additional_sound_ids = BTreeSet::<String>::new();
+    for plan in held_items {
+        additional_sound_ids.extend(plan.held_sound_id.iter().cloned());
+        additional_sound_ids.extend(plan.use_sound_id.iter().cloned());
+    }
+    additional_sound_ids.extend(effect_ticks.iter().map(|plan| plan.burst_sound_id.clone()));
+
+    if !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty() {
         let entity_root = java_base.join("entity");
         let client_root = java_base.join("client");
         fs::create_dir_all(&entity_root)?;
@@ -4544,7 +4617,7 @@ fn write_native_registries(
 
         fs::write(
             registry_root.join("ModEntities.java"),
-            generate_entities_java(package, mod_id, entities, projectiles, raw_cube_pickups)
+            generate_entities_java(package, mod_id, entities, projectiles, raw_cube_pickups, &additional_sound_ids)
         )?;
         fs::write(registry_root.join("LegacySounds.java"), crate::legacy_sounds::legacy_sounds_java(package))?;
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
@@ -4609,6 +4682,8 @@ fn write_native_registries(
     if !armors.is_empty()
         || !entities.is_empty()
         || !projectiles.is_empty()
+        || !held_items.is_empty()
+        || !effect_ticks.is_empty()
         || !active_block_entities.is_empty()
         || !fluids.is_empty()
         || health_overlay.is_some()
@@ -4632,17 +4707,20 @@ fn write_native_registries(
             mod_id,
             !armors.is_empty(),
             !entities.is_empty(),
-            !entities.is_empty() || !projectiles.is_empty(),
+            !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty(),
             !active_block_entities.is_empty(),
             !guis.is_empty(),
             !fluids.is_empty(),
             multi_life.is_some(),
             native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
+            !held_items.is_empty() || !effect_ticks.is_empty(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
 
     let has_generated_item_classes = !raw_cube_pickups.is_empty()
+        || !held_items.is_empty()
+        || !effect_ticks.is_empty()
         || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
         || tools.iter().any(|tool| !tool.lore.is_empty())
         || item_actions.iter().any(|action| !action.use_routes.is_empty())
@@ -4651,6 +4729,27 @@ fn write_native_registries(
     if has_generated_item_classes {
         let item_root = java_base.join("item");
         fs::create_dir_all(&item_root)?;
+
+        if !held_items.is_empty() || !effect_ticks.is_empty() {
+            if !held_items.is_empty() {
+                fs::write(item_root.join("LegacyHeldItem.java"), crate::legacy_held_items::generate_held_item_interface_java(package))?;
+                generated.push(format!("src/main/java/{}/item/LegacyHeldItem.java", package.replace('.', "/")));
+            }
+            fs::write(
+                item_root.join("LegacyHeldItemEvents.java"),
+                crate::legacy_held_items::generate_held_item_events_java(package, held_items, effect_ticks)
+            )?;
+            generated.push(format!("src/main/java/{}/item/LegacyHeldItemEvents.java", package.replace('.', "/")));
+            for plan in held_items {
+                let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
+                let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+                fs::write(
+                    item_root.join(format!("{class_name}.java")),
+                    crate::legacy_held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
+                )?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
 
         if let Some(pickup) = raw_cube_pickups.first() {
             let entity = entities.iter().find(|entity| normalized_id(&entity.registry_name) == pickup.entity_registry_name)
@@ -4665,6 +4764,7 @@ fn write_native_registries(
 
         for item in items.iter().filter(|item| {
             !raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id))
+                && !held_items.iter().any(|plan| plan.registry_name == item.id)
                 && (!item.lore.is_empty() || item.projectile_entity.is_some()
                 || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
                 || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
@@ -6946,6 +7046,7 @@ fn generate_entities_java(
     entities: &[EntityMetadata],
     projectiles: &[ProjectileRecord],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
+    additional_sound_ids: &BTreeSet<String>,
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -6964,7 +7065,9 @@ public final class ModEntities {{
     public static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(Registries.ENTITY_TYPE, NeoForgeMod.MOD_ID);
     public static final DeferredRegister<SoundEvent> SOUND_EVENTS = DeferredRegister.create(Registries.SOUND_EVENT, NeoForgeMod.MOD_ID);
 "#);
-    for sound in entity_sound_ids(entities) {
+    let mut sound_ids = entity_sound_ids(entities);
+    sound_ids.extend(additional_sound_ids.iter().cloned());
+    for sound in sound_ids {
         body.push_str(&format!(
             "    public static final DeferredHolder<SoundEvent, SoundEvent> {} = SOUND_EVENTS.register(\"{sound}\", () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, \"{sound}\")));\n",
             entity_sound_field(&sound)
@@ -8326,6 +8429,7 @@ fn generate_mod_entrypoint(
     has_fluids: bool,
     has_multi_life: bool,
     has_damage_policy_bootstrap: bool,
+    has_held_item_hooks: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -8357,6 +8461,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_damage_policy_bootstrap {
         body.push_str(&format!("import {package}.combat.DamagePolicyBootstrap;\n"));
+    }
+    if has_held_item_hooks {
+        body.push_str(&format!("import {package}.item.LegacyHeldItemEvents;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -8390,6 +8497,10 @@ public final class NeoForgeMod {{
     }
     if has_damage_policy_bootstrap {
         body.push_str("        DamagePolicyBootstrap.register();\n");
+    }
+    if has_held_item_hooks {
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onPlayerTick);\n");
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onEntityTick);\n");
     }
     body.push_str("    }\n}\n");
     body

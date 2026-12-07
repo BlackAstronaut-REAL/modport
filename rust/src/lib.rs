@@ -17,6 +17,7 @@ pub mod legacy_biome_decoration;
 pub mod legacy_dimension;
 pub mod legacy_dimension_mirror;
 pub mod legacy_item_actions;
+pub mod legacy_held_items;
 pub mod legacy_mob_interactions;
 pub mod legacy_bytecode_dimensions;
 pub mod legacy_code_structures;
