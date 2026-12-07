@@ -543,7 +543,7 @@ mod tests {
         assert!(java.contains("grantExtraLives(Player player, int amount)"));
         assert!(java.contains("LivingDeathEvent event"));
         assert!(java.contains("LIFE_VESSEL_CHARGE_KEY"));
-        assert!(java.contains("charge + 0.20F"));
+        assert!(java.contains("lifeVesselCharge(player) + 0.20F"));
         assert!(java.contains("target.getMaxHealth() * 0.70F"));
         assert!(java.contains("LIFE_VESSEL_BOUND_TO_KEY"));
         assert!(java.contains("event.setCanceled(true)"));
