@@ -199,7 +199,7 @@ jobs:
           if ($nativeBlocksJava -notmatch '\.lightLevel\(state -> 12\)') {
               throw "Legacy setLightLevel(0.8F) was not normalized to 12/15 light emission."
           }
-          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_tables/blocks/ruby_ore.json"
+          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_table/blocks/ruby_ore.json"
           if (!(Test-Path $rubyLootPath)) { throw "Registered item block-drop loot table was not generated." }
           $rubyLoot = Get-Content -Raw $rubyLootPath | ConvertFrom-Json
           if ($rubyLoot.pools[0].entries[0].name -ne "smoke_mod:ruby") { throw "Ruby Ore does not drop the registered Ruby item." }
