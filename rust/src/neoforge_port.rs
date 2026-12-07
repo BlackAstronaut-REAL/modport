@@ -522,7 +522,7 @@ fn projectile_impact_profile_with_effects(
     let parse_health_conditions = |fragment: &str| -> ProjectileHealthConditions {
         let mut conditions = ProjectileHealthConditions::default();
         let Ok(pattern) = regex::Regex::new(
-            r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d+)?)\s*[fFdD]?\s*\*\s*\(?\s*(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)?|(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?|(?:attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?)"
+            r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d+)?)\s*[fFdD]?\s*\*\s*\(?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)?|[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?|[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?)"
         ) else { return conditions; };
         for capture in pattern.captures_iter(fragment) {
             let (Some(subject), Some(operator), Some(max_subject)) =
@@ -550,13 +550,12 @@ fn projectile_impact_profile_with_effects(
                 ("attacker", false) => conditions.attacker_health_max_fraction = Some(
                     conditions.attacker_health_max_fraction.unwrap_or(2.0).min(fraction)
                 ),
-                ("target", true) => conditions.target_health_min_fraction = Some(
+                (_, true) => conditions.target_health_min_fraction = Some(
                     conditions.target_health_min_fraction.unwrap_or(0.0).max(fraction)
                 ),
-                ("target", false) => conditions.target_health_max_fraction = Some(
+                (_, false) => conditions.target_health_max_fraction = Some(
                     conditions.target_health_max_fraction.unwrap_or(2.0).min(fraction)
                 ),
-                _ => {}
             }
         }
         conditions
@@ -11422,7 +11421,7 @@ mod tests {
             warnings: Vec::new(),
          behavior: Default::default(), };
         let generated = generate_entities_java(
-            "com.example.converted", "converted", &[entity], &[], &[]
+            "com.example.converted", "converted", &[entity], &[], &[], &BTreeSet::new()
         );
         assert!(generated.contains("MobCategory.MONSTER"));
         assert!(!generated.contains("MobCategory::MONSTER"));
@@ -13233,7 +13232,7 @@ mod tests {
         assert!(items_java.contains("ITEM_GEM_DUALITY = ITEMS.registerSimpleItem"));
         assert!(!items_java.contains("ITEM_GEM_DUALITY = ITEMS.register("));
 
-        let entities_java = generate_entities_java("com.example", "example", &[entity], &[], &[pickup]);
+        let entities_java = generate_entities_java("com.example", "example", &[entity], &[], &[pickup], &BTreeSet::new());
         assert!(entities_java.contains("MobCategory.MISC"));
     }
 
@@ -13540,6 +13539,26 @@ mod projectile_impact_tests {
         let generated = generate_projectile_java("com.example", &projectile);
         assert!(generated.contains("rule.damageClasses()"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses())"));
+    }
+
+    #[test]
+    fn recovers_energy_burst_health_threshold_for_local_hit_variable() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                EntityLivingBase hit = (EntityLivingBase) result.entityHit;
+                if (hit.func_110143_aJ() <= hit.func_110138_aP() / 3.0F) {
+                    IMaxAttack.dealTrueDamage(this, hit, hit.func_110138_aP() * 0.33F);
+                } else {
+                    IMaxAttack.dealMaxHealth(this, hit, 3);
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.rules.len(), 2);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.33));
+        assert_eq!(profile.rules[0].target_max_fraction, Some(1.0 / 3.0));
+        assert_eq!(profile.rules[1].divisor, 3);
+        assert_eq!(profile.rules[1].target_min_fraction, Some(1.0 / 3.0 + 0.000001));
     }
 
     #[test]
