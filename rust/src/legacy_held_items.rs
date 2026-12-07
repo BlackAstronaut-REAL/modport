@@ -601,7 +601,7 @@ pub fn generate_held_item_java(
 ) -> String {
     let mut imports = String::new();
     if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
-        imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
+        imports.push_str(&format!("import {package}.registry.ModSounds;\n"));
         imports.push_str("import net.minecraft.sounds.SoundSource;\n");
     }
     if plan.effect_field.is_some() {
@@ -615,7 +615,7 @@ pub fn generate_held_item_java(
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
         if (!player.level().isClientSide() && player.tickCount % {interval} == 0) {{
-            player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
+            player.level().playSound(null, player.blockPosition(), ModSounds.{sound}.get(),
                 SoundSource.{category}, {volume}F, {pitch}F);
         }}
     }}
@@ -696,7 +696,7 @@ pub fn generate_held_item_events_java(
     let mut imports = String::new();
     imports.push_str("import net.neoforged.neoforge.event.tick.EntityTickEvent;\n");
     if !effect_ticks.is_empty() {
-        imports.push_str(&format!("import {package}.registry.ModEffects;\nimport {package}.registry.ModEntities;\n"));
+        imports.push_str(&format!("import {package}.registry.ModEffects;\nimport {package}.registry.ModEntities;\nimport {package}.registry.ModSounds;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.minecraft.world.level.Level;\nimport net.minecraft.sounds.SoundSource;\n");
         for effect in effect_ticks {
             let class_name = format!("ConvertedProjectile{}", java_type_name(&effect.projectile_class_name));
@@ -752,7 +752,7 @@ pub fn generate_held_item_events_java(
                 {class_name} shot = new {class_name}(ModEntities.{field}.get(), living, world);
                 shot.shootFromRotation(living, living.getXRot(), living.getYRot(), 0.0F, {speed}F, {inaccuracy}F);
                 world.addFreshEntity(shot);
-                world.playSound(null, living.blockPosition(), ModEntities.{sound}.get(),
+                world.playSound(null, living.blockPosition(), ModSounds.{sound}.get(),
                     SoundSource.{category}, {volume}F,
                     {pitch}F + living.getRandom().nextFloat() * {variance}F);
             }}
@@ -825,7 +825,10 @@ mod tests {
         assert_eq!(plan.effect_amplifier, 3);
         assert!(plan.use_requires_bar_hidden);
         let generated = generate_held_item_java("com.example", "HeldItemEnergeticHeart", &plan, &[]);
-        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack))"));
+        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack)"));
+        assert!(generated.contains("import com.example.registry.ModSounds;"));
+        assert!(generated.contains("ModSounds.SND_MAGIC_WEAPON_20.get()"));
+        assert!(generated.contains("ModSounds.SND_HEART_BEAT.get()"));
     }
 
     #[test]
@@ -863,5 +866,9 @@ mod tests {
         assert_eq!(plans[0].burst_sound_id, "laser_weapon_7");
         assert!((plans[0].burst_pitch_variance - 0.4).abs() < 0.001);
         assert!((plans[0].burst_speed - 2.0).abs() < 0.001);
+        let generated = generate_held_item_events_java("com.example", &[], &plans);
+        assert!(generated.contains("import com.example.registry.ModSounds;"));
+        assert!(generated.contains("ModSounds.SND_LASER_WEAPON_7.get()"));
+        assert!(generated.contains("ModEntities.PROJECTILE_ENERGYBURST.get()"));
     }
 }
