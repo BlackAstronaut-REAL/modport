@@ -864,14 +864,28 @@ enum MotionRole { Head, Leg, Arm, Wing, Tail }
 
 fn motion_role(tokens: &[String]) -> Option<MotionRole> {
     let has = |words: &[&str]| tokens.iter().any(|token| {
-        words.iter().any(|word| token == word || (token.len() > word.len() + 1 && token.starts_with(word) && token[word.len()..].chars().all(|c| c == 's')))
+        words.iter().any(|word| {
+            token == word || token.strip_prefix(word).is_some_and(|suffix| {
+                suffix.is_empty() || suffix == "s" || suffix.chars().all(|ch| ch.is_ascii_digit())
+            })
+        })
     });
     if has(&["wing"]) { Some(MotionRole::Wing) }
     else if has(&["tail"]) { Some(MotionRole::Tail) }
     else if has(&["leg", "thigh", "foot", "feet"]) { Some(MotionRole::Leg) }
-    else if has(&["arm", "hand"]) { Some(MotionRole::Arm) }
-    else if has(&["head", "skull"]) { Some(MotionRole::Head) }
+    else if has(&["arm", "hand", "knife"]) { Some(MotionRole::Arm) }
+    else if has(&["head", "skull", "cranium"]) { Some(MotionRole::Head) }
     else { None }
+}
+
+fn motion_tokens_for_part(part: &Part) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for name in [&part.name, &part.variable, &part.source_name] {
+        for token in motion_tokens(name) {
+            if !tokens.contains(&token) { tokens.push(token); }
+        }
+    }
+    tokens
 }
 
 /// -1 for right, +1 for left, 0 when the name does not say.
@@ -887,8 +901,13 @@ fn motion_side(tokens: &[String]) -> i32 {
 /// driven so nested segments are not rotated twice; tail segments chain a small
 /// lagging sway. Applied on top of resetPose, so bind poses are preserved.
 fn procedural_motion_java(model: &ParsedModel, walk: bool, idle: bool) -> String {
-    let by_name: HashMap<&str, &Part> = model.parts.iter().map(|part| (part.name.as_str(), part)).collect();
-    let role_of = |part: &Part| motion_role(&motion_tokens(&part.name));
+    let mut by_name = HashMap::<&str, &Part>::new();
+    for part in &model.parts {
+        for alias in [&part.name, &part.variable, &part.source_name] {
+            if !alias.is_empty() { by_name.entry(alias.as_str()).or_insert(part); }
+        }
+    }
+    let role_of = |part: &Part| motion_role(&motion_tokens_for_part(part));
     let ancestor_has_role = |part: &Part, role: MotionRole| -> bool {
         let mut parent = part.parent.as_deref();
         let mut guard = 0;
@@ -907,7 +926,7 @@ fn procedural_motion_java(model: &ParsedModel, walk: bool, idle: bool) -> String
     let mut arm_index = 0usize;
     let mut tail_depth = 0usize;
     for part in &model.parts {
-        let tokens = motion_tokens(&part.name);
+        let tokens = motion_tokens_for_part(part);
         let Some(role) = motion_role(&tokens) else { continue };
         let side = motion_side(&tokens);
         let target = format!("this.getAnyDescendantWithName({}).ifPresent(part -> ", java_string(&part.name));
@@ -1009,7 +1028,11 @@ fn generate_neoforge_entity_model_sources_internal(
     let identifiers = part_identifiers(&model.parts);
     let motion = if animate { legacy_class.and_then(|class| {
         let by_variable: HashMap<&str, &String> = model.parts.iter().zip(identifiers.iter())
-            .map(|(part, identifier)| (part.variable.as_str(), identifier)).collect();
+            .flat_map(|(part, identifier)| {
+                [&part.variable, &part.name, &part.source_name].into_iter()
+                    .filter(|name| !name.is_empty())
+                    .map(move |name| (name.as_str(), identifier))
+            }).collect();
         crate::legacy_model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
     }) } else { None };
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
@@ -1612,6 +1635,25 @@ mod procedural_motion_tests {
         assert_eq!(motion_role(&motion_tokens("RightWing")), Some(MotionRole::Wing));
         assert_eq!(motion_role(&motion_tokens("armorPlate")), None);
         assert_eq!(motion_side(&motion_tokens("RLeg")), -1);
+        assert_eq!(motion_role(&motion_tokens("Head2")), Some(MotionRole::Head));
+        assert_eq!(motion_role(&motion_tokens("RightKnife")), Some(MotionRole::Arm));
+    }
+
+    #[test]
+    fn role_detection_uses_variable_and_source_name_aliases() {
+        let mut head = part("part_0", None);
+        head.variable = "head".into();
+        head.source_name = "head_1".into();
+        let mut knife = part("part_1", Some("head"));
+        knife.variable = "knifeHandLeft".into();
+        knife.source_name = "leftKnife".into();
+        let model: ParsedModel = serde_json::from_value(serde_json::json!({
+            "class_name": "ModelTest", "texture_width": 64, "texture_height": 32,
+            "parts": [head, knife],
+        })).unwrap();
+        let java = procedural_motion_java(&model, true, false);
+        assert!(java.contains("\"part_0\"") && java.contains("netHeadYaw"), "{java}");
+        assert!(java.contains("\"part_1\"") && java.contains("limbSwing"), "{java}");
     }
 
     #[test]

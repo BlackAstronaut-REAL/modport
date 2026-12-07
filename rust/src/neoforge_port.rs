@@ -1852,6 +1852,22 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
+    let mut mode_model_variants = BTreeMap::<String, usize>::new();
+    if let Some(combat) = native_combat.as_ref() {
+        for rule in &combat.mode_switch_melee_items {
+            mode_model_variants.insert(normalized_id(&rule.registry_name), 2);
+        }
+        for rule in combat.max_health_attack_items.iter().filter(|rule| rule.mode_toggle_tag.is_some()) {
+            mode_model_variants.insert(normalized_id(&rule.registry_name), 2);
+        }
+        for rule in &combat.name_selection_items {
+            mode_model_variants.insert(normalized_id(&rule.registry_name), rule.group_patterns.len().max(1));
+        }
+    }
+    generated_resource_files.extend(write_mode_item_model_variants(
+        &resources_root, &target_mod_id, &item_records, &tool_records, &mode_model_variants
+    )?);
+    generated_resource_files.extend(write_missing_entity_texture(&resources_root, &target_mod_id)?);
     if let Some(path) = health_overlay_texture {
         if !generated_resource_files.contains(&path) {
             generated_resource_files.push(path);
@@ -1922,6 +1938,15 @@ pub fn port_to_neoforge(
                 }
             }
             spawn_rules.extend(dimension_spawns);
+            let dimension_restricted_classes: BTreeSet<String> = native_entities.iter()
+                .filter(|entity| entity.behavior.spawn_rules.dimension_id.is_some_and(|dimension| dimension != 0))
+                .map(|entity| compact(&entity.class_name))
+                .collect();
+            spawn_rules.retain(|rule| {
+                !dimension_restricted_classes.contains(&compact(&rule.entity_class))
+                    || !rule.biome_fields.is_empty()
+                    || !rule.biome_types.is_empty()
+            });
             if !spawn_rules.is_empty() {
                 let registry_by_class: BTreeMap<String, String> = native_entities.iter()
                     .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
@@ -8223,11 +8248,11 @@ public final class ModEntityRenderers {
             .find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
         let texture_path = entity_texture_from_hint(resources_root, mod_id, entity)
             .or_else(|| find_entity_texture(resources_root, mod_id, entity));
-        // Without a recovered texture, fall back to the vanilla zombie skin (a
-        // hostile-looking humanoid) rather than Steve.
+        // Never borrow the zombie/player skin for an unrelated custom entity.
+        // A dedicated checker texture makes missing source skins obvious.
         let texture = texture_path.as_ref()
             .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
-            .unwrap_or_else(|| "ResourceLocation.withDefaultNamespace(\"textures/entity/zombie/zombie.png\")".to_owned());
+            .unwrap_or_else(|| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"textures/entity/missing.png\")"));
         // `getTexture()` skins: resolve every candidate and pick one per entity (stable by UUID).
         let variant_paths: Vec<String> = if texture_path.is_none() {
             let root = resources_root.join("assets").join(mod_id);
@@ -8300,10 +8325,20 @@ public final class ModEntityRenderers {
             Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
             Some("ModelPig") => Some(("PigModel", "ModelLayers.PIG")),
             Some("ModelChicken") => Some(("ChickenModel", "ModelLayers.CHICKEN")),
+            Some("ModelZombie") | Some("ModelHusk") | Some("ModelDrowned") => Some(("ZombieModel", "ModelLayers.ZOMBIE")),
+            Some("ModelSkeleton") | Some("ModelStray") | Some("ModelWitherSkeleton") => Some(("SkeletonModel", "ModelLayers.SKELETON")),
+            Some("ModelCreeper") => Some(("CreeperModel", "ModelLayers.CREEPER")),
+            Some("ModelSpider") => Some(("SpiderModel", "ModelLayers.SPIDER")),
+            Some("ModelShulker") => Some(("ShulkerModel", "ModelLayers.SHULKER")),
+            Some("ModelSlime") => Some(("SlimeModel", "ModelLayers.SLIME")),
+            Some("ModelMagmaCube") => Some(("LavaSlimeModel", "ModelLayers.MAGMA_CUBE")),
+            Some("ModelWitch") => Some(("WitchModel", "ModelLayers.WITCH")),
+            Some("ModelBlaze") => Some(("BlazeModel", "ModelLayers.BLAZE")),
+            Some("ModelGhast") => Some(("GhastModel", "ModelLayers.GHAST")),
             _ => None,
         } {
             body.push_str(&format!(
-                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}<{class_name}>>(context, new net.minecraft.client.model.{vanilla_class}<>(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer(context, new net.minecraft.client.model.{vanilla_class}(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
                 return {texture_return};
@@ -9670,6 +9705,151 @@ public final class ModItems {
 "#);
     body
 }
+fn write_missing_entity_texture(resources_root: &Path, mod_id: &str) -> Result<Vec<String>> {
+    const PNG: &[u8] = &[
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,16,0,0,0,16,8,6,0,0,0,31,243,255,97,
+        0,0,0,39,73,68,65,84,120,218,99,248,207,240,255,63,50,22,16,16,64,193,132,228,25,134,129,
+        1,164,106,64,151,31,14,6,140,166,131,209,116,0,196,0,0,148,22,31,144,162,242,70,0,0,0,
+        0,73,69,78,68,174,66,96,130,
+    ];
+    let path = resources_root.join("assets").join(mod_id).join("textures/entity/missing.png");
+    if !path.is_file() {
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&path, PNG)?;
+    }
+    Ok(vec![relative_to(resources_root, &path)])
+}
+
+fn item_sprite_texture_references(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+) -> Vec<String> {
+    if !textures.exists { return Vec::new(); }
+    let enriched = source_with_compiled_texture_references(source_path, source_text);
+    let mut references = texture_references_from_source(&enriched, false);
+    references.extend(compiled_texture_string_constants(source_path));
+    let mut resolved = Vec::<String>::new();
+    for reference in references {
+        let (namespace, raw) = reference.split_once(':').unwrap_or((mod_id, reference.as_str()));
+        if namespace.eq_ignore_ascii_case("minecraft") { continue; }
+        let mut path = raw.trim().replace('\\', "/").to_ascii_lowercase();
+        if let Some(index) = path.rfind("textures/") {
+            path = path[index + "textures/".len()..].to_owned();
+        }
+        if path.ends_with(".png") { path.truncate(path.len() - 4); }
+        let mut candidates = vec![path.clone()];
+        if let Some(rest) = path.strip_prefix("items/") { candidates.push(format!("item/{rest}")); }
+        if let Some(rest) = path.strip_prefix("item/") { candidates.push(format!("items/{rest}")); }
+        if !path.contains('/') {
+            candidates.push(format!("items/{path}"));
+            candidates.push(format!("item/{path}"));
+        }
+        for candidate in candidates {
+            let key = format!("{candidate}.png").to_ascii_lowercase();
+            let Some(actual) = textures.by_lower.get(&key) else { continue; };
+            let lower = actual.to_ascii_lowercase();
+            if !(lower.starts_with("items/") || lower.starts_with("item/")) { continue; }
+            let relative = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
+            let value = format!("{mod_id}:{}", relative.replace('\\', "/"));
+            if !resolved.iter().any(|existing| existing.eq_ignore_ascii_case(&value)) {
+                resolved.push(value);
+            }
+            break;
+        }
+    }
+    resolved
+}
+
+fn write_one_mode_item_model(
+    resources_root: &Path,
+    namespace_root: &Path,
+    textures: &TextureIndex,
+    mod_id: &str,
+    id: &str,
+    source_path: &str,
+    source_text: &str,
+    parent: &str,
+    mode_count: usize,
+    written: &mut Vec<String>,
+) -> Result<()> {
+    if mode_count < 2 { return Ok(()); }
+    let model_path = namespace_root.join(format!("models/item/{id}.json"));
+    if !model_path.is_file() { return Ok(()); }
+    let mut model = serde_json::from_slice::<Value>(&fs::read(&model_path)?)?;
+    let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
+    let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
+        .and_then(Value::as_str).map(str::to_owned);
+    let mut alternate = Vec::<String>::new();
+    for reference in references {
+        if base_texture.as_deref().is_some_and(|base| base.eq_ignore_ascii_case(&reference)) { continue; }
+        if !alternate.iter().any(|existing| existing.eq_ignore_ascii_case(&reference)) {
+            alternate.push(reference);
+        }
+    }
+    let mut overrides = model.get("overrides").and_then(Value::as_array).cloned().unwrap_or_default();
+    for (index, texture) in alternate.into_iter().take(mode_count.saturating_sub(1)).enumerate() {
+        let custom_model_data = (index + 1) as i64;
+        let variant_id = format!("{id}_mode_{custom_model_data}");
+        let variant_path = namespace_root.join(format!("models/item/{variant_id}.json"));
+        write_json_file(&variant_path, &json!({
+            "parent": parent,
+            "textures": { "layer0": texture }
+        }))?;
+        written.push(relative_to(resources_root, &variant_path));
+        let exists = overrides.iter().any(|entry| {
+            entry.get("predicate").and_then(|value| value.get("custom_model_data"))
+                .and_then(Value::as_i64) == Some(custom_model_data)
+        });
+        if !exists {
+            overrides.push(json!({
+                "predicate": { "custom_model_data": custom_model_data },
+                "model": format!("{mod_id}:item/{variant_id}")
+            }));
+        }
+    }
+    if !overrides.is_empty() {
+        model["overrides"] = Value::Array(overrides);
+        write_json_file(&model_path, &model)?;
+        written.push(relative_to(resources_root, &model_path));
+    }
+    Ok(())
+}
+
+fn write_mode_item_model_variants(
+    resources_root: &Path,
+    mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    mode_variants: &BTreeMap<String, usize>,
+) -> Result<Vec<String>> {
+    if mode_variants.is_empty() { return Ok(Vec::new()); }
+    let namespace_root = resources_root.join("assets").join(mod_id);
+    let textures = TextureIndex::build(&namespace_root.join("textures"));
+    let mut written = Vec::new();
+    for item in items {
+        let Some(count) = mode_variants.get(&normalized_id(&item.id)).copied() else { continue; };
+        write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
+            &item.id, &item.source_path, &item.source_text, "minecraft:item/generated",
+            count, &mut written)?;
+    }
+    for tool in tools {
+        let Some(count) = mode_variants.get(&normalized_id(&tool.id)).copied() else { continue; };
+        let parent = match tool.kind.as_str() {
+            "Bow" => "minecraft:item/bow",
+            "Fishing Rod" => "minecraft:item/handheld_rod",
+            "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe" | "Shears" => "minecraft:item/handheld",
+            _ => "minecraft:item/generated",
+        };
+        write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
+            &tool.id, &tool.source_path, &tool.source_text, parent, count, &mut written)?;
+    }
+    written.sort();
+    written.dedup();
+    Ok(written)
+}
+
 fn write_native_resources(
     resources_root: &Path,
     mod_id: &str,

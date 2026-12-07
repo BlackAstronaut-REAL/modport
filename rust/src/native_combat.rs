@@ -3252,8 +3252,24 @@ fn source_mode_switch_melee_rule(
             Regex::new(r"(?is)for\s*\(\s*EntityLivingBase\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:")
                 .ok().is_some_and(|pattern| pattern.is_match(body))
         });
-        let launch_attacker = Regex::new(r"(?is)attacker\s*\.\s*(?:field_70181_x|setDeltaMovement)")
-            .ok()?.is_match(body);
+        let mut player_variables = BTreeSet::<String>::new();
+        let typed_player = Regex::new(
+            r"(?i)\b(?:EntityPlayerMP|EntityPlayer|ServerPlayer|Player)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+        ).ok()?;
+        player_variables.extend(typed_player.captures_iter(&source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+        // Some handlers accept EntityLivingBase and narrow the player variable at runtime.
+        let narrowed_player = Regex::new(
+            r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s+instanceof\s+(?:EntityPlayerMP|EntityPlayer|ServerPlayer|Player)\b"
+        ).ok()?;
+        player_variables.extend(narrowed_player.captures_iter(body)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+        let launch_attacker = player_variables.iter().any(|variable| {
+            Regex::new(&format!(
+                r"(?is)\b{}\s*\.\s*(?:field_70181_x|setDeltaMovement)",
+                regex::escape(variable)
+            )).ok().is_some_and(|pattern| pattern.is_match(body))
+        });
         return Some(NativeModeSwitchMeleeRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
@@ -4048,7 +4064,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -4057,6 +4072,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /** Equipment mitigation and armor auras recovered from legacy source behavior. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
@@ -4236,12 +4252,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /** Dynamic name-prefix group selection attacks recovered from legacy item source. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
@@ -4270,31 +4286,14 @@ public final class NameSelectionAbility {{
         Rule rule = matchingRule(stack);
         if (rule == null) return;
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        if (!data.contains(rule.groupTag())) {{
-            data.putBoolean(rule.cyclingTag(), true);
-            data.putInt(rule.groupTag(), 0);
-        }} else {{
-            data.putBoolean(rule.cyclingTag(), !data.getBoolean(rule.cyclingTag()));
-        }}
+        int current = data.contains(rule.groupTag()) ? data.getInt(rule.groupTag()) : -1;
+        int selected = Math.floorMod(current + 1, rule.patterns().size());
+        data.putInt(rule.groupTag(), selected);
+        data.putBoolean(rule.cyclingTag(), false);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-    }}
-
-    @SubscribeEvent
-    public static void onPlayerTick(PlayerTickEvent.Post event) {{
-        Player player = event.getEntity();
-        if (player.level().isClientSide()) return;
-        tickHeldStack(player, player.getMainHandItem());
-        tickHeldStack(player, player.getOffhandItem());
-    }}
-
-    private static void tickHeldStack(Player player, ItemStack stack) {{
-        Rule rule = matchingRule(stack);
-        if (rule == null || player.tickCount % rule.interval() != 0) return;
-        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        if (!data.contains(rule.groupTag()) || !data.getBoolean(rule.cyclingTag())) return;
-        int group = data.getInt(rule.groupTag());
-        data.putInt(rule.groupTag(), (group + 1) % rule.patterns().size());
-        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        // One click advances one group and leaves it selected; never spin on held ticks.
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+        event.setCanceled(true);
     }}
 
     @SubscribeEvent
@@ -4350,6 +4349,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.phys.AABB;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -4398,21 +4398,25 @@ public final class ModeSwitchMelee {{
                     player.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
                     player.hasImpulse = true;
                 }}
+                // Always launch the direct hit target, even when it lies outside the
+                // source's surrounding AABB. The primary target is never omitted.
+                directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
+                directTarget.hasImpulse = true;
                 if (rule.launchRadius() > 0.0D) {{
                     AABB bounds = player.getBoundingBox().inflate(rule.launchRadius());
                     for (LivingEntity target : player.level().getEntitiesOfClass(
-                        LivingEntity.class, bounds, candidate -> candidate != player
+                        LivingEntity.class, bounds,
+                        candidate -> candidate != player && candidate != directTarget
                     )) {{
                         target.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
                         target.hasImpulse = true;
                     }}
-                }} else {{
-                    directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
-                    directTarget.hasImpulse = true;
                 }}
             }}
-            tag.putBoolean(rule.modeTag(), !executionMode);
+            boolean nextMode = !executionMode;
+            tag.putBoolean(rule.modeTag(), nextMode);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
             return;
         }}
     }}
@@ -4472,6 +4476,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import {package}.NeoForgeMod;
 import {package}.combat.CombatDamage;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -5047,6 +5052,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -5074,8 +5080,10 @@ public final class ItemModeToggle {{
             if (!itemId.equals(rule.item())) continue;
             if (!player.level().isClientSide()) {{
                 CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-                tag.putBoolean(rule.tag(), !tag.getBoolean(rule.tag()));
+                boolean nextMode = !tag.getBoolean(rule.tag());
+                tag.putBoolean(rule.tag(), nextMode);
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
             }}
             event.setCanceled(true);
             return;
@@ -5150,6 +5158,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -8003,9 +8012,10 @@ mod tests {
 
         let java = generate_name_selection_ability_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
-        assert!(java.contains("PlayerTickEvent.Post"));
+        assert!(!java.contains("PlayerTickEvent.Post"));
+        assert!(java.contains("int selected = Math.floorMod(current + 1, rule.patterns().size())"));
+        assert!(java.contains("new CustomModelData(selected)"));
         assert!(java.contains("AttackEntityEvent"));
-        assert!(java.contains("(group + 1) % rule.patterns().size()"));
         assert!(java.contains("name.substring(0, 1).matches(rule.patterns().get(group))"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
     }
@@ -8099,7 +8109,10 @@ mod tests {
         assert!(java.contains("candidate.getY() > rule.targetYMin()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
         assert!(java.contains("target.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
-        assert!(java.contains("tag.putBoolean(rule.modeTag(), !executionMode)"));
+        assert!(java.contains("tag.putBoolean(rule.modeTag(), nextMode)"));
+        assert!(java.contains("directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        assert!(java.contains("candidate != player && candidate != directTarget"));
+        assert!(java.contains("new CustomModelData(nextMode ? 1 : 0)"));
     }
 
     #[test]

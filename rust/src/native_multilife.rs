@@ -152,6 +152,17 @@ fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
         .max()
 }
 
+fn looks_like_multiple_life_base(name: &str) -> bool {
+    let compact = simple_name(name).chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact == "multiplelives"
+        || compact.ends_with("multiplelives")
+        || compact == "multilife"
+        || compact.ends_with("multilife")
+}
+
 fn is_compiled_multi_life_base(class: &ClassFile) -> bool {
     let has_method = |name: &str| class.methods.iter().any(|method| method.name == name);
     let has_persistence_key = class.constant_pool.iter().enumerate().any(|(index, entry)| {
@@ -212,11 +223,10 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         });
     }
 
-    let detected_base_classes = sources.iter()
+    let mut detected_base_classes = sources.iter()
         .filter(|(_, source)| source.has_multi_life_state)
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
-    if detected_base_classes.is_empty() { return None; }
 
     let mut plans = Vec::new();
     for entity in entities {
@@ -227,7 +237,23 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let mut maximum_expression = None;
         let mut origin = current.clone();
 
+        // A registered child may override numberOfLives() while inheriting the
+        // shared death/persistence contract from its superclass. Read its own
+        // life limit before walking that superclass chain.
+        if let Some(class) = sources.get(simple_name(&entity.class_name)) {
+            maximum = lives_limit(&class.source).or(class.compiled_max_lives);
+            maximum_expression = lives_expression(&class.source, &class.persistent_fields);
+        }
+
         while !current.is_empty() && seen.insert(current.clone()) {
+            // Compiled child classes preserve the semantic name of a shared base
+            // even when that base class was not bundled with the input jar.
+            if looks_like_multiple_life_base(&current) && !sources.contains_key(&current) {
+                inherited_life_system = true;
+                origin = current.clone();
+                detected_base_classes.push(current);
+                break;
+            }
             let Some(class) = sources.get(&current) else { break; };
             if maximum.is_none() {
                 maximum = lives_limit(&class.source).or(class.compiled_max_lives);
@@ -251,6 +277,8 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         }
     }
 
+    detected_base_classes.sort();
+    detected_base_classes.dedup();
     if plans.is_empty() { None } else {
         Some(NativeMultiLifePlan { entities: plans, detected_base_classes })
     }
@@ -320,6 +348,26 @@ mod tests {
             fire_immune: false, water_mob: false, flying_mob: false,
             ai_classes: Vec::new(), warnings: Vec::new(), behavior: EntityBehavior::default(),
         }
+    }
+
+    #[test]
+    fn infers_multi_life_when_shared_superclass_is_not_in_input() {
+        let root = tempdir().unwrap();
+        let child_path = root.path().join("DeviantMob.java");
+        fs::write(&child_path, r#"
+            class DeviantMob extends EntityMultipleLives {
+                protected int numberOfLives() { return 7; }
+            }
+        "#).unwrap();
+        let graph = ModGraph {
+            java_files: BTreeMap::from([("DeviantMob".to_owned(), child_path)]),
+            ..Default::default()
+        };
+        let plan = discover_multi_life_entities(&graph, &[mock_entity("EntityMultipleLives")])
+            .expect("the unresolved multiple-lives superclass should still be recognized");
+        assert_eq!(plan.entities.len(), 1);
+        assert_eq!(plan.entities[0].max_lives, 7);
+        assert_eq!(plan.entities[0].source_class, "EntityMultipleLives");
     }
 
     #[test]
