@@ -467,7 +467,7 @@ jobs:
           $nativeBlocksJava = Get-Content -Raw $nativeBlocksPath
           if ($nativeBlocksJava -notmatch 'new ColoredFallingBlock\(new ColorRGBA\(0xFFFFFFFF\),') { throw "Legacy BlockFalling was not generated as a concrete native FallingBlock implementation." }
           if ($nativeBlocksJava -match 'new FallingBlock\(') { throw "Generated source attempts to instantiate abstract FallingBlock directly." }
-          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_tables/blocks/ruby_ore.json"
+          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_table/blocks/ruby_ore.json"
           if (!(Test-Path $rubyLootPath)) { throw "Registered item block-drop loot table was not generated." }
           $rubyLoot = Get-Content -Raw $rubyLootPath | ConvertFrom-Json
           if ($rubyLoot.pools[0].entries[0].name -ne "smoke_mod:ruby") { throw "Ruby Ore does not drop the registered Ruby item." }
