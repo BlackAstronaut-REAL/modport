@@ -233,6 +233,8 @@ pub struct NeoForgePortReport {
     pub custom_guis: Vec<NativeGuiPlan>,
     pub health_overlay: Option<NativeHealthOverlayPlan>,
     pub native_combat: Option<NativeCombatPlan>,
+    #[serde(default)]
+    pub tool_charge_systems: Vec<crate::native_tool_charges::NativeToolChargePlan>,
     pub multi_life: Option<NativeMultiLifePlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
@@ -1462,6 +1464,35 @@ pub fn port_to_neoforge(
             source_text: item.source_text.clone(),
         }
     })).collect::<Vec<_>>();
+    let tool_charge_item_inputs = held_item_reduction_inputs.iter().map(|item| {
+        crate::native_tool_charges::NativeToolChargeItemInput {
+            registry_name: item.registry_name.clone(),
+            class_name: item.class_name.clone(),
+        }
+    }).collect::<Vec<_>>();
+    let tool_charge_block_inputs = block_sources.iter().map(|block| {
+        crate::native_tool_charges::NativeToolChargeBlockInput {
+            registry_name: block.registry_name.clone(),
+            class_name: block.class_name.clone(),
+            source_text: block.source_text.clone(),
+        }
+    }).collect::<Vec<_>>();
+    let native_tool_charge_systems =
+        crate::native_tool_charges::discover_native_tool_charge_systems(
+            &tool_charge_item_inputs, &tool_charge_block_inputs
+        );
+    if !native_tool_charge_systems.is_empty() {
+        let materials = native_tool_charge_systems.iter()
+            .map(|plan| plan.materials.len()).sum::<usize>();
+        let ores = native_tool_charge_systems.iter().flat_map(|plan| &plan.materials)
+            .filter(|material| material.ore_registry_name.is_some() && material.ore_chunk_registry_name.is_some())
+            .count();
+        warnings.push(format!(
+            "Recovered {} crystal-charged mining tool system(s): {materials} charge materials and {ores} matching ore/chunk rules. Each crystal adds 25 charges per material, capped at 250.",
+            native_tool_charge_systems.len()
+        ));
+    }
+
     let mut projectile_effect_registry_names =
         crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
     for registry_name in projectile_effect_registry_names.values_mut() {
@@ -2315,6 +2346,14 @@ pub fn port_to_neoforge(
         ));
     }
 
+    for charge_plan in &native_tool_charge_systems {
+        generated_java_files.extend(
+            crate::native_tool_charges::write_native_tool_charge_events_java(
+                output_root, &target_package, &target_mod_id, charge_plan
+            )?
+        );
+    }
+
         if let Some(life) = native_multi_life.as_ref() {
         let files = crate::native_multilife::write_multi_life_events_java(
             output_root, &target_package, life
@@ -2678,6 +2717,7 @@ if !legacy_potion_effects.is_empty() {
         custom_guis: native_guis,
         health_overlay: native_health_overlay.clone(),
         native_combat: native_combat.clone(),
+        tool_charge_systems: native_tool_charge_systems.clone(),
         multi_life: native_multi_life.clone(),
         entities,
         entity_models: native_entity_models,
@@ -2749,6 +2789,7 @@ if !legacy_potion_effects.is_empty() {
             "custom_guis": report.custom_guis.len(),
             "health_overlays": report.health_overlay.is_some() as usize,
             "custom_combat_systems": report.native_combat.is_some() as usize,
+            "tool_charge_systems": report.tool_charge_systems.len(),
             "multi_life_entity_types": report.multi_life.as_ref().map_or(0, |life| life.entities.len()),
             "block_gui_bindings": report.custom_guis.iter().map(|gui| gui.associated_blocks.len()).sum::<usize>(),
             "throwable_projectiles": report.native_projectiles.len(),
