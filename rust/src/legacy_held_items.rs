@@ -139,7 +139,7 @@ fn source_held_plan(
         .unwrap_or_default();
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
-        r"(?is)!\\s*(?:this\\s*\\.\\s*)?showDurabilityBar\\s*\\("
+        r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok()?.captures(&use_body).and_then(|capture| {
