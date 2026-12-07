@@ -14,12 +14,10 @@ pub fn write(
     java_files: &BTreeMap<String, PathBuf>,
 ) -> Result<Option<Vec<String>>> {
     if !java_files.contains_key("CrystalMaze") { return Ok(None); }
-    if !resources_root.join(format!("data/{mod_id}/dimension/crystal.json")).exists() { return Ok(None); }
-    let loot = if resources_root.join(format!("data/{mod_id}/loot_table/chests/crystal_battle_tower.json")).exists() {
-        format!("{mod_id}:chests/crystal_battle_tower")
-    } else {
-        String::new()
-    };
+    // The dimension JSON and the shared Crystal loot table (`CrystalChestContentsList`, written for the battle tower) are
+    // emitted by later steps, so they are referenced by their conventional ids rather than checked for here.
+    let _ = resources_root;
+    let loot = format!("{mod_id}:chests/crystal_battle_tower");
     let java = TEMPLATE
         .replace("__PACKAGE__", package)
         .replace("__MOD__", mod_id)
