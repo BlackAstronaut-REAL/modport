@@ -2894,6 +2894,27 @@ fn normalized_block_id(value: &str) -> String {
         .join("/")
 }
 
+/// Fallback lang name for an id with no source name: drops the mod prefix and splits run-together words
+/// (`orespawn_butterflyplant` -> "Butterfly Plant").
+fn fallback_display_name(mod_id: &str, registry_id: &str) -> String {
+    const SUFFIXES: [&str; 22] = [
+        "plant", "tree", "seed", "seeds", "egg", "block", "ore", "stone", "planks", "wood", "leaves", "flower",
+        "crystal", "ingot", "nugget", "scale", "apple", "fish", "brick", "bricks", "glass", "torch",
+    ];
+    let trimmed = registry_id.strip_prefix(&format!("{mod_id}_")).unwrap_or(registry_id);
+    trimmed.split(['_', '-', '.', ' ']).filter(|part| !part.is_empty()).map(|part| {
+        let lower = part.to_ascii_lowercase();
+        let split = SUFFIXES.iter()
+            .find(|suffix| lower.len() > suffix.len() + 2 && lower.ends_with(**suffix))
+            .map(|suffix| format!("{} {}", &lower[..lower.len() - suffix.len()], suffix))
+            .unwrap_or(lower);
+        split.split(' ').map(|word| {
+            let mut chars = word.chars();
+            format!("{}{}", chars.next().unwrap_or_default().to_ascii_uppercase(), chars.as_str())
+        }).collect::<Vec<_>>().join(" ")
+    }).collect::<Vec<_>>().join(" ")
+}
+
 fn display_name_from_id(value: &str) -> String {
     value.split(['_', '-', '.', ' ']).filter(|part| !part.is_empty())
         .map(|part| {
@@ -2941,7 +2962,7 @@ fn localize_generated_entry(
             localization.get(&short).cloned()
         })
     });
-    let value = translated.unwrap_or_else(|| json!(display_name_from_id(registry_id)));
+    let value = translated.unwrap_or_else(|| json!(fallback_display_name(mod_id, registry_id)));
     localization.insert(target_key, value);
 }
 
