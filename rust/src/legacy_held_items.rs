@@ -635,7 +635,7 @@ pub fn generate_held_item_java(
             ""
         };
         let sound_call = plan.use_sound_id.as_ref().map(|sound| format!(
-            "            level.playSound(null, player.blockPosition(), ModEntities.{}.get(), SoundSource.{}, {}F, {}F);\n",
+            "            level.playSound(null, player.blockPosition(), ModSounds.{}.get(), SoundSource.{}, {}F, {}F);\n",
             sound_field_name(sound), plan.use_sound_category, plan.use_sound_volume, plan.use_sound_pitch
         )).unwrap_or_default();
         let effect_call = plan.effect_field.as_ref().filter(|_| plan.effect_duration_ticks > 0).map(|field| format!(
@@ -825,7 +825,7 @@ mod tests {
         assert_eq!(plan.effect_amplifier, 3);
         assert!(plan.use_requires_bar_hidden);
         let generated = generate_held_item_java("com.example", "HeldItemEnergeticHeart", &plan, &[]);
-        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack)"));
+        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack))"));
         assert!(generated.contains("import com.example.registry.ModSounds;"));
         assert!(generated.contains("ModSounds.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModSounds.SND_HEART_BEAT.get()"));
