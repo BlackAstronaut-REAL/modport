@@ -660,7 +660,7 @@ mod tests {
         let source = generate_handler("com.example", "ported", &[plan]);
         assert!(source.contains("event.isNewChunk()"));
         assert!(source.contains("isEntirelyAir(chunk)"));
-        assert!(source.contains("level.getServer().tell"));
+        assert!(source.contains("level.getServer().execute(() -> mirrorChunk(level, overworld, pos, spec))"));
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
         assert!(source.contains("y < 65 && random.nextInt(150) == 0"));
