@@ -2644,6 +2644,12 @@ if !legacy_potion_effects.is_empty() {
             *counts.entry(extension.clone()).or_insert(0) += count;
             counts
         });
+    {
+        let drops = crate::legacy_block_drops::write_block_drops(&output_root.join("src/main/resources"), &target_mod_id, &graph.java_files);
+        if drops > 0 {
+            warnings.push(format!("Custom block drops: {drops} loot table(s) rewritten from the original getItemDropped/quantityDropped overrides (ores, crops, spawner blocks)."));
+        }
+    }
     for (event, target) in crate::sound_aliases::alias_missing_events(output_root, &target_mod_id) {
         warnings.push(format!("Sound event `{event}` was never defined in the original sounds.json; it now plays `{target}`, the evident intent."));
     }

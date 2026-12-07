@@ -23,6 +23,7 @@ pub mod legacy_bytecode_dimensions;
 pub mod legacy_code_structures;
 pub mod legacy_skylands;
 pub mod data_layout_121;
+pub mod legacy_block_drops;
 pub mod sound_aliases;
 pub mod legacy_cages;
 pub mod legacy_crystal_dungeon;
