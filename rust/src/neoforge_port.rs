@@ -1491,6 +1491,15 @@ pub fn port_to_neoforge(
             "Recovered {} crystal-charged mining tool system(s): {materials} charge materials and {ores} matching ore/chunk rules. Each crystal adds 25 charges per material, capped at 250.",
             native_tool_charge_systems.len()
         ));
+        for plan in &native_tool_charge_systems {
+            if plan.depleted_ore_registry_name.is_some() && !plan.replenishment_ore_registry_names.is_empty() {
+                warnings.push(format!(
+                    "Depleted ore '{}' is generated as a random-ticking placeholder and replenishes into one of {} registered ore type(s), matching the legacy Starforge ore cycle.",
+                    plan.depleted_ore_registry_name.as_deref().unwrap_or("depleted_ore"),
+                    plan.replenishment_ore_registry_names.len()
+                ));
+            }
+        }
     }
 
     let mut projectile_effect_registry_names =

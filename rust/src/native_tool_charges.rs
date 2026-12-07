@@ -285,14 +285,16 @@ pub fn write_native_tool_charge_events_java(
                 }}
                 setCharge(player.getMainHandItem(), "{material}", charge - 1);
             }}
-            int fortune = player.getMainHandItem().getEnchantmentLevel(
-                player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FORTUNE));
-            int quantity = 1 + (fortune > 0 ? player.level().getRandom().nextInt(fortune + 1) : 0);
             event.setCanceled(true);
             player.level().setBlock(event.getPos(), ModBlocks.{depleted_field}.get().defaultBlockState(), 3);
-            player.level().addFreshEntity(new ItemEntity(player.level(),
-                event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
-                new ItemStack(ModItems.{item_field}.get(), quantity)));
+            if (!player.isCreative()) {{
+                int fortune = player.getMainHandItem().getEnchantmentLevel(
+                    player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FORTUNE));
+                int quantity = 1 + (fortune > 0 ? player.level().getRandom().nextInt(fortune + 1) : 0);
+                player.level().addFreshEntity(new ItemEntity(player.level(),
+                    event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
+                    new ItemStack(ModItems.{item_field}.get(), quantity)));
+            }}
             return;
         }}
 "#, mod_id=mod_id, ore=java_escape(ore), material=java_escape(&material.material),
