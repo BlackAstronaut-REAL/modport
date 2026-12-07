@@ -4536,7 +4536,8 @@ public final class RightClickMaxHealth {{
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
             }}
-            if (rule.requireBarHidden() && stack.getItem().isBarVisible(stack)) return;
+            if (rule.requireBarHidden() && (player.getCooldowns().isOnCooldown(stack.getItem())
+                || stack.getItem().isBarVisible(stack))) return;
             if (rule.requireBlockTarget()) {{
                 Vec3 blockStart = player.getEyePosition();
                 Vec3 blockEnd = blockStart.add(player.getLookAngle().scale(rule.range()));
@@ -8162,7 +8163,7 @@ mod tests {
         assert!(java.contains("rule.requireBlockTarget()"));
         assert!(java.contains("ClipContext.Fluid.ANY"));
         assert!(java.contains("new AABB(blockHit.getBlockPos()).inflate(rule.areaRadius())"));
-        assert!(java.contains("rule.requireBarHidden() && stack.getItem().isBarVisible(stack)"));
+        assert!(java.contains("player.getCooldowns().isOnCooldown(stack.getItem())") && java.contains("stack.getItem().isBarVisible(stack)"));
         assert!(java.contains("target.getActiveEffects().size()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier)"));
         assert!(java.contains("chain_of_venoms"));
