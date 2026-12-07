@@ -102,9 +102,15 @@ pub fn discover_native_tool_charge_systems(
     let mut candidates = items.iter().filter(|item| item_is_pickaxe(item)).collect::<Vec<_>>();
     candidates.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
 
-    let tool = candidates.iter()
-        .copied()
-        .find(|item| !station_source.is_empty() && source_references_item(&station_source, item))
+    let referenced = candidates.iter().copied()
+        .filter(|item| !station_source.is_empty() && source_references_item(&station_source, item))
+        .collect::<Vec<_>>();
+    let is_forgefire_pickaxe = |item: &&NativeToolChargeItemInput| {
+        compact(registry_path(&item.registry_name)).contains("forgefirepickaxe")
+            || compact(simple_class_name(&item.class_name)).contains("forgefirepickaxe")
+    };
+    let tool = referenced.iter().find(|item| is_forgefire_pickaxe(item)).copied()
+        .or_else(|| referenced.first().copied())
         .or_else(|| candidates.iter().copied().find(|item| {
             compact(registry_path(&item.registry_name)).contains("forgefirepickaxe")
                 || compact(simple_class_name(&item.class_name)).contains("forgefirepickaxe")
