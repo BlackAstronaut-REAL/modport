@@ -2315,7 +2315,56 @@ pub fn port_to_neoforge(
         ));
     }
 
-    if !legacy_potion_effects.is_empty() {
+        if let Some(life) = native_multi_life.as_ref() {
+        let files = crate::native_multilife::write_multi_life_events_java(
+            output_root, &target_package, life
+        )?;
+        generated_java_files.extend(files);
+        warnings.push(format!(
+            "Generated persistent multi-life death handling for {} registered entity type(s).",
+            life.entities.len()
+        ));
+    }
+
+    let mut life_item_ids = item_records.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    life_item_ids.extend(tool_records.iter().map(|tool| tool.id.clone()));
+    let armor_life_sets = native_armors.iter().map(|armor| (
+        armor.source_prefix.clone(),
+        armor.pieces.iter().map(|piece| piece.id.clone()).collect::<Vec<_>>()
+    )).collect::<Vec<_>>();
+    let life_entity_ids = native_entities.iter().map(|entity| entity.registry_name.clone()).collect::<Vec<_>>();
+    let player_life_plan = crate::native_life::discover_player_life_plan(
+        &life_item_ids, &armor_life_sets, &life_entity_ids
+    );
+    let life_files = crate::native_life::write_player_life_events_java(
+        output_root, &target_package, &target_mod_id, &player_life_plan
+    )?;
+    generated_java_files.extend(life_files);
+    warnings.push(
+        "Generated persistent player extra-life handling and the shared Life Vessel / armor-set event runtime.".to_owned()
+    );
+    if player_life_plan.life_vessel_item.is_some() {
+        warnings.push(
+            "Recovered Life Vessel registration; generated 20%-per-max-health-hit charging, full-charge healing/knockback/70%-max-health burst, and soul-bound damage redirection.".to_owned()
+        );
+    }
+    if !player_life_plan.blightcyst_piece_ids.is_empty() {
+        warnings.push(
+            "Recovered Blightcyst armor pieces; generated non-max-health hit immunity, per-piece/full-set max-health reduction, 25% damage storage, and stored-damage retaliation.".to_owned()
+        );
+    }
+    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() {
+        warnings.push(
+            "Recovered Bionic Veggitron armor pieces; generated normal-hit immunity, max-health mitigation, and Pickle Man sacrifice handling for true damage.".to_owned()
+        );
+    }
+    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_man_entity.is_none() {
+        warnings.push(
+            "Bionic Veggitron armor was recovered, but no registered Pickle Man entity ID was found; minion summoning/sacrifice cannot be wired for this input.".to_owned()
+        );
+    }
+
+if !legacy_potion_effects.is_empty() {
         let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
             output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
         )?;

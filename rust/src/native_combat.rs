@@ -6238,6 +6238,9 @@ public final class CombatDamage {{
             return result;
         }}
         amount = EquipmentDamageReduction.apply(target, amount, result);
+        amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
+        float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
+        if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
         DamagePolicyRegistry.DamageDecision effects =
             DamagePolicyRegistry.evaluateMaxHealthEffects(target, attacker, damageClasses, amount);
         if (effects.reductionAmount() > 0.0F) result.addReduction(effects.reductionAmount());
@@ -6251,7 +6254,13 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        return dealTrueDamage(result, attacker, target, amount, damageClasses);
+        DamageResult applied = dealTrueDamage(result, attacker, target, amount, damageClasses);
+        if (applied.didSuccessfulHit()) {{
+            PlayerLifeEvents.onMaxHealthDamage(target, applied.getDamageDealt());
+            PlayerLifeEvents.chargeLifeVessel(target);
+            PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus);
+        }}
+        return applied;
     }}
 
     /** Deal a fixed health-point amount using a damage type tagged to bypass armor. */
