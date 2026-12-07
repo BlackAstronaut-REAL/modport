@@ -7741,7 +7741,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                     speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0)),
             "EntityAIMoveIndoors" | "MoveIndoorsGoal" =>
                 Some(format!(
-                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveIndoorsGoal(this) : new {g}.RandomLookAroundGoal(this)")),
+                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveTowardsRestrictionGoal(this, 1.0D) : new {g}.RandomLookAroundGoal(this)")),
             "EntityAITempt" | "TemptGoal" if task.args.iter().any(|arg| arg.starts_with("field_")) => {
                 let item = task.args.iter().find(|arg| arg.starts_with("field_"))
                     .and_then(|field| crate::legacy_recipes::vanilla_item_for_field(field));
@@ -8506,7 +8506,7 @@ public final class ModEntityRenderers {
             _ => None,
         } {
             body.push_str(&format!(
-                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer(context, new net.minecraft.client.model.{vanilla_class}(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}>(context, new net.minecraft.client.model.{vanilla_class}(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
                 return {texture_return};
@@ -11506,6 +11506,8 @@ mod tests {
         assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal(this, 0.8D)");
         let (expr, _) = map_ai_task(&task(false, 5, "LeapAtTargetGoal", &["?", "0.6"]));
         assert!(expr.unwrap().contains("LeapAtTargetGoal(this, 0.6F)"));
+        let (expr, _) = map_ai_task(&task(false, 6, "EntityAIMoveIndoors", &[]));
+        assert_eq!(expr.unwrap(), "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new net.minecraft.world.entity.ai.goal.MoveTowardsRestrictionGoal(this, 1.0D) : new net.minecraft.world.entity.ai.goal.RandomLookAroundGoal(this)");
         let (expr, _) = map_ai_task(&task(true, 2, "NearestAttackableTargetGoal", &["?", "EntityVillager"]));
         assert!(expr.unwrap().contains("Villager.class"));
         assert_eq!(entity_sound_id("orespawn:Alo_Hurt").as_deref(), Some("alo_hurt"));
@@ -11856,6 +11858,25 @@ mod tests {
         assert!(!generated.contains("import com.example.converted.client.model.*;"));
         assert!(generated.contains("MobRenderer<ConvertedEntityRubyBeast"));
         assert!(generated.contains("getTextureLocation(ConvertedEntityRubyBeast entity)"));
+
+        let mut cow_entity = entities[0].clone();
+        cow_entity.behavior.vanilla_model = Some("ModelCow".to_owned());
+        let cow_generated = generate_entity_renderers_java(
+            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[]
+        );
+        assert!(cow_generated.contains(
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel>(context"
+        ));
+        assert!(cow_generated.contains("getTextureLocation(ConvertedEntityRubyBeast entity)"));
+
+        let mut spider_entity = entities[0].clone();
+        spider_entity.behavior.vanilla_model = Some("ModelSpider".to_owned());
+        let spider_generated = generate_entity_renderers_java(
+            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[]
+        );
+        assert!(spider_generated.contains(
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel>(context"
+        ));
     }
 
     #[test]
