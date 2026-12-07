@@ -135,7 +135,7 @@ fn default_speed() -> f64 { 0.3 }
 fn default_attack() -> f64 { 3.0 }
 fn default_follow() -> f64 { 16.0 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModGraph {
     pub root: PathBuf,
     #[serde(default)]

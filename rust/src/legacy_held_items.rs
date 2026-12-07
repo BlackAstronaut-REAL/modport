@@ -647,8 +647,9 @@ pub fn generate_held_item_java(
     let lore_method = if lore.is_empty() {
         String::new()
     } else {
-        let lines = crate::native_lore::lore_component_expressions(lore)
-            .into_iter().map(|value| format!("        tooltip.add({value});\n")).collect::<String>();
+        let lines = lore.iter()
+            .flat_map(|line| crate::native_lore::lore_component_expressions(line))
+            .map(|value| format!("        tooltip.add({value});\n")).collect::<String>();
         format!(r#"
     @Override
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {{
