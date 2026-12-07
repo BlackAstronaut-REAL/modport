@@ -495,13 +495,19 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
             .filter(|m| m.name.starts_with("make") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
             .map(|m| m.name.clone()).collect();
         for method in methods {
-            let Some(mut recorded) = record_structure_builder(index, class, &method, &[]) else { continue };
+            let Some(mut recorded) = record_structure_builder(index, class, &method, &[]) else {
+                if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unrecorded] {class}.{method}"); }
+                continue;
+            };
             let name = structure_name(class, &method);
             if let Some(table) = loot.table_for(class, &method) {
                 recorded.loot = Some(format!("{mod_id}:chests/{name}"));
                 STRUCTURE_LOOT.lock().unwrap().insert(name.clone(), table);
             }
-            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else { continue };
+            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else {
+                if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unbaked] {class}.{method}"); }
+                continue;
+            };
             if !seen.insert(name.clone()) { continue; }
             let rule = rules.get(&format!("{class}.{method}"));
             let (biomes, tag) = match rule {
