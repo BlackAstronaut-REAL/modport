@@ -2638,6 +2638,9 @@ if !legacy_potion_effects.is_empty() {
             *counts.entry(extension.clone()).or_insert(0) += count;
             counts
         });
+    for (event, target) in crate::sound_aliases::alias_missing_events(output_root, &target_mod_id) {
+        warnings.push(format!("Sound event `{event}` was never defined in the original sounds.json; it now plays `{target}`, the evident intent."));
+    }
     for note in crate::data_layout_121::normalize(output_root) {
         warnings.push(format!("Data folder renamed to the 1.21 layout: {note}"));
     }
