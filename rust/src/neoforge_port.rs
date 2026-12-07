@@ -1867,6 +1867,7 @@ pub fn port_to_neoforge(
         native_health_overlay.as_ref(),
         native_multi_life.as_ref(),
         native_combat.as_ref(),
+        !native_tool_charge_systems.is_empty(),
         &native_entity_model_sources,
         &native_armor_models,
         &legacy_item_actions,
@@ -4596,6 +4597,7 @@ fn write_native_registries(
     health_overlay: Option<&NativeHealthOverlayPlan>,
     multi_life: Option<&NativeMultiLifePlan>,
     native_combat: Option<&NativeCombatPlan>,
+    tool_charge_systems: bool,
     entity_models: &[NativeEntityModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
@@ -4852,6 +4854,7 @@ fn write_native_registries(
         || health_overlay.is_some()
         || multi_life.is_some()
         || native_combat.is_some()
+        || tool_charge_systems
         || item_actions.iter().any(|action| {
             action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
         })

@@ -258,6 +258,20 @@ pub fn write_native_tool_charge_events_java(
 "#, mod_id=mod_id, ore=java_escape(ore), item_field=item_field))
     }).collect::<String>();
 
+    let tooltip_lines = plan.materials.iter().map(|material| {
+        let mut chars = material.material.chars();
+        let display = chars.next()
+            .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+            .unwrap_or_else(|| material.material.clone());
+        format!(
+            "        int {var_name} = charges.getInt(\"{material}\");\\n        if ({var_name} > 0) {{\\n            event.getToolTip().add(Component.literal(\"{display}: \" + {var_name} + \"/{maximum} charges\"));\\n            hasCharges = true;\\n        }}\\n",
+            var_name = material.material.replace(|character: char| !character.is_ascii_alphanumeric(), "_"),
+            material = java_escape(&material.material),
+            display = java_escape(&display),
+            maximum = plan.maximum_charges_per_material,
+        )
+    }).collect::<String>();
+
     let java = format!(r#"package {package}.combat;
 
 import {package}.NeoForgeMod;
@@ -276,6 +290,7 @@ import net.minecraft.world.item.component.CustomData;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.neoforged.neoforge.event.level.BlockDropsEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
@@ -353,6 +368,17 @@ public final class ToolChargeEvents {{
     }}
 
     @SubscribeEvent
+    public static void addChargeTooltip(ItemTooltipEvent event) {{
+        ItemStack stack = event.getItemStack();
+        if (!isTool(stack)) return;
+        CompoundTag charges = copyCustomData(stack).getCompound(CHARGES_KEY);
+        boolean hasCharges = false;
+{tooltip_lines}        if (!hasCharges) {{
+            event.getToolTip().add(Component.literal("No Reactive Crystal charges. Use crystals at a Pickaxe Charging Table."));
+        }}
+    }}
+
+    @SubscribeEvent
     public static void gateOreMining(BlockEvent.BreakEvent event) {{
         Player player = event.getPlayer();
         if (player.level().isClientSide) return;
@@ -376,6 +402,7 @@ public final class ToolChargeEvents {{
         crystal_cases = crystal_cases,
         ore_break_cases = ore_break_cases,
         ore_drop_cases = ore_drop_cases,
+        tooltip_lines = tooltip_lines,
     );
 
     let relative = format!("src/main/java/{}/combat/ToolChargeEvents.java", package.replace('.', "/"));
@@ -462,6 +489,8 @@ mod tests {
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
         assert!(java.contains("BlockEvent.BreakEvent"));
         assert!(java.contains("BlockDropsEvent"));
+        assert!(java.contains("ItemTooltipEvent"));
+        assert!(java.contains("event.getToolTip().add"));
         assert!(java.contains("CHARGES_PER_CRYSTAL = 25"));
         assert!(java.contains("MAX_CHARGES = 250"));
         assert!(java.contains("crystal.shrink(1)"));
