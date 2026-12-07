@@ -209,6 +209,9 @@ pub struct NativeRightClickMaxHealthRule {
     pub require_not_sneaking: bool,
     #[serde(default)]
     pub require_block_target: bool,
+    /// True when the original item only activates while its durability bar is hidden.
+    #[serde(default)]
+    pub require_bar_hidden: bool,
     #[serde(default)]
     pub area_radius: f32,
     #[serde(default)]
@@ -2165,6 +2168,9 @@ fn source_right_click_max_health_rule(
     );
 
     let mode_tag = source_stack_boolean_tag(&source, use_body);
+    let require_bar_hidden = Regex::new(
+        r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
+    ).ok()?.is_match(use_body);
     let required_stack_boolean_value = mode_tag.as_ref().and_then(|_| {
         let negated = Regex::new(
             r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)"
@@ -2241,6 +2247,7 @@ fn source_right_click_max_health_rule(
         chain_radius,
         require_not_sneaking: use_body.contains("func_70093_af") || use_body.contains("isShiftKeyDown"),
         require_block_target: false,
+        require_bar_hidden,
         area_radius: 0.0,
         target_effect: effect_level_profile.as_ref().map(|profile| profile.0.clone()),
         effect_level_offset: effect_level_profile.as_ref().map(|profile| profile.1),
@@ -2496,6 +2503,9 @@ fn source_right_click_block_area_rule(
         chain_radius: 0.0,
         require_not_sneaking: false,
         require_block_target: true,
+        require_bar_hidden: Regex::new(
+            r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
+        ).ok()?.is_match(use_body),
         area_radius: radius,
         target_effect: None,
         effect_level_offset: None,
@@ -4442,7 +4452,7 @@ pub fn generate_right_click_max_health_java(
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {})",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, java_float_literal(rule.damage_multiplier),
             nullable_float(condition.attacker_health_min_fraction),
@@ -4456,7 +4466,8 @@ pub fn generate_right_click_max_health_java(
             rule.effect_level_offset.unwrap_or(0),
             rule.effect_base_level.unwrap_or(1),
             rule.apply_target_effect_duration.unwrap_or(0),
-            rule.apply_effect_level_from_multiplier
+            rule.apply_effect_level_from_multiplier,
+            rule.require_bar_hidden
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -4496,7 +4507,8 @@ public final class RightClickMaxHealth {{
         boolean effectCountMultiplier, double chainRadius, int chainExtraTargets,
         boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius,
         String targetEffect, int effectLevelOffset, int effectBaseLevel,
-        int applyTargetEffectDuration, boolean applyEffectLevelFromMultiplier) {{}}
+        int applyTargetEffectDuration, boolean applyEffectLevelFromMultiplier,
+        boolean requireBarHidden) {{}}
 
     private RightClickMaxHealth() {{}}
 
@@ -4524,6 +4536,7 @@ public final class RightClickMaxHealth {{
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
             }}
+            if (rule.requireBarHidden() && stack.getItem().isBarVisible(stack)) return;
             if (rule.requireBlockTarget()) {{
                 Vec3 blockStart = player.getEyePosition();
                 Vec3 blockEnd = blockStart.add(player.getLookAngle().scale(rule.range()));
@@ -7546,6 +7559,7 @@ mod tests {
         assert!(cane.target_effect_count_multiplier);
         assert_eq!(cane.required_stack_boolean_tag.as_deref(), Some("bane_mode"));
         assert_eq!(cane.required_stack_boolean_value, Some(false));
+        assert!(cane.require_bar_hidden);
         assert_eq!(cane.chain_extra_targets, 0);
 
         let chain = rules.iter().find(|rule| rule.registry_name == "chain_of_venoms").unwrap();
@@ -7553,6 +7567,7 @@ mod tests {
         assert_eq!(chain.range, 45.0);
         assert_eq!(chain.cooldown_ticks, 6);
         assert!(chain.target_effect_count_multiplier);
+        assert!(chain.require_bar_hidden);
         assert_eq!(chain.chain_extra_targets, 4);
         assert_eq!(chain.chain_radius, 10.0);
         assert!(chain.require_not_sneaking);
@@ -8131,6 +8146,7 @@ mod tests {
             chain_radius: 10.0,
             require_not_sneaking: true,
             require_block_target: false,
+            require_bar_hidden: false,
             area_radius: 0.0,
             target_effect: None,
             effect_level_offset: None,
@@ -8146,6 +8162,7 @@ mod tests {
         assert!(java.contains("rule.requireBlockTarget()"));
         assert!(java.contains("ClipContext.Fluid.ANY"));
         assert!(java.contains("new AABB(blockHit.getBlockPos()).inflate(rule.areaRadius())"));
+        assert!(java.contains("rule.requireBarHidden() && stack.getItem().isBarVisible(stack)"));
         assert!(java.contains("target.getActiveEffects().size()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), multiplier)"));
         assert!(java.contains("chain_of_venoms"));
