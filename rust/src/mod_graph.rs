@@ -107,6 +107,15 @@ pub struct SpawnBehavior {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EntityBehavior {
     pub tasks: Vec<AiTask>,
+    /// Some ancestor was `EntityTameable` (becomes `TamableAnimal`).
+    #[serde(default)]
+    pub tameable: bool,
+    /// Some ancestor was `EntityAnimal` (becomes `Animal`, enables breeding goals).
+    #[serde(default)]
+    pub breedable: bool,
+    /// (`Items.field_*`/`Blocks.field_*` token, one-in-N chance) pairs that tame the mob on right-click.
+    #[serde(default)]
+    pub taming: Vec<(String, u32)>,
     pub living_sound: Option<String>,
     pub hurt_sound: Option<String>,
     pub death_sound: Option<String>,
@@ -832,6 +841,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         ai_classes: Vec::new(),
         warnings: Vec::new(),
      behavior: Default::default(), };
+    metadata.behavior.taming = extract_taming_rules(text);
 
     let numbers = [
         (r"\b(?:setSize|func_70105_a)\s*\(\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*,\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*\)", 0usize),
@@ -1597,12 +1607,16 @@ fn inherit_entity_behaviors(
         let mut inherited_pathfinding = BTreeMap::new();
         let mut inherited_flying = false;
         let mut inherited_water = false;
+        let mut inherited_tameable = false;
+        let mut inherited_animal = false;
         let mut inherited_spawn = SpawnBehavior::default();
         let child_declares_spawn = entity.behavior.spawn_rules.has_spawn_predicate;
 
         for _ in 0..10 {
             let simple_parent = simple_name(&parent_name).to_owned();
             if simple_parent.is_empty() || !seen.insert(simple_parent.clone()) { break; }
+            if simple_parent == "EntityTameable" || simple_parent == "TamableAnimal" { inherited_tameable = true; inherited_animal = true; }
+            if simple_parent == "EntityAnimal" || simple_parent == "Animal" { inherited_animal = true; }
             let source_path = java_files.get(&simple_parent)
                 .or_else(|| java_files.iter().find(|(name, _)| compact_name(name) == compact_name(&simple_parent)).map(|(_, path)| path));
             let bytecode_path = class_files.get(&simple_parent)
@@ -1650,6 +1664,8 @@ fn inherit_entity_behaviors(
         entity.ai_classes.dedup();
         entity.flying_mob |= inherited_flying;
         entity.water_mob |= inherited_water;
+        entity.behavior.tameable |= inherited_tameable;
+        entity.behavior.breedable |= inherited_animal;
         for (kind, malus) in inherited_pathfinding {
             entity.behavior.pathfinding_malus.entry(kind).or_insert(malus);
         }
@@ -2183,6 +2199,12 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 fallback.warnings.push("Entity class source and compiled class were not found; metadata defaults remain in use.".to_owned());
                 fallback
             };
+            let mut metadata = metadata;
+            if metadata.behavior.taming.is_empty() {
+                if let Some(text) = source.and_then(|path| java_texts.get(path)) {
+                    metadata.behavior.taming = extract_taming_rules(text);
+                }
+            }
             (entity_name.clone(), metadata)
         })
         .collect();
@@ -2798,4 +2820,24 @@ mod tests {
         }), "cube model, per-stone textures, and renderer scale should be recovered");
     }
 
+}
+
+
+/// Recover `item == X ... nextInt(N) ... setTamed(true)` right-click taming rules from decompiled source.
+fn extract_taming_rules(text: &str) -> Vec<(String, u32)> {
+    let item_re = cached_regex(r"func_77973_b\(\)\s*==\s*(?:Item\.func_150898_a\(\s*)?((?:Items|Blocks)\.field_\w+)").expect("taming item regex");
+    let chance_re = cached_regex(r"nextInt\((\d+)\)\s*==\s*\d").expect("taming chance regex");
+    let mut rules: Vec<(String, u32)> = Vec::new();
+    for (pos, _) in text.match_indices("func_70903_f(true)") {
+        let mut start = pos.saturating_sub(900);
+        while !text.is_char_boundary(start) { start += 1; }
+        let window = &text[start..pos];
+        let Some(item) = item_re.captures_iter(window).last() else { continue };
+        let item_end = item.get(0).map(|m| m.end()).unwrap_or(0);
+        let chance = chance_re.captures_iter(&window[item_end..]).last()
+            .and_then(|c| c[1].parse::<u32>().ok()).unwrap_or(1).max(1);
+        let token = item[1].to_owned();
+        if !rules.iter().any(|(existing, _)| *existing == token) { rules.push((token, chance)); }
+    }
+    rules
 }

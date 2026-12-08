@@ -7735,6 +7735,10 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
             "EntityAIAttackOnCollide" | "EntityAIAttackMelee" | "MeleeAttackGoal" =>
                 Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", speed(0, 1.0))),
+            "MyEntityAIFollowOwner" | "EntityAIFollowOwner" | "FollowOwnerGoal" =>
+                Some(format!("new {g}.FollowOwnerGoal(this, {:?}D, {:?}F, {:?}F)", speed(0, 1.0), speed(1, 10.0), speed(2, 2.0))),
+            "EntityAIMate" | "BreedGoal" =>
+                Some(format!("new {g}.BreedGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAIMoveThroughVillage" | "MoveThroughVillageGoal" =>
                 Some(format!(
                     "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveThroughVillageGoal(this, {:?}D, {}, 4, () -> false) : new {g}.RandomLookAroundGoal(this)",
@@ -7987,6 +7991,9 @@ fn generate_entity_java(
         for task in &behavior.tasks {
             let (expr, note) = map_ai_task(task);
             let selector = if task.target { "targetSelector" } else { "goalSelector" };
+            let expr = expr.filter(|e| {
+                (!e.contains("FollowOwnerGoal") || behavior.tameable) && (!e.contains("BreedGoal") || behavior.breedable)
+            });
             match expr {
                 Some(expr) => goals.push_str(&format!("        this.{selector}.addGoal({}, {expr});{note}\n", task.priority)),
                 None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
@@ -8103,17 +8110,67 @@ fn generate_entity_java(
     } else {
         String::new()
     };
+    let (base_import, base_class, base_members) = if behavior.tameable {
+        ("net.minecraft.world.entity.TamableAnimal", "TamableAnimal", "")
+    } else if behavior.breedable {
+        ("net.minecraft.world.entity.animal.Animal", "Animal", "")
+    } else {
+        ("net.minecraft.world.entity.PathfinderMob", "PathfinderMob", "")
+    };
+    let _ = base_members;
+    let breed_offspring = if behavior.tameable || behavior.breedable {
+        format!(r#"
+    @Override
+    public net.minecraft.world.entity.AgeableMob getBreedOffspring(net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.AgeableMob partner) {{
+        net.minecraft.world.entity.Entity child = this.getType().create(level);
+        return child instanceof net.minecraft.world.entity.AgeableMob ageable ? ageable : null;
+    }}
+"#)
+    } else { String::new() };
+    let taming_interaction = if behavior.tameable && !behavior.taming.is_empty() && deviant_interaction.is_empty() {
+        let mut checks = String::new();
+        for (token, chance) in &behavior.taming {
+            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(token) {
+                checks.push_str(&format!(
+                    "        if (!this.isTame() && stack.is(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{id}\")))) {{\n            return this.legacyTameAttempt(player, stack, {chance});\n        }}\n"
+                ));
+            }
+        }
+        if checks.is_empty() { String::new() } else {
+            format!(r#"
+    @Override
+    public net.minecraft.world.InteractionResult mobInteract(net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {{
+        net.minecraft.world.item.ItemStack stack = player.getItemInHand(hand);
+{checks}        return super.mobInteract(player, hand);
+    }}
+
+    private net.minecraft.world.InteractionResult legacyTameAttempt(net.minecraft.world.entity.player.Player player, net.minecraft.world.item.ItemStack stack, int oneIn) {{
+        if (!this.level().isClientSide()) {{
+            if (this.random.nextInt(oneIn) == 0) {{
+                this.tame(player);
+                this.heal(this.getMaxHealth());
+                this.level().broadcastEntityEvent(this, (byte) 7);
+            }} else {{
+                this.level().broadcastEntityEvent(this, (byte) 6);
+            }}
+        }}
+        if (!player.getAbilities().instabuild) stack.shrink(1);
+        return net.minecraft.world.InteractionResult.sidedSuccess(this.level().isClientSide());
+    }}
+"#)
+        }
+    } else { String::new() };
     format!(r#"package {package}.entity;
 
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.PathfinderMob;
+import {base_import};
 import net.minecraft.world.level.Level;
 
-public final class {class_name} extends PathfinderMob {{
-    public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
+public final class {class_name} extends {base_class} {{
+    public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
 {movement_ctor}{pathfinding_malus}    }}
-{movement_members}
+{movement_members}{breed_offspring}{taming_interaction}
 {deviant_interaction}
     @Override
     protected void registerGoals() {{
@@ -11861,7 +11918,7 @@ mod tests {
             "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[]
         );
         assert!(cow_generated.contains(
-            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel>(context"
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel<ConvertedEntityRubyBeast>>(context"
         ));
         assert!(cow_generated.contains("getTextureLocation(ConvertedEntityRubyBeast entity)"));
 
@@ -11871,7 +11928,7 @@ mod tests {
             "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[]
         );
         assert!(spider_generated.contains(
-            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel>(context"
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel<ConvertedEntityRubyBeast>>(context"
         ));
     }
 
