@@ -1825,17 +1825,21 @@ fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
 }
 
 fn source_stack_boolean_tag(source: &str, hit_body: &str) -> Option<String> {
+    // Decompilers preserve the source parameter's name, which is not necessarily
+    // "stack". Follow helpers that receive a stack under any identifier, then
+    // verify that the helper actually reads a boolean tag.
     let called_method = Regex::new(
-        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack\s*\)"
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
     let is_boolean_getter = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
+    let methods = source_method_bodies(source);
     for call in called_method.captures_iter(hit_body) {
-        let method_name = call.get(1)?.as_str();
-        for (name, body) in source_method_bodies(source) {
+        let Some(method_name) = call.get(1).map(|value| value.as_str()) else { continue; };
+        for (name, body) in &methods {
             if name != method_name { continue; }
-            if let Some(tag) = is_boolean_getter.captures(&body).and_then(|value| value.get(1)) {
+            if let Some(tag) = is_boolean_getter.captures(body).and_then(|value| value.get(1)) {
                 return Some(tag.as_str().to_owned());
             }
         }
@@ -1846,8 +1850,9 @@ fn source_stack_boolean_tag(source: &str, hit_body: &str) -> Option<String> {
 fn source_mode_toggle_tag(source: &str) -> Option<String> {
     let methods = source_method_bodies(source);
     let mode_update = methods.iter().find(|(name, _)| name == "modeUpdate")?;
+    // The stack argument's local name varies between source and decompiler output.
     let calls_with_stack = Regex::new(
-        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack(?:\s*,|\s*\))"
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
     let setter_pattern = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
@@ -2173,10 +2178,10 @@ fn source_right_click_max_health_rule(
     ).ok()?.is_match(use_body);
     let required_stack_boolean_value = mode_tag.as_ref().and_then(|_| {
         let negated = Regex::new(
-            r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)"
+            r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
         ).ok()?;
         let positive = Regex::new(
-            r"(?is)(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*stack\s*\)"
+            r"(?is)(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
         ).ok()?;
         if negated.is_match(use_body) { Some(false) }
         else if positive.is_match(use_body) { Some(true) }
@@ -3165,8 +3170,10 @@ pub fn discover_name_selection_items(
 
 fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
     let methods = source_method_bodies(source);
+    // modeUpdate helpers use the ItemStack as their first argument, regardless
+    // of whether the decompiler named it stack, heldStack, or p_77644_1_.
     let calls_with_stack = Regex::new(
-        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*stack(?:\s*,|\s*\))"
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
     let setter_pattern = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
@@ -3211,9 +3218,9 @@ fn source_mode_switch_melee_rule(
     let source = crate::source::java::strip_java_comments(&filtered);
     let methods = source_method_bodies(&source);
     for (name, body) in methods.iter().filter(|(name, _)| is_legacy_hit_hook(name)) {
-        let mode_tag = source_stack_boolean_tag(&source, body)
-            .or_else(|| source_mode_switch_tag(&source, body))?;
-        let toggle_tag = source_mode_switch_tag(&source, body)?;
+        let Some(mode_tag) = source_stack_boolean_tag(&source, body)
+            .or_else(|| source_mode_switch_tag(&source, body)) else { continue; };
+        let Some(toggle_tag) = source_mode_switch_tag(&source, body) else { continue; };
         if toggle_tag != mode_tag { continue; }
         let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
         let mut divisor = None;
@@ -3235,7 +3242,7 @@ fn source_mode_switch_melee_rule(
             divisor = Some(value);
             break;
         }
-        let divisor = divisor?;
+        let Some(divisor) = divisor else { continue; };
         let toggle_called = source_mode_switch_tag(&source, body).is_some();
         if !toggle_called { continue; }
         let radius_pattern = Regex::new(
@@ -3250,11 +3257,12 @@ fn source_mode_switch_melee_rule(
                 && (x-y).abs() < 0.001 && (x-z).abs() < 0.001)
                 .then_some(x)
         });
-        let launch_velocity_y = Regex::new(
+        let Some(launch_velocity_y) = Regex::new(
             r"(?is)(?:field_70181_x\s*=|setDeltaMovement\s*\([^,]+,)\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
-        ).ok()?.captures(body).and_then(|capture| capture.get(1))
+        ).ok().and_then(|pattern| pattern.captures(body))
+            .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0)?;
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0) else { continue; };
         let has_launch = Regex::new(r"(?is)field_70181_x\s*=|setDeltaMovement\s*\(")
             .ok()?.is_match(body);
         if !has_launch { continue; }
@@ -8043,6 +8051,119 @@ mod tests {
         assert!(java.contains("AttackEntityEvent"));
         assert!(java.contains("name.substring(0, 1).matches(rule.patterns().get(group))"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
+    }
+
+    #[test]
+    fn discovers_mode_switch_melee_with_nonstandard_stack_parameter_names() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:bladesofduality".into(),
+            class_name: "ItemBladesOfDuality".into(),
+            source_text: r#"
+                class ItemBladesOfDuality {
+                    boolean hit(ItemStack heldStack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isMode(heldStack)) {
+                            if (target.field_70163_u > (double)100.0F) {
+                                IMaxAttack.dealMaxHealth(attacker, target, 1);
+                            }
+                        } else if (attacker instanceof EntityPlayerMP) {
+                            target.field_70181_x = (double)4.0F;
+                            attacker.field_70181_x = (double)4.0F;
+                        }
+                        this.toggleMode(heldStack);
+                        return true;
+                    }
+                    private void toggleMode(ItemStack modeStack) {
+                        this.setMode(modeStack, !this.isMode(modeStack));
+                    }
+                    private void setMode(ItemStack itemIn, boolean enabled) {
+                        itemIn.func_77978_p().func_74757_a("mode", enabled);
+                    }
+                    private boolean isMode(ItemStack selectedStack) {
+                        return selectedStack.func_77978_p().func_74767_n("mode");
+                    }
+                }
+            "#.into(),
+        };
+
+        let rules = discover_mode_switch_melee_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "bladesofduality");
+        assert_eq!(rule.mode_tag, "mode");
+        assert_eq!(rule.max_health_divisor, 1);
+        assert_eq!(rule.launch_velocity_y, 4.0);
+        assert!(rule.launch_attacker);
+
+        let java = generate_mode_switch_melee_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("player.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        assert!(java.contains("directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        assert!(java.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"bladesofduality\")"));
+    }
+
+    #[test]
+    fn discovers_right_click_mode_gates_with_nonstandard_stack_parameter_names() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:venom_ray".into(),
+            class_name: "ItemVenomRay".into(),
+            source_text: r#"
+                class ItemVenomRay {
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack heldStack = playerIn.getHeldItem(handIn);
+                        if (this.isMode(heldStack)) {
+                            CustomRayTraceResult result = this.entityTrace(
+                                worldIn, playerIn, 45, EntityLivingBase.class);
+                            if (result != null && result.getResultEntity() instanceof EntityLivingBase) {
+                                EntityLivingBase hitEntity = (EntityLivingBase)result.getResultEntity();
+                                IMaxAttack.dealMaxHealth(playerIn, hitEntity, 10);
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    private boolean isMode(ItemStack selectedStack) {
+                        return selectedStack.getTagCompound().getBoolean("mode");
+                    }
+                }
+            "#.into(),
+        };
+        let rule = source_right_click_max_health_rule(&item, &BTreeMap::new()).unwrap();
+        assert_eq!(rule.registry_name, "venom_ray");
+        assert_eq!(rule.required_stack_boolean_tag.as_deref(), Some("mode"));
+        assert_eq!(rule.required_stack_boolean_value, Some(true));
+        assert_eq!(rule.divisor, 10);
+    }
+
+    #[test]
+    fn discovers_mode_update_helpers_with_nonstandard_stack_parameter_names() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:mode_blade".into(),
+            class_name: "ItemModeBlade".into(),
+            source_text: r#"
+                class ItemModeBlade {
+                    boolean func_77644_a(ItemStack heldStack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (this.isMode(heldStack)) {
+                            IMaxAttack.dealMaxHealth(attacker, target, 5);
+                        }
+                        return true;
+                    }
+                    public void modeUpdate(ItemStack heldStack) {
+                        this.toggleMode(heldStack);
+                    }
+                    private void toggleMode(ItemStack modeStack) {
+                        this.setMode(modeStack, !this.isMode(modeStack));
+                    }
+                    private void setMode(ItemStack itemIn, boolean enabled) {
+                        itemIn.getTagCompound().setBoolean("mode", enabled);
+                    }
+                    private boolean isMode(ItemStack selectedStack) {
+                        return selectedStack.getTagCompound().getBoolean("mode");
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_max_health_attack_items(&[item], &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].required_stack_boolean_tag.as_deref(), Some("mode"));
+        assert_eq!(rules[0].mode_toggle_tag.as_deref(), Some("mode"));
     }
 
     #[test]
