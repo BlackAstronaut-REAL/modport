@@ -1145,6 +1145,7 @@ pub fn generate_legacy_mob_effect_java(package: &str) -> String {
 
 import java.util.Set;
 import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.neoforged.neoforge.common.EffectCure;
@@ -5016,6 +5017,18 @@ public final class PhantomBladeAbility {{
 
     private PhantomBladeAbility() {{}}
 
+    private static boolean isNegativeEffect(MobEffectInstance effect) {{
+        MobEffect type = effect.getEffect().value();
+        if (type.getCategory() == MobEffectCategory.HARMFUL) return true;
+        // PotionBasic subclasses retained their source-specific negative flag
+        // because their vanilla Potion category was always beneficial.
+        try {{
+            return Boolean.TRUE.equals(type.getClass().getMethod("negativeLostEffect").invoke(type));
+        }} catch (ReflectiveOperationException | SecurityException ignored) {{
+            return false;
+        }}
+    }}
+
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
@@ -5053,7 +5066,7 @@ public final class PhantomBladeAbility {{
             player.teleportTo(traced.getX(), traced.getY(), traced.getZ());
             List<MobEffectInstance> transfer = new ArrayList<>();
             for (MobEffectInstance effect : player.getActiveEffects()) {{
-                if (effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL) {{
+                if (isNegativeEffect(effect)) {{
                     transfer.add(effect);
                 }}
             }}
@@ -8926,6 +8939,9 @@ mod tests {
         assert!(java.contains("player.removeAllEffects()"));
         assert!(java.contains("if (!transfer.isEmpty())"));
         assert!(java.contains("if (result.didSuccessfulHit())"));
+        assert!(java.contains("isNegativeEffect(MobEffectInstance effect)"));
+        assert!(java.contains("getMethod(\"negativeLostEffect\")"));
+        assert!(java.contains("if (isNegativeEffect(effect))"));
         assert!(java.contains("traced.addEffect(new MobEffectInstance(effect))"));
     }
 
