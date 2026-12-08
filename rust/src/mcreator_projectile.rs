@@ -696,6 +696,64 @@ fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Optio
         .map(|(_,text)|text.as_str())
 }
 
+fn source_method_body(source: &str, method_name: &str) -> Option<String> {
+    let pattern = crate::regex_cache::cached_regex(&format!(
+        r"(?s)\\b{}\\s*\\([^;{{}}]*\\)\\s*\\{{",
+        regex::escape(method_name)
+    )).ok()?;
+    for matched in pattern.find_iter(source) {
+        let open = matched.end().checked_sub(1)?;
+        if let Ok((body, _)) = crate::source::java::extract_balanced(source, open, '{', '}') {
+            return Some(body);
+        }
+    }
+    None
+}
+
+/// Follow qualified source helper calls from a launcher to the method that
+/// actually constructs its projectile. This catches factory-based guns whose
+/// item class never spells out the projectile constructor itself.
+fn source_reaches_projectile(
+    source: &str,
+    java: &[(String, String)],
+    projectile_class: &str,
+) -> bool {
+    let constructor = crate::regex_cache::cached_regex(&format!(
+        r"\\bnew\\s+{}\\s*\\(",
+        regex::escape(projectile_class)
+    )).unwrap();
+    let qualified_call = crate::regex_cache::cached_regex(
+        r"\\b([A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+    ).unwrap();
+    let mut pending = vec![source.to_owned()];
+    let mut visited = BTreeSet::<String>::new();
+
+    for _ in 0..5 {
+        let mut next = Vec::<String>::new();
+        for current in pending {
+            if constructor.is_match(&current) {
+                return true;
+            }
+            for call in qualified_call.captures_iter(&current) {
+                let Some(owner) = call.get(1).map(|value| simple_name(value.as_str())) else { continue; };
+                let Some(method) = call.get(2).map(|value| value.as_str()) else { continue; };
+                if !visited.insert(format!("{owner}.{method}")) {
+                    continue;
+                }
+                let Some(helper_source) = source_class_text(java, &owner) else { continue; };
+                if let Some(body) = source_method_body(helper_source, method) {
+                    next.push(body);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        pending = next;
+    }
+    false
+}
+
 fn binding_items(
     workspace: &Value,
     source_roots: &[PathBuf],
@@ -743,7 +801,9 @@ fn binding_items(
         let constructor=crate::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
         for (source_class,item_name) in &item_source_classes {
             if let Some(text)=source_class_text(&all_java,source_class) {
-                if constructor.is_match(text){
+                if constructor.is_match(text)
+                    || source_reaches_projectile(text, &all_java, &projectile.class_name)
+                {
                     candidates.push((100,item_name.clone()));
                 }
             }
@@ -789,10 +849,7 @@ fn update_ranged_items(
         });
         let source_text = source_class_text(&java, source_class).unwrap_or("");
         let discovered_match = projectiles.iter().find(|projectile| {
-            let regex = crate::regex_cache::cached_regex(&format!(
-                r"\bnew\s+{}\s*\(", regex::escape(&projectile.class_name)
-            )).unwrap();
-            regex.is_match(source_text)
+            source_reaches_projectile(source_text, &java, &projectile.class_name)
         });
         if let Some(projectile) = explicit_match.or(discovered_match) {
             if let Some(projectile_element) = projectile_elements.get(&projectile.class_name) {
@@ -1097,8 +1154,7 @@ mod tests{
             "_type": "tool",
             "definition": {
                 "enableRanged": true,
-                "projectile": "Arrow",
-                "mojmodelbridge_source_projectile_class": "LaserBeam"
+                "projectile": "Arrow"
             }
         })).unwrap()).unwrap();
         let source = tempdir().unwrap();
