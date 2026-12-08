@@ -4357,11 +4357,16 @@ pub fn generate_mode_switch_melee_java(
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -4372,18 +4377,46 @@ import net.minecraft.world.phys.AABB;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingKnockBackEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-/** Recovered two-mode melee abilities with per-hit mode transitions. */
+/** Recovered two-mode melee abilities with server-synchronized launch transitions. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class ModeSwitchMelee {{
     private static final List<Rule> RULES = List.of(
 {entries}
     );
+    private static final Map<UUID, Float> PENDING_LAUNCHES = new HashMap<>();
     private record Rule(ResourceLocation item, String modeTag, int divisor, double targetYMin,
         double attackRadius, float launchY, double launchRadius, boolean launchAttacker) {{}}
 
     private ModeSwitchMelee() {{}}
+
+    private static void launch(LivingEntity entity, float velocityY) {{
+        entity.setDeltaMovement(0.0D, velocityY, 0.0D);
+        entity.hasImpulse = true;
+        if (entity instanceof ServerPlayer serverPlayer) {{
+            serverPlayer.connection.send(new ClientboundSetEntityMotionPacket(serverPlayer));
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void preserveLaunchThroughVanillaKnockback(LivingKnockBackEvent event) {{
+        Float velocityY = PENDING_LAUNCHES.remove(event.getEntity().getUUID());
+        if (velocityY == null) return;
+        // AttackEntityEvent runs before Player.attack applies vanilla knockback.
+        // Cancel that later impulse and re-apply the blade's upward launch here.
+        event.setCanceled(true);
+        launch(event.getEntity(), velocityY);
+    }}
+
+    @SubscribeEvent
+    public static void clearPendingLaunches(ServerTickEvent.Post event) {{
+        // A target that is immune or otherwise never receives knockback keeps the
+        // immediate launch, but must not inherit it on a later unrelated hit.
+        PENDING_LAUNCHES.clear();
+    }}
 
     @SubscribeEvent
     public static void onAttack(AttackEntityEvent event) {{
@@ -4412,22 +4445,18 @@ public final class ModeSwitchMelee {{
                     CombatDamage.dealMaxHealthDamage(player, directTarget, rule.divisor(), 1.0F);
                 }}
             }} else {{
-                if (rule.launchAttacker()) {{
-                    player.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
-                    player.hasImpulse = true;
-                }}
-                // Always launch the direct hit target, even when it lies outside the
-                // source's surrounding AABB. The primary target is never omitted.
-                directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
-                directTarget.hasImpulse = true;
+                if (rule.launchAttacker()) launch(player, rule.launchY());
+                // Remember the direct target so vanilla's subsequent knockback cannot
+                // replace its vertical launch with a horizontal hit impulse.
+                PENDING_LAUNCHES.put(directTarget.getUUID(), rule.launchY());
+                launch(directTarget, rule.launchY());
                 if (rule.launchRadius() > 0.0D) {{
                     AABB bounds = player.getBoundingBox().inflate(rule.launchRadius());
                     for (LivingEntity target : player.level().getEntitiesOfClass(
                         LivingEntity.class, bounds,
                         candidate -> candidate != player && candidate != directTarget
                     )) {{
-                        target.setDeltaMovement(0.0D, rule.launchY(), 0.0D);
-                        target.hasImpulse = true;
+                        launch(target, rule.launchY());
                     }}
                 }}
             }}
@@ -5028,17 +5057,19 @@ public final class PhantomBladeAbility {{
                     transfer.add(effect);
                 }}
             }}
-            if (transfer.isEmpty()) return;
-
-            DamageResult result = CombatDamage.dealMaxHealthDamage(
-                player, traced, rule.damageDivisor(), (float)transfer.size()
-            );
-            if (result.didSuccessfulHit()) {{
-                for (MobEffectInstance effect : transfer) {{
-                    traced.addEffect(new MobEffectInstance(effect));
-                    player.removeEffect(effect.getEffect());
+            if (!transfer.isEmpty()) {{
+                DamageResult result = CombatDamage.dealMaxHealthDamage(
+                    player, traced, rule.damageDivisor(), (float)transfer.size()
+                );
+                if (result.didSuccessfulHit()) {{
+                    for (MobEffectInstance effect : transfer) {{
+                        traced.addEffect(new MobEffectInstance(effect));
+                    }}
                 }}
             }}
+            // The original item clears the user's full potion list after a valid
+            // teleport, even when there were no harmful effects to transfer.
+            player.removeAllEffects();
             return;
         }}
     }}
@@ -8252,11 +8283,16 @@ mod tests {
             }
         ]);
         assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("LivingKnockBackEvent"));
+        assert!(java.contains("preserveLaunchThroughVanillaKnockback"));
+        assert!(java.contains("PENDING_LAUNCHES.put(directTarget.getUUID(), rule.launchY())"));
+        assert!(java.contains("event.setCanceled(true)"));
+        assert!(java.contains("ClientboundSetEntityMotionPacket(serverPlayer)"));
+        assert!(java.contains("ServerTickEvent.Post"));
         assert!(java.contains("candidate.getY() > rule.targetYMin()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
-        assert!(java.contains("target.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        assert!(java.contains("launch(directTarget, rule.launchY())"));
         assert!(java.contains("tag.putBoolean(rule.modeTag(), nextMode)"));
-        assert!(java.contains("directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
         assert!(java.contains("candidate != player && candidate != directTarget"));
         assert!(java.contains("new CustomModelData(nextMode ? 1 : 0)"));
     }
@@ -8697,6 +8733,270 @@ mod tests {
         assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
         assert!(java.contains("vitalitus"));
         assert!(java.contains("cane_of_venoms"));
+    }
+
+
+    #[test]
+    fn discovers_cane_of_venoms_right_click_mode_and_potion_damage() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:cane_of_venoms".into(),
+            class_name: "ItemCaneOfVenoms".into(),
+            source_text: r#"
+                class ItemCaneOfVenoms {
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!this.showDurabilityBar(stack) && !this.isBaneMode(stack)) {
+                            if (!worldIn.field_72995_K) {
+                                CustomRayTraceResult result = this.standardFXTrace(
+                                    worldIn, playerIn, 45, EnumParticleTypes.SMOKE_NORMAL,
+                                    EntityLivingBase.class);
+                                if (result != null && result.getResultEntity() != null) {
+                                    EntityLivingBase target = (EntityLivingBase)result.getResultEntity();
+                                    int potion_count = target.func_70651_bq().size();
+                                    if (potion_count > 0) {
+                                        IMaxAttack.dealMaxHealth(playerIn, target, 10, (float)potion_count);
+                                    }
+                                }
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    private boolean isBaneMode(ItemStack heldStack) {
+                        return heldStack.func_77978_p().func_74767_n("bane_mode");
+                    }
+                    private void setBaneMode(ItemStack modeStack, boolean enabled) {
+                        modeStack.func_77978_p().func_74757_a("bane_mode", enabled);
+                    }
+                    private void toggleBaneMode(ItemStack selectedStack) {
+                        this.setBaneMode(selectedStack, !this.isBaneMode(selectedStack));
+                    }
+                    public void modeUpdate(ItemStack updateStack, EntityPlayer player) {
+                        this.toggleBaneMode(updateStack);
+                    }
+                    protected int getCooldown() { return 100; }
+                }
+            "#.into(),
+        };
+        let rules = discover_right_click_max_health_items_with_effects(&[item], &BTreeMap::new());
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "cane_of_venoms");
+        assert_eq!(rule.divisor, 10);
+        assert_eq!(rule.range, 45.0);
+        assert_eq!(rule.cooldown_ticks, 2);
+        assert_eq!(rule.required_stack_boolean_tag.as_deref(), Some("bane_mode"));
+        assert_eq!(rule.required_stack_boolean_value, Some(false));
+        assert!(!rule.require_not_sneaking);
+        assert!(rule.require_bar_hidden);
+    }
+
+    #[test]
+    fn discovers_chain_of_venoms_right_click_chain_and_damage_profile() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:chain_of_venoms".into(),
+            class_name: "ItemChainOfVenoms".into(),
+            source_text: r#"
+                class ItemChainOfVenoms {
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!this.showDurabilityBar(stack) && !playerIn.func_70093_af()) {
+                            CustomRayTraceResult trace = this.standardFXTrace(
+                                worldIn, playerIn, 45, EnumParticleTypes.SMOKE_NORMAL,
+                                EntityLivingBase.class);
+                            if (trace != null && trace.getResultEntity() != null) {
+                                EntityLivingBase target = (EntityLivingBase)trace.getResultEntity();
+                                ArrayList<EntityLivingBase> hits = this.findChainEnemies(target, playerIn, worldIn);
+                                this.renderChains(worldIn, this.createChainRender(worldIn, playerIn, hits));
+                                this.dealChainDamage(playerIn, hits);
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    private ArrayList<EntityLivingBase> findChainEnemies(EntityLivingBase target,
+                        EntityPlayer playerIn, World worldIn) {
+                        ArrayList<EntityLivingBase> entitiesHit = new ArrayList();
+                        ArrayList<EntityLivingBase> entitiesVisited = new ArrayList();
+                        entitiesVisited.add(playerIn);
+                        entitiesVisited.add(target);
+                        entitiesHit.add(target);
+                        for (int count = 0; count < 4; ++count) {
+                            EntityLivingBase chainFrom = entitiesHit.get(entitiesHit.size() - 1);
+                            BlockPos pos = chainFrom.func_180425_c();
+                            AxisAlignedBB checkBox = new AxisAlignedBB(
+                                pos.func_177982_a(-10, -10, -10),
+                                pos.func_177982_a(10, 10, 10));
+                            EntityLivingBase closest = null;
+                            double minDist = 1000.0D;
+                            for (EntityLivingBase entity : worldIn.func_72872_a(EntityLivingBase.class, checkBox)) {
+                                if (!entitiesVisited.contains(entity)) {
+                                    double dist = entity.func_70032_d(chainFrom);
+                                    if (dist <= minDist) {
+                                        minDist = dist;
+                                        closest = entity;
+                                    }
+                                }
+                            }
+                            if (closest != null) {
+                                entitiesVisited.add(closest);
+                                entitiesHit.add(closest);
+                            }
+                        }
+                        return entitiesHit;
+                    }
+                    private void dealChainDamage(EntityPlayer playerIn, ArrayList<EntityLivingBase> hits) {
+                        for (EntityLivingBase target : hits) {
+                            int potion_count = target.func_70651_bq().size();
+                            if (potion_count > 0) {
+                                IMaxAttack.dealMaxHealth(playerIn, target, 10, (float)potion_count);
+                            }
+                        }
+                    }
+                    protected int getCooldown() { return 300; }
+                }
+            "#.into(),
+        };
+        let rules = discover_right_click_max_health_items_with_effects(&[item], &BTreeMap::new());
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "chain_of_venoms");
+        assert_eq!(rule.range, 45.0);
+        assert_eq!(rule.divisor, 10);
+        assert!(rule.target_effect_count_multiplier);
+        assert_eq!(rule.chain_extra_targets, 4);
+        assert_eq!(rule.chain_radius, 10.0);
+        assert_eq!(rule.cooldown_ticks, 6);
+        assert!(rule.require_not_sneaking);
+        assert!(rule.require_bar_hidden);
+    }
+
+    #[test]
+    fn discovers_phantom_blade_teleport_and_effect_transfer_profile() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:phantom_blade".into(),
+            class_name: "ItemPhantomBlade".into(),
+            source_text: r#"
+                class ItemPhantomBlade {
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!this.showDurabilityBar(stack)) {
+                            if (!worldIn.field_72995_K) {
+                                CustomRayTraceResult result = this.complexTrace(
+                                    worldIn, playerIn, 25, (EnumParticleTypes)null,
+                                    0, 0, false, EntityLivingBase.class, 1, 0.3F);
+                                if (result != null && result.getResultEntity() != null) {
+                                    EntityLivingBase tracedEntity = (EntityLivingBase)result.getResultEntity();
+                                    playerIn.func_70634_a(tracedEntity.field_70165_t,
+                                        tracedEntity.field_70163_u, tracedEntity.field_70161_v);
+                                    List<PotionEffect> effectsToAdd = new ArrayList();
+                                    for (PotionEffect effect : playerIn.func_70651_bq()) {
+                                        Potion effPot = effect.func_188419_a();
+                                        if (effPot.func_76398_f()) {
+                                            effectsToAdd.add(effect);
+                                        } else if (effPot instanceof PotionBasic) {
+                                            PotionBasic basicPot = (PotionBasic)effPot;
+                                            if (basicPot.negativeLostEffect()) effectsToAdd.add(effect);
+                                        }
+                                    }
+                                    if (effectsToAdd.size() > 0
+                                        && IMaxAttack.dealMaxHealth(playerIn, tracedEntity, 10,
+                                            (float)effectsToAdd.size()).didSuccessfulHit()) {
+                                        for (PotionEffect effect : effectsToAdd) {
+                                            tracedEntity.func_70690_d(effect);
+                                        }
+                                    }
+                                    playerIn.func_70674_bp();
+                                }
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    protected int getCooldown() { return 500; }
+                }
+            "#.into(),
+        };
+        let rules = discover_phantom_blade_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "phantom_blade");
+        assert_eq!(rules[0].range, 25.0);
+        assert_eq!(rules[0].ray_tolerance, 0.3);
+        assert_eq!(rules[0].cooldown_ticks, 10);
+        assert_eq!(rules[0].damage_divisor, 10);
+
+        let java = generate_phantom_blade_ability_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("player.removeAllEffects()"));
+        assert!(java.contains("if (!transfer.isEmpty())"));
+        assert!(java.contains("if (result.didSuccessfulHit())"));
+        assert!(java.contains("traced.addEffect(new MobEffectInstance(effect))"));
+    }
+
+    #[test]
+    fn discovers_headhunter_true_damage_and_held_player_tracker() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:head_hunter".into(),
+            class_name: "ItemHeadHunter".into(),
+            source_text: r#"
+                class ItemHeadHunter {
+                    ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        if (!this.showDurabilityBar(playerIn.func_184586_b(handIn))) {
+                            if (!worldIn.field_72995_K) {
+                                Vec3d eye = playerIn.func_174824_e(1.0F);
+                                Vec3d dir = playerIn.func_70040_Z();
+                                for (EntityPlayer other : worldIn.getOnlinePlayers()) {
+                                    if (other != playerIn) {
+                                        Vec3d delta = eye.func_178788_d(other.func_174824_e(1.0F));
+                                        double lSqr = delta.func_189985_c();
+                                        if (!(lSqr > (double)250000.0F)) {
+                                            AxisAlignedBB closerBB = other.getEntityBoundingBox();
+                                            double distance = lSqr * MathHelper.func_181161_i(lSqr);
+                                            if (distance > (double)5.0F) {
+                                                Vec3d closer = delta.func_186678_a((distance - (double)5.0F) / distance);
+                                                closerBB = closerBB.func_191194_a(closer);
+                                                distance = (double)5.0F;
+                                            }
+                                            Vec3d tracePoint = eye.func_178787_e(dir.func_186678_a(distance));
+                                            if (closerBB.func_186668_a(tracePoint.field_72450_a - 0.3,
+                                                tracePoint.field_72448_b - 0.3, tracePoint.field_72449_c - 0.3,
+                                                tracePoint.field_72450_a + 0.3, tracePoint.field_72448_b + 0.3,
+                                                tracePoint.field_72449_c + 0.3)) {
+                                                IMaxAttack.dealTrueDamage(playerIn, other,
+                                                    other.func_110138_aP() * 2.0F);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            this.startCooldown(playerIn.getHeldItem(handIn));
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                        for (EntityPlayer other : worldIn.getOnlinePlayers()) {
+                            if (other != player) {
+                                packetHandler.sendToPlayer(player, new PacketHeadHunterUpdate(other));
+                            }
+                        }
+                    }
+                    protected int getCooldown() { return 1000; }
+                }
+            "#.into(),
+        };
+        let rules = discover_right_click_true_damage_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "head_hunter");
+        assert_eq!(rule.max_health_multiplier, 2.0);
+        assert_eq!(rule.range, 500.0);
+        assert_eq!(rule.ray_tolerance, 0.3);
+        assert_eq!(rule.cooldown_ticks, 20);
+        assert!(rule.track_players_while_held);
+
+        let tracker = generate_headhunter_tracker_java("com.example", "lostinfinity", &rules);
+        let client = generate_headhunter_tracker_client_java("com.example", "lostinfinity", &rules);
+        let ray = generate_right_click_true_damage_java("com.example", "lostinfinity", &rules);
+        assert!(tracker.contains("PacketDistributor.sendToPlayer(viewer"));
+        assert!(tracker.contains("target.getX()"));
+        assert!(client.contains("RenderGuiEvent.Post"));
+        assert!(ray.contains("CombatDamage.dealTrueDamage"));
     }
 
 }
