@@ -698,7 +698,7 @@ fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Optio
 
 fn source_method_body(source: &str, method_name: &str) -> Option<String> {
     let pattern = crate::regex_cache::cached_regex(&format!(
-        r"(?s)\\b{}\\s*\\([^;{{}}]*\\)\\s*\\{{",
+        r"(?s)\b{}\s*\([^;{{}}]*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
     for matched in pattern.find_iter(source) {
@@ -719,11 +719,11 @@ fn source_reaches_projectile(
     projectile_class: &str,
 ) -> bool {
     let constructor = crate::regex_cache::cached_regex(&format!(
-        r"\\bnew\\s+{}\\s*\\(",
+        r"\bnew\s+{}\s*\(",
         regex::escape(projectile_class)
     )).unwrap();
     let qualified_call = crate::regex_cache::cached_regex(
-        r"\\b([A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+        r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).unwrap();
     let mut pending = vec![source.to_owned()];
     let mut visited = BTreeSet::<String>::new();
