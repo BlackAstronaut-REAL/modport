@@ -1856,7 +1856,7 @@ fn source_mode_toggle_tag(source: &str) -> Option<String> {
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
     let setter_pattern = Regex::new(
-        r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
+        r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?;
     let getter_pattern = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
@@ -3127,7 +3127,7 @@ fn source_name_selection_rule(
 
     let (use_name, use_body) = methods.iter().find(|(name, _)| is_legacy_item_use_hook(name))?;
     let cycling_tag = Regex::new(
-        r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
+        r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?.captures_iter(use_body).find_map(|capture| {
         let tag = capture.get(1)?.as_str();
         let getter = Regex::new(
@@ -3177,7 +3177,7 @@ fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
     let setter_pattern = Regex::new(
-        r#"(?is)(?:func_74757_a|putBoolean)\s*\(\s*"([^"]+)"\s*,"#
+        r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?;
     let getter_pattern = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
