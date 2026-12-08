@@ -1145,7 +1145,6 @@ pub fn generate_legacy_mob_effect_java(package: &str) -> String {
 
 import java.util.Set;
 import net.minecraft.world.effect.MobEffect;
-import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.neoforged.neoforge.common.EffectCure;
@@ -4993,6 +4992,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
@@ -7687,6 +7687,7 @@ mod tests {
             damage_divisor: 10,
         }];
         let java = generate_phantom_blade_ability_java("com.example", "example", &rules);
+        assert!(java.contains("import net.minecraft.world.effect.MobEffect;"));
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("player.teleportTo(traced.getX(), traced.getY(), traced.getZ())"));
         assert!(java.contains("MobEffectCategory.HARMFUL"));
