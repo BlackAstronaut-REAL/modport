@@ -141,6 +141,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.minecraft.world.InteractionResult;
@@ -186,13 +187,9 @@ public final class PlayerLifeEvents {{
 
     private static boolean ownsLifeVessel(Player player) {{
         if (LIFE_VESSEL_ITEM == null) return false;
-        if (isItem(player.getMainHandItem(), LIFE_VESSEL_ITEM)
-            || isItem(player.getOffhandItem(), LIFE_VESSEL_ITEM)) return true;
-        for (ItemStack stack : player.getInventory().items) {{
-            if (isItem(stack, LIFE_VESSEL_ITEM)) return true;
-        }}
-        for (ItemStack stack : player.getInventory().offhand) {{
-            if (isItem(stack, LIFE_VESSEL_ITEM)) return true;
+        int hotbarSlots = Math.min(9, player.getInventory().items.size());
+        for (int slot = 0; slot < hotbarSlots; slot++) {{
+            if (isItem(player.getInventory().items.get(slot), LIFE_VESSEL_ITEM)) return true;
         }}
         return false;
     }}
@@ -305,21 +302,41 @@ public final class PlayerLifeEvents {{
         player.displayClientMessage(Component.literal("Life Vessel: " + Math.round(charge * 100.0F) + "%"), true);
     }}
 
-    private static void activateLifeVessel(Player player) {{
-        if (player.level().isClientSide || lifeVesselCharge(player) < 0.999F) return;
+    private static boolean activateLifeVessel(Player player) {{
+        if (player.level().isClientSide) return false;
+        if (lifeVesselCharge(player) < 0.999F) {{
+            player.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
+            return false;
+        }}
+
+        if (player.isShiftKeyDown()) {{
+            player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
+            AABB area = player.getBoundingBox().inflate(20.0D, 10.0D, 20.0D);
+            for (LivingEntity target : player.level().getEntitiesOfClass(
+                LivingEntity.class, area, entity -> entity != player
+            )) {{
+                CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F);
+                Vec3 velocity = target.getDeltaMovement();
+                if (velocity.x <= 7.0D && velocity.x >= -7.0D
+                    && velocity.z <= 7.0D && velocity.z >= -7.0D) {{
+                    double xBoost = -Math.signum(player.getX() - target.getX()) * 5.0D;
+                    double zBoost = -Math.signum(player.getZ() - target.getZ()) * 5.0D;
+                    target.push(xBoost, 1.0D, zBoost);
+                }}
+            }}
+            player.displayClientMessage(Component.literal("Life Vessel discharged"), true);
+            return true;
+        }}
+
+        if (player.getHealth() >= player.getMaxHealth()) {{
+            player.displayClientMessage(Component.literal("You are already at full health."), true);
+            return false;
+        }}
+
         player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
         player.setHealth(player.getMaxHealth());
-        AABB area = player.getBoundingBox().inflate(12.0D);
-        for (LivingEntity target : player.level().getEntitiesOfClass(
-            LivingEntity.class, area, entity -> entity != player && entity.isAlive()
-        )) {{
-            double dx = target.getX() - player.getX();
-            double dz = target.getZ() - player.getZ();
-            double distance = Math.max(0.001D, Math.sqrt(dx * dx + dz * dz));
-            target.push(dx / distance * 2.5D, 0.75D, dz / distance * 2.5D);
-            dealDirectTrueDamage(target, target.getMaxHealth() * 0.70F);
-        }}
-        player.displayClientMessage(Component.literal("Life Vessel discharged"), true);
+        player.displayClientMessage(Component.literal("Your life force has been replenished"), true);
+        return true;
     }}
 
     private static void clearLifeVesselBond(Player owner) {{
@@ -339,8 +356,15 @@ public final class PlayerLifeEvents {{
     }}
 
     private static boolean bindLifeVessel(Player owner, Player target) {{
-        if (owner == target || owner.level().isClientSide || lifeVesselCharge(owner) < 0.999F) return false;
-        clearLifeVesselBond(owner);
+        if (owner == target || owner.level().isClientSide) return false;
+        if (lifeVesselCharge(owner) < 0.999F) {{
+            owner.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
+            return false;
+        }}
+        if (!owner.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY).isBlank()) {{
+            owner.displayClientMessage(Component.literal("You already have a victim bound to you."), true);
+            return false;
+        }
         String previousOwner = target.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY);
         if (!previousOwner.isBlank()) {{
             try {{
@@ -411,22 +435,20 @@ public final class PlayerLifeEvents {{
     }}
 
     @SubscribeEvent
-    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {{
+    public static void onAttackEntity(AttackEntityEvent event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide || !isLifeVessel(event.getItemStack())
+        if (player.level().isClientSide || !isLifeVessel(player.getMainHandItem())
             || !(event.getTarget() instanceof Player target)) return;
         if (bindLifeVessel(player, target)) {{
             player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
             event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.SUCCESS);
         }}
     }}
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide || !isLifeVessel(event.getItemStack())
-            || lifeVesselCharge(player) < 0.999F) return;
+        if (player.level().isClientSide || !isLifeVessel(event.getItemStack())) return;
         activateLifeVessel(player);
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
@@ -544,7 +566,15 @@ mod tests {
         assert!(java.contains("LivingDeathEvent event"));
         assert!(java.contains("LIFE_VESSEL_CHARGE_KEY"));
         assert!(java.contains("lifeVesselCharge(player) + 0.20F"));
-        assert!(java.contains("target.getMaxHealth() * 0.70F"));
+        assert!(java.contains("player.getInventory().items.size()"));
+        assert!(java.contains("AttackEntityEvent event"));
+        assert!(java.contains("player.getMainHandItem()"));
+        assert!(!java.contains("PlayerInteractEvent.EntityInteract event"));
+        assert!(java.contains("player.isShiftKeyDown()"));
+        assert!(java.contains("inflate(20.0D, 10.0D, 20.0D)"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
+        assert!(java.contains("player.getHealth() >= player.getMaxHealth()"));
+        assert!(java.contains("You already have a victim bound to you."));
         assert!(java.contains("LIFE_VESSEL_BOUND_TO_KEY"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("BLIGHTCYST_STORED_DAMAGE_KEY"));
