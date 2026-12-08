@@ -8493,20 +8493,16 @@ public final class ModEntityRenderers {
             Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
             Some("ModelPig") => Some(("PigModel", "ModelLayers.PIG")),
             Some("ModelChicken") => Some(("ChickenModel", "ModelLayers.CHICKEN")),
-            Some("ModelZombie") | Some("ModelHusk") | Some("ModelDrowned") => Some(("ZombieModel", "ModelLayers.ZOMBIE")),
-            Some("ModelSkeleton") | Some("ModelStray") | Some("ModelWitherSkeleton") => Some(("SkeletonModel", "ModelLayers.SKELETON")),
             Some("ModelCreeper") => Some(("CreeperModel", "ModelLayers.CREEPER")),
             Some("ModelSpider") => Some(("SpiderModel", "ModelLayers.SPIDER")),
-            Some("ModelShulker") => Some(("ShulkerModel", "ModelLayers.SHULKER")),
             Some("ModelSlime") => Some(("SlimeModel", "ModelLayers.SLIME")),
-            Some("ModelMagmaCube") => Some(("LavaSlimeModel", "ModelLayers.MAGMA_CUBE")),
             Some("ModelWitch") => Some(("WitchModel", "ModelLayers.WITCH")),
             Some("ModelBlaze") => Some(("BlazeModel", "ModelLayers.BLAZE")),
             Some("ModelGhast") => Some(("GhastModel", "ModelLayers.GHAST")),
             _ => None,
         } {
             body.push_str(&format!(
-                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}>(context, new net.minecraft.client.model.{vanilla_class}(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}<{class_name}>>(context, new net.minecraft.client.model.{vanilla_class}<>(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
             @Override
             public ResourceLocation getTextureLocation({class_name} entity) {{
                 return {texture_return};
