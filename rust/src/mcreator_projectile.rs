@@ -349,9 +349,14 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
         let source_text = class_texts.get(class).cloned().unwrap_or_default();
         let Some(source_path) = class_paths.get(class) else {continue};
         let path_lower = source_path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let is_in_projectile_source_directory = path_lower.contains("/projectile/");
         let has_projectile_renderer = renderer_registry.contains_key(class)
-            && path_lower.contains("/projectile/");
-        if !is_projectile_super(superclass,&parents,0) && !has_projectile_renderer {
+            && is_in_projectile_source_directory;
+        let is_instantiated_projectile = is_in_projectile_source_directory && is_instantiated;
+        if !is_projectile_super(superclass,&parents,0)
+            && !has_projectile_renderer
+            && !is_instantiated_projectile
+        {
             continue;
         }
         if registered.is_none() && !is_instantiated {
@@ -368,6 +373,78 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
     }
     output.sort_by(|a,b|a.registry_name.cmp(&b.registry_name).then(a.class_name.cmp(&b.class_name)));
     Ok(output)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct ProjectileBehaviorProfile {
+    power: Option<f64>,
+    damage: Option<f64>,
+    knockback: Option<i32>,
+    ignite_fire: bool,
+    disable_gravity: bool,
+}
+
+fn numeric_literal(value: &str) -> Option<f64> {
+    let value = value.trim().trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
+    let parsed = value.parse::<f64>().ok()?;
+    (parsed.is_finite() && parsed >= 0.0 && parsed <= 65_536.0).then_some(parsed)
+}
+
+fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
+    let source = strip_comments(source);
+    let mut profile = ProjectileBehaviorProfile::default();
+
+    let damage = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:setDamage|setProjectileDamage)\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[fFdD]?\s*\)|\b(?:this\s*\.\s*)?(?:damage|damageAmount|projectileDamage)\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[fFdD]?"
+    ).ok();
+    if let Some(capture) = damage.as_ref().and_then(|regex| regex.captures(&source)) {
+        profile.damage = capture.get(1).or_else(|| capture.get(2))
+            .and_then(|value| numeric_literal(value.as_str()));
+    }
+
+    let knockback = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:setKnockbackStrength|setKnockback)\s*\(\s*(\d+)\s*\)|\b(?:knockbackStrength|knockback)\s*=\s*(\d+)"
+    ).ok();
+    if let Some(capture) = knockback.as_ref().and_then(|regex| regex.captures(&source)) {
+        profile.knockback = capture.get(1).or_else(|| capture.get(2))
+            .and_then(|value| value.as_str().parse::<i32>().ok())
+            .filter(|value| (0..=255).contains(value));
+    }
+
+    // Legacy Throwable and Arrow APIs place launch velocity at argument 4
+    // (zero-based 3), while the shooter overload places it at argument 5.
+    let launch = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:setThrowableHeading|shoot)\s*\("
+    ).ok();
+    if let Some(regex) = launch {
+        for call in regex.find_iter(&source) {
+            let Some(open) = call.end().checked_sub(1) else { continue; };
+            let Ok((args, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else { continue; };
+            let args = crate::source::java::split_top_level(&args, ',');
+            let velocity_index = match args.len() {
+                5 => Some(3),
+                6 => Some(4),
+                _ => None,
+            };
+            if let Some(value) = velocity_index.and_then(|index| args.get(index))
+                .and_then(|value| numeric_literal(value))
+                .filter(|value| *value > 0.0 && *value <= 64.0)
+            {
+                profile.power = Some(value);
+                break;
+            }
+        }
+    }
+
+    profile.ignite_fire = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:setSecondsOnFire|igniteForSeconds|setFire)\s*\(\s*(?:true|[1-9]\d*)"
+    ).ok().is_some_and(|regex| regex.is_match(&source))
+        || crate::regex_cache::cached_regex(r"(?is)\bignite\s*\(\s*\)").ok()
+            .is_some_and(|regex| regex.is_match(&source));
+    profile.disable_gravity = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:setNoGravity|setNoGravityFlag)\s*\(\s*true\s*\)|\bnoGravity\s*=\s*true"
+    ).ok().is_some_and(|regex| regex.is_match(&source));
+    profile
 }
 
 fn projectile_sound(source: &str, template: &Value) -> String {
@@ -705,17 +782,24 @@ fn update_ranged_items(
         let Ok(mut element)=serde_json::from_slice::<Value>(&bytes) else {continue};
         let Some(definition)=element.get_mut("definition").and_then(Value::as_object_mut) else {continue};
         if definition.get("enableRanged").and_then(Value::as_bool)!=Some(true){continue;}
-        let Some(source_text)=source_class_text(&java,source_class) else {continue};
-        for projectile in projectiles {
-            let regex=crate::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
-            if regex.is_match(source_text) {
-                if let Some(projectile_element)=projectile_elements.get(&projectile.class_name){
-                    definition.insert("projectile".to_owned(),json!(format!("CUSTOM:{projectile_element}")));
-                    fs::write(&path,format!("{}\n",serde_json::to_string_pretty(&element)?))
-                        .with_context(||format!("Writing ranged item binding {}",path.display()))?;
-                    updated+=1;
-                    break;
-                }
+        let explicit_class = definition.get("mojmodelbridge_source_projectile_class")
+            .and_then(Value::as_str).map(simple_name);
+        let explicit_match = explicit_class.as_deref().and_then(|name| {
+            projectiles.iter().find(|projectile| projectile.class_name == name)
+        });
+        let source_text = source_class_text(&java, source_class).unwrap_or("");
+        let discovered_match = projectiles.iter().find(|projectile| {
+            let regex = crate::regex_cache::cached_regex(&format!(
+                r"\bnew\s+{}\s*\(", regex::escape(&projectile.class_name)
+            )).unwrap();
+            regex.is_match(source_text)
+        });
+        if let Some(projectile) = explicit_match.or(discovered_match) {
+            if let Some(projectile_element) = projectile_elements.get(&projectile.class_name) {
+                definition.insert("projectile".to_owned(), json!(format!("CUSTOM:{projectile_element}")));
+                fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&element)?))
+                    .with_context(|| format!("Writing ranged item binding {}", path.display()))?;
+                updated += 1;
             }
         }
     }
@@ -861,8 +945,21 @@ pub fn export_projectiles_to_workspace(
         if !information.is_empty() && definition.contains_key("specialInformation") {
             definition.insert("specialInformation".to_owned(), json!({"fixedValue": information}));
         }
-        if source.source_text.contains("noGravity")||source.source_text.contains("setNoGravity(true)"){
-            definition.insert("disableGravity".to_owned(),json!(true));
+        let behavior = projectile_behavior_profile(&source.source_text);
+        if let Some(power) = behavior.power {
+            definition.insert("power".to_owned(), json!(power));
+        }
+        if let Some(damage) = behavior.damage {
+            definition.insert("damage".to_owned(), json!(damage));
+        }
+        if let Some(knockback) = behavior.knockback {
+            definition.insert("knockback".to_owned(), json!(knockback));
+        }
+        if behavior.ignite_fire {
+            definition.insert("igniteFire".to_owned(), json!(true));
+        }
+        if behavior.disable_gravity {
+            definition.insert("disableGravity".to_owned(), json!(true));
         }
         if source.source_text.contains("setNoDespawn")||source.source_text.contains("persistent"){
             definition.insert("disableDiscarding".to_owned(),json!(true));
@@ -927,6 +1024,112 @@ mod tests{
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn discovers_unregistered_custom_projectiles_from_projectile_package_for_ranged_items() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("src/main/java/lostinfinity");
+        let projectile_dir = root.join("projectile");
+        let items_dir = root.join("items");
+        fs::create_dir_all(&projectile_dir).unwrap();
+        fs::create_dir_all(&items_dir).unwrap();
+        let cases = [
+            "LaserBeam", "InkBullet", "InkShot", "WormholeBolt", "AstralArrow",
+            "PrimeElementiumProjectile", "SpacePulse", "LaserPulse",
+            "IonicChakramProjectile", "KnifeBullet",
+        ];
+        for class_name in cases {
+            fs::write(projectile_dir.join(format!("{class_name}.java")), format!(
+                "public class {class_name} extends Entity {{ public {class_name}(World world) {{ }} }}"
+            )).unwrap();
+            fs::write(items_dir.join(format!("Item{class_name}.java")), format!(
+                "public class Item{class_name} extends Item {{ void fire(World world) {{ Object p = new {class_name}(world); world.spawnEntity(p); }} }}"
+            )).unwrap();
+        }
+        let found = discover_projectile_sources(&[root]).unwrap();
+        for class_name in cases {
+            assert!(
+                found.iter().any(|projectile| projectile.class_name == class_name),
+                "{class_name} should be discovered without an arrow superclass or renderer"
+            );
+        }
+        assert_eq!(found.len(), cases.len());
+    }
+
+    #[test]
+    fn recovers_projectile_damage_knockback_fire_gravity_and_launch_power() {
+        let source = r#"
+            public class TestProjectile extends EntityArrow {
+                public TestProjectile(World world) {
+                    this.damage = 7.5D;
+                    this.knockbackStrength = 3;
+                    this.setNoGravity(true);
+                    this.setSecondsOnFire(5);
+                    this.shoot(0.0D, 0.0D, 1.0D, 2.75F, 0.1F);
+                }
+            }
+        "#;
+        let profile = projectile_behavior_profile(source);
+        assert_eq!(profile.damage, Some(7.5));
+        assert_eq!(profile.knockback, Some(3));
+        assert_eq!(profile.power, Some(2.75));
+        assert!(profile.ignite_fire);
+        assert!(profile.disable_gravity);
+    }
+
+    #[test]
+    fn ranged_item_metadata_binds_projectile_factory_results() {
+        let temp = tempdir().unwrap();
+        let workspace = temp.path();
+        fs::create_dir_all(workspace.join("elements")).unwrap();
+        let descriptor = json!({
+            "mcreatorVersion": 202600,
+            "workspaceSettings": {"modid": "converted"},
+            "mod_elements": [{
+                "name": "ItemLaserGun",
+                "type": "tool",
+                "mojmodelbridge_source_class": "ItemLaserGun"
+            }]
+        });
+        fs::write(workspace.join("test.mcreator"), serde_json::to_vec(&descriptor).unwrap()).unwrap();
+        fs::write(workspace.join("elements/ItemLaserGun.mod.json"), serde_json::to_vec(&json!({
+            "_fv": 89,
+            "_type": "tool",
+            "definition": {
+                "enableRanged": true,
+                "projectile": "Arrow",
+                "mojmodelbridge_source_projectile_class": "LaserBeam"
+            }
+        })).unwrap()).unwrap();
+        let source = tempdir().unwrap();
+        fs::write(source.path().join("ItemLaserGun.java"), r#"
+            public class ItemLaserGun extends Item {
+                void fire(World world) { ProjectileFactory.launch(world); }
+            }
+        "#).unwrap();
+        fs::write(source.path().join("ProjectileFactory.java"), r#"
+            public class ProjectileFactory {
+                static void launch(World world) { world.spawnEntity(new LaserBeam(world)); }
+            }
+        "#).unwrap();
+        let projectile = ProjectileSource {
+            class_name: "LaserBeam".to_owned(),
+            superclass: "Entity".to_owned(),
+            registry_name: "laser_beam".to_owned(),
+            source_path: "projectile/LaserBeam.java".to_owned(),
+            source_text: "class LaserBeam extends Entity {}".to_owned(),
+        };
+        let class_to_element = BTreeMap::from([("LaserBeam".to_owned(), "LaserBeam".to_owned())]);
+        let updated = update_ranged_items(
+            workspace, &descriptor, &[source.path().to_path_buf()],
+            &[projectile], &class_to_element
+        ).unwrap();
+        assert_eq!(updated, 1);
+        let tool: Value = serde_json::from_slice(
+            &fs::read(workspace.join("elements/ItemLaserGun.mod.json")).unwrap()
+        ).unwrap();
+        assert_eq!(tool["definition"]["projectile"], "CUSTOM:LaserBeam");
+    }
 
     #[test]
     fn discovers_instantiated_legacy_arrow_subclasses_without_entity_registry(){

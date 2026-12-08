@@ -451,11 +451,24 @@ fn ranged_updates(text: &str, _definition: &Map<String, Value>, force_ranged: bo
     if let Some(duration) = regex_number(text, &[r"\bgetUseDuration\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;"]) {
         updates.insert("useDuration".to_owned(), json!(duration as i64));
     }
-    if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$]*(?:Arrow|Projectile|Bolt|Shot))\s*\(") {
-        if let Some(captures) = regex.captures(text) {
-            if let Some(class_name) = captures.get(1) {
-                updates.insert("mojmodelbridge_source_projectile_class".to_owned(), json!(class_name.as_str()));
-            }
+    if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") {
+        let has_entity_spawn = [
+            "spawnEntity", "func_72838_d", "addFreshEntity", "addEntity",
+        ].iter().any(|token| text.contains(token));
+        let projectile_tokens = [
+            "arrow", "projectile", "bolt", "shot", "beam", "bullet", "rocket",
+            "missile", "dart", "chakram", "disc", "bomb", "orb", "pulse",
+            "grenade", "fireball", "shuriken",
+        ];
+        if let Some(class_name) = regex.captures_iter(text).filter_map(|capture| capture.get(1))
+            .map(|capture| capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()))
+            .find(|name| {
+                let lower = name.to_ascii_lowercase();
+                projectile_tokens.iter().any(|token| lower.ends_with(token))
+                    || (has_entity_spawn && lower.starts_with("entity"))
+            })
+        {
+            updates.insert("mojmodelbridge_source_projectile_class".to_owned(), json!(class_name));
         }
     }
     updates
@@ -1013,7 +1026,7 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     // concrete class name. Look for projectile-launch behavior paired with
     // a standard item-use entry point, including SRG-era Minecraft methods.
     let constructs_entity = crate::regex_cache::cached_regex(
-        r"\bnew\s+Entity[A-Z_$][A-Za-z0-9_$]*\s*\("
+        r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
     ).is_ok_and(|regex| regex.is_match(source_text));
     let world_spawns_entity = [
         "spawnentity", "func_72838_d", "addfreshentity", "addentity",
@@ -1024,8 +1037,10 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
         "getprojectile", "projectileitem",
     ].iter().any(|token| text.contains(token))
         || (constructs_entity && world_spawns_entity
-            && ["gun", "launcher", "cannon", "blaster", "shooter", "rifle", "pistol", "staff", "wand"]
-                .iter().any(|token| normalized_name.contains(token)));
+            && [
+                "gun", "launcher", "cannon", "blaster", "shooter", "rifle", "pistol",
+                "staff", "wand", "zapper", "chakram", "disc", "emitter", "raygun",
+            ].iter().any(|token| normalized_name.contains(token)));
     let ranged_item_use = [
         "onitemrightclick", "func_77659_a", "getmaxitemuseduration",
         "getitemuseaction", "onplayerstoppedusing", "func_77615_a",
@@ -2710,6 +2725,59 @@ mod tests {
         assert_eq!(element["definition"]["attackSpeed"], 1.6);
         assert_eq!(element["definition"]["creativeTabs"], json!(["COMBAT"]));
         assert!(warnings.iter().any(|warning| warning.contains("repair ingredient")));
+    }
+
+    #[test]
+    fn recognizes_nonstandard_lis_projectile_names_for_ranged_weapon_families() {
+        let cases = [
+            ("LaserBeam", "laser_gun"),
+            ("InkBullet", "ink_gun"),
+            ("InkShot", "ink_shotgun"),
+            ("WormholeBolt", "wormhole_rifle"),
+            ("AstralArrow", "astral_bow"),
+            ("PrimeElementiumProjectile", "prime_elementium_bow"),
+            ("SpacePulse", "space_zapper"),
+            ("LaserPulse", "laser_zapper"),
+            ("IonicChakramProjectile", "ionic_chakram"),
+            ("KnifeBullet", "knifegun"),
+        ];
+        for (projectile_class, registry) in cases {
+            let source = format!(r#"
+                public class ItemLauncher {{
+                    public void fire(World world) {{
+                        Object shot = new {projectile_class}(world);
+                        world.spawnEntity(shot);
+                    }}
+                }}
+            "#);
+            let updates = ranged_updates(&source, &Map::new(), true);
+            assert_eq!(
+                updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
+                Some(projectile_class),
+                "{registry} should retain its custom projectile class"
+            );
+            assert_eq!(updates.get("enableRanged").and_then(Value::as_bool), Some(true));
+        }
+    }
+
+    #[test]
+    fn identifies_chakrams_zappers_and_emitters_as_ranged_item_classes() {
+        let source = r#"
+            public class ItemIonicChakram extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, Player player) {
+                    IonicChakramProjectile shot = new IonicChakramProjectile(world);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        for class_name in ["ItemIonicChakram", "ItemSpaceZapper", "ItemLaserZapper", "ItemPlasmaEmitter"] {
+            assert_eq!(
+                custom_weapon_tool_type(class_name, source),
+                Some("Bow".to_owned()),
+                "{class_name} should be treated as a source-backed ranged weapon"
+            );
+        }
     }
 
     #[test]
