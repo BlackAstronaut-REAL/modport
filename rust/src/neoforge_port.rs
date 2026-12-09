@@ -8171,6 +8171,11 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     public {class_name}(EntityType<? extends {class_name}> entityType, LivingEntity shooter, Level level) {{
         super(entityType, shooter, level, new ItemStack(Items.ARROW), ItemStack.EMPTY);
     }}
+
+    @Override
+    protected ItemStack getDefaultPickupItem() {{
+        return new ItemStack(Items.ARROW);
+    }}
 "#)
     } else {
         format!(r#"public final class {class_name} extends ThrowableItemProjectile {{
