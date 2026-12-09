@@ -7295,6 +7295,10 @@ fn compiled_projectile_return_profile(
             .map(|value| value as f32)
     })?;
 
+    // The source/decompiled recovery path defaults returning throwables to 40 ticks
+    // when a class does not declare its own age cutoff. Keep compiled-only ports
+    // consistent: Lost Infinity's MK2 returns to its owner but has no local age
+    // field check in its override, so requiring one would discard the entire profile.
     let flight_timeout_ticks = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
         let (_, name, _) = compiled_instruction_member(class, instruction)?;
         if !matches!(name.as_str(), "field_70173_aa" | "tickCount" | "ticksExisted") {
@@ -7304,7 +7308,7 @@ fn compiled_projectile_return_profile(
             .find_map(|candidate| compiled_instruction_number(class, candidate))
             .and_then(|value| u32::try_from(value as i64).ok())
             .filter(|value| (1..=12_000).contains(value))
-    })?;
+    }).unwrap_or(40);
 
     let essence_tag = if field_names.iter().any(|(name, _)| *name == "essence") {
         class.methods.iter().find(|method| {
