@@ -114,7 +114,7 @@ pub fn generate_player_life_events_java(
         .map(|id| resource_location_expression(id, mod_id))
         .unwrap_or_else(|| "null".to_owned());
     let life_vessel_burst_damage = if plan.life_vessel_item.is_some() {
-        "{life_vessel_burst_damage}"
+        "                CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F);"
     } else {
         "                // No Life Vessel is registered in this port."
     };
@@ -320,7 +320,7 @@ public final class PlayerLifeEvents {{
             for (LivingEntity target : player.level().getEntitiesOfClass(
                 LivingEntity.class, area, entity -> entity != player
             )) {{
-                CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F);
+                {life_vessel_burst_damage}
                 Vec3 velocity = target.getDeltaMovement();
                 if (velocity.x <= 7.0D && velocity.x >= -7.0D
                     && velocity.z <= 7.0D && velocity.z >= -7.0D) {{
