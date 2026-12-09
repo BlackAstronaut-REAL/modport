@@ -511,6 +511,15 @@ pub fn apply_projectile_visuals(
     let target_generator = workspace.get("workspaceSettings").and_then(|value| value.get("currentGenerator"))
         .and_then(Value::as_str).filter(|value| !value.trim().is_empty())
         .unwrap_or("neoforge-1.21.1").to_owned();
+    if !matches!(target_generator.as_str(), "neoforge-1.21.1" | "forge-1.20.1") {
+        return Ok(ProjectileVisualReport {
+            warnings: vec![format!(
+                "Renderer-backed projectile model recovery is not yet available for MCreator target '{}'; the original version-compatible projectile exporter output was preserved.",
+                target_generator
+            )],
+            ..ProjectileVisualReport::default()
+        });
+    }
     let descriptors = workspace.get("mod_elements").and_then(Value::as_array)
         .cloned().unwrap_or_default();
     let roots: Vec<PathBuf> = graph.source_roots.iter().cloned()
