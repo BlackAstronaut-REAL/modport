@@ -13374,7 +13374,7 @@ mod tests {
         };
         entity.behavior.render_scale = Some(3.0);
         let generated = generate_entity_renderers_java(
-            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[]
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[], &[]
         );
         assert!(generated.contains("poseStack.scale(3F, 3F, 3F)"));
     }
@@ -13431,7 +13431,7 @@ mod tests {
          behavior: Default::default(), }];
 
         let generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[], &[], &[]
         );
 
         assert!(generated.contains("package com.example.converted.client;"));
@@ -13443,7 +13443,7 @@ mod tests {
         let mut cow_entity = entities[0].clone();
         cow_entity.behavior.vanilla_model = Some("ModelCow".to_owned());
         let cow_generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[], &[], &[]
         );
         assert!(cow_generated.contains(
             "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel<ConvertedEntityRubyBeast>>(context"
@@ -13453,11 +13453,63 @@ mod tests {
         let mut spider_entity = entities[0].clone();
         spider_entity.behavior.vanilla_model = Some("ModelSpider".to_owned());
         let spider_generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[], &[], &[]
         );
         assert!(spider_generated.contains(
             "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel<ConvertedEntityRubyBeast>>(context"
         ));
+    }
+
+    #[test]
+    fn deviant_texture_stages_are_used_by_vanilla_and_fallback_renderers() {
+        let temp = tempdir().unwrap();
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantPiglin".to_owned(),
+            display_name: "Deviant Piglin".to_owned(),
+            registry_name: "deviant_piglin".to_owned(),
+            superclass: "EntityDeviantMob".to_owned(),
+            width: 0.6,
+            height: 1.95,
+            health: 80.0,
+            movement_speed: 0.3,
+            attack_damage: 2.0,
+            armor: 0.0,
+            follow_range: 16.0,
+            xp: 5,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        entity.behavior.vanilla_model = Some("ModelPig".to_owned());
+        let registration = crate::mod_graph::RendererRegistration {
+            entity_class: "EntityDeviantPiglin".to_owned(),
+            renderer_class: "RenderDeviantPiglin".to_owned(),
+            model_class: "ModelDeviantPiglin".to_owned(),
+            model_args: Vec::new(),
+            renderer_args: Vec::new(),
+            shadow_size: 0.5,
+            visual_scale: 1.0,
+            texture_refs: Vec::new(),
+            mutation_texture_refs: BTreeMap::from([
+                (1, "textures/entity/deviant/super_deviantpiglin_1.png".to_owned()),
+                (2, "textures/entity/deviant/super_deviantpiglin_2.png".to_owned()),
+                (3, "textures/entity/deviant/super_deviantpiglin_3.png".to_owned()),
+            ]),
+            source_class: "RenderDeviantPiglin.java".to_owned(),
+            source_offset: 0,
+        };
+        let generated = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[],
+            &[registration]
+        );
+        assert!(generated.contains("case 1 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_1.png\\")"));
+        assert!(generated.contains("case 2 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_2.png\\")"));
+        assert!(generated.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_3.png\\")"));
+        assert!(generated.contains("switch (entity.getLegacyMutation())"));
+        assert!(generated.contains("net.minecraft.client.model.PigModel<ConvertedEntityDeviantPiglin>"));
     }
 
     #[test]
@@ -16323,6 +16375,7 @@ mod native_projectile_visual_tests {
             &[],
             &[],
             &[],
+            &[],
         );
         assert!(renderers.contains("new ArrowRenderer<ConvertedProjectileEntityCustomArrow>"));
         assert!(renderers.contains("textures/entity/projectiles/arrow.png"));
@@ -16357,6 +16410,7 @@ mod native_projectile_visual_tests {
             &[projectile],
             &[],
             &[model],
+            &[],
             &[],
         );
         assert!(renderers.contains("ConvertedProjectileEntityCustomBoltModel.LAYER_LOCATION"));
