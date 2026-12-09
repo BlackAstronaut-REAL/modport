@@ -113,6 +113,11 @@ pub fn generate_player_life_events_java(
     let pickle_man = plan.pickle_man_entity.as_deref()
         .map(|id| resource_location_expression(id, mod_id))
         .unwrap_or_else(|| "null".to_owned());
+    let life_vessel_burst_damage = if plan.life_vessel_item.is_some() {
+        "{life_vessel_burst_damage}"
+    } else {
+        "                // No Life Vessel is registered in this port."
+    };
 
     format!(r#"package {package}.combat;
 
@@ -540,6 +545,15 @@ mod tests {
         assert_eq!(plan.blightcyst_piece_ids.len(), 4);
         assert_eq!(plan.bionic_veggitron_piece_ids.len(), 4);
         assert_eq!(plan.pickle_man_entity.as_deref(), Some("lostinfinity:pickle_man"));
+    }
+
+    #[test]
+    fn omits_life_vessel_combat_dependency_when_no_life_vessel_is_registered() {
+        let java = generate_player_life_events_java(
+            "com.example", "example", &NativePlayerLifePlan::default()
+        );
+        assert!(!java.contains("CombatDamage."));
+        assert!(java.contains("LIFE_VESSEL_ITEM = null;"));
     }
 
     #[test]
