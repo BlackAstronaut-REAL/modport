@@ -92,6 +92,41 @@ pub mod mcreator_plant;
 
 pub mod mcreator_worldgen;
 
-pub mod mcreator_projectile;
+#[path = "mcreator_projectile.rs"]
+pub(crate) mod mcreator_projectile_base;
+pub mod mcreator_projectile_visuals;
+
+/// Public projectile exporter with the shared renderer/model visual pass applied.
+pub mod mcreator_projectile {
+    use std::path::Path;
+    use std::path::PathBuf;
+
+    pub use crate::mcreator_projectile_base::{
+        discover_projectile_sources, ProjectileExportRecord, ProjectileSource,
+        ProjectileWorkspaceExportReport,
+    };
+
+    pub fn export_projectiles_to_workspace(
+        source_roots: &[PathBuf],
+        workspace_root: &Path,
+        source_modid: &str,
+        imported_fv: i64,
+    ) -> anyhow::Result<ProjectileWorkspaceExportReport> {
+        let mut report = crate::mcreator_projectile_base::export_projectiles_to_workspace(
+            source_roots, workspace_root, source_modid, imported_fv,
+        )?;
+        let visuals = crate::mcreator_projectile_visuals::apply_projectile_visuals(
+            source_roots, workspace_root, source_modid,
+        )?;
+        report.warnings.extend(visuals.warnings);
+        if visuals.updated > 0 {
+            report.warnings.push(format!(
+                "Projectile visuals: {} item-sprite, {} arrow, {} custom-model, and {} custom-sprite renderer(s) updated.",
+                visuals.item_sprites, visuals.arrows, visuals.custom_models, visuals.custom_sprites,
+            ));
+        }
+        Ok(report)
+    }
+}
 pub mod mcreator_pipeline;
 pub mod gradle_bridge;
