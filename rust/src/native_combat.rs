@@ -1898,8 +1898,10 @@ pub fn discover_melee_true_damage_items(
             let Some((max_health_multiplier, damage_classes)) =
                 source_true_damage_max_health_parameters(hit_body) else { continue; };
             let has_lifesteal = Regex::new(
-                r"(?is)(?:heal|func_70691_i)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
-            ).is_ok_and(|pattern| pattern.is_match(hit_body)) && hit_body.contains("getDamageDealt");
+                r"(?is)(?:heal|func_70691_i)\\s*\\("
+            ).is_ok_and(|pattern| pattern.is_match(hit_body))
+                && hit_body.contains("getDamageDealt")
+                && hit_body.contains("didSuccessfulHit");
             let reward_method = source_kill_reward_method(&source, hit_body);
             let reward_body = reward_method.as_ref().and_then(|method| {
                 methods.iter().find(|(name, _)| name == method).map(|(_, body)| body.as_str())
