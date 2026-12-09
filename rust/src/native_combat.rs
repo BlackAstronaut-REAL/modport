@@ -1894,7 +1894,7 @@ pub fn discover_melee_true_damage_items(
         let source = crate::source::java::strip_java_comments(&variant);
         let methods = source_method_bodies(&source);
         for (_name, hit_body) in methods.iter().filter(|(name, _)| is_legacy_hit_hook(name)) {
-            if !hit_body.contains("dealTrueDamage") || !hit_body.contains("wasTargetKilled") { continue; }
+            if !hit_body.contains("dealTrueDamage") { continue; }
             let Some((max_health_multiplier, damage_classes)) =
                 source_true_damage_max_health_parameters(hit_body) else { continue; };
             let has_lifesteal = Regex::new(
@@ -1914,8 +1914,11 @@ pub fn discover_melee_true_damage_items(
             let heal_to_full_on_kill = Regex::new(
                 r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
             ).is_ok_and(|pattern| pattern.is_match(reward_body));
-            if reward_method.is_none()
-                || (!has_lifesteal && !cleanse_negative_effects_on_kill && !heal_to_full_on_kill)
+            if !has_lifesteal
+                && (reward_method.is_none()
+                    || (!cleanse_negative_effects_on_kill
+                        && !reduce_negative_effect_amplifiers
+                        && !heal_to_full_on_kill))
             { continue; }
             rules.push(NativeMeleeTrueDamageRule {
                 registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
@@ -8101,6 +8104,32 @@ mod tests {
         assert!(java.contains("attacker.heal(result.getDamageDealt())"));
         assert!(java.contains("player.removeAllEffects()"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+    }
+
+    #[test]
+    fn discovers_percentage_true_damage_lifesteal_without_kill_reward() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:life_reaver".to_owned(),
+            class_name: "ItemLifeReaver".to_owned(),
+            source_text: r#"
+                class ItemLifeReaver extends ItemSword {
+                    public boolean hitEntity(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        CustomDamageResult result = IMaxAttack.dealTrueDamage(
+                            attacker, target, target.getMaxHealth() / 4.0F
+                        );
+                        if (result.didSuccessfulHit()) attacker.heal(result.getDamageDealt());
+                        return true;
+                    }
+                }
+            "#.to_owned(),
+        };
+        let rules = discover_melee_true_damage_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "life_reaver");
+        assert!((rules[0].max_health_multiplier - 0.25).abs() < 0.0001);
+        assert!(rules[0].damage_classes.is_empty());
+        assert!(rules[0].lifesteal_on_hit);
+        assert!(!rules[0].heal_to_full_on_kill);
     }
 
     #[test]
