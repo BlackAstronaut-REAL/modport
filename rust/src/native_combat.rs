@@ -8298,7 +8298,7 @@ mod tests {
         assert!(java.contains("player.getEyePosition()"));
         assert!(java.contains("player.getLookAngle().scale(rule.range())"));
         assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end)"));
-        assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
+        assert!(java.contains("selectedTarget.getMaxHealth() * rule.multiplier()"));
         assert!(java.contains("boolean trackPlayersWhileHeld"));
         let tracker = generate_headhunter_tracker_java("com.example", "example", &rules);
         assert!(tracker.contains("PositionPayload"));
