@@ -1526,6 +1526,14 @@ pub fn port_to_neoforge(
                 combat.max_health_attack_items.len()
             ));
         }
+        combat.melee_true_damage_items =
+            crate::native_combat::discover_melee_true_damage_items(&held_item_reduction_inputs);
+        if !combat.melee_true_damage_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-driven max-health true-damage melee weapon(s) with lifesteal and/or kill rewards.",
+                combat.melee_true_damage_items.len()
+            ));
+        }
         combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots, &graph.class_files);
         let right_click_attacks = crate::native_combat::discover_right_click_true_damage_items(
             &held_item_reduction_inputs
