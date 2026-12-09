@@ -9973,9 +9973,11 @@ public final class ModEntityRenderers {
             .map(|model| &model.mutation_texture_refs)
             .filter(|references| !references.is_empty())
             .or_else(|| renderer_registrations.iter()
-                .find(|registration| compact(&registration.entity_class) == compact(&entity.class_name))
-                .map(|registration| &registration.mutation_texture_refs)
-                .filter(|references| !references.is_empty()));
+                .find(|registration| {
+                    compact(&registration.entity_class) == compact(&entity.class_name)
+                        && !registration.mutation_texture_refs.is_empty()
+                })
+                .map(|registration| &registration.mutation_texture_refs));
         let texture_return = if let Some(references) = mutation_texture_refs {
             let mut cases = String::new();
             for (stage, raw_path) in references {
@@ -13510,6 +13512,14 @@ mod tests {
         assert!(generated.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_3.png\")"));
         assert!(generated.contains("switch (entity.getLegacyMutation())"));
         assert!(generated.contains("net.minecraft.client.model.PigModel<ConvertedEntityDeviantPiglin>"));
+
+        entity.behavior.vanilla_model = None;
+        let fallback = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[],
+            &[registration]
+        );
+        assert!(fallback.contains("switch (entity.getLegacyMutation())"));
+        assert!(fallback.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_3.png\\")"));
     }
 
     #[test]
