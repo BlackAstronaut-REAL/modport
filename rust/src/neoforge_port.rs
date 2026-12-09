@@ -5701,6 +5701,15 @@ fn generate_legacy_mob_interaction_methods_java(
     body
 }
 
+fn legacy_vanilla_block_constant(block: &str) -> String {
+    let path = block.rsplit(':').next().unwrap_or(block).to_ascii_lowercase();
+    match path.as_str() {
+        // Minecraft renamed the legacy 1.12 block registry entry "magma" to "magma_block".
+        "magma" => "MAGMA_BLOCK".to_owned(),
+        _ => path.to_ascii_uppercase(),
+    }
+}
+
 fn generate_legacy_item_events_java(
     package: &str,
     actions: &[LegacyItemActionPlan],
@@ -5719,7 +5728,12 @@ fn generate_legacy_item_events_java(
         } else {
             format!("import {package}.registry.ModEntities;\n")
         };
-        format!("{mod_entities}import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EntityType;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.neoforged.neoforge.event.entity.player.AttackEntityEvent;")
+        let entity_classes = if entities.is_empty() {
+            String::new()
+        } else {
+            format!("import {package}.entity.*;\n")
+        };
+        format!("{mod_entities}{entity_classes}import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EntityType;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.neoforged.neoforge.event.entity.player.AttackEntityEvent;")
     } else {
         String::new()
     };
@@ -5819,7 +5833,7 @@ public final class LegacyItemEvents {{
             ));
         }
         if let Some(block) = rule.required_block.as_deref() {
-            let constant = block.rsplit(':').next().unwrap_or(block).to_ascii_uppercase();
+            let constant = legacy_vanilla_block_constant(block);
             body.push_str(&format!(
                 "        if (!event.getState().is(Blocks.{constant})) return;\n"
             ));
@@ -16263,8 +16277,12 @@ mod legacy_mob_attack_event_regression_tests {
         let java = generate_legacy_item_events_java(
             "com.example", &[], &[], &interactions, &[entity]
         );
+        assert!(java.contains("import com.example.entity.*;"));
+        assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
         assert!(java.contains("setLegacyMutation(target, 1);"));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
+        assert_eq!(legacy_vanilla_block_constant("minecraft:magma"), "MAGMA_BLOCK");
+        assert_eq!(legacy_vanilla_block_constant("minecraft:stone"), "STONE");
         assert!(java.contains("ParticleTypes.LAVA"));
         assert!(java.contains("EntityTickEvent.Post"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
