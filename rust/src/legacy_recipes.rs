@@ -42,6 +42,17 @@ fn vanilla_id(name: &str, meta: i32) -> Option<String> {
         "red_flower" => flowers.get(meta.max(0) as usize).copied().unwrap_or("poppy").to_owned(),
         "coal" => if meta == 1 { "charcoal".to_owned() } else { "coal".to_owned() },
         "web" => "cobweb".to_owned(),
+        // 1.7.10 spawn eggs carry the entity network id as item damage.
+        "spawn_egg" => {
+            let entity = match meta {
+                50 => "creeper", 51 => "skeleton", 52 => "spider", 54 => "zombie", 55 => "slime", 56 => "ghast",
+                57 => "zombified_piglin", 58 => "enderman", 59 => "cave_spider", 60 => "silverfish", 61 => "blaze",
+                62 => "magma_cube", 65 => "bat", 66 => "witch", 90 => "pig", 91 => "sheep", 92 => "cow",
+                93 => "chicken", 94 => "squid", 95 => "wolf", 96 => "mooshroom", 98 => "ocelot", 100 => "horse",
+                120 => "villager", _ => return None,
+            };
+            format!("{entity}_spawn_egg")
+        }
         "cooked_fished" => "cooked_cod".to_owned(),
         "fished" => "cod".to_owned(),
         "bed" => "red_bed".to_owned(),
@@ -84,6 +95,8 @@ struct Resolver {
     existing: BTreeSet<String>,
     vanilla_hit: Regex,
     new_stack: Regex,
+    /// `ItemStack Name = new ItemStack(...)` locals reused as recipe ingredients.
+    stack_vars: BTreeMap<String, String>,
 }
 
 impl Resolver {
@@ -96,6 +109,9 @@ impl Resolver {
     /// An ingredient / result expression -> `(item id or "#tag", count, is_tag)`.
     fn resolve(&self, expr: &str) -> Option<(String, u32, bool)> {
         let expr = expr.trim();
+        if let Some(init) = self.stack_vars.get(expr) {
+            if init != expr { return self.resolve(init); }
+        }
         if let Some(inner) = expr.strip_prefix("new ItemStack(").and_then(|e| e.strip_suffix(')')) {
             let parts = split_top_level(inner, ',');
             let (id, _, tag) = self.resolve_with_meta(parts.first()?, parts.get(2).and_then(|m| m.trim().parse().ok()).unwrap_or(0))?;
@@ -189,9 +205,16 @@ pub fn write_recipes(
         mod_id: mod_id.to_owned(), fields, existing,
         vanilla_hit: Regex::new(r"(?:Items|Blocks)\.(field_\d+_\w+)")?,
         new_stack: Regex::new(r"^$")?,
+        stack_vars: {
+            let var_re = Regex::new(r"ItemStack\s+(\w+)\s*=\s*(new ItemStack\([^;]*\))\s*;")?;
+            let mut vars = BTreeMap::new();
+            for c in var_re.captures_iter(&texts) { vars.entry(c[1].to_owned()).or_insert_with(|| c[2].to_owned()); }
+            vars
+        },
     };
     let _ = (&resolver.mod_id, &resolver.new_stack);
 
+    let debug = std::env::var_os("MODPORT_RECIPE_DEBUG").is_some();
     let dir = resources_root.join("data").join(mod_id).join("recipe");
     fs::create_dir_all(&dir)?;
     let (mut written, mut skipped) = (0usize, 0usize);
@@ -207,7 +230,7 @@ pub fn write_recipes(
     let leaf = |id: &str| id.split_once(':').map(|(_, p)| p.to_owned()).unwrap_or_else(|| id.to_owned());
 
     for args in parse_call(&texts, "addRecipe") {
-        let Some(out) = args.first().and_then(|a| resolver.resolve(a)) else { skipped += 1; continue };
+        let Some(out) = args.first().and_then(|a| resolver.resolve(a)) else { if debug { eprintln!("RECIPE-SKIP result: {:?}", args.first()); } skipped += 1; continue };
         let items = object_array(args.get(1).map(String::as_str).unwrap_or(""));
         let mut pattern = Vec::<String>::new();
         let mut idx = 0;
@@ -221,7 +244,7 @@ pub fn write_recipes(
             let ch = items[idx].trim().trim_matches('\'').to_owned();
             match resolver.resolve(&items[idx + 1]) {
                 Some((id, _, tag)) => { key.insert(ch, ingredient(&id, tag)); }
-                None => ok = false,
+                None => { if debug { eprintln!("RECIPE-SKIP shaped ingredient: {}", items[idx + 1].trim()); } ok = false }
             }
             idx += 2;
         }
@@ -234,13 +257,13 @@ pub fn write_recipes(
         written += 1;
     }
     for args in parse_call(&texts, "addShapelessRecipe") {
-        let Some(out) = args.first().and_then(|a| resolver.resolve(a)) else { skipped += 1; continue };
+        let Some(out) = args.first().and_then(|a| resolver.resolve(a)) else { if debug { eprintln!("RECIPE-SKIP result: {:?}", args.first()); } skipped += 1; continue };
         let mut ingredients = Vec::new();
         let mut ok = true;
         for item in object_array(args.get(1).map(String::as_str).unwrap_or("")) {
             match resolver.resolve(&item) {
                 Some((id, count, tag)) => for _ in 0..count.max(1) { ingredients.push(ingredient(&id, tag)); },
-                None => ok = false,
+                None => { if debug { eprintln!("RECIPE-SKIP shapeless ingredient: {}", item.trim()); } ok = false }
             }
         }
         if !ok || ingredients.is_empty() || ingredients.len() > 9 { skipped += 1; continue; }
@@ -252,7 +275,7 @@ pub fn write_recipes(
     }
     for args in parse_call(&texts, "addSmelting") {
         if args.len() < 3 { skipped += 1; continue; }
-        let (Some(input), Some(out)) = (resolver.resolve(&args[0]), resolver.resolve(&args[1])) else { skipped += 1; continue };
+        let (Some(input), Some(out)) = (resolver.resolve(&args[0]), resolver.resolve(&args[1])) else { if debug { eprintln!("RECIPE-SKIP smelt: {:?}", &args[..2]); } skipped += 1; continue };
         let xp = args[2].trim().trim_end_matches(['F', 'f']).parse::<f64>().unwrap_or(0.0);
         if dir.join(format!("smelting_{}.json", leaf(&input.0))).exists() { continue; }
         emit(&dir, &format!("smelting_{}", leaf(&input.0)), json!({
