@@ -364,7 +364,7 @@ public final class PlayerLifeEvents {{
         if (!owner.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY).isBlank()) {{
             owner.displayClientMessage(Component.literal("You already have a victim bound to you."), true);
             return false;
-        }
+        }}
         String previousOwner = target.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY);
         if (!previousOwner.isBlank()) {{
             try {{
