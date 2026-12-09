@@ -264,7 +264,7 @@ fn resolve_deviator_transforms(classes: &BTreeMap<String, JavaClassSource>) -> V
 
 fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     let linear = Regex::new(
-        r"(?is)^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*([+-])\s*(?:(\d+(?:\.\d+)?)[fFdD]?\s*\*\s*)?(?:\(\s*(?:double|int|float)\s*\)\s*)?(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*$"
+        r"(?is)^\s*(-?(?:\d+(?:\.\d+)?|\.\d+))[fFdD]?\s*([+-])\s*((?:\d+(?:\.\d+)?|\.\d+))?[fFdD]?\s*\*?\s*(?:\(\s*(?:double|int|float)\s*\)\s*)?(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*$"
     ).ok()?;
     let capture = linear.captures(expression.trim())?;
     let base = capture.get(1)?.as_str().parse::<f64>().ok()?;
@@ -1251,6 +1251,20 @@ mod tests {
         assert_eq!(report.mutation_attacks.len(), 1);
         assert_eq!(report.mutation_attacks[0].divisor_base, 4.0);
         assert_eq!(report.mutation_attacks[0].divisor_per_mutation, -1.0);
+    }
+
+
+
+    #[test]
+    fn parses_leading_decimal_supermutation_ai_expressions() {
+        assert_eq!(
+            parse_linear_mutation_expression("0.54 + 0.3 * (double)this.getMutation()"),
+            Some((0.54, 0.3))
+        );
+        assert_eq!(
+            parse_linear_mutation_expression(".35 + .07 * getMutation()"),
+            Some((0.35, 0.07))
+        );
     }
 
 
