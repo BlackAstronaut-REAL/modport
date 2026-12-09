@@ -548,15 +548,14 @@ pub fn apply_projectile_visuals(
                 updated_workspace = true;
             }
             ProjectileVisualKind::Arrow => {
-                let (texture_path, texture_ref) = model_texture_path(&workspace_root, &target_modid, &element_name);
-                let mut texture_files = Vec::new();
-                let uv_scale = if let Some(source_texture) = texture_source.as_ref() {
+                // Some legacy arrow renderers expose their own 32x32/64x64 UV atlas.
+                // Reuse that exact texture when its dimensions match the generated mesh.
+                if let Some(source_texture) = texture_source.as_ref() {
                     let (width, height) = png_dimensions(source_texture)?;
                     if width == height && width >= 32 && width % 32 == 0 {
-                        let (texture_ref, files) = copy_texture(
+                        let (texture_ref, texture_files) = copy_texture(
                             source_texture, &workspace_root, &target_modid, &element_name
                         )?;
-                        texture_files = files;
                         let model = arrow_model(width / 32);
                         let model_source = Path::new("generated-arrow-projectile");
                         let exported = crate::mcreator_model::export_parsed_model_sources(
@@ -567,19 +566,25 @@ pub fn apply_projectile_visuals(
                         set_custom_model(&mut element, &exported.class_name, &texture_ref, scale);
                         let mut files = texture_files;
                         files.push(relative(&workspace_root, &exported.model_path));
-                        if let Some(path) = exported.animation_path.as_ref() { files.push(relative(&workspace_root, path)); }
+                        if let Some(path) = exported.animation_path.as_ref() {
+                            files.push(relative(&workspace_root, path));
+                        }
                         if let Some(metadata_descriptor) = workspace["mod_elements"].as_array_mut().unwrap()
                             .iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(element_name.as_str())) {
                             append_metadata_files(metadata_descriptor, &files);
                         }
                         report.arrows += 1;
                         updated_workspace = true;
-                        fs::write(&element_path, format!("{}\n", serde_json::to_string_pretty(&element)?))
+                        fs::write(&element_path, format!("{}\\n", serde_json::to_string_pretty(&element)?))
                             .with_context(|| format!("Writing projectile visual settings {}", element_path.display()))?;
                         report.updated += 1;
                         continue;
                     }
-                };
+                }
+
+                let (texture_path, texture_ref) = model_texture_path(
+                    &workspace_root, &target_modid, &element_name
+                );
                 let (width, height, pixels) = arrow_texture();
                 write_png(&texture_path, width, height, &pixels)?;
                 let model = arrow_model(1);
@@ -590,11 +595,17 @@ pub fn apply_projectile_visuals(
                     &target_generator, true
                 )?;
                 set_custom_model(&mut element, &exported.class_name, &texture_ref, scale);
-                let mut files = vec![relative(&workspace_root, &texture_path), relative(&workspace_root, &exported.model_path)];
-                if let Some(path) = exported.animation_path.as_ref() { files.push(relative(&workspace_root, path)); }
-                files.extend(texture_files);
-                append_metadata_files(&mut workspace["mod_elements"].as_array_mut().unwrap()
-                    .iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(element_name.as_str())).unwrap(), &files);
+                let mut files = vec![
+                    relative(&workspace_root, &texture_path),
+                    relative(&workspace_root, &exported.model_path),
+                ];
+                if let Some(path) = exported.animation_path.as_ref() {
+                    files.push(relative(&workspace_root, path));
+                }
+                if let Some(metadata_descriptor) = workspace["mod_elements"].as_array_mut().unwrap()
+                    .iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(element_name.as_str())) {
+                    append_metadata_files(metadata_descriptor, &files);
+                }
                 report.arrows += 1;
                 updated_workspace = true;
             }
