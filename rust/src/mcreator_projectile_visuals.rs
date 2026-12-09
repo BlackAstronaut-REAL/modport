@@ -305,7 +305,10 @@ fn arrow_texture() -> (u32, u32, Vec<u8>) {
 }
 
 fn arrow_model(uv_scale: u32) -> ParsedModel {
-    let uv = |value: usize| value.saturating_mul(uv_scale as usize);
+    let uv = |value: usize| {
+        value.saturating_mul(uv_scale as usize)
+            .min(i32::MAX as usize) as i32
+    };
     let part = |name: &str, cube: Cube, index: usize, rotation: [f64; 3]| Part {
         name: name.to_owned(),
         variable: name.to_owned(),
