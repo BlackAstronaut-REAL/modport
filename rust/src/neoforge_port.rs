@@ -9021,13 +9021,23 @@ fn collect_native_projectile_models(
         let texture_relative = format!("textures/entity/projectiles/{file_stem}.png");
         let target_texture = resources_root.join("assets").join(mod_id).join(&texture_relative);
         if let Some(source_texture) = resolved_texture.as_ref() {
-            if let Some(parent) = target_texture.parent() { fs::create_dir_all(parent)?; }
-            fs::copy(source_texture, &target_texture).with_context(|| format!(
-                "Copying projectile texture {} to {}", source_texture.display(), target_texture.display()
-            ))?;
+            if let Some(parent) = target_texture.parent() {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    warnings.push(format!("Could not create projectile texture directory for '{}': {error}", projectile.class_name));
+                    continue;
+                }
+            }
+            if let Err(error) = fs::copy(source_texture, &target_texture) {
+                warnings.push(format!("Could not copy projectile texture for '{}': {error}", projectile.class_name));
+                continue;
+            }
             let source_meta = PathBuf::from(format!("{}.mcmeta", source_texture.to_string_lossy()));
             if source_meta.is_file() {
-                fs::copy(&source_meta, PathBuf::from(format!("{}.mcmeta", target_texture.to_string_lossy())))?;
+                if let Err(error) = fs::copy(
+                    &source_meta, PathBuf::from(format!("{}.mcmeta", target_texture.to_string_lossy()))
+                ) {
+                    warnings.push(format!("Could not copy projectile animation metadata for '{}': {error}", projectile.class_name));
+                }
             }
         } else {
             if let Err(error) = write_projectile_placeholder_texture(&target_texture) {
