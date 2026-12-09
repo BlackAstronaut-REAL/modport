@@ -714,10 +714,12 @@ pub fn translate_model_motion(
         method_names.insert(key, format!("lm_{}_{}", sanitize(&method.name), method_names.len()));
         candidates.push(method);
     }
+    // setRotationAngles (func_78087_a) is the animation entry point. render
+    // (func_78088_a) only submits model parts and must never run from setupAnim.
     let entry_key = candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
-        .find(|key| key.starts_with("func_78088_a(Lnet/minecraft/entity/Entity;FFFFFF)V"))
+        .find(|key| key.starts_with("func_78087_a(FFFFFFLnet/minecraft/entity/Entity;)V"))
         .or_else(|| candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
-            .find(|key| key.starts_with("func_78087_a(FFFFFFLnet/minecraft/entity/Entity;)V")))?;
+            .find(|key| key.starts_with("func_78088_a(Lnet/minecraft/entity/Entity;FFFFFF)V")))?;
 
     let mut available: BTreeSet<String> = method_names.keys().cloned().collect();
     let mut translated: BTreeMap<String, String> = BTreeMap::new();
@@ -784,3 +786,24 @@ pub fn translate_model_motion(
 
 #[allow(dead_code)]
 fn _unused(_: &Instruction) {}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn compiled_lost_infinity_piglin_model_runs_rotation_logic_from_setup_anim() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/model/deviant/ModelDeviantPiglin.class");
+        let class = ClassFile::parse(&fs::read(fixture).expect("compiled Piglin model fixture")).unwrap();
+        let motion = translate_model_motion(&class, &|name| Some(name.to_owned()))
+            .expect("Piglin rotation method should translate");
+        assert!(motion.entry_call.contains("lm_func_78087_a_"));
+        assert!(!motion.entry_call.contains("lm_func_78088_a_"));
+        assert!(motion.members.contains("Mth.cos("));
+        assert!(motion.members.contains(".xRot ="));
+    }
+}
