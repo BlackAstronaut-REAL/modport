@@ -8058,20 +8058,28 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
 
 fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
     let class_name = generated_projectile_class(projectile);
-    let default_item = projectile.bound_item.as_ref()
-        .map(|item_id| format!("ModItems.{}.get()", java_field_name(item_id, "ITEM")))
-        .unwrap_or_else(|| {
-            let class = compact(&projectile.class_name);
-            if class.contains("snowball") { "Items.SNOWBALL".to_owned() }
-            else if class.contains("egg") { "Items.EGG".to_owned() }
-            else if class.contains("fireball") || class.contains("firecharge") { "Items.FIRE_CHARGE".to_owned() }
-            else { "Items.ENDER_PEARL".to_owned() }
-        });
-    let item_import = if projectile.bound_item.is_some() {
-        format!("import {package}.registry.ModItems;\n")
+    // bound_item is the launcher/weapon that creates this entity, not the
+    // projectile's rendered payload. Never display the launcher as the flying
+    // projectile merely because it was the source of a constructor call.
+    let class = compact(&projectile.class_name);
+    let default_item = if class.contains("snowball") {
+        "Items.SNOWBALL".to_owned()
+    } else if class.contains("egg") {
+        "Items.EGG".to_owned()
+    } else if class.contains("enderpearl") {
+        "Items.ENDER_PEARL".to_owned()
+    } else if class.contains("experiencebottle") {
+        "Items.EXPERIENCE_BOTTLE".to_owned()
+    } else if class.contains("lingeringpotion") {
+        "Items.LINGERING_POTION".to_owned()
+    } else if class.contains("potion") {
+        "Items.SPLASH_POTION".to_owned()
+    } else if class.contains("fireball") || class.contains("firecharge") {
+        "Items.FIRE_CHARGE".to_owned()
     } else {
-        String::new()
+        "Items.ENDER_PEARL".to_owned()
     };
+    let item_import = String::new();
     let projectile_base_imports = if projectile.is_arrow {
         "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\n"
     } else {
@@ -15524,6 +15532,8 @@ mod native_projectile_visual_tests {
         let entity = generate_projectile_java("com.example", &projectile);
         assert!(entity.contains("return Items.ENDER_PEARL;"));
         assert!(!entity.contains("return Items.SNOWBALL;"));
+        assert!(!entity.contains("ModItems."));
+        assert!(!entity.contains("return ModItems.INK_GUN.get();"));
     }
 
     #[test]
