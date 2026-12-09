@@ -1210,15 +1210,15 @@ mod tests{
                 Some(ConstantPoolEntry::Utf8("()V".to_owned())),
                 Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
                 Some(ConstantPoolEntry::Utf8("demo/WeaponFactory".to_owned())),
-                Some(ConstantPoolEntry::Class { name_index: 7 }),
-                Some(ConstantPoolEntry::Methodref { class_index: 8, name_and_type_index: 5 }),
+                Some(ConstantPoolEntry::Class { name_index: 6 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 7, name_and_type_index: 5 }),
             ],
             fields: vec![],
             methods: vec![MemberInfo {
                 name: "use".to_owned(),
                 descriptor: "()V".to_owned(),
                 code: Some(CodeAttribute {
-                    code: vec![0xb8, 0, 9, 0xb1],
+                    code: vec![0xb8, 0, 8, 0xb1],
                     ..Default::default()
                 }),
                 ..Default::default()
