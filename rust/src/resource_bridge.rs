@@ -389,10 +389,12 @@ fn normalize_legacy_item_model_predicates(
                     }).cloned().collect::<Vec<_>>();
                     // A single legacy property maps cleanly to the one scalar
                     // CustomModelData value supported by the 1.21.1 model predicate.
-                    if let [legacy_property] = custom_properties.as_slice() {
+                    if predicate.len() == 1 && custom_properties.len() == 1 {
+                        if let [legacy_property] = custom_properties.as_slice() {
                         if let Some(threshold) = predicate.remove(legacy_property) {
                             predicate.insert("custom_model_data".to_owned(), threshold);
                             changed = true;
+                        }
                         }
                     }
                 }

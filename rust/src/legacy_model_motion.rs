@@ -562,7 +562,7 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                 } else if receiver.as_ref().is_some_and(|r| r.code.starts_with('l') && r.ty == Ty::R) && entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or("")).is_some() {
                     result = entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or(""));
                     handled = true;
-                } else if op == 0xb8 && owner == "net/minecraft/util/MathHelper" {
+                } else if op == 0xb8 && owner == "net/minecraft/util/math/MathHelper" {
                     if let Some((ex, _)) = math_helper(&name, &args) { result = Some(ex); handled = true; }
                 } else if op == 0xb8 && owner == "java/lang/Math" {
                     if let Some(ex) = math_class(&name, &args, &parsed.return_type) { result = Some(ex); handled = true; }

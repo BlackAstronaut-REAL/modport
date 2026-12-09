@@ -168,7 +168,7 @@ fn strip_comments(source: &str) -> String {
 }
 
 fn simple_name(value: &str) -> String {
-    value.rsplit('.').next().unwrap_or(value).rsplit('$').next().unwrap_or(value).to_owned()
+    value.rsplit(['.', '/', '$']).next().unwrap_or(value).to_owned()
 }
 
 fn class_headers(source: &str) -> Vec<(String, String, bool)> {

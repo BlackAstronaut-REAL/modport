@@ -16262,7 +16262,8 @@ mod legacy_mob_attack_event_regression_tests {
         let java = generate_legacy_item_events_java(
             "com.example", &[], &[], &interactions, &[entity]
         );
-        assert!(java.contains(r#"putInt("modport_legacy_mutation", 1)"#));
+        assert!(java.contains("setLegacyMutation(target, 1);"));
+        assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
         assert!(java.contains("ParticleTypes.LAVA"));
         assert!(java.contains("EntityTickEvent.Post"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
@@ -16347,7 +16348,8 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("onDeviantRelocatorEntityUse"));
         assert!(java.contains("modport_relocator_deviants"));
         assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)"));
-        assert!(java.contains(r#"living.getPersistentData().putInt("modport_legacy_mutation", 3)"#));
+        assert!(java.contains("if (supermutate) setLegacyMutation(living, 3);"));
+        assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
         assert!(java.contains("target instanceof ServerPlayer"));
         assert!(java.contains("new net.minecraft.nbt.ListTag()"));
     }
