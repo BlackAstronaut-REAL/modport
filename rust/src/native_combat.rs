@@ -2762,11 +2762,69 @@ pub fn discover_phantom_blade_items(
 
 /// Recover player-targeted true-damage ray attacks from legacy right-click
 /// handlers. The registry id, range, damage multiplier and cooldown are data.
+fn source_multiversal_ghost_strike_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeRightClickTrueDamageRule> {
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, use_body) = methods.iter()
+        .find(|(name, _)| is_legacy_item_use_hook(name))?;
+
+    // The multiversal strike traces a living target and creates a player-copy
+    // ghost; the tooltip supplies the true-damage fraction used by that strike.
+    let trace_call = Regex::new(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
+    let trace_open = trace_call.end().checked_sub(1)?;
+    let (trace_args, _) = crate::source::java::extract_balanced(use_body, trace_open, '(', ')').ok()?;
+    let trace_args = crate::source::java::split_top_level(&trace_args, ',');
+    let range = trace_args.get(2)?.trim()
+        .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+        .parse::<f32>().ok()?;
+    if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
+
+    let lower_use = use_body.to_ascii_lowercase();
+    if !Regex::new(r"(?is)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*ghost\s*\(").ok()?.is_match(&lower_use)
+        || !lower_use.contains("setcopied") {
+        return None;
+    }
+    let percent = Regex::new(
+        r"(?is)(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:the\s*)?(?:target(?:'s)?\s*)?(?:max(?:imum)?\s*)?health\s+true\s+damage"
+    ).ok()?.captures(&source).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)?;
+    let cooldown_millis = methods.iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("getCooldown"))
+        .and_then(|(_, body)| Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()
+            .and_then(|pattern| pattern.captures(body))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok()))
+        .unwrap_or(0);
+    let tolerance = trace_args.last()
+        .and_then(|value| value.trim().trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D')).parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)
+        .unwrap_or(0.3);
+
+    Some(NativeRightClickTrueDamageRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        max_health_multiplier: percent / 100.0,
+        range,
+        ray_tolerance: tolerance,
+        cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
+        target_players_only: false,
+        track_players_while_held: false,
+    })
+}
+
 pub fn discover_right_click_true_damage_items(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeRightClickTrueDamageRule> {
-    let mut rules = items.iter().filter_map(source_right_click_true_damage_rule)
-        .collect::<Vec<_>>();
+    let mut rules = items.iter().filter_map(|item| {
+        source_right_click_true_damage_rule(item)
+            .or_else(|| source_multiversal_ghost_strike_rule(item))
+    }).collect::<Vec<_>>();
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     rules.dedup_by(|left, right| left.registry_name == right.registry_name);
     rules
@@ -5030,16 +5088,17 @@ pub fn generate_right_click_true_damage_java(
     rules: &[NativeRightClickTrueDamageRule],
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {}, {})",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {}, {}, {})",
         rule.registry_name.replace('"', "").replace('\\', ""),
         rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks,
-        rule.track_players_while_held
+        rule.target_players_only, rule.track_players_while_held
     )).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -5057,7 +5116,8 @@ public final class RightClickTrueDamage {{
     );
 
     private record Rule(ResourceLocation item, float multiplier, double range,
-        float tolerance, int cooldownTicks, boolean trackPlayersWhileHeld) {{}}
+        float tolerance, int cooldownTicks, boolean targetPlayersOnly,
+        boolean trackPlayersWhileHeld) {{}}
 
     private RightClickTrueDamage() {{}}
 
@@ -5079,14 +5139,26 @@ public final class RightClickTrueDamage {{
             Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
             AABB searchBounds = player.getBoundingBox()
                 .expandTowards(end.subtract(start)).inflate(rule.tolerance());
-            for (Player target : player.level().getEntitiesOfClass(
-                Player.class, searchBounds, candidate -> candidate != player
+            LivingEntity selectedTarget = null;
+            double closestHitDistance = Double.MAX_VALUE;
+            for (LivingEntity target : player.level().getEntitiesOfClass(
+                LivingEntity.class, searchBounds,
+                candidate -> candidate != player
+                    && (!rule.targetPlayersOnly() || candidate instanceof Player)
             )) {{
-                if (target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()) {{
-                    CombatDamage.dealTrueDamage(
-                        player, target, target.getMaxHealth() * rule.multiplier()
-                    );
+                var intersection = target.getBoundingBox().inflate(rule.tolerance()).clip(start, end);
+                if (intersection.isPresent()) {{
+                    double hitDistance = start.distanceToSqr(intersection.get());
+                    if (hitDistance < closestHitDistance) {{
+                        closestHitDistance = hitDistance;
+                        selectedTarget = target;
+                    }}
                 }}
+            }}
+            if (selectedTarget != null) {{
+                CombatDamage.dealTrueDamage(
+                    player, selectedTarget, selectedTarget.getMaxHealth() * rule.multiplier()
+                );
             }}
             return;
         }}
@@ -8225,7 +8297,7 @@ mod tests {
         assert!(java.contains("player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks())"));
         assert!(java.contains("player.getEyePosition()"));
         assert!(java.contains("player.getLookAngle().scale(rule.range())"));
-        assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end).isPresent()"));
+        assert!(java.contains("target.getBoundingBox().inflate(rule.tolerance()).clip(start, end)"));
         assert!(java.contains("target.getMaxHealth() * rule.multiplier()"));
         assert!(java.contains("boolean trackPlayersWhileHeld"));
         let tracker = generate_headhunter_tracker_java("com.example", "example", &rules);
@@ -8236,6 +8308,45 @@ mod tests {
         let client = generate_headhunter_tracker_client_java("com.example", "example", &rules);
         assert!(client.contains("RenderGuiEvent.Post"));
         assert!(client.contains("marker.name()"));
+    }
+
+    #[test]
+    fn discovers_multiversal_ghost_strikes_as_living_entity_true_damage() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "multiversal_blade".into(),
+            class_name: "ItemMultiversalBlade".into(),
+            source_text: r#"
+                class ItemMultiversalBlade {
+                    ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        CustomRayTraceResult trace = this.complexTrace(
+                            world, player, 32, null, 0, 0, false, EntityLivingBase.class, 1, 0.3F);
+                        if (trace != null) {
+                            EntityMultiverseGhost ghost = new EntityMultiverseGhost(
+                                world, trace.getResultVector());
+                            ghost.setCopiedPlay(player);
+                            world.spawnEntity(ghost);
+                        }
+                        return ActionResult.SUCCESS;
+                    }
+                    protected int getCooldown() { return 1000; }
+                    void addTooltip(List<String> tooltip) {
+                        tooltip.add("Your alternate self deals 75% Health True Damage");
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_right_click_true_damage_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "multiversal_blade");
+        assert!((rules[0].max_health_multiplier - 0.75).abs() < 0.001);
+        assert_eq!(rules[0].range, 32.0);
+        assert_eq!(rules[0].cooldown_ticks, 20);
+        assert!(!rules[0].target_players_only);
+
+        let java = generate_right_click_true_damage_java("com.example", "example", &rules);
+        assert!(java.contains("LivingEntity.class, searchBounds"));
+        assert!(java.contains("selectedTarget.getMaxHealth() * rule.multiplier()"));
+        assert!(java.contains("boolean targetPlayersOnly"));
     }
 
     #[test]

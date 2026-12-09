@@ -332,6 +332,55 @@ fn compiled_method<'a>(class: &'a ClassFile, names: &[&str]) -> Option<&'a crate
     class.methods.iter().find(|method| names.contains(&method.name.as_str()))
 }
 
+fn compiled_method_strings(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> BTreeSet<String> {
+    let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) else {
+        return BTreeSet::new();
+    };
+    instructions.iter().filter_map(|instruction| {
+        if !matches!(instruction.opcode, 0x12 | 0x13) { return None; }
+        let index = if instruction.opcode == 0x12 {
+            *instruction.operands.first()? as u16
+        } else {
+            u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+        };
+        match class.constant(index)? {
+            ConstantValue::String(value) => Some(value),
+            _ => class.string_constant(index).map(str::to_owned),
+        }
+    }).collect()
+}
+
+fn compiled_method_names(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> BTreeSet<String> {
+    let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) else {
+        return BTreeSet::new();
+    };
+    instructions.iter().filter_map(|instruction| {
+        if !(0xb6..=0xb9).contains(&instruction.opcode) { return None; }
+        let index = u16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]);
+        class.member_reference(index).map(|(_, name, _)| name)
+    }).collect()
+}
+
+fn compiled_boolean_tag(
+    class: &ClassFile,
+    reader: &crate::bytecode::MemberInfo,
+    writer: &crate::bytecode::MemberInfo,
+) -> Option<String> {
+    let reader_names = compiled_method_names(class, reader);
+    let writer_names = compiled_method_names(class, writer);
+    if !reader_names.iter().any(|name| matches!(name.as_str(), "func_74767_n" | "getBoolean"))
+        || !writer_names.iter().any(|name| matches!(name.as_str(), "func_74757_a" | "putBoolean" | "setBoolean")) {
+        return None;
+    }
+    let read_strings = compiled_method_strings(class, reader);
+    let write_strings = compiled_method_strings(class, writer);
+    read_strings.intersection(&write_strings)
+        .find(|tag| !tag.is_empty() && tag.len() <= 64)
+        .cloned()
+}
+
 fn compiled_sound_call(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -387,6 +436,24 @@ fn compiled_held_plan(
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
+    let held_instructions = held_method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
+    let held_effect_field = held_instructions.iter().find_map(|instruction| {
+        let (owner, field) = static_field_reference(class, instruction)?;
+        (owner.ends_with("/MobEffects") || owner.ends_with(".MobEffects"))
+            .then_some(field)
+    });
+    let held_effect_registry_id = held_effect_field.as_deref()
+        .and_then(legacy_vanilla_effect_id).map(str::to_owned);
+    let held_effect_tag = use_method.and_then(|writer| {
+        class.methods.iter().find_map(|reader| compiled_boolean_tag(class, reader, writer))
+    });
+    let mut held_effect_duration_ticks = held_instructions.iter()
+        .filter_map(|instruction| int_constant(class, instruction))
+        .find(|value| (20..=12000).contains(value)).unwrap_or(0) as u32;
+    if held_effect_registry_id.is_none() {
+        held_effect_duration_ticks = 0;
+    }
     let mut effect_field = None;
     let mut effect_duration_ticks = 0;
     let mut effect_amplifier = 0;
@@ -435,12 +502,12 @@ fn compiled_held_plan(
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
-        held_effect_registry_id: None,
-        held_effect_tag: None,
-        held_effect_duration_ticks: 0,
+        held_effect_registry_id,
+        held_effect_tag: held_effect_tag.clone(),
+        held_effect_duration_ticks,
         held_effect_amplifier: 0,
         held_effect_interval_ticks: interval.max(1),
-        use_toggle_boolean_tag: None,
+        use_toggle_boolean_tag: held_effect_tag,
         use_toggle_default_value: None,
         warnings,
     })
@@ -684,7 +751,7 @@ pub fn generate_held_item_java(
         imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
     }
     if plan.use_toggle_boolean_tag.is_some() {
-        imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\n");
+        imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if !lore.is_empty() {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
@@ -748,9 +815,9 @@ pub fn generate_held_item_java(
             java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
         )).unwrap_or_default();
         let toggle_call = plan.use_toggle_boolean_tag.as_ref().map(|tag| format!(
-            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = stack.has(DataComponents.CUSTOM_DATA) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n",
+            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
             tag=java_string(tag),
-            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
+            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "false" } else { "true" }
         )).unwrap_or_default();
         format!(r#"
     @Override
@@ -767,18 +834,53 @@ pub fn generate_held_item_java(
         toggle_call=toggle_call, sound_call=sound_call, effect_call=effect_call)
     } else { String::new() };
 
+    let dynamic_lore = plan.use_toggle_boolean_tag.as_ref().and_then(|tag| {
+        let inactive = lore.iter().position(|line| {
+            let lower = line.to_ascii_lowercase();
+            ["not activated", "not active", "deactivated", "disabled", "inactive"]
+                .iter().any(|marker| lower.contains(marker))
+        });
+        let active = lore.iter().position(|line| {
+            let lower = line.to_ascii_lowercase();
+            line.len() <= 64
+                && !lower.contains("not ")
+                && !lower.contains("toggle")
+                && !lower.contains("disabled")
+                && !lower.contains("deactivated")
+                && (lower.contains("cloaking") || lower.contains("activated")
+                    || lower.contains("active") || lower.contains("enabled"))
+        });
+        match (active, inactive) {
+            (Some(active), Some(inactive)) if active != inactive => Some((tag.clone(), active, inactive)),
+            _ => None,
+        }
+    });
     let lore_method = if lore.is_empty() {
         String::new()
     } else {
-        let lines = lore.iter()
-            .flat_map(|line| crate::native_lore::lore_component_expressions(line))
+        let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
+        let lines = lore.iter().enumerate()
+            .filter(|(index, _)| !dynamic_indices.as_ref().is_some_and(|indices| indices.contains(index)))
+            .flat_map(|(_, line)| crate::native_lore::lore_component_expressions(line))
             .map(|value| format!("        tooltip.add({value});\n")).collect::<String>();
+        let dynamic_lines = dynamic_lore.as_ref().map(|(tag, active, inactive)| {
+            let active_components = crate::native_lore::lore_component_expressions(&lore[*active])
+                .into_iter().map(|value| format!("            tooltip.add({value});\n"))
+                .collect::<String>();
+            let inactive_components = crate::native_lore::lore_component_expressions(&lore[*inactive])
+                .into_iter().map(|value| format!("            tooltip.add({value});\n"))
+                .collect::<String>();
+            format!(
+                "        CompoundTag loreState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (loreState.getBoolean({})) {{\n{}        }} else {{\n{}        }}\n",
+                java_string(tag), active_components, inactive_components
+            )
+        }).unwrap_or_default();
         format!(r#"
     @Override
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {{
         super.appendHoverText(stack, context, tooltip, flag);
-{lines}    }}
-"#)
+{lines}{dynamic_lines}    }}
+"#, lines=lines, dynamic_lines=dynamic_lines)
     };
 
     format!(r#"package {package}.item;

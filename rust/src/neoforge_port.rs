@@ -6135,7 +6135,11 @@ fn generate_projectile_launcher_java(
     let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
     let has_return_state = return_behavior.is_some();
     let ammo_import = if has_ammo || has_return_state {
-        "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned()
+        let mut imports = "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned();
+        if has_return_state {
+            imports.push_str("import net.minecraft.world.item.component.CustomModelData;\n");
+        }
+        imports
     } else { String::new() };
     let (return_state_setup, essence_setup) = if let Some(return_profile) = return_behavior {
         let tag = java_string_literal(&return_profile.item_lock_tag);
@@ -6144,6 +6148,7 @@ fn generate_projectile_launcher_java(
             if (weaponState.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);
             weaponState.putInt({tag}, 1);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));
 "#);
         let mut projectile_setup = format!("                projectile.setReturnItem({});\n", java_string_literal(&item.id));
         if let Some(key) = return_profile.essence_tag.as_deref() {
@@ -7444,13 +7449,12 @@ fn collect_native_projectiles(
     for item in equipment {
         for source in sources {
             let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
-            let offset = if !item.source_text.is_empty() {
+            let source_offset = if !item.source_text.is_empty() {
                 Regex::new(&format!(r"(?s)\bnew\s+{}\s*\(", regex::escape(source_class)))
                     .ok().and_then(|pattern| pattern.find(&item.source_text).map(|found| found.start()))
-            } else {
-                compiled_class_path(class_files, &item.class_name)
-                    .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name))
-            };
+            } else { None };
+            let offset = source_offset.or_else(|| compiled_class_path(class_files, &item.class_name)
+                .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name)));
             if let Some(offset) = offset {
                 let item_id = normalized_id(&item.registry_name);
                 let entry = primary_targets.entry(item_id)
@@ -7487,12 +7491,10 @@ fn collect_native_projectiles(
         )).expect("static projectile constructor regex");
         let mut candidates: Vec<(u8, usize, String)> = equipment.iter()
             .filter_map(|item| {
-                let source_use = if !item.source_text.is_empty() {
-                    constructor_pattern.find(&item.source_text).map(|found| found.start())
-                } else {
-                    compiled_class_path(class_files, &item.class_name)
-                        .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name))
-                }?;
+                let source_use = constructor_pattern.find(&item.source_text)
+                    .map(|found| found.start())
+                    .or_else(|| compiled_class_path(class_files, &item.class_name)
+                        .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name)))?;
                 let item_id = normalized_id(&item.registry_name);
                 if item_id.is_empty() || !launchable_item_ids.contains(&item_id) {
                     return None;
@@ -7908,6 +7910,7 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
         data.putInt({tag}, 0);
 {save_essence}        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(0));
     }}
 
     private void finishReturn(Player player) {{
@@ -8212,7 +8215,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         }
         if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
             imports.push_str(&format!("import {package}.registry.ModItems;\n"));
-            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\nimport net.minecraft.world.phys.Vec3;\n");
+            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\nimport net.minecraft.world.phys.Vec3;\n");
         }
         imports
     } else {
@@ -10989,41 +10992,69 @@ fn write_one_mode_item_model(
     mode_count: usize,
     written: &mut Vec<String>,
 ) -> Result<()> {
-    if mode_count < 2 { return Ok(()); }
     let model_path = namespace_root.join(format!("models/item/{id}.json"));
     if !model_path.is_file() { return Ok(()); }
     let mut model = serde_json::from_slice::<Value>(&fs::read(&model_path)?)?;
-    let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
-    let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
-        .and_then(Value::as_str).map(str::to_owned);
-    let mut alternate = Vec::<String>::new();
-    for reference in references {
-        if base_texture.as_deref().is_some_and(|base| base.eq_ignore_ascii_case(&reference)) { continue; }
-        if !alternate.iter().any(|existing| existing.eq_ignore_ascii_case(&reference)) {
-            alternate.push(reference);
-        }
-    }
     let mut overrides = model.get("overrides").and_then(Value::as_array).cloned().unwrap_or_default();
-    for (index, texture) in alternate.into_iter().take(mode_count.saturating_sub(1)).enumerate() {
-        let custom_model_data = (index + 1) as i64;
-        let variant_id = format!("{id}_mode_{custom_model_data}");
-        let variant_path = namespace_root.join(format!("models/item/{variant_id}.json"));
-        write_json_file(&variant_path, &json!({
-            "parent": parent,
-            "textures": { "layer0": texture }
-        }))?;
-        written.push(relative_to(resources_root, &variant_path));
-        let exists = overrides.iter().any(|entry| {
-            entry.get("predicate").and_then(|value| value.get("custom_model_data"))
-                .and_then(Value::as_i64) == Some(custom_model_data)
-        });
-        if !exists {
-            overrides.push(json!({
-                "predicate": { "custom_model_data": custom_model_data },
-                "model": format!("{mod_id}:item/{variant_id}")
-            }));
+
+    // Legacy mods often registered their own item-property names (for example
+    // lostinfinity:mode or lostinfinity:cloaking). Those properties do not
+    // exist in 1.21.1. Preserve the original override model instead of replacing
+    // it with a flat texture-only model, and drive the same override through
+    // the modern custom_model_data component written by the recovered ability.
+    let mut legacy_predicate_count = 0_i64;
+    for entry in &mut overrides {
+        let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let legacy_keys = predicate.keys()
+            .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
+            .cloned().collect::<Vec<_>>();
+        if legacy_keys.is_empty() { continue; }
+        for key in legacy_keys {
+            predicate.remove(&key);
+        }
+        if !predicate.contains_key("custom_model_data") {
+            legacy_predicate_count += 1;
+            predicate.insert("custom_model_data".to_owned(), json!(legacy_predicate_count));
         }
     }
+
+    // Keep this fallback for source-backed mode switches that only change a
+    // texture and do not ship their own legacy model overrides.
+    if legacy_predicate_count == 0 && mode_count >= 2 {
+        let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
+        let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
+            .and_then(Value::as_str).map(str::to_owned);
+        let mut alternate = Vec::<String>::new();
+        for reference in references {
+            if base_texture.as_deref().is_some_and(|base| base.eq_ignore_ascii_case(&reference)) { continue; }
+            if !alternate.iter().any(|existing| existing.eq_ignore_ascii_case(&reference)) {
+                alternate.push(reference);
+            }
+        }
+        for (index, texture) in alternate.into_iter().take(mode_count.saturating_sub(1)).enumerate() {
+            let custom_model_data = (index + 1) as i64;
+            let variant_id = format!("{id}_mode_{custom_model_data}");
+            let variant_path = namespace_root.join(format!("models/item/{variant_id}.json"));
+            write_json_file(&variant_path, &json!({
+                "parent": parent,
+                "textures": { "layer0": texture }
+            }))?;
+            written.push(relative_to(resources_root, &variant_path));
+            let exists = overrides.iter().any(|entry| {
+                entry.get("predicate").and_then(|value| value.get("custom_model_data"))
+                    .and_then(Value::as_i64) == Some(custom_model_data)
+            });
+            if !exists {
+                overrides.push(json!({
+                    "predicate": { "custom_model_data": custom_model_data },
+                    "model": format!("{mod_id}:item/{variant_id}")
+                }));
+            }
+        }
+    }
+
     if !overrides.is_empty() {
         model["overrides"] = Value::Array(overrides);
         write_json_file(&model_path, &model)?;
@@ -11039,18 +11070,17 @@ fn write_mode_item_model_variants(
     tools: &[ToolRecord],
     mode_variants: &BTreeMap<String, usize>,
 ) -> Result<Vec<String>> {
-    if mode_variants.is_empty() { return Ok(Vec::new()); }
     let namespace_root = resources_root.join("assets").join(mod_id);
     let textures = TextureIndex::build(&namespace_root.join("textures"));
     let mut written = Vec::new();
     for item in items {
-        let Some(count) = mode_variants.get(&normalized_id(&item.id)).copied() else { continue; };
+        let count = mode_variants.get(&normalized_id(&item.id)).copied().unwrap_or(1);
         write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
             &item.id, &item.source_path, &item.source_text, "minecraft:item/generated",
             count, &mut written)?;
     }
     for tool in tools {
-        let Some(count) = mode_variants.get(&normalized_id(&tool.id)).copied() else { continue; };
+        let count = mode_variants.get(&normalized_id(&tool.id)).copied().unwrap_or(1);
         let parent = match tool.kind.as_str() {
             "Bow" => "minecraft:item/bow",
             "Fishing Rod" => "minecraft:item/handheld_rod",
@@ -15669,5 +15699,65 @@ mod native_projectile_visual_tests {
         assert_eq!(model.texture_width, 32);
         assert_eq!(model.texture_height, 16);
         assert!(model.cube_count() >= 2);
+    }
+}
+
+
+#[cfg(test)]
+mod legacy_item_override_predicate_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn remaps_custom_legacy_predicates_without_replacing_variant_models() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let model_path = namespace.join("models/item/selection_blade.json");
+        fs::create_dir_all(model_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(namespace.join("textures")).unwrap();
+        let original = json!({
+            "parent": "minecraft:item/handheld",
+            "display": { "thirdperson": { "rotation": [0, 90, 0] } },
+            "overrides": [
+                {
+                    "predicate": { "lostinfinity:mode": 1 },
+                    "model": "lostinfinity:item/bladesofduality_flipped"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 0.33 },
+                    "model": "lostinfinity:item/sword_of_selection_io"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 0.66 },
+                    "model": "lostinfinity:item/sword_of_selection_pz"
+                },
+                {
+                    "predicate": { "minecraft:pull": 1.0 },
+                    "model": "minecraft:item/bow_pulling_0"
+                }
+            ]
+        });
+        fs::write(&model_path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+        let textures = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+
+        write_one_mode_item_model(
+            &resources, &namespace, &textures, "demo", "selection_blade",
+            "", "", "minecraft:item/handheld", 1, &mut written
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
+        let overrides = generated["overrides"].as_array().unwrap();
+        assert_eq!(overrides[0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], json!(2));
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], json!(3));
+        assert_eq!(overrides[0]["model"], "lostinfinity:item/bladesofduality_flipped");
+        assert_eq!(overrides[1]["model"], "lostinfinity:item/sword_of_selection_io");
+        assert_eq!(overrides[2]["model"], "lostinfinity:item/sword_of_selection_pz");
+        assert_eq!(overrides[3]["predicate"]["minecraft:pull"], json!(1.0));
+        assert_eq!(generated["display"]["thirdperson"]["rotation"], json!([0, 90, 0]));
+        assert!(written.iter().any(|path| path.ends_with("selection_blade.json")));
+        assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
     }
 }
