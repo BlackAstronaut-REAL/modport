@@ -2866,14 +2866,41 @@ fn compiled_multiversal_ghost_strike_rule(
         .filter_map(|instruction| compiled_attack_integer(&class, instruction))
         .find(|value| (4..=4096).contains(value))? as f32;
 
-    let cooldown_millis = class.methods.iter()
+    let mut cooldown_millis = class.methods.iter()
         .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
         .and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok())
         .and_then(|instructions| instructions.iter().rev()
             .find_map(|instruction| compiled_attack_integer(&class, instruction)))
         .filter(|value| *value > 0)
-        .unwrap_or(0) as u32;
+        .map(|value| value as u32);
+    if cooldown_millis.is_none() {
+        let mut parent_name = class.super_name().map(str::to_owned);
+        let mut visited = BTreeSet::new();
+        for _ in 0..12 {
+            let Some(name) = parent_name.take() else { break; };
+            if !visited.insert(name.clone()) { break; }
+            let simple = name.rsplit('/').next().unwrap_or(&name);
+            let Some(parent_path) = class_files.iter().find(|(key, path)| {
+                key == &name
+                    || key.rsplit('/').next() == Some(simple)
+                    || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple)
+            }).map(|(_, path)| path) else { break; };
+            let Ok(parent_bytes) = fs::read(parent_path) else { break; };
+            let Ok(parent) = ClassFile::parse(&parent_bytes) else { break; };
+            cooldown_millis = parent.methods.iter()
+                .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
+                .and_then(|method| method.code.as_ref())
+                .and_then(|code| decode_instructions(&code.code).ok())
+                .and_then(|instructions| instructions.iter().rev()
+                    .find_map(|instruction| compiled_attack_integer(&parent, instruction)))
+                .filter(|value| *value > 0)
+                .map(|value| value as u32);
+            if cooldown_millis.is_some() { break; }
+            parent_name = parent.super_name().map(str::to_owned);
+        }
+    }
+    let cooldown_millis = cooldown_millis.unwrap_or(0);
 
     let all_strings = class.methods.iter()
         .flat_map(|method| compiled_method_strings(&class, method))
