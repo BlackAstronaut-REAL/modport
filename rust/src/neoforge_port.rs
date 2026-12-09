@@ -4884,7 +4884,10 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
-            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, projectile_models, raw_cube_pickups, renderer_registrations)
+            generate_entity_renderers_java(
+                package, mod_id, resources_root, entities, projectiles, entity_models,
+                projectile_models, raw_cube_pickups, renderer_registrations
+            )
         )?;
 
         generated.push(format!("src/main/java/{}/registry/ModEntities.java", package.replace('.', "/")));
@@ -13504,8 +13507,8 @@ mod tests {
             source_offset: 0,
         };
         let generated = generate_entity_renderers_java(
-            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[],
-            &[registration]
+            "com.example", "example", temp.path(), &[entity.clone()], &[], &[], &[], &[],
+            &[registration.clone()]
         );
         assert!(generated.contains("case 1 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_1.png\")"));
         assert!(generated.contains("case 2 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_2.png\")"));
