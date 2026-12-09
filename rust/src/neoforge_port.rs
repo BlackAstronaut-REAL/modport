@@ -13523,7 +13523,7 @@ mod tests {
         );
         assert!(fallback.contains("switch (entity.getLegacyMutation())"));
         assert!(fallback.contains(
-            "case 3 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_3.png\\")"
+            "case 3 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_3.png\")"
         ));
     }
 
