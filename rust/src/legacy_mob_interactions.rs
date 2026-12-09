@@ -334,7 +334,7 @@ fn source_mutation_attack_behavior(entity_class: &str, source: &str) -> Option<L
                             .trim().parse::<f64>().ok().map(|base| (base, 0.0))
                     })
                 };
-                let (base, per_mutation) = parsed?;
+                let Some((base, per_mutation)) = parsed else { continue; };
                 return Some(LegacyMutationAttackBehavior {
                     entity_class: entity_class.to_owned(),
                     divisor_base: base,
@@ -438,6 +438,7 @@ fn compiled_mutation_attack_behavior(
                     *instruction.operands.first().unwrap_or(&0),
                     *instruction.operands.get(1).unwrap_or(&0)
                 ])
+                .checked_sub(0)
                 .and_then(|index| class.member_reference(index))
                 .is_some_and(|(_, name, _)| name == "getMutation")
         });
