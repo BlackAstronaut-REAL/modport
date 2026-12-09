@@ -4348,7 +4348,7 @@ pub fn generate_equipment_damage_reduction_java(
             rule.charge_other_target_divisor,
             rule.charge_multiplier_divisor
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
         if rule.registry_names.len() != 4 { return None; }
         let ids = rule.registry_names.iter().map(|id| item_location(id))
