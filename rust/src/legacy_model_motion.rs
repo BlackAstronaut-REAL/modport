@@ -787,7 +787,6 @@ pub fn translate_model_motion(
 #[allow(dead_code)]
 fn _unused(_: &Instruction) {}
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,9 +795,11 @@ mod tests {
 
     #[test]
     fn compiled_lost_infinity_piglin_model_runs_rotation_logic_from_setup_anim() {
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/model/deviant/ModelDeviantPiglin.class");
-        let class = ClassFile::parse(&fs::read(fixture).expect("compiled Piglin model fixture")).unwrap();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/model/deviant/ModelDeviantPiglin.class",
+        );
+        let bytes = fs::read(fixture).expect("compiled Piglin model fixture");
+        let class = ClassFile::parse(&bytes).unwrap();
         let motion = translate_model_motion(&class, &|name| Some(name.to_owned()))
             .expect("Piglin rotation method should translate");
         assert!(motion.entry_call.contains("lm_func_78087_a_"));
