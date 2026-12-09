@@ -1209,14 +1209,16 @@ mod tests{
                 Some(ConstantPoolEntry::Utf8("launch".to_owned())),
                 Some(ConstantPoolEntry::Utf8("()V".to_owned())),
                 Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
-                Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("demo/WeaponFactory".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 7 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 8, name_and_type_index: 5 }),
             ],
             fields: vec![],
             methods: vec![MemberInfo {
                 name: "use".to_owned(),
                 descriptor: "()V".to_owned(),
                 code: Some(CodeAttribute {
-                    code: vec![0xb8, 0, 6, 0xb1],
+                    code: vec![0xb8, 0, 9, 0xb1],
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -1256,10 +1258,9 @@ mod tests{
             access_flags: 0,
             path: item_path.clone(),
         });
-        index.parsed_class_paths.insert(item_path, Arc::new(item_class));
-        index.parsed_classes.insert("demo/ItemInkGun".to_owned(), Arc::new(
-            index.parsed_class_paths.values().next().unwrap().as_ref().clone()
-        ));
+        let item_class = Arc::new(item_class);
+        index.parsed_class_paths.insert(item_path, Arc::clone(&item_class));
+        index.parsed_classes.insert("demo/ItemInkGun".to_owned(), item_class);
         index.parsed_classes.insert("demo/WeaponFactory".to_owned(), Arc::new(factory_class));
         index.classes.insert("WeaponFactory".to_owned(), CompiledClassInfo {
             class_name: "WeaponFactory".to_owned(),
