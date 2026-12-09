@@ -816,6 +816,53 @@ fn binding_items(
     result
 }
 
+fn compiled_item_reaches_projectile(
+    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    source_class: &str,
+    projectile_class: &str,
+) -> bool {
+    let Some(info) = compiled.classes.get(simple_name(source_class)) else { return false; };
+    let Some(root_class) = compiled.parsed_class_paths.get(&info.path) else { return false; };
+    let Some(root_owner) = root_class.this_name().map(str::to_owned) else { return false; };
+
+    // Follow calls within the source JAR so projectiles created by factory or
+    // helper methods remain bindable even when no decompiled Java is present.
+    let mut pending = Vec::<(String, String, String)>::new();
+    for method in &root_class.methods {
+        pending.push((root_owner.clone(), method.name.clone(), method.descriptor.clone()));
+    }
+    let mut visited = BTreeSet::<String>::new();
+
+    while let Some((owner, method_name, descriptor)) = pending.pop() {
+        if !visited.insert(format!("{owner}#{method_name}{descriptor}")) || visited.len() > 512 {
+            continue;
+        }
+        let Some(class) = compiled.parsed_classes.get(&owner) else { continue; };
+        let Some(method) = class.methods.iter().find(|candidate| {
+            candidate.name == method_name && candidate.descriptor == descriptor
+        }) else { continue; };
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+
+        for instruction in instructions {
+            if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if class.class_name(index).is_some_and(|name| simple_name(name) == projectile_class) {
+                    return true;
+                }
+            } else if (0xb6..=0xb9).contains(&instruction.opcode) && instruction.operands.len() >= 2 {
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((callee_owner, callee_name, callee_descriptor)) = class.member_reference(index) {
+                    if compiled.parsed_classes.contains_key(&callee_owner) {
+                        pending.push((callee_owner, callee_name, callee_descriptor));
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn update_ranged_items(
     workspace_root: &Path,
     workspace: &Value,
@@ -828,6 +875,7 @@ fn update_ranged_items(
         let bytes=fs::read(path).ok()?;
         Some((stem,strip_comments(&String::from_utf8_lossy(&bytes))))
     }).collect();
+    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
     let Some(descriptors)=workspace.get("mod_elements").and_then(Value::as_array) else {return Ok(0)};
     let mut updated=0usize;
 
@@ -851,7 +899,10 @@ fn update_ranged_items(
         let discovered_match = projectiles.iter().find(|projectile| {
             source_reaches_projectile(source_text, &java, &projectile.class_name)
         });
-        if let Some(projectile) = explicit_match.or(discovered_match) {
+        let compiled_match = projectiles.iter().find(|projectile| {
+            compiled_item_reaches_projectile(&compiled, source_class, &projectile.class_name)
+        });
+        if let Some(projectile) = explicit_match.or(discovered_match).or(compiled_match) {
             if let Some(projectile_element) = projectile_elements.get(&projectile.class_name) {
                 definition.insert("projectile".to_owned(), json!(format!("CUSTOM:{projectile_element}")));
                 fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&element)?))
@@ -1132,6 +1183,93 @@ mod tests{
         assert_eq!(profile.power, Some(2.75));
         assert!(profile.ignite_fire);
         assert!(profile.disable_gravity);
+    }
+
+    #[test]
+    fn compiled_item_bytecode_follows_factory_calls_to_projectile_constructors() {
+        use crate::bytecode::{
+            ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo,
+        };
+        use crate::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
+        use std::sync::Arc;
+
+        let mut index = CompiledRegistryIndex::default();
+        let item_path = PathBuf::from("ItemInkGun.class");
+        let item_class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("demo/ItemInkGun".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("launch".to_owned())),
+                Some(ConstantPoolEntry::Utf8("()V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 }),
+            ],
+            fields: vec![],
+            methods: vec![MemberInfo {
+                name: "use".to_owned(),
+                descriptor: "()V".to_owned(),
+                code: Some(CodeAttribute {
+                    code: vec![0xb8, 0, 6, 0xb1],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+        let factory_class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("xol/lostinfinity/projectile/entity/EntityInkShot".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+            ],
+            fields: vec![],
+            methods: vec![MemberInfo {
+                name: "launch".to_owned(),
+                descriptor: "()V".to_owned(),
+                code: Some(CodeAttribute {
+                    code: vec![0xbb, 0, 2, 0xb1],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+        let factory_path = PathBuf::from("WeaponFactory.class");
+        index.classes.insert("ItemInkGun".to_owned(), CompiledClassInfo {
+            class_name: "ItemInkGun".to_owned(),
+            superclass: "ItemCooldown".to_owned(),
+            access_flags: 0,
+            path: item_path.clone(),
+        });
+        index.parsed_class_paths.insert(item_path, Arc::new(item_class));
+        index.parsed_classes.insert("demo/ItemInkGun".to_owned(), Arc::new(
+            index.parsed_class_paths.values().next().unwrap().as_ref().clone()
+        ));
+        index.parsed_classes.insert("demo/WeaponFactory".to_owned(), Arc::new(factory_class));
+        index.classes.insert("WeaponFactory".to_owned(), CompiledClassInfo {
+            class_name: "WeaponFactory".to_owned(),
+            superclass: "Object".to_owned(),
+            access_flags: 0,
+            path: factory_path,
+        });
+
+        assert!(compiled_item_reaches_projectile(&index, "demo.ItemInkGun", "EntityInkShot"));
+        assert!(!compiled_item_reaches_projectile(&index, "demo.ItemInkGun", "EntityOtherShot"));
     }
 
     #[test]
