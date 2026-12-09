@@ -7376,10 +7376,10 @@ fn collect_native_projectiles(
     }
     for source in sources {
         let superclass = source.superclass.to_ascii_lowercase();
-        // This adapter is intentionally limited to legacy throwable classes.
-        // Arrows and fireballs have different contracts (damage, pickup, gravity,
-        // and impact handling) and remain inventoried until their own adapters land.
-        let is_arrow = [
+        let projectile_class = source.class_name.to_ascii_lowercase();
+        // Arrow ancestry is the strongest signal; retain the class-name fallback for
+        // decompiled mods whose intermediate projectile parent is not present.
+        let is_arrow = projectile_class.contains("arrow") || [
             "entityarrow", "abstractarrow", "arrowentity", "entitytippedarrow",
             "entityspectralarrow", "tippedarrow", "spectralarrow",
         ].iter().any(|token| superclass.contains(token));
