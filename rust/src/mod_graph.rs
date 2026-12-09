@@ -506,6 +506,23 @@ fn source_texture_references(source: &str) -> Vec<String> {
     references
 }
 
+fn inside_conditional_block(text: &str, pos: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut stack: Vec<bool> = Vec::new();
+    for (i, &b) in bytes[..pos.min(bytes.len())].iter().enumerate() {
+        match b {
+            b'{' => {
+                let start = bytes[..i].iter().rposition(|c| matches!(c, b';' | b'{' | b'}')).map_or(0, |v| v + 1);
+                let head = text.get(start..i).unwrap_or("").trim_start();
+                stack.push(head.starts_with("if") || head.starts_with("else") || head.starts_with("while") || head.starts_with("for"));
+            }
+            b'}' => { stack.pop(); }
+            _ => {}
+        }
+    }
+    stack.iter().any(|flag| *flag)
+}
+
 fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_texts: &HashMap<PathBuf, String>) -> (String, Vec<Value>, f64, f64, Vec<String>, BTreeMap<u32, String>) {
     let Some(path) = renderer_sources(renderer, index) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
     let Some(text) = java_texts.get(&path) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
@@ -522,7 +539,8 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
     }
     let scale_regex = cached_regex(r"(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?")
         .expect("fixed renderer scale regex");
-    let visual_scale = scale_regex.captures(&text).and_then(|captures| captures.get(1))
+    let visual_scale = scale_regex.captures_iter(&text).find(|captures| !inside_conditional_block(&text, captures.get(0).map_or(0, |m| m.start())))
+        .and_then(|captures| captures.get(1))
         .and_then(|value| value.as_str().parse::<f64>().ok())
         .or_else(|| {
             let field_ref = cached_regex(r"(?is)(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)")
@@ -601,6 +619,11 @@ fn parse_registration_call(
     if numeric_args.len() >= 2 {
         shadow = numeric_args[numeric_args.len()-2];
         scale = numeric_args[numeric_args.len()-1];
+    }
+    if numeric_args.len() >= 2 {
+        let multiplied = renderer_sources(&renderer, index).and_then(|path| java_texts.get(&path))
+            .map_or(false, |text| cached_regex(r"super\s*\([^;]*\bpar2\s*\*\s*par3\b").map_or(false, |re| re.is_match(text)));
+        if multiplied { shadow *= scale; }
     }
     textures.extend(source_texture_references(raw_args));
     textures.sort_by_key(|value| value.to_ascii_lowercase());
@@ -2341,6 +2364,21 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         if let Some(scale) = renderer_visual_scale(class.as_ref()) {
             if scale.is_finite() && scale > 0.0 && scale <= 16.0 {
                 registration.visual_scale = scale;
+            }
+        }
+        {
+            let header = format!("class {} ", registration.renderer_class);
+            let multiplied = java_texts.values().any(|text| text.contains(&header)
+                && cached_regex(r"super\s*\([^;]*\bpar2\s*\*\s*par3\b").map_or(false, |re| re.is_match(text)));
+            if multiplied {
+                let numbers: Vec<f64> = registration.renderer_args.iter().filter_map(|value| value.as_f64()).collect();
+                if numbers.len() >= 2 {
+                    let (base, scale) = (numbers[numbers.len() - 2], numbers[numbers.len() - 1]);
+                    registration.shadow_size = base * scale;
+                    if (registration.visual_scale - 1.0).abs() < 1e-9 { registration.visual_scale = scale; }
+                } else {
+                    registration.shadow_size *= registration.visual_scale;
+                }
             }
         }
         if let (Some(model), Some(entity)) = (Some(registration.model_class.clone()).filter(|m| !m.is_empty()).or_else(|| renderer_model_info(class.as_ref()).0), entities.get_mut(&registration.entity_class)) {
