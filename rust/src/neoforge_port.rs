@@ -144,6 +144,15 @@ struct NativeEntityModelSource {
     animation_java: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct NativeProjectileModelSource {
+    registry_name: String,
+    generated_class: String,
+    texture_path: String,
+    model_java: String,
+    animation_java: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeRawCubePickupPlan {
     pub entity_registry_name: String,
@@ -1703,6 +1712,10 @@ pub fn port_to_neoforge(
     for projectile in &mut native_projectile_records {
         projectile.source_path = prepared.display_source_path(&projectile.source_path);
     }
+    let native_projectile_models = collect_native_projectile_models(
+        &graph, &native_projectile_records, roots, &resources_root,
+        &target_mod_id, &target_package, &mut warnings
+    );
     for item in &mut item_records {
         item.projectile_entity = native_projectile_records.iter()
             .find(|projectile| projectile.primary_bound_items.iter().any(|item_id| item_id == &item.id))
@@ -1891,6 +1904,7 @@ pub fn port_to_neoforge(
         native_combat.as_ref(),
         &native_tool_charge_systems,
         &native_entity_model_sources,
+        &native_projectile_models,
         &native_armor_models,
         &legacy_item_actions,
         &legacy_block_actions,
@@ -4621,6 +4635,7 @@ fn write_native_registries(
     native_combat: Option<&NativeCombatPlan>,
     tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
     entity_models: &[NativeEntityModelSource],
+    projectile_models: &[NativeProjectileModelSource],
     armor_models: &[NativeArmorModelSource],
     item_actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
@@ -4792,6 +4807,28 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/client/ModArmorModels.java", package.replace('.', "/")));
     }
 
+    if !projectile_models.is_empty() {
+        let model_root = java_base.join("client/model");
+        fs::create_dir_all(&model_root)?;
+        let animation_root = model_root.join("animation");
+        for model in projectile_models {
+            fs::write(model_root.join(format!("{}.java", model.generated_class)), &model.model_java)?;
+            generated.push(format!(
+                "src/main/java/{}/client/model/{}.java",
+                package.replace('.', "/"), model.generated_class
+            ));
+            if let Some(animation) = model.animation_java.as_ref() {
+                fs::create_dir_all(&animation_root)?;
+                let animation_class = format!("{}Animation", model.generated_class);
+                fs::write(animation_root.join(format!("{animation_class}.java")), animation)?;
+                generated.push(format!(
+                    "src/main/java/{}/client/model/animation/{animation_class}.java",
+                    package.replace('.', "/")
+                ));
+            }
+        }
+    }
+
     let mut additional_sound_ids = BTreeSet::<String>::new();
     for plan in held_items {
         additional_sound_ids.extend(plan.held_sound_id.iter().cloned());
@@ -4813,7 +4850,7 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
-            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, raw_cube_pickups)
+            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, projectile_models, raw_cube_pickups)
         )?;
 
         generated.push(format!("src/main/java/{}/registry/ModEntities.java", package.replace('.', "/")));
@@ -8781,6 +8818,148 @@ public final class ModEntityAttributes {{
 }
 
 
+fn collect_native_projectile_models(
+    graph: &crate::mod_graph::ModGraph,
+    projectiles: &[ProjectileRecord],
+    roots: &[PathBuf],
+    resources_root: &Path,
+    mod_id: &str,
+    package: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<NativeProjectileModelSource> {
+    let texture_index = crate::texture::TextureIndex::new(roots, &graph.source_roots).ok();
+    let mut output = Vec::new();
+    for projectile in projectiles {
+        let registration = graph.registrations.iter()
+            .filter(|entry| compact(&entry.entity_class) == compact(&projectile.class_name))
+            .max_by_key(|entry| {
+                (!entry.model_class.is_empty() as u8, !entry.texture_refs.is_empty() as u8)
+            });
+        let Some(registration) = registration else { continue; };
+        let mut model_class = registration.model_class.clone();
+        if model_class.is_empty() {
+            let renderer_path = graph.java_files.iter()
+                .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+                .map(|(_, path)| path);
+            if let Some(path) = renderer_path {
+                if let Ok(source) = fs::read_to_string(path) {
+                    let regex = crate::regex_cache::cached_regex(
+                        r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\("
+                    ).expect("static projectile renderer model regex");
+                    if let Some(capture) = regex.captures(&source).and_then(|capture| capture.get(1)) {
+                        model_class = capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()).to_owned();
+                    }
+                }
+            }
+        }
+        if model_class.is_empty() {
+            warnings.push(format!(
+                "Projectile renderer '{}' for '{}' did not expose a recoverable model class.",
+                registration.renderer_class, projectile.registry_name
+            ));
+            continue;
+        }
+        let source_model = graph.class_files.iter()
+            .find(|(name, _)| compact(name) == compact(&model_class))
+            .map(|(_, path)| path)
+            .or_else(|| graph.java_files.iter()
+                .find(|(name, _)| compact(name) == compact(&model_class))
+                .map(|(_, path)| path));
+        let Some(source_model) = source_model else {
+            warnings.push(format!(
+                "Projectile renderer model '{}' for '{}' was not found in source or bytecode.",
+                model_class, projectile.registry_name
+            ));
+            continue;
+        };
+        let parsed = match crate::mcreator_model::parse_model_source_with_args(
+            source_model, &registration.model_args
+        ) {
+            Ok(model) => model,
+            Err(error) => {
+                warnings.push(format!(
+                    "Projectile model '{}' for '{}' could not be parsed: {error:#}",
+                    model_class, projectile.registry_name
+                ));
+                continue;
+            }
+        };
+        let legacy_class = graph.class_files.iter()
+            .find(|(name, _)| compact(name) == compact(&model_class))
+            .and_then(|(_, path)| fs::read(path).ok())
+            .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok());
+        let generated_class = format!(
+            "ConvertedProjectile{}Model", java_type_identifier(&projectile.class_name)
+        );
+        let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+            &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
+        ) {
+            Ok(generated) => generated,
+            Err(error) => {
+                warnings.push(format!(
+                    "Projectile model '{}' for '{}' could not be emitted for NeoForge: {error:#}",
+                    model_class, projectile.registry_name
+                ));
+                continue;
+            }
+        };
+
+        let explicit_texture = registration.texture_refs.iter().find_map(|reference| {
+            let (namespace, raw) = reference.split_once(':')
+                .map(|(namespace, value)| (namespace, value))
+                .unwrap_or((mod_id, reference.as_str()));
+            let mut relative = raw.replace('\\', "/");
+            while relative.starts_with("./") { relative = relative[2..].to_owned(); }
+            if let Some(rest) = relative.strip_prefix("assets/") {
+                relative = rest.split_once('/').map(|(_, tail)| tail).unwrap_or(rest).to_owned();
+            }
+            if Path::new(&relative).extension().is_none() {
+                relative.push_str(".png");
+            }
+            roots.iter().flat_map(|root| [
+                root.join("assets").join(namespace).join(&relative),
+                root.join("src/main/resources/assets").join(namespace).join(&relative),
+                root.join(&relative),
+            ]).find(|candidate| candidate.is_file())
+        });
+        let resolved_texture = explicit_texture.or_else(|| {
+            texture_index.as_ref().and_then(|index| {
+                index.resolve_set(
+                    source_model, &model_class, None, 16
+                ).ok().and_then(|textures| textures.primary)
+            })
+        });
+        let Some(source_texture) = resolved_texture else {
+            warnings.push(format!(
+                "Projectile model '{}' for '{}' was parsed, but its renderer texture could not be resolved; keeping the family renderer fallback.",
+                model_class, projectile.registry_name
+            ));
+            continue;
+        };
+        let file_stem = normalized_id(&projectile.registry_name)
+            .replace('/', "_").replace('-', "_");
+        let texture_relative = format!("textures/entity/projectiles/{file_stem}.png");
+        let target_texture = resources_root.join("assets").join(mod_id).join(&texture_relative);
+        if let Some(parent) = target_texture.parent() { fs::create_dir_all(parent)?; }
+        fs::copy(&source_texture, &target_texture).with_context(|| format!(
+            "Copying projectile model texture {} to {}", source_texture.display(), target_texture.display()
+        ))?;
+        let source_meta = PathBuf::from(format!("{}.mcmeta", source_texture.to_string_lossy()));
+        if source_meta.is_file() {
+            fs::copy(&source_meta, PathBuf::from(format!("{}.mcmeta", target_texture.to_string_lossy())))?;
+        }
+        output.push(NativeProjectileModelSource {
+            registry_name: projectile.id.clone(),
+            generated_class: generated.class_name,
+            texture_path: texture_relative,
+            model_java: generated.source,
+            animation_java: generated.animation_source,
+        });
+    }
+    output.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    output
+}
+
 fn collect_native_entity_models(
     graph: &crate::mod_graph::ModGraph,
     entities: &[EntityMetadata],
@@ -8932,6 +9111,7 @@ fn generate_entity_renderers_java(
     entities: &[EntityMetadata],
     projectiles: &[ProjectileRecord],
     models: &[NativeEntityModelSource],
+    projectile_models: &[NativeProjectileModelSource],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.client;
