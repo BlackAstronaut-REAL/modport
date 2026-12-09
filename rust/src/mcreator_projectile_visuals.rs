@@ -170,10 +170,14 @@ fn texture_candidates(reference: &str, roots: &[PathBuf], source_modid: &str) ->
     let mut result = Vec::new();
     if raw.is_empty() { return result; }
     if Path::new(&raw).is_file() { result.push(PathBuf::from(&raw)); }
-    let namespace = raw.split_once(':').map(|(namespace, rest)| {
-        raw = rest.to_owned();
-        namespace.to_owned()
-    });
+    let namespace = if let Some((namespace, rest)) = raw.split_once(':') {
+        let namespace = namespace.to_owned();
+        let rest = rest.to_owned();
+        raw = rest;
+        Some(namespace)
+    } else {
+        None
+    };
     while raw.starts_with("./") { raw = raw[2..].to_owned(); }
     if let Some(rest) = raw.strip_prefix("assets/") { raw = rest.to_owned(); }
     let clean = raw.trim_start_matches('/');
@@ -191,7 +195,7 @@ fn texture_candidates(reference: &str, roots: &[PathBuf], source_modid: &str) ->
             root.join("assets").join(source_modid).join(&relative),
             root.join("src/main/resources/assets").join(source_modid).join(&relative),
         ];
-        let mut texture_relative = relative.clone();
+        let texture_relative = relative.clone();
         if texture_relative.starts_with("textures") {
             let stripped = texture_relative.strip_prefix("textures").unwrap_or(&texture_relative);
             candidates.push(root.join("assets").join(namespace.as_deref().unwrap_or(source_modid)).join("textures").join(stripped));
@@ -461,8 +465,6 @@ fn write_visual_model(
     if let Some(path) = exported.animation_path.as_ref() {
         files.push(relative(workspace_root, path));
     }
-    let texture_file = model_source.to_string_lossy().to_string();
-    let _ = texture_file;
     Ok((exported.class_name, files))
 }
 
@@ -519,6 +521,12 @@ pub fn apply_projectile_visuals(
         let texture_source = registration.and_then(|entry| {
             resolve_texture(&entry.texture_refs, &roots, source_modid)
         });
+        // The legacy exporter already handles some non-standard renderer patterns.
+        // Do not erase its recovered model when the shared graph cannot identify a
+        // renderer registration (common in older obfuscated client proxies).
+        if registration.is_none() && !is_arrow && parsed_model.is_none() && texture_source.is_none() {
+            continue;
+        }
         let kind = classify(is_arrow, &source_class, registration, parsed_model.is_some(), texture_source.is_some());
         let scale = registration.map(|entry| entry.visual_scale)
             .filter(|value| value.is_finite() && *value > 0.0).unwrap_or(1.0);
@@ -550,10 +558,6 @@ pub fn apply_projectile_visuals(
             }
             ProjectileVisualKind::CustomModel => {
                 let Some(path) = model_path.as_ref() else { continue };
-                let parsed = parsed_model.as_ref().expect("custom model selected after successful parse");
-                let (class_name, model_files) = write_visual_model(
-                    parsed, path, &workspace_root, &target_modid, &element_name, &target_generator
-                )?;
                 let Some(texture_source) = texture_source.as_ref() else {
                     report.warnings.push(format!(
                         "{source_class}: renderer model {} was recovered, but no source texture was resolved; retaining its original model settings.",
@@ -561,6 +565,10 @@ pub fn apply_projectile_visuals(
                     ));
                     continue;
                 };
+                let parsed = parsed_model.as_ref().expect("custom model selected after successful parse");
+                let (class_name, model_files) = write_visual_model(
+                    parsed, path, &workspace_root, &target_modid, &element_name, &target_generator
+                )?;
                 let (texture_ref, mut texture_files) = copy_texture(texture_source, &workspace_root, &target_modid, &element_name)?;
                 let files: Vec<String> = model_files.into_iter().chain(texture_files.drain(..)).collect();
                 set_custom_model(&mut element, &class_name, &texture_ref, scale);
