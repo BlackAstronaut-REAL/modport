@@ -2818,12 +2818,98 @@ fn source_multiversal_ghost_strike_rule(
     })
 }
 
+fn compiled_multiversal_ghost_strike_rule(
+    item: &NativeHeldItemReductionInput,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<NativeRightClickTrueDamageRule> {
+    let simple_name = item.class_name.rsplit(['/', '.']).next().unwrap_or(&item.class_name);
+    let path = class_files.get(simple_name).or_else(|| {
+        class_files.iter().find(|(name, path)| {
+            name.rsplit(['/', '.']).next() == Some(simple_name)
+                || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple_name)
+        }).map(|(_, path)| path)
+    })?;
+    let bytes = fs::read(path).ok()?;
+    let class = ClassFile::parse(&bytes).ok()?;
+    let use_method = class.methods.iter()
+        .find(|method| is_legacy_item_use_hook(&method.name))?;
+    let use_code = use_method.code.as_ref()?;
+    let instructions = decode_instructions(&use_code.code).ok()?;
+
+    let mut trace_index = None;
+    let mut creates_ghost = false;
+    let mut copies_player = false;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
+            let class_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            creates_ghost |= class.class_name(class_index).is_some_and(|name| {
+                name.rsplit('/').next().is_some_and(|simple| simple.to_ascii_lowercase().contains("multiverseghost"))
+            });
+        }
+        if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) && instruction.operands.len() >= 2 {
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            if let Some((_, name, _)) = class.member_reference(reference) {
+                if name == "complexTrace" { trace_index = Some(index); }
+                if name.to_ascii_lowercase().contains("setcopied") { copies_player = true; }
+            }
+        }
+    }
+    if trace_index.is_none() || !creates_ghost || !copies_player {
+        return None;
+    }
+
+    // The range is the first non-flag integer passed after the world and player
+    // arguments. Search only the argument-loading window immediately before the
+    // trace invocation, ignoring the trailing 0/1 boolean and enum constants.
+    let trace_index = trace_index?;
+    let range = instructions[..trace_index].iter().rev().take(24)
+        .filter_map(|instruction| compiled_attack_integer(&class, instruction))
+        .find(|value| (4..=4096).contains(value))? as f32;
+
+    let cooldown_millis = class.methods.iter()
+        .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
+        .and_then(|method| method.code.as_ref())
+        .and_then(|code| decode_instructions(&code.code).ok())
+        .and_then(|instructions| instructions.iter().rev()
+            .find_map(|instruction| compiled_attack_integer(&class, instruction)))
+        .filter(|value| *value > 0)
+        .unwrap_or(0) as u32;
+
+    let all_strings = class.methods.iter()
+        .flat_map(|method| compiled_method_strings(&class, method))
+        .collect::<Vec<_>>();
+    let percent = Regex::new(
+        r"(?is)(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:the\s*)?(?:target(?:'s)?\s*)?(?:max(?:imum)?\s*)?health\s+true\s+damage"
+    ).ok()?.captures_iter(&all_strings.join("\n"))
+        .find_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)?;
+
+    Some(NativeRightClickTrueDamageRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        max_health_multiplier: percent / 100.0,
+        range,
+        ray_tolerance: 0.3,
+        cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
+        target_players_only: false,
+        track_players_while_held: false,
+    })
+}
+
 pub fn discover_right_click_true_damage_items(
     items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeRightClickTrueDamageRule> {
+    discover_right_click_true_damage_items_with_classes(items, &BTreeMap::new())
+}
+
+pub fn discover_right_click_true_damage_items_with_classes(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
 ) -> Vec<NativeRightClickTrueDamageRule> {
     let mut rules = items.iter().filter_map(|item| {
         source_right_click_true_damage_rule(item)
             .or_else(|| source_multiversal_ghost_strike_rule(item))
+            .or_else(|| compiled_multiversal_ghost_strike_rule(item, class_files))
     }).collect::<Vec<_>>();
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     rules.dedup_by(|left, right| left.registry_name == right.registry_name);

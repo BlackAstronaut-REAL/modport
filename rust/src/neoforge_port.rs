@@ -1546,12 +1546,12 @@ pub fn port_to_neoforge(
             ));
         }
         combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots, &graph.class_files);
-        let right_click_attacks = crate::native_combat::discover_right_click_true_damage_items(
-            &held_item_reduction_inputs
+        let right_click_attacks = crate::native_combat::discover_right_click_true_damage_items_with_classes(
+            &held_item_reduction_inputs, &graph.class_files
         );
         if !right_click_attacks.is_empty() {
             warnings.push(format!(
-                "Recovered {} source-driven player ray true-damage weapon ability/abilities.",
+                "Recovered {} source- or bytecode-driven living-entity ray true-damage weapon ability/abilities.",
                 right_click_attacks.len()
             ));
         }
