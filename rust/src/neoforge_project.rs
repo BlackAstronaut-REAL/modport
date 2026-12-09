@@ -409,8 +409,12 @@ pub(crate) fn ensure_gradle_launcher(output_root: &Path) -> Result<()> {
 fn settings_gradle() -> &'static str {
     r#"pluginManagement {
     repositories {
-        gradlePluginPortal()
+        // Keep repositories with the actual NeoForge and Maven Central artifacts
+        // ahead of the Plugin Portal. Gradle sticks to the repository that supplied
+        // module metadata, so a portal-first order can strand transitive JAR downloads.
         maven { url = 'https://maven.neoforged.net/releases' }
+        mavenCentral()
+        gradlePluginPortal()
     }
 }
 
@@ -435,6 +439,9 @@ sourceSets.main.resources {
 }
 
 repositories {
+    // NeoForge artifacts are hosted separately from Maven Central.
+    maven { url = 'https://maven.neoforged.net/releases' }
+    mavenCentral()
 }
 
 base {
@@ -722,8 +729,16 @@ mod tests {
         assert!(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java").is_file());
         assert!(output.join("modport/port-status.json").is_file());
 
+        let settings = fs::read_to_string(output.join("settings.gradle")).unwrap();
+        let neoforge_repo = settings.find("https://maven.neoforged.net/releases").unwrap();
+        let maven_central = settings.find("mavenCentral()").unwrap();
+        let plugin_portal = settings.find("gradlePluginPortal()").unwrap();
+        assert!(neoforge_repo < maven_central && maven_central < plugin_portal);
+
         let build = fs::read_to_string(output.join("build.gradle")).unwrap();
         assert!(build.contains("net.neoforged.gradle.userdev"));
+        assert!(build.contains("https://maven.neoforged.net/releases"));
+        assert!(build.contains("mavenCentral()"));
         assert!(build.contains("net.neoforged:neoforge:"));
         let entrypoint = fs::read_to_string(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java")).unwrap();
         assert!(entrypoint.contains("@Mod(\"example_mod\")"));
