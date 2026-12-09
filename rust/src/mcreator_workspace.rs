@@ -624,7 +624,7 @@ mod tests {
         let registration = RendererRegistration {
             entity_class:"EntityWingBeast".into(),renderer_class:"RenderWingBeast".into(),
             model_class:"ModelWing".into(),model_args:Vec::new(),renderer_args:Vec::new(),
-            shadow_size:0.5,visual_scale:1.0,texture_refs:vec!["ModelWing.png".into()],
+            shadow_size:0.5,visual_scale:1.0,texture_refs:vec!["ModelWing.png".into()],mutation_texture_refs:Default::default(),
             source_class:"RenderRegistry".into(),source_offset:0
         };
         let metadata = EntityMetadata {
