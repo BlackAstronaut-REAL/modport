@@ -398,6 +398,7 @@ struct ProjectileRecord {
     bound_item: Option<String>,
     bound_items: Vec<String>,
     primary_bound_items: Vec<String>,
+    is_arrow: bool,
     impact: Option<ProjectileImpactProfile>,
 }
 
@@ -7341,15 +7342,15 @@ fn collect_native_projectiles(
         // This adapter is intentionally limited to legacy throwable classes.
         // Arrows and fireballs have different contracts (damage, pickup, gravity,
         // and impact handling) and remain inventoried until their own adapters land.
-        if ![
-            "entitythrowable",
-            "entitybasethrowable",
-            "throwableitemprojectile",
-            "throwableprojectile",
-            "entitysnowball",
-            "entityegg",
-            "entityenderpearl",
-        ].iter().any(|token| superclass.contains(token)) {
+        let is_arrow = [
+            "entityarrow", "abstractarrow", "arrowentity", "entitytippedarrow",
+            "entityspectralarrow", "tippedarrow", "spectralarrow",
+        ].iter().any(|token| superclass.contains(token));
+        let is_throwable = [
+            "entitythrowable", "entitybasethrowable", "throwableitemprojectile",
+            "throwableprojectile", "entitysnowball", "entityegg", "entityenderpearl",
+        ].iter().any(|token| superclass.contains(token));
+        if !is_arrow && !is_throwable {
             continue;
         }
         let id = normalized_id(&source.registry_name);
@@ -7429,6 +7430,7 @@ fn collect_native_projectiles(
                 .or_else(|| bound_items.first().cloned()),
             bound_items,
             primary_bound_items,
+            is_arrow,
             impact,
         });
     }
@@ -8021,11 +8023,48 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     let class_name = generated_projectile_class(projectile);
     let default_item = projectile.bound_item.as_ref()
         .map(|item_id| format!("ModItems.{}.get()", java_field_name(item_id, "ITEM")))
-        .unwrap_or_else(|| "Items.SNOWBALL".to_owned());
+        .unwrap_or_else(|| {
+            let class = compact(&projectile.class_name);
+            if class.contains("snowball") { "Items.SNOWBALL".to_owned() }
+            else if class.contains("egg") { "Items.EGG".to_owned() }
+            else if class.contains("fireball") || class.contains("firecharge") { "Items.FIRE_CHARGE".to_owned() }
+            else { "Items.ENDER_PEARL".to_owned() }
+        });
     let item_import = if projectile.bound_item.is_some() {
         format!("import {package}.registry.ModItems;\n")
     } else {
         String::new()
+    };
+    let projectile_base_imports = if projectile.is_arrow {
+        "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\n"
+    } else {
+        "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
+    };
+    let projectile_base = if projectile.is_arrow {
+        format!(r#"public final class {class_name} extends AbstractArrow {{
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, LivingEntity shooter, Level level) {{
+        super(entityType, shooter, level, ItemStack.EMPTY, ItemStack.EMPTY);
+    }}
+"#)
+    } else {
+        format!(r#"public final class {class_name} extends ThrowableItemProjectile {{
+    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, LivingEntity shooter, Level level) {{
+        super(entityType, shooter, level);
+    }}
+
+    @Override
+    protected Item getDefaultItem() {{
+        return {default_item};
+    }}
+"#)
     };
     let impact_import = if projectile.impact.is_some() {
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
@@ -8047,28 +8086,13 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
 {item_import}{impact_import}import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
-import net.minecraft.world.phys.HitResult;
+{projectile_base_imports}import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
-public final class {class_name} extends ThrowableItemProjectile {{
-    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, Level level) {{
-        super(entityType, level);
-    }}
-
-    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, LivingEntity shooter, Level level) {{
-        super(entityType, shooter, level);
-    }}
-
-    @Override
-    protected Item getDefaultItem() {{
-        return {default_item};
-    }}
-
+{projectile_base}
     public void setWeaponForm(int form) {{
         this.getPersistentData().putInt("modport_weapon_form", form);
     }}
@@ -8088,7 +8112,9 @@ public final class {class_name} extends ThrowableItemProjectile {{
 {impact_methods}
 }}
 "#,
-        impact_methods=generate_projectile_impact_methods(projectile)
+        impact_methods=generate_projectile_impact_methods(projectile),
+        projectile_base_imports=projectile_base_imports,
+        projectile_base=projectile_base
     )
 }
 
@@ -8924,6 +8950,7 @@ import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.entity.ThrownItemRenderer;
+import net.minecraft.client.renderer.entity.ArrowRenderer;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -14407,6 +14434,7 @@ mod projectile_impact_tests {
             bound_item: Some("knife_gun".into()),
             bound_items: vec!["knife_gun".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14454,6 +14482,7 @@ mod projectile_impact_tests {
             bound_item: Some("conditional_shock".into()),
             bound_items: vec!["conditional_shock".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(impact),
         };
         let java = generate_projectile_impact_methods(&projectile);
@@ -14494,6 +14523,7 @@ mod projectile_impact_tests {
             bound_item: Some("wormhole_rifle".into()),
             bound_items: vec!["wormhole_rifle".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(profile.clone()),
         };
         let generated = generate_projectile_java("com.example", &projectile);
@@ -14530,6 +14560,7 @@ mod projectile_impact_tests {
             bound_item: Some("moonglow_galaxy_bomb".into()),
             bound_items: vec!["moonglow_galaxy_bomb".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 boost_negative_effects_on_hit: false,
@@ -14590,6 +14621,7 @@ mod projectile_impact_tests {
             bound_item: Some("moonglow_throwingknife".into()),
             bound_items: vec!["moonglow_throwingknife".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14748,6 +14780,7 @@ mod projectile_launcher_profile_tests {
             bound_item: Some("galaxy_bomb".into()),
             bound_items: vec!["galaxy_bomb".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -14804,6 +14837,7 @@ mod projectile_launcher_profile_tests {
             bound_item: Some("ink_gun".into()),
             bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -14861,6 +14895,7 @@ mod projectile_launcher_profile_tests {
             bound_item: Some("returning_weapon".into()),
             bound_items: vec!["returning_weapon".into()],
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14980,6 +15015,7 @@ mod projectile_launcher_profile_tests {
             bound_item: None,
             bound_items: Vec::new(),
             primary_bound_items: Vec::new(),
+            is_arrow: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
