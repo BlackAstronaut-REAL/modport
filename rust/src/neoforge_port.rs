@@ -9080,7 +9080,7 @@ fn generate_entity_java_with_mutation(
     } else { String::new() };
     let behavior = &entity.behavior;
     let mutation_attack_code = mutation_attack.map(|attack| format!(
-        "        if (hit && !this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var mutationDamage = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = hit || mutationDamage.didSuccessfulHit();\n        }}\n",
+        "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = true;\n        }}\n",
         base = attack.divisor_base,
         per = attack.divisor_per_mutation,
     )).unwrap_or_default();
@@ -9274,8 +9274,10 @@ fn generate_entity_java_with_mutation(
     @Override
     public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {{
         boolean hit = super.doHurtTarget(target);
+        if (!this.level().isClientSide()) {{
+{mutation_attack_code}        }}
         if (hit && !this.level().isClientSide()) {{
-{mutation_attack_code}{attack}        }}
+{attack}        }}
         return hit;
     }}
 "#));
