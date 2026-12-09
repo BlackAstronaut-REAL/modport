@@ -28,6 +28,15 @@ pub struct LegacyHeldItemPlan {
     pub effect_field: Option<String>,
     pub effect_duration_ticks: u32,
     pub effect_amplifier: u32,
+    /// Vanilla effect refreshed while this item is held and its NBT toggle is enabled.
+    pub held_effect_registry_id: Option<String>,
+    pub held_effect_tag: Option<String>,
+    pub held_effect_duration_ticks: u32,
+    pub held_effect_amplifier: u32,
+    pub held_effect_interval_ticks: u32,
+    /// Boolean NBT flag toggled by the item's right-click action.
+    pub use_toggle_boolean_tag: Option<String>,
+    pub use_toggle_default_value: Option<bool>,
     pub warnings: Vec<String>,
 }
 
@@ -116,6 +125,13 @@ fn int_return(source: &str) -> Option<u32> {
         .get(1)?.as_str().parse().ok()
 }
 
+fn legacy_vanilla_effect_id(field: &str) -> Option<&'static str> {
+    match field {
+        "field_76441_p" | "INVISIBILITY" => Some("minecraft:invisibility"),
+        _ => None,
+    }
+}
+
 fn source_held_plan(
     registry_name: &str,
     class_name: &str,
@@ -155,6 +171,38 @@ fn source_held_plan(
             capture.get(2).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
         )).unwrap_or((0, 0))
     } else { (0, 0) };
+    // Some held items refresh vanilla effects rather than mod-registered effects.
+    // Pair the heldTick's effect and NBT predicate with the right-click toggle.
+    let held_effect_field = Regex::new(r"(?is)\bMobEffects\s*\.\s*([A-Za-z0-9_$]+)")
+        .ok()?.captures(&held_body).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned());
+    let held_effect_registry_id = held_effect_field.as_deref()
+        .and_then(legacy_vanilla_effect_id).map(str::to_owned);
+    let held_effect_values = Regex::new(
+        r"(?is)new\s+PotionEffect\s*\(\s*MobEffects\s*\.\s*[A-Za-z0-9_$]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?"
+    ).ok()?.captures(&held_body);
+    let held_effect_duration_ticks = held_effect_values.as_ref()
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let held_effect_amplifier = held_effect_values.as_ref()
+        .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let held_effect_tag = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(&held_body).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned());
+    let use_toggle_boolean_tag = held_effect_tag.as_deref().and_then(|tag| {
+        let pattern = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{}"\s*\)"#,
+            regex::escape(tag), regex::escape(tag)
+        )).ok()?;
+        pattern.is_match(&use_body).then_some(tag.to_owned())
+    });
+    let use_toggle_default_value = use_toggle_boolean_tag.as_deref().and_then(|tag| {
+        let pattern = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*true\s*\)"#,
+            regex::escape(tag)
+        )).ok()?;
+        pattern.is_match(&use_body).then_some(true)
+    });
     let cooldown_ms = method_body(&source, &["getCooldown"])
         .as_deref().and_then(int_return).unwrap_or(0);
     let mut warnings = Vec::new();
@@ -166,6 +214,12 @@ fn source_held_plan(
     }
     if effect_field.is_some() && effect_duration_ticks == 0 {
         warnings.push("The use-triggered potion effect was found, but its duration/amplifier arguments were not fully recovered.".to_owned());
+    }
+    if held_effect_registry_id.is_some() && held_effect_duration_ticks == 0 {
+        warnings.push("A vanilla held-item effect was found, but its duration was not recovered.".to_owned());
+    }
+    if held_effect_registry_id.is_some() && use_toggle_boolean_tag.is_none() {
+        warnings.push("A vanilla held-item effect was found, but its enabling NBT toggle could not be linked to the right-click action.".to_owned());
     }
 
     Some(LegacyHeldItemPlan {
@@ -185,6 +239,13 @@ fn source_held_plan(
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
+        held_effect_registry_id,
+        held_effect_tag: use_toggle_boolean_tag.clone(),
+        held_effect_duration_ticks,
+        held_effect_amplifier,
+        held_effect_interval_ticks: interval.max(1),
+        use_toggle_boolean_tag,
+        use_toggle_default_value,
         warnings,
     })
 }
@@ -374,6 +435,13 @@ fn compiled_held_plan(
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
+        held_effect_registry_id: None,
+        held_effect_tag: None,
+        held_effect_duration_ticks: 0,
+        held_effect_amplifier: 0,
+        held_effect_interval_ticks: interval.max(1),
+        use_toggle_boolean_tag: None,
+        use_toggle_default_value: None,
         warnings,
     })
 }
@@ -593,6 +661,10 @@ public interface LegacyHeldItem {{
 "#)
 }
 
+fn java_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 pub fn generate_held_item_java(
     package: &str,
     class_name: &str,
@@ -608,26 +680,59 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
+    if plan.held_effect_registry_id.is_some() {
+        imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+    }
+    if plan.use_toggle_boolean_tag.is_some() {
+        imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\n");
+    }
     if !lore.is_empty() {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
-    let held_method = plan.held_sound_id.as_ref().map(|sound| format!(r#"
+    let held_effect_call = plan.held_effect_registry_id.as_ref().filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
+        let effect = match effect_id.as_str() {
+            "minecraft:invisibility" => "INVISIBILITY",
+            _ => "INVISIBILITY",
+        };
+        let guard = plan.held_effect_tag.as_ref().map(|tag| format!(
+            "stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getBoolean({})",
+            java_string(tag)
+        )).unwrap_or_else(|| "true".to_owned());
+        format!(
+            "            if ({guard}) player.addEffect(new MobEffectInstance(MobEffects.{effect}, {duration}, {amplifier}));\n",
+            duration=plan.held_effect_duration_ticks,
+            amplifier=plan.held_effect_amplifier
+        )
+    }).unwrap_or_default();
+    let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty() {
+        let sound_call = plan.held_sound_id.as_ref().map(|sound| format!(r#"
+            if (!player.level().isClientSide()) {{
+                player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
+                    SoundSource.{category}, {volume}F, {pitch}F);
+            }}
+"#,
+            sound=sound_field_name(sound),
+            category=plan.held_sound_category,
+            volume=plan.held_sound_volume,
+            pitch=plan.held_sound_pitch
+        )).unwrap_or_default();
+        format!(r#"
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
-        if (!player.level().isClientSide() && player.tickCount % {interval} == 0) {{
-            player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
-                SoundSource.{category}, {volume}F, {pitch}F);
-        }}
-    }}
+        if (player.level().isClientSide() || player.tickCount % {interval} != 0) return;
+{sound_call}{held_effect_call}    }}
 "#,
-        interval=plan.held_interval_ticks.max(1),
-        sound=sound_field_name(sound),
-        category=plan.held_sound_category,
-        volume=plan.held_sound_volume,
-        pitch=plan.held_sound_pitch
-    )).unwrap_or_default();
+            interval=if plan.held_effect_registry_id.is_some() {
+                plan.held_effect_interval_ticks.max(1)
+            } else { plan.held_interval_ticks.max(1) },
+            sound_call=sound_call,
+            held_effect_call=held_effect_call
+        )
+    } else { String::new() };
 
-    let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some() || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden;
+    let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
+        || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
+        || plan.use_toggle_boolean_tag.is_some();
     let use_method = if has_use {
         let activation_guard = if plan.use_requires_bar_hidden {
             " && !this.isBarVisible(stack)"
@@ -642,6 +747,11 @@ pub fn generate_held_item_java(
             "            player.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
             java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
         )).unwrap_or_default();
+        let toggle_call = plan.use_toggle_boolean_tag.as_ref().map(|tag| format!(
+            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = stack.has(DataComponents.CUSTOM_DATA) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n",
+            tag=java_string(tag),
+            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
+        )).unwrap_or_default();
         format!(r#"
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
@@ -649,11 +759,12 @@ pub fn generate_held_item_java(
         if (!player.getCooldowns().isOnCooldown(this){activation_guard}) {{
             player.getCooldowns().addCooldown(this, {cooldown});
             if (!level.isClientSide()) {{
-{sound_call}{effect_call}            }}
+{toggle_call}{sound_call}{effect_call}            }}
         }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
-"#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard, sound_call=sound_call, effect_call=effect_call)
+"#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard,
+        toggle_call=toggle_call, sound_call=sound_call, effect_call=effect_call)
     } else { String::new() };
 
     let lore_method = if lore.is_empty() {
@@ -829,6 +940,45 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn recovers_toggle_gated_vanilla_invisibility_from_cloaking_device() {
+        let source = r#"
+            class ItemCloakingDevice extends ItemBasic implements IHeldTick {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74757_a("Cloaking", true);
+                    } else {
+                        stack.func_77978_p().func_74757_a("Cloaking", !stack.func_77978_p().func_74767_n("Cloaking"));
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.field_70173_aa % 10 == 0 && stack.func_77942_o()
+                            && stack.func_77978_p().func_74767_n("Cloaking")) {
+                        player.func_70690_d(new PotionEffect(MobEffects.field_76441_p, 12));
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan("cloaking_device", "ItemCloakingDevice", source, &BTreeSet::new()).unwrap();
+        assert_eq!(plan.held_effect_registry_id.as_deref(), Some("minecraft:invisibility"));
+        assert_eq!(plan.held_effect_tag.as_deref(), Some("Cloaking"));
+        assert_eq!(plan.held_effect_duration_ticks, 12);
+        assert_eq!(plan.held_effect_amplifier, 0);
+        assert_eq!(plan.held_effect_interval_ticks, 10);
+        assert_eq!(plan.use_toggle_boolean_tag.as_deref(), Some("Cloaking"));
+        assert_eq!(plan.use_toggle_default_value, Some(true));
+
+        let generated = generate_held_item_java("com.example", "HeldItemCloakingDevice", &plan, &[]);
+        assert!(generated.contains("MobEffects.INVISIBILITY"));
+        assert!(generated.contains("new MobEffectInstance(MobEffects.INVISIBILITY, 12, 0)"));
+        assert!(generated.contains("stack.has(DataComponents.CUSTOM_DATA) ? !customData.getBoolean"));
+        assert!(generated.contains("customData.putBoolean(\"Cloaking\", enabled)"));
+        assert!(generated.contains("player.tickCount % 10 != 0"));
     }
 
     #[test]
