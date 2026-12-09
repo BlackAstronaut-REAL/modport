@@ -28,8 +28,8 @@ use crate::legacy_item_actions::{
 };
 use crate::legacy_held_items::{LegacyEffectTickPlan, LegacyHeldItemPlan};
 use crate::legacy_mob_interactions::{
-    scan_legacy_mob_interactions, scan_legacy_specific_block_interactions,
-    LegacyDeviantEntityInput, LegacyMobInteractionReport,
+    scan_legacy_mob_interactions_with_compiled, scan_legacy_specific_block_interactions,
+    LegacyDeviantEntityInput, LegacyMobInteractionReport, LegacyMutationAttackBehavior,
 };
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
@@ -142,6 +142,7 @@ struct NativeEntityModelSource {
     shadow_size: f64,
     model_java: String,
     animation_java: Option<String>,
+    mutation_texture_refs: BTreeMap<u32, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1741,8 +1742,8 @@ pub fn port_to_neoforge(
             creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
         ));
     }
-    let mut legacy_mob_interactions = scan_legacy_mob_interactions(
-        roots, &equipment, &native_registry_fields, &native_entities
+    let mut legacy_mob_interactions = scan_legacy_mob_interactions_with_compiled(
+        roots, &equipment, &native_registry_fields, &native_entities, &graph.class_files
     );
     let (block_interactions, block_interaction_warnings) =
         scan_legacy_specific_block_interactions(&block_sources, &native_registry_fields);
@@ -1766,8 +1767,9 @@ pub fn port_to_neoforge(
             let ranged_updates = legacy_mob_interactions.supermutation_ai.iter()
                 .filter(|behavior| behavior.ranged_attack_delay_base.is_some())
                 .count();
+            let mutation_attacks = legacy_mob_interactions.mutation_attacks.len();
             warnings.push(format!(
-                "Supermutation now persists mutation state, drives the deviant mutation-dependent multi-life formula, and applies {movement_updates} recovered movement-speed AI update(s) at runtime. {ranged_updates} custom floating-projectile attack-delay override(s) remain analysis-only because their legacy goal has no mutable NeoForge adapter."
+                "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), and carries {mutation_attacks} mutation-scaled max-health attack profile(s). {ranged_updates} ranged attack-delay profile(s) were detected for further goal adaptation."
             ));
         }
     }
@@ -4912,12 +4914,18 @@ fn write_native_registries(
             for entity in entities {
                 let class_name = generated_entity_class(entity);
                 let raw_pickup = raw_cube_pickups.iter().find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
+                let has_mutation_state = mob_interactions.deviant_entity_classes
+                    .iter().any(|class| class == &entity.class_name);
+                let mutation_attack = mob_interactions.mutation_attacks.iter()
+                    .find(|attack| attack.entity_class == entity.class_name);
                 fs::write(
                     entity_root.join(format!("{class_name}.java")),
-                    generate_entity_java(
+                    generate_entity_java_with_mutation(
                         package, entity, raw_pickup,
                         mob_interactions.deviant_entity_inputs.iter()
-                            .find(|interaction| interaction.entity_class == entity.class_name)
+                            .find(|interaction| interaction.entity_class == entity.class_name),
+                        has_mutation_state,
+                        mutation_attack,
                     )
                 )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
@@ -5386,6 +5394,22 @@ fn generate_legacy_mob_interaction_methods_java(
     entities: &[EntityMetadata],
 ) -> String {
     let mut body = String::new();
+    if !interactions.deviant_entity_classes.is_empty() {
+        body.push_str(r#"
+    private static void setLegacyMutation(LivingEntity entity, int mutation) {
+        int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
+        entity.getPersistentData().putInt("modport_legacy_mutation", value);
+"#);
+        for source_class in &interactions.deviant_entity_classes {
+            if let Some(metadata) = entities.iter().find(|candidate| candidate.class_name == *source_class) {
+                let converted = generated_entity_class(metadata);
+                body.push_str(&format!(
+                    "        if (entity instanceof {converted} deviant) deviant.setLegacyMutation(value);\n"
+                ));
+            }
+        }
+        body.push_str("    }\n\n");
+    }
     if !interactions.deviator_items.is_empty() {
         body.push_str(r#"
     private static void onDeviatorRodAttack(AttackEntityEvent event) {
@@ -5414,7 +5438,7 @@ fn generate_legacy_mob_interaction_methods_java(
                 for class_name in &action.supported_deviants {
                     let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
                     body.push_str(&format!(
-                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    target.getPersistentData().putInt(\"modport_legacy_mutation\", 1);\n                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA, target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(), 12, target.getBbWidth() * 0.5D, target.getBbHeight() * 0.5D, target.getBbWidth() * 0.5D, 0.1D);\n                }}\n                return;\n            }}\n"
+                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    setLegacyMutation(target, 1);\n                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA, target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(), 12, target.getBbWidth() * 0.5D, target.getBbHeight() * 0.5D, target.getBbWidth() * 0.5D, 0.1D);\n                }}\n                return;\n            }}\n"
                     ));
                 }
                 for class_name in &action.prime_deviants {
@@ -5467,7 +5491,7 @@ fn generate_legacy_mob_interaction_methods_java(
             double x = destination.getX() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
             double z = destination.getZ() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
             living.moveTo(x, destination.getY(), z, destination.getYRot(), destination.getXRot());
-            if (supermutate) living.getPersistentData().putInt("modport_legacy_mutation", 3);
+            if (supermutate) setLegacyMutation(living, 3);
             level.addFreshEntity(living);
         }
         data.remove("modport_relocator_deviants");
@@ -9002,11 +9026,64 @@ fn generate_entity_java(
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
+    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, None)
+}
+
+fn generate_entity_java_with_mutation(
+    package: &str,
+    entity: &EntityMetadata,
+    raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
+    deviant_input: Option<&LegacyDeviantEntityInput>,
+    has_mutation_state: bool,
+    mutation_attack: Option<&LegacyMutationAttackBehavior>,
+) -> String {
     if let Some(pickup) = raw_cube_pickup {
         return generate_raw_cube_entity_java(package, entity, pickup);
     }
     let class_name = generated_entity_class(entity);
+    let mutation_state = if has_mutation_state {
+        r#"
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LEGACY_MUTATION =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(LEGACY_MUTATION, 0);
+    }
+
+    public int getLegacyMutation() {
+        return this.entityData.get(LEGACY_MUTATION);
+    }
+
+    public void setLegacyMutation(int mutation) {
+        int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
+        this.entityData.set(LEGACY_MUTATION, value);
+        if (!this.level().isClientSide()) {
+            this.getPersistentData().putInt("modport_legacy_mutation", value);
+        }
+    }
+
+    @Override
+    public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt("LegacyMutation", this.getLegacyMutation());
+    }
+
+    @Override
+    public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        this.setLegacyMutation(tag.contains("LegacyMutation")
+            ? tag.getInt("LegacyMutation") : tag.getInt("modport_legacy_mutation"));
+    }
+"#.replace("CLASS_NAME", &class_name)
+    } else { String::new() };
     let behavior = &entity.behavior;
+    let mutation_attack_code = mutation_attack.map(|attack| format!(
+        "        if (hit && !this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var mutationDamage = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = hit || mutationDamage.didSuccessfulHit();\n        }}\n",
+        base = attack.divisor_base,
+        per = attack.divisor_per_mutation,
+    )).unwrap_or_default();
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
         let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
@@ -9131,7 +9208,7 @@ fn generate_entity_java(
                 && input.is(__INPUT_ITEM__)) {
             if (!this.level().isClientSide()) {
                 this.spawnAtLocation(new net.minecraft.world.item.ItemStack(__OUTPUT_ITEM__));
-                this.getPersistentData().putInt("modport_legacy_mutation", 1);
+                this.setLegacyMutation(1);
             }
             input.shrink(1);
             return net.minecraft.world.InteractionResult.sidedSuccess(this.level().isClientSide());
@@ -9192,13 +9269,13 @@ fn generate_entity_java(
             }
         }
         let mut code = String::new();
-        if !attack.is_empty() {
+        if !attack.is_empty() || !mutation_attack_code.is_empty() {
             code.push_str(&format!(r#"
     @Override
     public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {{
         boolean hit = super.doHurtTarget(target);
         if (hit && !this.level().isClientSide()) {{
-{attack}        }}
+{mutation_attack_code}{attack}        }}
         return hit;
     }}
 "#));
@@ -9253,6 +9330,7 @@ import {base_import};
 import net.minecraft.world.level.Level;
 
 public final class {class_name} extends {base_class} {{
+{mutation_state}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
 {movement_ctor}{pathfinding_malus}    }}
@@ -9727,6 +9805,7 @@ fn collect_native_entity_models(
                 shadow_size: registration.shadow_size,
                 model_java: generated.source,
                 animation_java: generated.animation_source,
+                mutation_texture_refs: registration.mutation_texture_refs.clone(),
             });
             recovered = true;
             break;
@@ -9873,6 +9952,24 @@ public final class ModEntityRenderers {
             },
         };
         if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
+            let mutation_texture_return = if model.mutation_texture_refs.is_empty() {
+                texture_return.clone()
+            } else {
+                let mut cases = String::new();
+                for (stage, raw_path) in &model.mutation_texture_refs {
+                    let raw_path = raw_path.split_once(':').map(|(_, path)| path).unwrap_or(raw_path);
+                    let raw_path = raw_path.trim_start_matches('/');
+                    let path = if raw_path.starts_with("textures/") {
+                        raw_path.to_owned()
+                    } else {
+                        format!("textures/entity/{raw_path}")
+                    };
+                    cases.push_str(&format!(
+                        "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                    ));
+                }
+                format!("switch (entity.getLegacyMutation()) {{\n{cases}                    default -> {texture_return};\n                }}")
+            };
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
             @Override
@@ -9883,6 +9980,7 @@ public final class ModEntityRenderers {
 "#,
                 model_class = model.plan.generated_class,
                 shadow = model.shadow_size.clamp(0.0, 8.0),
+                texture_return = mutation_texture_return,
             ));
         } else if let Some((vanilla_class, layer)) = match entity.behavior.vanilla_model.as_deref() {
             Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),

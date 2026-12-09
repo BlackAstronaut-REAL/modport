@@ -6,9 +6,11 @@
 
 use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
+
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
 use walkdir::WalkDir;
 
 use crate::mcreator_block::BlockSource;
@@ -58,6 +60,13 @@ pub struct LegacyDeviantRelocatorItem {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyMutationAttackBehavior {
+    pub entity_class: String,
+    pub divisor_base: f64,
+    pub divisor_per_mutation: f64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacySupermutationAiBehavior {
     pub entity_class: String,
     pub movement_speed_base: Option<f64>,
@@ -96,6 +105,7 @@ pub struct LegacyMobInteractionReport {
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
+    pub mutation_attacks: Vec<LegacyMutationAttackBehavior>,
     pub warnings: Vec<String>,
 }
 
@@ -107,6 +117,7 @@ impl LegacyMobInteractionReport {
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
             && self.supermutation_ai.is_empty()
+            && self.mutation_attacks.is_empty()
     }
 
     pub fn needs_mob_event_handlers(&self) -> bool {
@@ -253,11 +264,11 @@ fn resolve_deviator_transforms(classes: &BTreeMap<String, JavaClassSource>) -> V
 
 fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     let linear = Regex::new(
-        r"(?is)^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*([+-])\s*(\d+(?:\.\d+)?)[fFdD]?\s*\*\s*(?:\(double\)\s*)?(?:this\.)?getMutation\s*\(\s*\)\s*$"
+        r"(?is)^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*([+-])\s*(?:(\d+(?:\.\d+)?)[fFdD]?\s*\*\s*)?(?:\(\s*(?:double|int|float)\s*\)\s*)?(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*$"
     ).ok()?;
     let capture = linear.captures(expression.trim())?;
     let base = capture.get(1)?.as_str().parse::<f64>().ok()?;
-    let scale = capture.get(3)?.as_str().parse::<f64>().ok()?;
+    let scale = capture.get(3).and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(1.0);
     let scale = if capture.get(2)?.as_str() == "-" { -scale } else { scale };
     (base.is_finite() && scale.is_finite()).then_some((base, scale))
 }
@@ -280,6 +291,210 @@ fn supermutation_ai_behavior(
     if movement_speed.is_none() && attack_delay.is_none() {
         return None;
     }
+    Some(LegacySupermutationAiBehavior {
+        entity_class: entity_class.to_owned(),
+        movement_speed_base: movement_speed.map(|value| value.0),
+        movement_speed_per_mutation: movement_speed.map(|value| value.1),
+        ranged_attack_delay_base: attack_delay.map(|value| value.0),
+        ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+    })
+}
+
+fn source_mutation_attack_behavior(entity_class: &str, source: &str) -> Option<LegacyMutationAttackBehavior> {
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    for name in ["func_70652_k", "attackEntityAsMob", "doHurtTarget", "hitEntity", "hit"] {
+        for body in method_bodies(source, name) {
+            for matched in damage_call.find_iter(&body) {
+                let open = matched.end().checked_sub(1)?;
+                let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+                let arguments = crate::source::java::split_top_level(&arguments, ',');
+                let expression = arguments.get(2)?.trim();
+                let (base, per_mutation) = parse_linear_mutation_expression(expression)?;
+                return Some(LegacyMutationAttackBehavior {
+                    entity_class: entity_class.to_owned(),
+                    divisor_base: base,
+                    divisor_per_mutation: per_mutation,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f64> {
+    match instruction.opcode {
+        0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f64),
+        0x0b..=0x0d => Some((instruction.opcode as i32 - 0x0b) as f64),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as f64),
+        0x11 => Some(i16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]) as f64),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value as f64),
+                ConstantValue::Float(value) => Some(value as f64),
+                ConstantValue::Long(value) => Some(value as f64),
+                ConstantValue::Double(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02..=0x08 => Some(instruction.opcode as i32 - 0x03),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 => Some(i16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]) as i32),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_mutation_attack_behavior(
+    entity_class: &str,
+    class: &ClassFile,
+) -> Option<LegacyMutationAttackBehavior> {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let mutation_index = instructions.iter().position(|instruction| {
+            matches!(instruction.opcode, 0xb6..=0xb9)
+                && u16::from_be_bytes([
+                    *instruction.operands.first().unwrap_or(&0),
+                    *instruction.operands.get(1).unwrap_or(&0)
+                ])
+                .checked_sub(0)
+                .and_then(|index| class.member_reference(index))
+                .is_some_and(|(_, name, _)| name == "getMutation")
+        });
+        let Some(mutation_index) = mutation_index else { continue; };
+        let Some(damage_index) = instructions.iter().enumerate().skip(mutation_index + 1)
+            .find_map(|(index, instruction)| {
+                if !matches!(instruction.opcode, 0xb6..=0xb9) { return None; }
+                let reference = u16::from_be_bytes([
+                    *instruction.operands.first()?, *instruction.operands.get(1)?
+                ]);
+                class.member_reference(reference)
+                    .is_some_and(|(_, name, _)| name == "dealMaxHealth")
+                    .then_some(index)
+            }) else { continue; };
+        let Some(base) = instructions[..mutation_index].iter().rev().take(8)
+            .find_map(|instruction| compiled_integer_constant(class, instruction)) else { continue; };
+        let operator = instructions[mutation_index + 1..damage_index].iter()
+            .find(|instruction| matches!(instruction.opcode, 0x60 | 0x64))
+            .map(|instruction| instruction.opcode);
+        let per_mutation = match operator {
+            Some(0x64) => -1.0,
+            Some(0x60) => 1.0,
+            _ => continue,
+        };
+        return Some(LegacyMutationAttackBehavior {
+            entity_class: entity_class.to_owned(),
+            divisor_base: base as f64,
+            divisor_per_mutation: per_mutation,
+        });
+    }
+    None
+}
+
+fn simple_class_name(name: &str) -> &str {
+    name.rsplit(['/', '.', '$']).next().unwrap_or(name)
+}
+
+fn compiled_class_is_a(
+    class_name: &str,
+    ancestor: &str,
+    compiled: &HashMap<String, ClassFile>,
+) -> bool {
+    let mut cursor = simple_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(cursor.clone()) { return false; }
+        let Some(class) = compiled.get(&cursor) else { return false; };
+        let Some(parent) = class.super_name().map(simple_class_name) else { return false; };
+        if parent == ancestor { return true; }
+        cursor = parent.to_owned();
+    }
+    false
+}
+
+fn compiled_class_calls(class: &ClassFile, wanted: &str) -> bool {
+    class.methods.iter().filter_map(|method| method.code.as_ref())
+        .filter_map(|code| decode_instructions(&code.code).ok())
+        .flatten()
+        .any(|instruction| {
+            matches!(instruction.opcode, 0xb6..=0xb9)
+                && u16::from_be_bytes([
+                    *instruction.operands.first().unwrap_or(&0),
+                    *instruction.operands.get(1).unwrap_or(&0)
+                ])
+                .checked_sub(0)
+                .and_then(|index| class.member_reference(index))
+                .is_some_and(|(_, name, _)| name == wanted)
+        })
+}
+
+fn compiled_supermutation_ai_behavior(
+    entity_class: &str,
+    class: &ClassFile,
+) -> Option<LegacySupermutationAiBehavior> {
+    let method = class.methods.iter().find(|method| method.name == "updateSupermutationAI")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let mut movement_speed = None;
+    let mut attack_delay = None;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+        let Some(reference) = instruction.operands.get(0..2) else { continue; };
+        let reference = u16::from_be_bytes([reference[0], reference[1]]);
+        let Some((_, name, _)) = class.member_reference(reference) else { continue; };
+        if name != "setBaseValue" && name != "func_111128_a" && name != "updateDelay" { continue; }
+        let constants = instructions[..index].iter().rev().take(14)
+            .filter_map(|candidate| compiled_numeric_constant(class, candidate))
+            .collect::<Vec<_>>();
+        let has_get_mutation = instructions[..index].iter().rev().take(14).any(|candidate| {
+            matches!(candidate.opcode, 0xb6..=0xb9)
+                && u16::from_be_bytes([
+                    *candidate.operands.first().unwrap_or(&0),
+                    *candidate.operands.get(1).unwrap_or(&0)
+                ])
+                .checked_sub(0)
+                .and_then(|index| class.member_reference(index))
+                .is_some_and(|(_, method, _)| method == "getMutation")
+        });
+        if !has_get_mutation { continue; }
+        let Some(base) = constants.last().copied() else { continue; };
+        let per = if instructions[..index].iter().rev().take(10).any(|candidate| matches!(candidate.opcode, 0x64 | 0x66 | 0x67)) {
+            -1.0
+        } else if instructions[..index].iter().rev().take(10).any(|candidate| matches!(candidate.opcode, 0x60 | 0x62 | 0x63)) {
+            1.0
+        } else { continue; };
+        if name == "updateDelay" {
+            attack_delay = Some((base, per));
+        } else {
+            movement_speed = Some((base, per));
+        }
+    }
+    if movement_speed.is_none() && attack_delay.is_none() { return None; }
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
@@ -497,15 +712,39 @@ pub fn scan_legacy_mob_interactions(
     source_fields: &RegistryFields,
     entities: &[EntityMetadata],
 ) -> LegacyMobInteractionReport {
+    scan_legacy_mob_interactions_with_compiled(roots, equipment, source_fields, entities, &BTreeMap::new())
+}
+
+pub fn scan_legacy_mob_interactions_with_compiled(
+    roots: &[PathBuf],
+    equipment: &[EquipmentSource],
+    source_fields: &RegistryFields,
+    entities: &[EntityMetadata],
+    class_paths: &BTreeMap<String, PathBuf>,
+) -> LegacyMobInteractionReport {
     let (classes, parents) = java_classes(roots);
+    let compiled: HashMap<String, ClassFile> = class_paths.values().filter_map(|path| {
+        let bytes = fs::read(path).ok()?;
+        let class = ClassFile::parse(&bytes).ok()?;
+        let name = class.this_name().map(simple_class_name)?.to_owned();
+        Some((name, class))
+    }).collect();
     let entity_map = entity_metadata_map(entities);
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
-        if class_is_a(&entity.class_name, "EntityDeviantMob", &parents) {
+        if class_is_a(&entity.class_name, "EntityDeviantMob", &parents)
+            || compiled_class_is_a(&entity.class_name, "EntityDeviantMob", &compiled)
+            || entity.superclass == "EntityDeviantMob"
+            || entity.superclass.ends_with("/EntityDeviantMob")
+        {
             report.deviant_entity_classes.push(entity.class_name.clone());
         }
-        if class_is_a(&entity.class_name, "EntityDeviantPrime", &parents) {
+        if class_is_a(&entity.class_name, "EntityDeviantPrime", &parents)
+            || compiled_class_is_a(&entity.class_name, "EntityDeviantPrime", &compiled)
+            || entity.superclass == "EntityDeviantPrime"
+            || entity.superclass.ends_with("/EntityDeviantPrime")
+        {
             report.prime_entity_classes.push(entity.class_name.clone());
         }
     }
@@ -516,63 +755,53 @@ pub fn scan_legacy_mob_interactions(
 
     let transforms = resolve_deviator_transforms(&classes);
     for item in equipment {
-        let Some(class_source) = classes.get(&item.class_name) else {
-            if item.source_text.is_empty() {
-                continue;
-            }
-            let body = first_method_body(&item.source_text, &["onLeftClickEntity", "func_184609_a"]);
-            if body.as_ref().is_some_and(|body| body.contains("deviateCreature") || body.contains("superMutateCreature")) {
+        let class_name = simple_class_name(&item.class_name);
+        let class_source = classes.get(class_name);
+        let source = class_source.map(|class| class.source.as_str())
+            .filter(|source| !source.trim().is_empty())
+            .unwrap_or(item.source_text.as_str());
+        let compiled_source = compiled.get(class_name);
+        let body = first_method_body(source, &["onLeftClickEntity", "func_184609_a"]);
+        let compiled_supermutates = compiled_source.is_some_and(|class| compiled_class_calls(class, "superMutateCreature"));
+        let compiled_deviates = compiled_source.is_some_and(|class| compiled_class_calls(class, "deviateCreature"));
+        let deviates = body.as_ref().is_some_and(|body| body.contains("deviateCreature")) || compiled_deviates;
+        let supermutates = body.as_ref().is_some_and(|body| body.contains("superMutateCreature")) || compiled_supermutates;
+        if deviates || supermutates {
+            let mut valid_transforms = transforms.iter().filter(|transform| {
+                entity_map.contains_key(&transform.replacement_entity_class)
+            }).cloned().collect::<Vec<_>>();
+            valid_transforms.sort_by(|a, b| a.source_entity_class.cmp(&b.source_entity_class));
+            if deviates && valid_transforms.is_empty() {
                 report.warnings.push(format!(
-                    "{} declares a deviator hook but its shared deviator implementation was not found in source.",
+                    "{} invokes the shared deviation routine, but no registered replacement entity types were recovered.",
                     item.registry_name
                 ));
             }
-            continue;
-        };
-        let body = first_method_body(&class_source.source, &["onLeftClickEntity", "func_184609_a"]);
-        if let Some(body) = body {
-            let deviates = body.contains("deviateCreature");
-            let supermutates = body.contains("superMutateCreature");
-            if deviates || supermutates {
-                let mut valid_transforms = transforms.iter().filter(|transform| {
-                    entity_map.contains_key(&transform.replacement_entity_class)
-                }).cloned().collect::<Vec<_>>();
-                valid_transforms.sort_by(|a, b| a.source_entity_class.cmp(&b.source_entity_class));
-                if deviates && valid_transforms.is_empty() {
+            report.deviator_items.push(LegacyDeviatorItemAction {
+                registry_name: item.registry_name.clone(),
+                item_class: item.class_name.clone(),
+                source_path: item.source_path.clone(),
+                deviates,
+                supermutates,
+                supported_deviants: report.deviant_entity_classes.clone(),
+                prime_deviants: report.prime_entity_classes.clone(),
+                transforms: valid_transforms,
+            });
+        }
+
+        if !source.trim().is_empty() {
+            if let Some(analyzer) = scan_analyzer(item, source, source_fields) {
+                if analyzer.required_entity_classes.iter().any(|class| {
+                    !vanilla_entity_type_field(class).is_some()
+                        && !entity_map.contains_key(class)
+                }) {
                     report.warnings.push(format!(
-                        "{} invokes the shared deviation routine, but no registered replacement entity types were recovered.",
+                        "{} requires one or more entity classes that do not have a generated or vanilla type mapping; those requirements are retained in the analysis report.",
                         item.registry_name
                     ));
                 }
-                report.deviator_items.push(LegacyDeviatorItemAction {
-                    registry_name: item.registry_name.clone(),
-                    item_class: item.class_name.clone(),
-                    source_path: item.source_path.clone(),
-                    deviates,
-                    supermutates,
-                    supported_deviants: report.deviant_entity_classes.clone(),
-                    prime_deviants: report.prime_entity_classes.clone(),
-                    transforms: valid_transforms,
-                });
+                report.analyzers.push(analyzer);
             }
-        }
-
-        let class_source_text = if !item.source_text.is_empty() {
-            item.source_text.as_str()
-        } else {
-            class_source.source.as_str()
-        };
-        if let Some(analyzer) = scan_analyzer(item, class_source_text, source_fields) {
-            if analyzer.required_entity_classes.iter().any(|class| {
-                !vanilla_entity_type_field(class).is_some()
-                    && !entity_map.contains_key(class)
-            }) {
-                report.warnings.push(format!(
-                    "{} requires one or more entity classes that do not have a generated or vanilla type mapping; those requirements are retained in the analysis report.",
-                    item.registry_name
-                ));
-            }
-            report.analyzers.push(analyzer);
         }
     }
 
@@ -598,8 +827,11 @@ pub fn scan_legacy_mob_interactions(
 
     if report.deviator_items.iter().any(|item| item.supermutates) {
         for class_name in &report.deviant_entity_classes {
-            let Some(class_source) = classes.get(class_name) else { continue };
-            if let Some(behavior) = supermutation_ai_behavior(class_name, &class_source.source) {
+            let source_behavior = classes.get(class_name)
+                .and_then(|class_source| supermutation_ai_behavior(class_name, &class_source.source));
+            let compiled_behavior = compiled.get(class_name)
+                .and_then(|class| compiled_supermutation_ai_behavior(class_name, class));
+            if let Some(behavior) = source_behavior.or(compiled_behavior) {
                 if behavior.ranged_attack_delay_base.is_some() {
                     report.warnings.push(format!(
                         "{} changes a legacy floating-projectile attack delay during supermutation; the mutation level is preserved, but that custom goal delay has no equivalent mutable NeoForge adapter yet.",
@@ -608,9 +840,17 @@ pub fn scan_legacy_mob_interactions(
                 }
                 report.supermutation_ai.push(behavior);
             }
+            let source_attack = classes.get(class_name)
+                .and_then(|class_source| source_mutation_attack_behavior(class_name, &class_source.source));
+            let compiled_attack = compiled.get(class_name)
+                .and_then(|class| compiled_mutation_attack_behavior(class_name, class));
+            if let Some(attack) = source_attack.or(compiled_attack) {
+                report.mutation_attacks.push(attack);
+            }
         }
     }
     report.supermutation_ai.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
+    report.mutation_attacks.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
 
     for (class_name, class_source) in &classes {
         if !class_is_a(class_name, "EntityDeviantMob", &parents) {
@@ -978,5 +1218,40 @@ mod tests {
         assert!(actions.is_empty());
         assert_eq!(warnings.len(), 1);
     }
+
+
+    #[test]
+    fn recovers_deviant_attack_divisor_that_decreases_with_mutation() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityDeviantMob.java"), "class EntityDeviantMob extends EntityMob {}").unwrap();
+        fs::write(temp.path().join("EntityDeviantPiglin.java"), r#"
+            class EntityDeviantPiglin extends EntityDeviantMob {
+                public boolean func_70652_k(Entity target) {
+                    boolean hit = super.func_70652_k(target);
+                    IMaxAttack.dealMaxHealth(this, target, 4 - getMutation());
+                    return hit;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemSupermutationRod.java"), r#"
+            class ItemSupermutationRod extends Item {
+                public boolean onLeftClickEntity() {
+                    superMutateCreature();
+                    return true;
+                }
+            }
+        "#).unwrap();
+        let equipment = vec![equipment("ItemSupermutationRod", "supermutationrod", "")];
+        let entities = vec![entity("EntityDeviantPiglin", "deviant_piglin", "EntityDeviantMob")];
+        let report = scan_legacy_mob_interactions(
+            &[temp.path().to_path_buf()], &equipment, &BTreeMap::new(), &entities
+        );
+        assert_eq!(report.deviator_items.len(), 1);
+        assert!(report.deviator_items[0].supermutates);
+        assert_eq!(report.mutation_attacks.len(), 1);
+        assert_eq!(report.mutation_attacks[0].divisor_base, 4.0);
+        assert_eq!(report.mutation_attacks[0].divisor_per_mutation, -1.0);
+    }
+
 
 }

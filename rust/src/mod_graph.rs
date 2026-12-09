@@ -32,6 +32,8 @@ pub struct RendererRegistration {
     #[serde(default)]
     pub texture_refs: Vec<String>,
     #[serde(default)]
+    pub mutation_texture_refs: BTreeMap<u32, String>,
+    #[serde(default)]
     pub source_class: String,
     #[serde(default)]
     pub source_offset: usize,
@@ -450,6 +452,42 @@ fn append_unique_texture_refs(target: &mut Vec<String>, values: Vec<String>) {
     }
 }
 
+fn source_mutation_texture_references(source: &str) -> BTreeMap<u32, String> {
+    let mut output = BTreeMap::new();
+    let accessor = cached_regex(
+        r"(?s)\b(?:getEntityTexture|getEntityTextureLocation|getTextureLocation|getTextureResource|getTexture)\s*\([^)]*\)\s*\{"
+    ).expect("mutation texture accessor regex");
+    let cases = cached_regex(
+        r"(?is)\bcase\s+(\d+)\s*:\s*return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).expect("mutation texture switch case regex");
+    let fields = cached_regex(
+        r"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ResourceLocation\s*\(([^;]*?)\)\s*;"
+    ).expect("renderer texture field regex");
+    let mut field_paths = HashMap::<String, String>::new();
+    for capture in fields.captures_iter(source) {
+        let name = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+        let initializer = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+        if let Some(path) = texture_references_in_region(initializer).into_iter()
+            .find(|value| value.to_ascii_lowercase().ends_with(".png")) {
+            field_paths.insert(name.to_owned(), path);
+        }
+    }
+    for method in accessor.find_iter(source) {
+        let Some(open) = source[method.start()..method.end()].rfind('{')
+            .map(|offset| method.start() + offset) else { continue; };
+        let Ok((body, _)) = extract_balanced(source, open, '{', '}') else { continue; };
+        if !body.contains("getMutation") { continue; }
+        for capture in cases.captures_iter(&body) {
+            let stage = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok());
+            let field = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+            if let (Some(stage @ 1..=3), Some(path)) = (stage, field_paths.get(field)) {
+                output.insert(stage, path.clone());
+            }
+        }
+    }
+    output
+}
+
 fn source_texture_references(source: &str) -> Vec<String> {
     let mut references = Vec::new();
     // A mob's own texture accessor is more authoritative than unrelated
@@ -468,9 +506,9 @@ fn source_texture_references(source: &str) -> Vec<String> {
     references
 }
 
-fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_texts: &HashMap<PathBuf, String>) -> (String, Vec<Value>, f64, f64, Vec<String>) {
-    let Some(path) = renderer_sources(renderer, index) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new()); };
-    let Some(text) = java_texts.get(&path) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new()); };
+fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_texts: &HashMap<PathBuf, String>) -> (String, Vec<Value>, f64, f64, Vec<String>, BTreeMap<u32, String>) {
+    let Some(path) = renderer_sources(renderer, index) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
+    let Some(text) = java_texts.get(&path) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
     let (model, args) = referenced_model(&text).unwrap_or_default();
 
     let mut shadow = 0.5;
@@ -498,7 +536,7 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
                 .and_then(|value| value.as_str().parse::<f64>().ok())
         })
         .unwrap_or(1.0);
-    (model, args, shadow, visual_scale, source_texture_references(&text))
+    (model, args, shadow, visual_scale, source_texture_references(&text), source_mutation_texture_references(&text))
 }
 
 fn registry_field_entities(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
@@ -548,7 +586,7 @@ fn parse_registration_call(
     let renderer = factory_new.captures(factory)
         .map(|found| simple_name(&found[1]).to_owned())
         .or_else(|| method_reference.captures(factory).map(|found| simple_name(&found[1]).to_owned()))?;
-    let (model_class, model_args, mut shadow, mut scale, mut textures) = renderer_info(&renderer, index, java_texts);
+    let (model_class, model_args, mut shadow, mut scale, mut textures, mut mutation_textures) = renderer_info(&renderer, index, java_texts);
 
     // If the renderer factory explicitly constructs a model, it is a stronger
     // signal than a potentially ambiguous same-name source file.
@@ -567,6 +605,7 @@ fn parse_registration_call(
     textures.extend(source_texture_references(raw_args));
     textures.sort_by_key(|value| value.to_ascii_lowercase());
     textures.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    mutation_textures.extend(source_mutation_texture_references(raw_args));
 
     Some(RendererRegistration {
         entity_class: entity,
@@ -577,6 +616,7 @@ fn parse_registration_call(
         shadow_size: shadow,
         visual_scale: scale,
         texture_refs: textures,
+        mutation_texture_refs: mutation_textures,
         source_class: java_path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_owned(),
         source_offset: offset,
     })
@@ -1136,6 +1176,7 @@ fn compiled_registration_from_call(
         shadow_size,
         visual_scale,
         texture_refs: texture_refs.to_vec(),
+        mutation_texture_refs: BTreeMap::new(),
         source_class: source_class.to_owned(),
         source_offset: offset,
     })
@@ -1320,6 +1361,60 @@ pub fn renderer_model_info(class: &ClassFile) -> (Option<String>, Option<f64>) {
         }
     }
     (model, shadow)
+}
+
+fn compiled_mutation_texture_references(class: &ClassFile) -> BTreeMap<u32, String> {
+    let mut static_textures = HashMap::<String, String>::new();
+    if let Some(initializer) = class.methods.iter().find(|method| method.name == "<clinit>") {
+        if let Some(code) = initializer.code.as_ref() {
+            if let Ok(instructions) = decode_instructions(&code.code) {
+                for (index, instruction) in instructions.iter().enumerate() {
+                    if instruction.opcode != 0xb3 || instruction.operands.len() < 2 { continue; }
+                    let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let Some((_, field, _)) = class.member_reference(reference) else { continue; };
+                    let Some(path) = instructions[..index].iter().rev().take(14).find_map(|candidate| {
+                        if !matches!(candidate.opcode, 0x12 | 0x13) { return None; }
+                        let constant_index = if candidate.opcode == 0x12 {
+                            *candidate.operands.first()? as u16
+                        } else {
+                            u16::from_be_bytes([*candidate.operands.first()?, *candidate.operands.get(1)?])
+                        };
+                        class.string_constant(constant_index).map(str::to_owned)
+                    }) else { continue; };
+                    if path.to_ascii_lowercase().contains(".png") {
+                        static_textures.insert(field, path);
+                    }
+                }
+            }
+        }
+    }
+
+    let stage_field = cached_regex(r"(?i)(?:SUPER[_A-Z]*MUTATION|MUTATION)[A-Z_$0-9]*_([1-3])$")
+        .expect("compiled mutation texture field regex");
+    let mut output = BTreeMap::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let reads_mutation = instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0xb6..=0xb9)
+                && compiled_u16(&instruction.operands, 0)
+                    .and_then(|index| class.member_reference(index))
+                    .is_some_and(|(_, name, _)| name == "getMutation")
+        });
+        if !reads_mutation { continue; }
+        for instruction in &instructions {
+            if instruction.opcode != 0xb2 || instruction.operands.len() < 2 { continue; }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, field, _)) = class.member_reference(reference) else { continue; };
+            let Some(stage) = stage_field.captures(&field).and_then(|capture| {
+                capture.get(1)?.as_str().parse::<u32>().ok()
+            }) else { continue; };
+            if let Some(path) = static_textures.get(&field) {
+                output.insert(stage, path.clone());
+            }
+        }
+    }
+    output
 }
 
 fn class_texture_references(class: &ClassFile) -> Vec<String> {
@@ -2161,6 +2256,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 registration.texture_refs.extend(class_texture_references(class.as_ref()));
                 registration.texture_refs.sort_by_key(|value| value.to_ascii_lowercase());
                 registration.texture_refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                registration.mutation_texture_refs.extend(compiled_mutation_texture_references(class.as_ref()));
             }
         }
     }
@@ -2833,6 +2929,34 @@ mod tests {
                 && (registration.visual_scale - 0.25).abs() < 1e-6
         }), "cube model, per-stone textures, and renderer scale should be recovered");
     }
+
+    #[test]
+    fn recovers_all_three_mutation_stage_texture_switches() {
+        let source = r#"
+            public static final ResourceLocation TEXTURES_NORMAL =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/piglin.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_1 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_1.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_2 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_2.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_3 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_3.png");
+            protected ResourceLocation getEntityTexture(EntityDeviantPiglin entity) {
+                switch (entity.getMutation()) {
+                    case 1: return TEXTURES_SUPER_MUTATION_1;
+                    case 2: return TEXTURES_SUPER_MUTATION_2;
+                    case 3: return TEXTURES_SUPER_MUTATION_3;
+                    default: return TEXTURES_NORMAL;
+                }
+            }
+        "#;
+        let textures = source_mutation_texture_references(source);
+        assert_eq!(textures.len(), 3);
+        assert!(textures[&1].ends_with("super_piglin_1.png"));
+        assert!(textures[&2].ends_with("super_piglin_2.png"));
+        assert!(textures[&3].ends_with("super_piglin_3.png"));
+    }
+
 
 }
 
