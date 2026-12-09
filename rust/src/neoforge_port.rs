@@ -8709,6 +8709,11 @@ fn generate_entity_java(
     let breed_offspring = if behavior.tameable || behavior.breedable {
         format!(r#"
     @Override
+    public boolean isFood(net.minecraft.world.item.ItemStack stack) {{
+        return false;
+    }}
+
+    @Override
     public net.minecraft.world.entity.AgeableMob getBreedOffspring(net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.AgeableMob partner) {{
         net.minecraft.world.entity.Entity child = this.getType().create(level);
         return child instanceof net.minecraft.world.entity.AgeableMob ageable ? ageable : null;
