@@ -451,6 +451,14 @@ fn set_custom_model(
     definition.insert("modelHeight".to_owned(), json!(size));
 }
 
+fn has_custom_model(element: &Value) -> bool {
+    element.get("definition").is_some_and(|definition| {
+        let model = definition.get("entityModel").and_then(Value::as_str).unwrap_or("Default");
+        let texture = definition.get("customModelTexture").and_then(Value::as_str).unwrap_or("");
+        !model.is_empty() && model != "Default" && !texture.is_empty()
+    })
+}
+
 fn reset_item_sprite(element: &mut Value) {
     let definition = element.get_mut("definition").and_then(Value::as_object_mut)
         .expect("projectile element has definition");
@@ -504,6 +512,7 @@ pub fn apply_projectile_visuals(
         .cloned().unwrap_or_default();
     let roots: Vec<PathBuf> = graph.source_roots.iter().cloned()
         .chain(std::iter::once(graph.root.clone())).collect();
+    let texture_index = crate::texture::TextureIndex::new(&roots, &roots).ok();
 
     let mut report = ProjectileVisualReport::default();
     let elements_dir = workspace_root.join("elements");
@@ -529,7 +538,14 @@ pub fn apply_projectile_visuals(
             crate::mcreator_model::parse_model_source_with_args(path, args).ok()
         });
         let texture_source = registration.and_then(|entry| {
-            resolve_texture(&entry.texture_refs, &roots, source_modid)
+            let explicit = resolve_texture(&entry.texture_refs, &roots, source_modid);
+            let resolved = texture_index.as_ref().and_then(|index| {
+                let model_source = find_class_path(&graph, &entry.model_class)?;
+                index.resolve_set(
+                    &model_source, &entry.model_class, explicit.as_deref(), 16
+                ).ok().and_then(|textures| textures.primary)
+            });
+            explicit.or(resolved)
         });
         // The legacy exporter already handles some non-standard renderer patterns.
         // Do not erase its recovered model when the shared graph cannot identify a
@@ -543,6 +559,12 @@ pub fn apply_projectile_visuals(
 
         match kind {
             ProjectileVisualKind::ItemSprite => {
+                let explicit_item_renderer = registration.is_some_and(|entry| {
+                    is_item_sprite_renderer(&entry.renderer_class)
+                });
+                if has_custom_model(&element) && !explicit_item_renderer {
+                    continue;
+                }
                 reset_item_sprite(&mut element);
                 report.item_sprites += 1;
                 updated_workspace = true;
@@ -633,6 +655,9 @@ pub fn apply_projectile_visuals(
                 updated_workspace = true;
             }
             ProjectileVisualKind::CustomSprite => {
+                // Keep the legacy multi-frame atlas when the first-stage exporter
+                // already recovered one; this path fills gaps the older scanner missed.
+                if has_custom_model(&element) { continue; }
                 let Some(texture_source) = texture_source.as_ref() else { continue };
                 let (texture_ref, texture_files) = copy_texture(texture_source, &workspace_root, &target_modid, &element_name)?;
                 let (width, height) = png_dimensions(texture_source)?;
