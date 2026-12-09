@@ -759,7 +759,7 @@ fn dynamic_lore_state_pair(lore: &[String]) -> Option<(usize, usize)> {
         .filter_map(|(index, line)| lore_line_state(line).map(|state| (index, state, line.to_ascii_lowercase())))
         .collect::<Vec<_>>();
     for (active_index, active_state, active_line) in &states {
-        if !active_state { continue; }
+        if !*active_state { continue; }
         for (inactive_index, inactive_state, inactive_line) in &states {
             if *inactive_state || active_index == inactive_index { continue; }
             let shares_topic = TOPICS.iter().any(|topic| {
