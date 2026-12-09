@@ -304,7 +304,8 @@ fn arrow_texture() -> (u32, u32, Vec<u8>) {
     (width, height, pixels)
 }
 
-fn arrow_model() -> ParsedModel {
+fn arrow_model(uv_scale: u32) -> ParsedModel {
+    let uv = |value: usize| value.saturating_mul(uv_scale as usize);
     let part = |name: &str, cube: Cube, index: usize, rotation: [f64; 3]| Part {
         name: name.to_owned(),
         variable: name.to_owned(),
@@ -324,30 +325,39 @@ fn arrow_model() -> ParsedModel {
     let cubes = vec![
         part("arrow_shaft", Cube {
             x: -0.5, y: -13.0, z: -0.5, dx: 1.0, dy: 23.0, dz: 1.0,
-            uv_x: 0, uv_y: 4, mirror: false, inflate: 0.0, name: "shaft".to_owned(),
+            uv_x: uv(14), uv_y: uv(5), mirror: false, inflate: 0.0, name: "shaft".to_owned(),
         }, 0, [0.0; 3]),
-        part("arrow_head", Cube {
-            x: -1.75, y: -16.0, z: -1.75, dx: 3.5, dy: 4.0, dz: 3.5,
-            uv_x: 4, uv_y: 0, mirror: false, inflate: 0.0, name: "head".to_owned(),
+        part("arrow_head_base", Cube {
+            x: -1.75, y: -14.2, z: -1.75, dx: 3.5, dy: 1.8, dz: 3.5,
+            uv_x: uv(12), uv_y: uv(1), mirror: false, inflate: 0.0, name: "head_base".to_owned(),
         }, 1, [0.0; 3]),
+        part("arrow_head_mid", Cube {
+            x: -1.1, y: -15.4, z: -1.1, dx: 2.2, dy: 1.4, dz: 2.2,
+            uv_x: uv(13), uv_y: uv(2), mirror: false, inflate: 0.0, name: "head_mid".to_owned(),
+        }, 2, [0.0; 3]),
+        part("arrow_head_tip", Cube {
+            x: -0.45, y: -16.4, z: -0.45, dx: 0.9, dy: 1.2, dz: 0.9,
+            uv_x: uv(14), uv_y: uv(3), mirror: false, inflate: 0.0, name: "head_tip".to_owned(),
+        }, 3, [0.0; 3]),
         part("arrow_fletching_a", Cube {
             x: -2.5, y: 7.0, z: -0.25, dx: 5.0, dy: 3.0, dz: 0.5,
-            uv_x: 12, uv_y: 24, mirror: false, inflate: 0.0, name: "fletching_a".to_owned(),
-        }, 2, [0.0, 0.0, 0.65]),
+            uv_x: uv(11), uv_y: uv(23), mirror: false, inflate: 0.0, name: "fletching_a".to_owned(),
+        }, 4, [0.0, 0.0, 0.65]),
         part("arrow_fletching_b", Cube {
             x: -2.5, y: 7.0, z: -0.25, dx: 5.0, dy: 3.0, dz: 0.5,
-            uv_x: 12, uv_y: 24, mirror: false, inflate: 0.0, name: "fletching_b".to_owned(),
-        }, 3, [0.0, 0.0, -0.65]),
+            uv_x: uv(11), uv_y: uv(23), mirror: false, inflate: 0.0, name: "fletching_b".to_owned(),
+        }, 5, [0.0, 0.0, -0.65]),
         part("arrow_fletching_c", Cube {
             x: -0.25, y: 7.0, z: -2.5, dx: 0.5, dy: 3.0, dz: 5.0,
-            uv_x: 12, uv_y: 24, mirror: false, inflate: 0.0, name: "fletching_c".to_owned(),
-        }, 4, [0.65, 0.0, 0.0]),
+            uv_x: uv(11), uv_y: uv(23), mirror: false, inflate: 0.0, name: "fletching_c".to_owned(),
+        }, 6, [0.65, 0.0, 0.0]),
         part("arrow_fletching_d", Cube {
             x: -0.25, y: 7.0, z: -2.5, dx: 0.5, dy: 3.0, dz: 5.0,
-            uv_x: 12, uv_y: 24, mirror: false, inflate: 0.0, name: "fletching_d".to_owned(),
-        }, 5, [-0.65, 0.0, 0.0]),
+            uv_x: uv(11), uv_y: uv(23), mirror: false, inflate: 0.0, name: "fletching_d".to_owned(),
+        }, 7, [-0.65, 0.0, 0.0]),
     ];
-    ParsedModel::new("ConvertedArrowProjectile".to_owned(), 32, 32, cubes, Vec::new())
+    let texture_size = 32u32.saturating_mul(uv_scale.max(1));
+    ParsedModel::new("ConvertedArrowProjectile".to_owned(), texture_size, texture_size, cubes, Vec::new())
 }
 
 fn sprite_model(class_name: &str, texture_width: u32, texture_height: u32, scale: f64) -> ParsedModel {
@@ -539,9 +549,40 @@ pub fn apply_projectile_visuals(
             }
             ProjectileVisualKind::Arrow => {
                 let (texture_path, texture_ref) = model_texture_path(&workspace_root, &target_modid, &element_name);
+                let mut texture_files = Vec::new();
+                let uv_scale = if let Some(source_texture) = texture_source.as_ref() {
+                    let (width, height) = png_dimensions(source_texture)?;
+                    if width == height && width >= 32 && width % 32 == 0 {
+                        let (texture_ref, files) = copy_texture(
+                            source_texture, &workspace_root, &target_modid, &element_name
+                        )?;
+                        texture_files = files;
+                        let model = arrow_model(width / 32);
+                        let model_source = Path::new("generated-arrow-projectile");
+                        let exported = crate::mcreator_model::export_parsed_model_sources(
+                            &model, model_source, &workspace_root, &target_modid,
+                            Some(&format!("Model{}Projectile", pascal(&element_name))),
+                            &target_generator, true
+                        )?;
+                        set_custom_model(&mut element, &exported.class_name, &texture_ref, scale);
+                        let mut files = texture_files;
+                        files.push(relative(&workspace_root, &exported.model_path));
+                        if let Some(path) = exported.animation_path.as_ref() { files.push(relative(&workspace_root, path)); }
+                        if let Some(metadata_descriptor) = workspace["mod_elements"].as_array_mut().unwrap()
+                            .iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(element_name.as_str())) {
+                            append_metadata_files(metadata_descriptor, &files);
+                        }
+                        report.arrows += 1;
+                        updated_workspace = true;
+                        fs::write(&element_path, format!("{}\n", serde_json::to_string_pretty(&element)?))
+                            .with_context(|| format!("Writing projectile visual settings {}", element_path.display()))?;
+                        report.updated += 1;
+                        continue;
+                    }
+                };
                 let (width, height, pixels) = arrow_texture();
                 write_png(&texture_path, width, height, &pixels)?;
-                let model = arrow_model();
+                let model = arrow_model(1);
                 let model_source = Path::new("generated-arrow-projectile");
                 let exported = crate::mcreator_model::export_parsed_model_sources(
                     &model, model_source, &workspace_root, &target_modid,
@@ -551,6 +592,7 @@ pub fn apply_projectile_visuals(
                 set_custom_model(&mut element, &exported.class_name, &texture_ref, scale);
                 let mut files = vec![relative(&workspace_root, &texture_path), relative(&workspace_root, &exported.model_path)];
                 if let Some(path) = exported.animation_path.as_ref() { files.push(relative(&workspace_root, path)); }
+                files.extend(texture_files);
                 append_metadata_files(&mut workspace["mod_elements"].as_array_mut().unwrap()
                     .iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(element_name.as_str())).unwrap(), &files);
                 report.arrows += 1;
@@ -661,7 +703,7 @@ mod tests {
     #[test]
     fn generated_arrow_is_a_three_dimensional_model_not_a_billboard() {
         let model = arrow_model();
-        assert_eq!(model.parts.len(), 6);
+        assert_eq!(model.parts.len(), 8);
         assert!(model.cube_count() >= 6);
         assert_eq!(model.texture_width, 32);
         assert_eq!(model.texture_height, 32);
