@@ -722,6 +722,7 @@ mod tests {
             shadow_size: 0.0,
             visual_scale: 1.0,
             texture_refs: Vec::new(),
+            mutation_texture_refs: Default::default(),
             source_class: "ClientRenderers".to_owned(),
             source_offset: 0,
         };

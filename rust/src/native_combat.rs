@@ -5985,9 +5985,9 @@ public final class MeleePotionEffects {{
         Rule rule = matchingRule(attacker.getMainHandItem());
         if (rule == null) return;
         Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.effect()).orElse(null);
-        if (effect != null) {
+        if (effect != null) {{
             target.addEffect(new MobEffectInstance(effect, rule.durationTicks(), rule.amplifier()));
-        }
+        }}
     }}
 }}
 "#,
