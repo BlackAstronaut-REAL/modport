@@ -1822,12 +1822,12 @@ fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
 }
 
 fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<String>)> {
-    let call = Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(").ok()?;
+    let call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
     let multiplied = Regex::new(
-        r"(?is)(?:getMaxHealth|func_110138_aP)\\s*\\(\\s*\\)\\s*\\*\\s*([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
+        r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).ok()?;
     let divided = Regex::new(
-        r"(?is)(?:getMaxHealth|func_110138_aP)\\s*\\(\\s*\\)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
+        r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*/\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).ok()?;
     for matched in call.find_iter(body) {
         let open = matched.end().checked_sub(1)?;
@@ -1866,7 +1866,7 @@ fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<Stri
 fn source_kill_reward_method(source: &str, hit_body: &str) -> Option<String> {
     if !hit_body.contains("wasTargetKilled") { return None; }
     let call = Regex::new(
-        r"(?is)(?:this\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\)"
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
     let methods = source_method_bodies(source);
     for capture in call.captures_iter(hit_body) {
@@ -1898,7 +1898,7 @@ pub fn discover_melee_true_damage_items(
             let Some((max_health_multiplier, damage_classes)) =
                 source_true_damage_max_health_parameters(hit_body) else { continue; };
             let has_lifesteal = Regex::new(
-                r"(?is)(?:heal|func_70691_i)\\s*\\(\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\)"
+                r"(?is)(?:heal|func_70691_i)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
             ).is_ok_and(|pattern| pattern.is_match(hit_body)) && hit_body.contains("getDamageDealt");
             let reward_method = source_kill_reward_method(&source, hit_body);
             let reward_body = reward_method.as_ref().and_then(|method| {
@@ -1912,7 +1912,7 @@ pub fn discover_melee_true_damage_items(
                 || reward_body.contains("level - 1")
                 || reward_body.contains("level-1");
             let heal_to_full_on_kill = Regex::new(
-                r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\\s*\\([^;]*(?:getMaxHealth|func_110138_aP)\\s*\\("
+                r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
             ).is_ok_and(|pattern| pattern.is_match(reward_body));
             if reward_method.is_none()
                 || (!has_lifesteal && !cleanse_negative_effects_on_kill && !heal_to_full_on_kill)
@@ -5476,7 +5476,7 @@ pub fn generate_melee_true_damage_ability_java(
             rule.reduce_negative_effect_amplifiers,
             rule.heal_to_full_on_kill
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.ArrayList;
