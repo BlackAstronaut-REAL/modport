@@ -6146,7 +6146,7 @@ fn generate_projectile_launcher_java_with_classes(
     class_files: &BTreeMap<String, PathBuf>,
 ) -> String {
     let has_source_use_hook = Regex::new(
-        r"(?is)\\b(?:func_77659_a|onItemRightClick|use|chargeStart)\\s*\\("
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
     ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
     let source_profile = projectile_launch_profile(&item.id, &item.source_text);
     let profile = if has_source_use_hook {
@@ -15898,6 +15898,58 @@ mod projectile_launcher_profile_tests {
             &item_trident_mk2, "EntityInfinityTrident"
         ).unwrap();
         assert!(primary_mk2 < secondary_base);
+    }
+
+    #[test]
+    fn recovers_compiled_astral_bow_launch_parameters_and_generated_cooldown() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let bow_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemAstralBow.class"
+        );
+        assert!(bow_path.is_file(), "compiled Lost Infinity Astral Bow fixture must exist");
+        let class_files = BTreeMap::from([
+            ("ItemAstralBow".to_owned(), bow_path),
+        ]);
+        let profile = compiled_projectile_launch_profile("ItemAstralBow", &class_files)
+            .expect("compiled launcher profile");
+        assert_eq!(profile.shot_count, 1);
+        assert!((profile.velocity - 1.0).abs() < 0.001);
+        assert!((profile.inaccuracy - 0.0).abs() < 0.001);
+        assert_eq!(profile.cooldown_ticks, 15);
+
+        let item = ItemRecord {
+            id: "astral_bow".into(),
+            class_name: "ItemAstralBow".into(),
+            source_path: "ItemAstralBow.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: Some("astral_shot".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectile = ProjectileRecord {
+            id: "astral_shot".into(),
+            class_name: "EntityAstralShot".into(),
+            source_path: "EntityAstralShot.class".into(),
+            bound_item: Some("astral_bow".into()),
+            bound_items: vec!["astral_bow".into()],
+            primary_bound_items: vec!["astral_bow".into()],
+            is_arrow: false,
+            impact: None,
+        };
+        let generated = generate_projectile_launcher_java_with_classes(
+            "com.example", "ProjectileLauncherAstralBow", &item, &projectile, &class_files
+        );
+        assert!(generated.contains("0.0F, 1F, 0F"));
+        assert!(generated.contains("addCooldown(this, 15)"));
     }
 
     #[test]
