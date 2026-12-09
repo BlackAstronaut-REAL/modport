@@ -7310,14 +7310,13 @@ fn compiled_projectile_return_profile(
             .filter(|value| (1..=12_000).contains(value))
     }).unwrap_or(40);
 
+    // The legacy trident increments its essence during impact, then serializes
+    // that value when it returns the weapon to the owner's inventory. The key
+    // therefore lives in the tick/return method, not necessarily the hit hook.
     let essence_tag = if field_names.iter().any(|(name, _)| *name == "essence") {
-        class.methods.iter().find(|method| {
-            matches!(method.name.as_str(), "func_70184_a" | "onHit")
-        }).and_then(|method| method.code.as_ref())
-            .and_then(|code| crate::bytecode::decode_instructions(&code.code).ok())
-            .and_then(|instructions| instructions.iter()
-                .filter_map(|instruction| compiled_instruction_string(class, instruction))
-                .find(|value| value == "essence"))
+        tick_instructions.iter()
+            .filter_map(|instruction| compiled_instruction_string(class, instruction))
+            .find(|value| value == "essence")
     } else {
         None
     };
