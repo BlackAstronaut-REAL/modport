@@ -5527,7 +5527,7 @@ public final class MeleeTrueDamageAbility {{
         LivingEntity target = event.getEntity();
         if (target.level().isClientSide || target.getPersistentData().getBoolean(ACTIVE_KEY)) return;
         Entity source = event.getSource().getEntity();
-        if (!(source instanceof Player attacker)) return;
+        if (!(source instanceof Player attacker) || event.getSource().getDirectEntity() != attacker) return;
         Rule rule = matchingRule(attacker.getMainHandItem());
         if (rule == null) return;
 
@@ -8107,6 +8107,7 @@ mod tests {
 
         let java = generate_melee_true_damage_ability_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("LivingDamageEvent.Post"));
+        assert!(java.contains("event.getSource().getDirectEntity() != attacker"));
         assert!(java.contains("target.getMaxHealth() * rule.maxHealthMultiplier()"));
         assert!(java.contains("List.of(\"Aquatic\")"));
         assert!(java.contains("attacker.heal(result.getDamageDealt())"));
