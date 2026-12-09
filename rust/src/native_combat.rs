@@ -2882,7 +2882,7 @@ fn compiled_multiversal_ghost_strike_rule(
             if !visited.insert(name.clone()) { break; }
             let simple = name.rsplit('/').next().unwrap_or(&name);
             let Some(parent_path) = class_files.iter().find(|(key, path)| {
-                key == &name
+                *key == &name
                     || key.rsplit('/').next() == Some(simple)
                     || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple)
             }).map(|(_, path)| path) else { break; };
