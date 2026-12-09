@@ -9095,9 +9095,21 @@ public final class ModEntityRenderers {
     for projectile in projectiles {
         let field = projectile_entity_field(projectile);
         let class_name = generated_projectile_class(projectile);
-        body.push_str(&format!(
-            "        event.registerEntityRenderer(ModEntities.{field}.get(), ThrownItemRenderer<{class_name}>::new);\n"
-        ));
+        if projectile.is_arrow {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new ArrowRenderer<{class_name}>(context) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return ResourceLocation.withDefaultNamespace("textures/entity/projectiles/arrow.png");
+            }}
+        }});
+"#
+            ));
+        } else {
+            body.push_str(&format!(
+                "        event.registerEntityRenderer(ModEntities.{field}.get(), ThrownItemRenderer<{class_name}>::new);\n"
+            ));
+        }
     }
     body.push_str("    }\n}\n");
     body
