@@ -5044,7 +5044,9 @@ fn write_native_registries(
             {
                 let projectile = projectiles.iter().find(|projectile| projectile.id == projectile_id).unwrap();
                 let base_class = projectile_launcher_class(&item.id);
-                let source = generate_projectile_launcher_java(package, &base_class, item, projectile);
+                let source = generate_projectile_launcher_java_with_classes(
+                    package, &base_class, item, projectile, &graph.class_files
+                );
                 fs::write(item_root.join(format!("{base_class}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
                 base_class
@@ -6130,12 +6132,46 @@ fn generate_projectile_launcher_java(
     item: &ItemRecord,
     projectile: &ProjectileRecord,
 ) -> String {
+    let profile = projectile_launch_profile(&item.id, &item.source_text);
+    generate_projectile_launcher_java_with_profile(
+        package, class_name, item, projectile, &profile
+    )
+}
+
+fn generate_projectile_launcher_java_with_classes(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> String {
+    let has_source_use_hook = Regex::new(
+        r"(?is)\\b(?:func_77659_a|onItemRightClick|use|chargeStart)\\s*\\("
+    ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
+    let source_profile = projectile_launch_profile(&item.id, &item.source_text);
+    let profile = if has_source_use_hook {
+        source_profile
+    } else {
+        compiled_projectile_launch_profile(&item.class_name, class_files)
+            .unwrap_or(source_profile)
+    };
+    generate_projectile_launcher_java_with_profile(
+        package, class_name, item, projectile, &profile
+    )
+}
+
+fn generate_projectile_launcher_java_with_profile(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    profile: &ProjectileLaunchProfile,
+) -> String {
     let projectile_class = generated_projectile_class(projectile);
     let entity_field = projectile_entity_field(projectile);
     let components: Vec<String> = item.lore.iter()
         .flat_map(|line| lore_component_expressions(line))
         .collect();
-    let profile = projectile_launch_profile(&item.id, &item.source_text);
     let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
     let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
     let has_return_state = return_behavior.is_some();
@@ -7214,6 +7250,92 @@ fn compiled_item_projectile_use_offset(
 
     let wanted = projectile_class.rsplit(['/', '.']).next().unwrap_or(projectile_class);
     search_use_graph(item_class_path, wanted, 0, &mut BTreeSet::new())
+}
+
+fn compiled_projectile_launch_profile(
+    item_class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<ProjectileLaunchProfile> {
+    let path = compiled_class_path(class_files, item_class_name)?;
+    let bytes = fs::read(path).ok()?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+    let mut profile = ProjectileLaunchProfile {
+        shot_count: 1,
+        velocity: 1.5,
+        inaccuracy: 1.0,
+        cooldown_ticks: 0,
+        weapon_form: None,
+        upgraded: false,
+        ammo_tag: None,
+        maximum_ammo: None,
+    };
+    let use_methods = ["func_77659_a", "onItemRightClick", "use", "useItem"];
+    let mut found_launch = false;
+
+    for method in class.methods.iter().filter(|method| use_methods.contains(&method.name.as_str())) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, _)) = compiled_instruction_member(&class, instruction) else { continue; };
+            if !matches!(name.as_str(), "func_184538_a" | "shootFromRotation" | "setThrowableHeading") {
+                if name == "setUpgraded" {
+                    profile.upgraded = true;
+                }
+                continue;
+            }
+
+            // The last two float constants pushed before the launch call are
+            // velocity and inaccuracy. Earlier constants are rotation/offset
+            // values and are deliberately ignored.
+            let launch_floats = instructions[..index].iter().rev().take(24)
+                .filter_map(|candidate| compiled_instruction_float(&class, candidate))
+                .take(3)
+                .collect::<Vec<_>>();
+            if launch_floats.len() >= 2 {
+                let inaccuracy = launch_floats[0];
+                let velocity = launch_floats[1];
+                if velocity.is_finite() && (0.05..=16.0).contains(&velocity) {
+                    profile.velocity = velocity;
+                    profile.inaccuracy = if inaccuracy.is_finite() {
+                        inaccuracy.clamp(0.0, 64.0)
+                    } else {
+                        profile.inaccuracy
+                    };
+                    found_launch = true;
+                }
+            }
+        }
+    }
+    if !found_launch {
+        return None;
+    }
+
+    // ItemCooldown subclasses frequently keep getCooldown on the concrete item;
+    // follow the compiled superclass chain when a subclass inherits it.
+    let mut current_path = Some(path.to_path_buf());
+    let mut visited = BTreeSet::new();
+    for _ in 0..12 {
+        let Some(path) = current_path.take() else { break; };
+        if !visited.insert(path.clone()) { break; }
+        let Ok(bytes) = fs::read(&path) else { break; };
+        let Ok(current) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
+        if let Some(cooldown) = current.methods.iter()
+            .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
+            .and_then(|method| method.code.as_ref())
+            .and_then(|code| crate::bytecode::decode_instructions(&code.code).ok())
+            .and_then(|instructions| instructions.iter().rev().take(8)
+                .find_map(|instruction| compiled_instruction_number(&current, instruction)))
+            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 600_000.0)
+        {
+            let milliseconds = cooldown.round() as u32;
+            profile.cooldown_ticks = milliseconds.saturating_add(49) / 50;
+            break;
+        }
+        current_path = current.super_name()
+            .and_then(|name| compiled_class_path(class_files, name))
+            .cloned();
+    }
+    Some(profile)
 }
 
 fn compiled_projectile_return_profile(
