@@ -2412,6 +2412,19 @@ pub fn port_to_neoforge(
     let player_life_plan = crate::native_life::discover_player_life_plan(
         &life_item_ids, &armor_life_sets, &life_entity_ids
     );
+    // The Life Vessel invokes max-health combat even when the source mod has no
+    // separately discoverable damage utility. Emit the shared runtime dependency
+    // in that case rather than generating a dangling CombatDamage reference.
+    if player_life_plan.life_vessel_item.is_some() && native_combat.is_none() {
+        let mut baseline_combat = NativeCombatPlan::default();
+        baseline_combat.source_class = "LifeVesselCombatAdapter".to_owned();
+        baseline_combat.source_path = "generated/life-vessel".to_owned();
+        let (java_files, resource_files) = crate::native_combat::write_native_combat(
+            output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
+        )?;
+        generated_java_files.extend(java_files);
+        generated_resource_files.extend(resource_files);
+    }
     let life_files = crate::native_life::write_player_life_events_java(
         output_root, &target_package, &target_mod_id, &player_life_plan
     )?;
@@ -7101,25 +7114,86 @@ fn compiled_item_projectile_use_offset(
     item_class_path: &Path,
     projectile_class: &str,
 ) -> Option<usize> {
-    let bytes = fs::read(item_class_path).ok()?;
-    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
-    let wanted = projectile_class.rsplit(['/', '.']).next().unwrap_or(projectile_class);
-    let method = class.methods.iter().find(|method| {
-        matches!(
-            method.name.as_str(),
-            "func_77659_a" | "onItemRightClick" | "use" | "useItem"
-        )
-    })?;
-    let code = method.code.as_ref()?;
-    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
-    instructions.iter().find_map(|instruction| {
-        if instruction.opcode != 0xbb || instruction.operands.len() < 2 {
+    fn search_use_graph(
+        class_path: &Path,
+        wanted: &str,
+        depth: usize,
+        visited_classes: &mut BTreeSet<PathBuf>,
+    ) -> Option<usize> {
+        if depth > 8 || !visited_classes.insert(class_path.to_path_buf()) {
             return None;
         }
-        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-        let name = class.class_name(index)?;
-        (name.rsplit('/').next() == Some(wanted)).then_some(instruction.offset)
-    })
+        let bytes = fs::read(class_path).ok()?;
+        let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+        let this_name = class.this_name()?.to_owned();
+        let parent_name = class.super_name().map(str::to_owned);
+        let use_methods = ["func_77659_a", "onItemRightClick", "use", "useItem"];
+        let mut queue = class.methods.iter().enumerate()
+            .filter(|(_, method)| use_methods.contains(&method.name.as_str()))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let mut visited_methods = BTreeSet::<(String, String)>::new();
+        let mut parent_call_offsets = Vec::new();
+
+        while let Some(method_index) = queue.pop() {
+            let method = &class.methods[method_index];
+            if !visited_methods.insert((method.name.clone(), method.descriptor.clone())) {
+                continue;
+            }
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else {
+                continue;
+            };
+            for instruction in &instructions {
+                if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if class.class_name(index).is_some_and(|name| {
+                        name.rsplit('/').next() == Some(wanted)
+                    }) {
+                        return Some(instruction.offset);
+                    }
+                }
+
+                let Some((owner, name, descriptor)) =
+                    compiled_instruction_member(&class, instruction) else {
+                        continue;
+                    };
+                if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
+                    continue;
+                }
+                if owner == this_name {
+                    if let Some(index) = class.methods.iter().position(|candidate| {
+                        candidate.name == name && candidate.descriptor == descriptor
+                    }) {
+                        queue.push(index);
+                    }
+                } else if parent_name.as_deref() == Some(owner.as_str())
+                    && use_methods.contains(&name.as_str())
+                {
+                    // A subclass can launch its upgraded projectile and then call
+                    // super.onItemRightClick to launch the inherited base projectile.
+                    parent_call_offsets.push(instruction.offset);
+                }
+            }
+        }
+
+        let parent_simple = parent_name.as_deref()
+            .and_then(|name| name.rsplit('/').next());
+        let parent_path = parent_simple
+            .and_then(|name| class_path.parent().map(|parent| parent.join(format!("{name}.class"))));
+        if let Some(parent_path) = parent_path {
+            if parent_path.is_file()
+                && search_use_graph(&parent_path, wanted, depth + 1, visited_classes).is_some()
+            {
+                parent_call_offsets.sort_unstable();
+                return parent_call_offsets.into_iter().next();
+            }
+        }
+        None
+    }
+
+    let wanted = projectile_class.rsplit(['/', '.']).next().unwrap_or(projectile_class);
+    search_use_graph(item_class_path, wanted, 0, &mut BTreeSet::new())
 }
 
 fn compiled_projectile_return_profile(
@@ -13828,7 +13902,10 @@ mod tests {
         assert!(output.join("src/main/resources/assets/oldmod/models/item/ruby.json").is_file());
         let projectile_entity = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/entity/ConvertedProjectileRubyOrbProjectile.java")).unwrap();
         assert!(projectile_entity.contains("extends ThrowableItemProjectile"));
-        assert!(projectile_entity.contains("ModItems.ITEM_RUBY_ORB.get()"));
+        // The bound item is the launcher, not a visual payload. An unclassified
+        // custom throwable uses a neutral vanilla fallback instead of rendering the gun.
+        assert!(projectile_entity.contains("return Items.ENDER_PEARL;"));
+        assert!(!projectile_entity.contains("ModItems.ITEM_RUBY_ORB.get()"));
         let projectile_registry = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModEntities.java")).unwrap();
         assert!(projectile_registry.contains("PROJECTILE_RUBY_ORB_PROJECTILE"));
         let projectile_renderer = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/client/ModEntityRenderers.java")).unwrap();
