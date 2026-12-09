@@ -612,6 +612,8 @@ fn legacy_action(mob: &str, action: &str) -> Option<&'static str> {
 /// 1.7.10 names (optionally `minecraft:`-prefixed) and 1.9+ dotted ids.
 pub fn vanilla_sound_constant(raw: &str) -> Option<String> {
     let value = raw.trim().trim_start_matches('@');
+    // 1.7.10 mobs wrote the bare name "splash" for the water-splash event.
+    let value = if value == "splash" { "random.splash" } else { value };
     if let Some(field) = value.strip_prefix("vanilla:") { return Some(field.to_owned()); }
     if let Some(field) = value.strip_prefix("SoundEvents.") {
         let constant = srg_constant(field).map(str::to_owned)

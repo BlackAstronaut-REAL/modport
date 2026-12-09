@@ -7688,6 +7688,9 @@ fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
         for s in [&e.behavior.living_sound, &e.behavior.hurt_sound, &e.behavior.death_sound, &e.behavior.step_sound].into_iter().flatten() {
             if let Some(id) = entity_sound_id(s) { out.insert(id); }
         }
+        for cue in &e.behavior.sound_cues {
+            if let Some(id) = entity_sound_id(&cue.sound) { out.insert(id); }
+        }
     }
     out
 }
@@ -8135,6 +8138,52 @@ fn generate_entity_java(
     }}
 "#)
     } else { String::new() };
+    let sound_cue_code = {
+        let mut attack = String::new();
+        let mut ambient = String::new();
+        for cue in &behavior.sound_cues {
+            let event = if let Some(constant) = crate::legacy_sounds::vanilla_sound_constant(&cue.sound) {
+                format!("{package}.registry.LegacySounds.vanilla(\"{constant}\")")
+            } else if let Some(id) = entity_sound_id(&cue.sound) {
+                format!("{package}.registry.ModEntities.{}.get()", entity_sound_field(&id))
+            } else { continue };
+            let play = |at: &str| format!(
+                "this.level().playSound(null, {at}, {event}, net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F)",
+                cue.volume, cue.pitch
+            );
+            if cue.on_attack {
+                attack.push_str(&format!(
+                    "            if (this.random.nextFloat() < {:?}F) {play};\n", cue.chance, play = play("target.blockPosition()")
+                ));
+            } else {
+                let guard = if cue.requires_passenger { "this.isVehicle() && " } else { "" };
+                ambient.push_str(&format!(
+                    "        if ({guard}this.random.nextFloat() < {:?}F) {play};\n", cue.chance, play = play("this.blockPosition()")
+                ));
+            }
+        }
+        let mut code = String::new();
+        if !attack.is_empty() {
+            code.push_str(&format!(r#"
+    @Override
+    public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {{
+        boolean hit = super.doHurtTarget(target);
+        if (hit && !this.level().isClientSide()) {{
+{attack}        }}
+        return hit;
+    }}
+"#));
+        }
+        if !ambient.is_empty() {
+            code.push_str(&format!(r#"
+    @Override
+    public void customServerAiStep() {{
+        super.customServerAiStep();
+{ambient}    }}
+"#));
+        }
+        code
+    };
     let taming_interaction = if behavior.tameable && !behavior.taming.is_empty() && deviant_interaction.is_empty() {
         let mut checks = String::new();
         for (token, chance) in &behavior.taming {
@@ -8178,7 +8227,7 @@ public final class {class_name} extends {base_class} {{
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
 {movement_ctor}{pathfinding_malus}    }}
-{movement_members}{breed_offspring}{taming_interaction}
+{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
 {deviant_interaction}
     @Override
     protected void registerGoals() {{

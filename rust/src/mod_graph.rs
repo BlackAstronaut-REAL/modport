@@ -105,6 +105,17 @@ pub struct SpawnBehavior {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SoundCue {
+    pub sound: String,
+    pub volume: f32,
+    pub pitch: f32,
+    /// Probability per trigger (per hit when `on_attack`, per tick otherwise).
+    pub chance: f32,
+    pub on_attack: bool,
+    pub requires_passenger: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EntityBehavior {
     pub tasks: Vec<AiTask>,
     /// Some ancestor was `EntityTameable` (becomes `TamableAnimal`).
@@ -116,6 +127,9 @@ pub struct EntityBehavior {
     /// (`Items.field_*`/`Blocks.field_*` token, one-in-N chance) pairs that tame the mob on right-click.
     #[serde(default)]
     pub taming: Vec<(String, u32)>,
+    /// Sounds the original played from inside its own logic (after attacks, or randomly while ticking).
+    #[serde(default)]
+    pub sound_cues: Vec<SoundCue>,
     pub living_sound: Option<String>,
     pub hurt_sound: Option<String>,
     pub death_sound: Option<String>,
@@ -842,6 +856,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         warnings: Vec::new(),
      behavior: Default::default(), };
     metadata.behavior.taming = extract_taming_rules(text);
+    metadata.behavior.sound_cues = extract_sound_cues(text);
 
     let numbers = [
         (r"\b(?:setSize|func_70105_a)\s*\(\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*,\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*\)", 0usize),
@@ -2200,10 +2215,9 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 fallback
             };
             let mut metadata = metadata;
-            if metadata.behavior.taming.is_empty() {
-                if let Some(text) = source.and_then(|path| java_texts.get(path)) {
-                    metadata.behavior.taming = extract_taming_rules(text);
-                }
+            if let Some(text) = source.and_then(|path| java_texts.get(path)) {
+                if metadata.behavior.taming.is_empty() { metadata.behavior.taming = extract_taming_rules(text); }
+                if metadata.behavior.sound_cues.is_empty() { metadata.behavior.sound_cues = extract_sound_cues(text); }
             }
             (entity_name.clone(), metadata)
         })
@@ -2840,4 +2854,52 @@ fn extract_taming_rules(text: &str) -> Vec<(String, u32)> {
         if !rules.iter().any(|(existing, _)| *existing == token) { rules.push((token, chance)); }
     }
     rules
+}
+
+/// Recover `playSoundAtEntity`/`playSound` calls made from inside mob logic: attack stings (after `attackEntityAsMob`)
+/// and random ambient sounds. Calls without a recoverable `nextInt` gate are skipped rather than guessed.
+fn extract_sound_cues(text: &str) -> Vec<SoundCue> {
+    let call_re = cached_regex(r#"func_(?:72956_a\(\s*[\w.$]+\s*,|85030_a\()\s*"([^"]+)"\s*,\s*([\d.]+)F\s*,\s*([^;]+?)\)\s*;"#).expect("sound cue regex");
+    let gate_re = cached_regex(r"nextInt\((\d+)\)\s*(==|!=)\s*\d+").expect("sound gate regex");
+    let mut cues: Vec<SoundCue> = Vec::new();
+    for caps in call_re.captures_iter(text) {
+        let whole = caps.get(0).unwrap();
+        let mut start = whole.start().saturating_sub(450);
+        while !text.is_char_boundary(start) { start += 1; }
+        let window = &text[start..whole.start()];
+        let on_attack = window.contains("func_70652_k(");
+        let after_attack = if on_attack { &window[window.rfind("func_70652_k(").unwrap_or(0)..] } else { window };
+        let Some(gate) = gate_re.captures_iter(if on_attack { after_attack } else { &window[window.len().saturating_sub(220).min(window.len())..] }).last() else {
+            if on_attack {
+                cues.push(SoundCue {
+                    sound: caps[1].to_owned(), volume: caps[2].parse().unwrap_or(1.0), pitch: cue_pitch(&caps[3]),
+                    chance: 1.0, on_attack: true, requires_passenger: false,
+                });
+            }
+            continue;
+        };
+        let n: f32 = gate[1].parse::<f32>().unwrap_or(1.0).max(1.0);
+        let gate_end = gate.get(0).map(|m| m.end()).unwrap_or(0);
+        let tail = {
+            let base = if on_attack { window.len() - after_attack.len() } else { window.len().saturating_sub(220).min(window.len()) };
+            &window[base + gate_end..]
+        };
+        let mut chance = if &gate[2] == "==" { 1.0 / n } else { (n - 1.0) / n };
+        if tail.contains("} else {") { chance = 1.0 - chance; }
+        cues.push(SoundCue {
+            sound: caps[1].to_owned(), volume: caps[2].parse().unwrap_or(1.0), pitch: cue_pitch(&caps[3]),
+            chance, on_attack, requires_passenger: window.contains("field_70153_n != null"),
+        });
+    }
+    for cue in &mut cues {
+        if cue.sound == "splash" { cue.sound = "random.splash".to_owned(); }
+    }
+    cues.retain(|cue| {
+        crate::legacy_sounds::vanilla_sound_constant(&cue.sound).is_some() || cue.sound.starts_with("orespawn:") || !cue.sound.contains('.')
+    });
+    cues
+}
+
+fn cue_pitch(expr: &str) -> f32 {
+    expr.trim().trim_end_matches(['F', 'f']).parse::<f32>().unwrap_or(1.0)
 }
