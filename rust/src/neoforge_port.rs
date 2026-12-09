@@ -12673,7 +12673,7 @@ mod tests {
         };
         entity.behavior.render_scale = Some(3.0);
         let generated = generate_entity_renderers_java(
-            "com.example", "example", temp.path(), &[entity], &[], &[], &[]
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[]
         );
         assert!(generated.contains("poseStack.scale(3F, 3F, 3F)"));
     }
@@ -12730,7 +12730,7 @@ mod tests {
          behavior: Default::default(), }];
 
         let generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[], &[]
         );
 
         assert!(generated.contains("package com.example.converted.client;"));
@@ -12742,7 +12742,7 @@ mod tests {
         let mut cow_entity = entities[0].clone();
         cow_entity.behavior.vanilla_model = Some("ModelCow".to_owned());
         let cow_generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[], &[]
         );
         assert!(cow_generated.contains(
             "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel<ConvertedEntityRubyBeast>>(context"
@@ -12752,7 +12752,7 @@ mod tests {
         let mut spider_entity = entities[0].clone();
         spider_entity.behavior.vanilla_model = Some("ModelSpider".to_owned());
         let spider_generated = generate_entity_renderers_java(
-            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[]
+            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[], &[]
         );
         assert!(spider_generated.contains(
             "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel<ConvertedEntityRubyBeast>>(context"
@@ -15463,3 +15463,88 @@ mod legacy_mob_attack_event_regression_tests {
     }
 }
 
+
+
+#[cfg(test)]
+mod native_projectile_visual_tests {
+    use super::*;
+
+    fn fixture_projectile(class_name: &str, is_arrow: bool) -> ProjectileRecord {
+        ProjectileRecord {
+            id: "visual_test_projectile".to_owned(),
+            class_name: class_name.to_owned(),
+            source_path: format!("{class_name}.java"),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow,
+            impact: None,
+        }
+    }
+
+    #[test]
+    fn arrow_projectiles_use_abstract_arrow_and_vanilla_arrow_renderer() {
+        let projectile = fixture_projectile("EntityCustomArrow", true);
+        let entity = generate_projectile_java("com.example", &projectile);
+        assert!(entity.contains("extends AbstractArrow"));
+        assert!(entity.contains("super(entityType, shooter, level, ItemStack.EMPTY, ItemStack.EMPTY)"));
+        assert!(!entity.contains("getDefaultItem()"));
+
+        let renderers = generate_entity_renderers_java(
+            "com.example",
+            "example",
+            Path::new("."),
+            &[],
+            &[projectile],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(renderers.contains("new ArrowRenderer<ConvertedProjectileEntityCustomArrow>"));
+        assert!(renderers.contains("textures/entity/projectiles/arrow.png"));
+        assert!(!renderers.contains("ThrownItemRenderer<ConvertedProjectileEntityCustomArrow>"));
+    }
+
+    #[test]
+    fn generic_unlinked_throwables_do_not_silently_look_like_snowballs() {
+        let projectile = fixture_projectile("EntityMysteryProjectile", false);
+        let entity = generate_projectile_java("com.example", &projectile);
+        assert!(entity.contains("return Items.ENDER_PEARL;"));
+        assert!(!entity.contains("return Items.SNOWBALL;"));
+    }
+
+    #[test]
+    fn renderer_backed_custom_projectiles_use_their_mesh_and_texture() {
+        let projectile = fixture_projectile("EntityCustomBolt", false);
+        let model = NativeProjectileModelSource {
+            registry_name: projectile.id.clone(),
+            generated_class: "ConvertedProjectileEntityCustomBoltModel".to_owned(),
+            texture_path: "textures/entity/projectiles/custom_bolt.png".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let renderers = generate_entity_renderers_java(
+            "com.example",
+            "example",
+            Path::new("."),
+            &[],
+            &[projectile],
+            &[],
+            &[model],
+            &[],
+        );
+        assert!(renderers.contains("ConvertedProjectileEntityCustomBoltModel.LAYER_LOCATION"));
+        assert!(renderers.contains("this.model.renderToBuffer"));
+        assert!(renderers.contains("custom_bolt.png"));
+        assert!(!renderers.contains("ThrownItemRenderer<ConvertedProjectileEntityCustomBolt>"));
+    }
+
+    #[test]
+    fn projectile_sprite_fallback_builds_crossed_three_dimensional_planes() {
+        let model = native_projectile_sprite_model("ProjectileSprite", 32, 16);
+        assert_eq!(model.parts.len(), 2);
+        assert_eq!(model.texture_width, 32);
+        assert_eq!(model.texture_height, 16);
+        assert!(model.cube_count() >= 2);
+    }
+}
