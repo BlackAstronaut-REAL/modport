@@ -64,6 +64,8 @@ pub struct LegacyMutationAttackBehavior {
     pub entity_class: String,
     pub divisor_base: f64,
     pub divisor_per_mutation: f64,
+    #[serde(default)]
+    pub deals_true_damage: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -300,27 +302,50 @@ fn supermutation_ai_behavior(
     })
 }
 
+fn parse_target_max_health_fraction(expression: &str) -> Option<(f64, f64)> {
+    let fraction = Regex::new(
+        r"(?is)\b(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*\((.*)\)\s*$"
+    ).ok()?;
+    let inner = fraction.captures(expression)?.get(1)?.as_str();
+    parse_linear_mutation_expression(inner)
+}
+
 fn source_mutation_attack_behavior(entity_class: &str, source: &str) -> Option<LegacyMutationAttackBehavior> {
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let max_health_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let true_damage_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
     for name in ["func_70652_k", "attackEntityAsMob", "doHurtTarget", "hitEntity", "hit"] {
         for body in method_bodies(source, name) {
-            for matched in damage_call.find_iter(&body) {
-                let open = matched.end().checked_sub(1)?;
+            let mut calls = max_health_call.find_iter(&body)
+                .map(|matched| (matched.start(), matched.end(), false))
+                .chain(true_damage_call.find_iter(&body)
+                    .map(|matched| (matched.start(), matched.end(), true)))
+                .collect::<Vec<_>>();
+            calls.sort_by_key(|call| call.0);
+            for (_, end, deals_true_damage) in calls {
+                let open = end.checked_sub(1)?;
                 let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
                 let arguments = crate::source::java::split_top_level(&arguments, ',');
                 let expression = arguments.get(2)?.trim();
-                let (base, per_mutation) = parse_linear_mutation_expression(expression)?;
+                let parsed = if deals_true_damage {
+                    parse_target_max_health_fraction(expression)
+                } else {
+                    parse_linear_mutation_expression(expression).or_else(|| {
+                        expression.trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+                            .trim().parse::<f64>().ok().map(|base| (base, 0.0))
+                    })
+                };
+                let (base, per_mutation) = parsed?;
                 return Some(LegacyMutationAttackBehavior {
                     entity_class: entity_class.to_owned(),
                     divisor_base: base,
                     divisor_per_mutation: per_mutation,
+                    deals_true_damage,
                 });
             }
         }
     }
     None
 }
-
 fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f64> {
     match instruction.opcode {
         0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f64),
@@ -376,13 +401,43 @@ fn compiled_mutation_attack_behavior(
     for method in &class.methods {
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+
+        let true_damage_index = instructions.iter().enumerate().find_map(|(index, instruction)| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) { return None; }
+            let reference = u16::from_be_bytes([
+                *instruction.operands.first()?, *instruction.operands.get(1)?
+            ]);
+            class.member_reference(reference)
+                .is_some_and(|(_, name, _)| name == "dealTrueDamage")
+                .then_some(index)
+        });
+        if let Some(damage_index) = true_damage_index {
+            let reads_max_health = instructions[..damage_index].iter().any(|instruction| {
+                if !matches!(instruction.opcode, 0xb6..=0xb9) { return false; }
+                let Some(bytes) = instruction.operands.get(0..2) else { return false; };
+                class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                    .is_some_and(|(_, name, _)| name == "getMaxHealth" || name == "func_110138_aP")
+            });
+            if reads_max_health {
+                if let Some((base, per_mutation)) =
+                    compiled_linear_mutation_expression(class, &instructions, damage_index)
+                {
+                    return Some(LegacyMutationAttackBehavior {
+                        entity_class: entity_class.to_owned(),
+                        divisor_base: base,
+                        divisor_per_mutation: per_mutation,
+                        deals_true_damage: true,
+                    });
+                }
+            }
+        }
+
         let mutation_index = instructions.iter().position(|instruction| {
             matches!(instruction.opcode, 0xb6..=0xb9)
                 && u16::from_be_bytes([
                     *instruction.operands.first().unwrap_or(&0),
                     *instruction.operands.get(1).unwrap_or(&0)
                 ])
-                .checked_sub(0)
                 .and_then(|index| class.member_reference(index))
                 .is_some_and(|(_, name, _)| name == "getMutation")
         });
@@ -411,11 +466,11 @@ fn compiled_mutation_attack_behavior(
             entity_class: entity_class.to_owned(),
             divisor_base: base as f64,
             divisor_per_mutation: per_mutation,
+            deals_true_damage: false,
         });
     }
     None
 }
-
 fn simple_class_name(name: &str) -> &str {
     name.rsplit(['/', '.', '$']).next().unwrap_or(name)
 }
@@ -1280,6 +1335,64 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn recovers_mutation_scaled_true_damage_from_target_max_health() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityDeviantMob.java"),
+            "class EntityDeviantMob extends EntityMob {}").unwrap();
+        fs::write(temp.path().join("EntityDeviantHusk.java"), r#"
+            class EntityDeviantHusk extends EntityDeviantMob {
+                public boolean func_70652_k(Entity target) {
+                    boolean hit = super.func_70652_k(target);
+                    IMaxAttack.dealTrueDamage(this, this.func_70638_az(),
+                        this.func_70638_az().func_110138_aP()
+                            * (0.5F + 0.2F * (float)this.getMutation()));
+                    return hit;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemSupermutationRod.java"),
+            "class ItemSupermutationRod extends Item { boolean onLeftClickEntity() { this.superMutateCreature(); return true; } }"
+        ).unwrap();
+        let equipment = vec![equipment("ItemSupermutationRod", "supermutationrod", "")];
+        let entities = vec![entity("EntityDeviantHusk", "deviant_husk", "EntityDeviantMob")];
+        let report = scan_legacy_mob_interactions(
+            &[temp.path().to_path_buf()], &equipment, &BTreeMap::new(), &entities
+        );
+        assert_eq!(report.mutation_attacks.len(), 1);
+        let attack = &report.mutation_attacks[0];
+        assert!(attack.deals_true_damage);
+        assert_eq!(attack.divisor_base, 0.5);
+        assert_eq!(attack.divisor_per_mutation, 0.2);
+    }
+
+    #[test]
+    fn recovers_constant_max_health_attacks_on_deviants() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityDeviantMob.java"),
+            "class EntityDeviantMob extends EntityMob {}").unwrap();
+        fs::write(temp.path().join("EntityDeviantGolem.java"), r#"
+            class EntityDeviantGolem extends EntityDeviantMob {
+                public boolean func_70652_k(Entity target) {
+                    IMaxAttack.dealMaxHealth(this, target, 2);
+                    return true;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ItemSupermutationRod.java"),
+            "class ItemSupermutationRod extends Item { boolean onLeftClickEntity() { this.superMutateCreature(); return true; } }"
+        ).unwrap();
+        let equipment = vec![equipment("ItemSupermutationRod", "supermutationrod", "")];
+        let entities = vec![entity("EntityDeviantGolem", "deviant_golem", "EntityDeviantMob")];
+        let report = scan_legacy_mob_interactions(
+            &[temp.path().to_path_buf()], &equipment, &BTreeMap::new(), &entities
+        );
+        assert_eq!(report.mutation_attacks.len(), 1);
+        assert!(!report.mutation_attacks[0].deals_true_damage);
+        assert_eq!(report.mutation_attacks[0].divisor_base, 2.0);
+        assert_eq!(report.mutation_attacks[0].divisor_per_mutation, 0.0);
+    }
 
     #[test]
     fn parses_leading_decimal_supermutation_ai_expressions() {
