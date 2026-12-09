@@ -7780,7 +7780,7 @@ fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
     }).collect::<Vec<_>>().join("");
     let default_item = items.first().map(|id| {
         format!("ModItems.{}.get()", java_field_name(id, "ITEM"))
-    }).unwrap_or_else(|| "Items.SNOWBALL".to_owned());
+    }).unwrap_or_else(|| if projectile.is_arrow { "Items.ARROW".to_owned() } else { "Items.ENDER_PEARL".to_owned() });
 
     let tag = java_string_literal(&profile.item_lock_tag);
     let save_essence = profile.essence_tag.as_deref().map(|key| {
@@ -8073,7 +8073,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         String::new()
     };
     let projectile_base_imports = if projectile.is_arrow {
-        "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\n"
+        "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\n"
     } else {
         "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
     };
@@ -8084,7 +8084,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     }}
 
     public {class_name}(EntityType<? extends {class_name}> entityType, LivingEntity shooter, Level level) {{
-        super(entityType, shooter, level, ItemStack.EMPTY, ItemStack.EMPTY);
+        super(entityType, shooter, level, new ItemStack(Items.ARROW), ItemStack.EMPTY);
     }}
 "#)
     } else {
@@ -8112,7 +8112,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         }
         if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
             imports.push_str(&format!("import {package}.registry.ModItems;\n"));
-            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.phys.Vec3;\n");
+            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\nimport net.minecraft.world.phys.Vec3;\n");
         }
         imports
     } else {
@@ -15490,7 +15490,7 @@ mod native_projectile_visual_tests {
         let projectile = fixture_projectile("EntityCustomArrow", true);
         let entity = generate_projectile_java("com.example", &projectile);
         assert!(entity.contains("extends AbstractArrow"));
-        assert!(entity.contains("super(entityType, shooter, level, ItemStack.EMPTY, ItemStack.EMPTY)"));
+        assert!(entity.contains("new ItemStack(Items.ARROW), ItemStack.EMPTY"));
         assert!(!entity.contains("getDefaultItem()"));
 
         let renderers = generate_entity_renderers_java(
