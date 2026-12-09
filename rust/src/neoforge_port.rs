@@ -11330,7 +11330,7 @@ fn write_one_mode_item_model(
 
     // Keep this fallback for source-backed mode switches that only change a
     // texture and do not ship their own legacy model overrides.
-    if legacy_predicate_count == 0 && mode_count >= 2 {
+    if legacy_predicate_counts.is_empty() && mode_count >= 2 {
         let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
         let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
             .and_then(Value::as_str).map(str::to_owned);
