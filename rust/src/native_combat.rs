@@ -28,6 +28,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub max_health_attack_items: Vec<NativeMaxHealthAttackItemRule>,
     #[serde(default)]
+    pub melee_true_damage_items: Vec<NativeMeleeTrueDamageRule>,
+    #[serde(default)]
     pub hotbar_damage_charge_items: Vec<NativeHotbarDamageChargeRule>,
     #[serde(default)]
     pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
@@ -141,6 +143,22 @@ pub struct NativeMaxHealthAttackItemRule {
     pub required_stack_boolean_tag: Option<String>,
     #[serde(default)]
     pub mode_toggle_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct NativeMeleeTrueDamageRule {
+    pub registry_name: String,
+    pub max_health_multiplier: f32,
+    #[serde(default)]
+    pub damage_classes: Vec<String>,
+    #[serde(default)]
+    pub lifesteal_on_hit: bool,
+    #[serde(default)]
+    pub cleanse_negative_effects_on_kill: bool,
+    #[serde(default)]
+    pub reduce_negative_effect_amplifiers: bool,
+    #[serde(default)]
+    pub heal_to_full_on_kill: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -580,6 +598,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                melee_true_damage_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
             right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
@@ -613,6 +632,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
@@ -885,6 +905,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
@@ -912,6 +933,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
@@ -1797,6 +1819,120 @@ fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
         return Some((divisor, multiplier));
     }
     None
+}
+
+fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<String>)> {
+    let call = Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(").ok()?;
+    let multiplied = Regex::new(
+        r"(?is)(?:getMaxHealth|func_110138_aP)\\s*\\(\\s*\\)\\s*\\*\\s*([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
+    ).ok()?;
+    let divided = Regex::new(
+        r"(?is)(?:getMaxHealth|func_110138_aP)\\s*\\(\\s*\\)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
+    ).ok()?;
+    for matched in call.find_iter(body) {
+        let open = matched.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(amount) = arguments.get(2) else { continue; };
+        let amount = amount.trim();
+        let multiplier = multiplied.captures(amount)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .or_else(|| divided.captures(amount)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| *value > 0.0)
+                .map(|value| 1.0 / value))
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 8.0);
+        let Some(multiplier) = multiplier else { continue; };
+        let mut classes = Vec::new();
+        if let Some(expression) = arguments.get(3) {
+            let strings = Regex::new(r#""([^"]+)""#).ok()?;
+            for capture in strings.captures_iter(expression) {
+                let Some(value) = capture.get(1).map(|value| value.as_str().trim()) else { continue; };
+                if value.is_empty() || value.len() > 64
+                    || !value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':'))
+                { continue; }
+                if !classes.iter().any(|existing| existing == value) {
+                    classes.push(value.to_owned());
+                }
+            }
+        }
+        return Some((multiplier, classes));
+    }
+    None
+}
+
+fn source_kill_reward_method(source: &str, hit_body: &str) -> Option<String> {
+    if !hit_body.contains("wasTargetKilled") { return None; }
+    let call = Regex::new(
+        r"(?is)(?:this\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\)"
+    ).ok()?;
+    let methods = source_method_bodies(source);
+    for capture in call.captures_iter(hit_body) {
+        let method = capture.get(1)?.as_str();
+        if method.to_ascii_lowercase().contains("kill")
+            && methods.iter().any(|(name, _)| name == method)
+        {
+            return Some(method.to_owned());
+        }
+    }
+    None
+}
+
+/// Discover source-driven percentage true-damage melee hooks and their follow-up
+/// lifesteal / kill-reward behavior without depending on specific item identifiers.
+pub fn discover_melee_true_damage_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeMeleeTrueDamageRule> {
+    let mut rules = Vec::new();
+    for item in items {
+        if item.source_text.trim().is_empty() { continue; }
+        let variant = crate::native_lore::filter_legacy_registry_variant(
+            &item.source_text, &item.registry_name
+        ).unwrap_or_else(|| item.source_text.clone());
+        let source = crate::source::java::strip_java_comments(&variant);
+        let methods = source_method_bodies(&source);
+        for (_name, hit_body) in methods.iter().filter(|(name, _)| is_legacy_hit_hook(name)) {
+            if !hit_body.contains("dealTrueDamage") || !hit_body.contains("wasTargetKilled") { continue; }
+            let Some((max_health_multiplier, damage_classes)) =
+                source_true_damage_max_health_parameters(hit_body) else { continue; };
+            let has_lifesteal = Regex::new(
+                r"(?is)(?:heal|func_70691_i)\\s*\\(\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\)"
+            ).is_ok_and(|pattern| pattern.is_match(hit_body)) && hit_body.contains("getDamageDealt");
+            let reward_method = source_kill_reward_method(&source, hit_body);
+            let reward_body = reward_method.as_ref().and_then(|method| {
+                methods.iter().find(|(name, _)| name == method).map(|(_, body)| body.as_str())
+            }).unwrap_or("");
+            let cleanse_negative_effects_on_kill = reward_body.contains("removeAllEffects")
+                || reward_body.contains("func_70674_bp")
+                || reward_body.contains("removePotionEffect");
+            let reduce_negative_effect_amplifiers = reward_body.contains("negativeLostEffect")
+                || reward_body.contains("isBadEffect")
+                || reward_body.contains("level - 1")
+                || reward_body.contains("level-1");
+            let heal_to_full_on_kill = Regex::new(
+                r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\\s*\\([^;]*(?:getMaxHealth|func_110138_aP)\\s*\\("
+            ).is_ok_and(|pattern| pattern.is_match(reward_body));
+            if reward_method.is_none()
+                || (!has_lifesteal && !cleanse_negative_effects_on_kill && !heal_to_full_on_kill)
+            { continue; }
+            rules.push(NativeMeleeTrueDamageRule {
+                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                    .trim().to_ascii_lowercase(),
+                max_health_multiplier,
+                damage_classes,
+                lifesteal_on_hit: has_lifesteal,
+                cleanse_negative_effects_on_kill,
+                reduce_negative_effect_amplifiers,
+                heal_to_full_on_kill,
+            });
+            break;
+        }
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
 }
 
 fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
@@ -5321,6 +5457,123 @@ public final class MeleeMaxHealthAbility {{
     )
 }
 
+pub fn generate_melee_true_damage_ability_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeMeleeTrueDamageRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let classes = rule.damage_classes.iter().map(|value| java_string_literal(value))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}F, List.of({}), {}, {}, {}, {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name),
+            java_float_literal(rule.max_health_multiplier).trim_end_matches('F'),
+            classes,
+            rule.lifesteal_on_hit,
+            rule.cleanse_negative_effects_on_kill,
+            rule.reduce_negative_effect_amplifiers,
+            rule.heal_to_full_on_kill
+        )
+    }).collect::<Vec<_>>().join(",\\n");
+    format!(r#"package {package}.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+
+/** Source-recovered true-damage, lifesteal, and kill-reward melee effects. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class MeleeTrueDamageAbility {{
+    private static final String ACTIVE_KEY = "modport_melee_true_damage_active";
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, float maxHealthMultiplier,
+        List<String> damageClasses, boolean lifesteal, boolean cleanseNegativeEffects,
+        boolean reduceNegativeAmplifiers, boolean healToFullOnKill) {{}}
+
+    private MeleeTrueDamageAbility() {{}}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return null;
+        for (Rule rule : RULES) if (id.equals(rule.item())) return rule;
+        return null;
+    }}
+
+    @SubscribeEvent
+    public static void onLivingDamage(LivingDamageEvent.Post event) {{
+        if (event.getNewDamage() <= 0.0F) return;
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide || target.getPersistentData().getBoolean(ACTIVE_KEY)) return;
+        Entity source = event.getSource().getEntity();
+        if (!(source instanceof Player attacker)) return;
+        Rule rule = matchingRule(attacker.getMainHandItem());
+        if (rule == null) return;
+
+        target.getPersistentData().putBoolean(ACTIVE_KEY, true);
+        try {{
+            DamageResult result = CombatDamage.dealTrueDamage(
+                attacker, target, target.getMaxHealth() * rule.maxHealthMultiplier(),
+                rule.damageClasses()
+            );
+            if (result.wasTargetKilled()) {{
+                grantKillReward(attacker, rule);
+            }} else if (result.didSuccessfulHit() && rule.lifesteal()) {{
+                attacker.heal(result.getDamageDealt());
+            }}
+        }} finally {{
+            target.getPersistentData().remove(ACTIVE_KEY);
+        }}
+    }}
+
+    private static void grantKillReward(Player player, Rule rule) {{
+        if (rule.cleanseNegativeEffects() || rule.reduceNegativeAmplifiers()) {{
+            List<MobEffectInstance> retained = new ArrayList<>();
+            for (MobEffectInstance effect : player.getActiveEffects()) {{
+                boolean harmful = !effect.getEffect().value().isBeneficial();
+                if (!harmful || !rule.cleanseNegativeEffects()) {{
+                    retained.add(new MobEffectInstance(effect));
+                    continue;
+                }}
+                if (rule.reduceNegativeAmplifiers()) {{
+                    int amplifier = effect.getAmplifier() - 1;
+                    if (amplifier >= 0) {{
+                        retained.add(new MobEffectInstance(
+                            effect.getEffect(), effect.getDuration(), amplifier,
+                            effect.isAmbient(), effect.isVisible(), effect.showIcon()
+                        ));
+                    }}
+                }}
+            }}
+            player.removeAllEffects();
+            for (MobEffectInstance effect : retained) player.addEffect(effect);
+        }}
+        if (rule.healToFullOnKill()) player.setHealth(player.getMaxHealth());
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed true-damage melee rewards were identified.".to_owned()
+        } else {
+            entries
+        }
+    )
+}
+
 fn native_combat_item_field_name(value: &str) -> String {
     let registry_path = value.rsplit(':').next().unwrap_or(value);
     let mut name = String::new();
@@ -5471,6 +5724,13 @@ pub fn write_native_combat(
         generate_melee_max_health_ability_java(package, mod_id, &plan.max_health_attack_items),
     )?;
 
+    if !plan.melee_true_damage_items.is_empty() {
+        fs::write(
+            java_root.join("MeleeTrueDamageAbility.java"),
+            generate_melee_true_damage_ability_java(package, mod_id, &plan.melee_true_damage_items),
+        )?;
+    }
+
     if !plan.biome_damage_classes.is_empty() {
         fs::write(
             java_root.join("DamagePolicyBootstrap.java"),
@@ -5492,6 +5752,9 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.melee_true_damage_items.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
+    }
     if !plan.mining_bonus_drops.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MiningBonusDrops.java", package.replace('.', "/")));
     }
@@ -6633,6 +6896,7 @@ mod tests {
                 equipment_reduction: None,
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
+                melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
@@ -7793,6 +8057,50 @@ mod tests {
         assert!(rules[0].health_exchange);
         assert!(rules[0].health_exchange_target_players_only);
         assert_eq!(rules[0].hit_return_value, Some(true));
+    }
+
+    #[test]
+    fn discovers_avenger_style_true_damage_lifesteal_and_kill_reward() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:avenger".to_owned(),
+            class_name: "ItemAvenger".to_owned(),
+            source_text: r#"
+                class ItemAvenger extends ItemSword implements IMaxAttack {
+                    public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        CustomDamageResult dr = IMaxAttack.dealTrueDamage(
+                            attacker, target, target.getMaxHealth() * 0.5F, Arrays.asList("Aquatic")
+                        );
+                        float damageDealt = dr.getDamageDealt();
+                        if (dr.wasTargetKilled()) {
+                            this.killReward(attacker);
+                        } else if (dr.didSuccessfulHit()) {
+                            attacker.heal(damageDealt);
+                        }
+                        return true;
+                    }
+                    private void killReward(EntityLivingBase player) {
+                        player.removeAllEffects();
+                        player.heal(player.getMaxHealth());
+                    }
+                }
+            "#.to_owned(),
+        };
+        let rules = discover_melee_true_damage_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "avenger");
+        assert!((rules[0].max_health_multiplier - 0.5).abs() < 0.0001);
+        assert_eq!(rules[0].damage_classes, vec!["Aquatic"]);
+        assert!(rules[0].lifesteal_on_hit);
+        assert!(rules[0].cleanse_negative_effects_on_kill);
+        assert!(rules[0].heal_to_full_on_kill);
+
+        let java = generate_melee_true_damage_ability_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("LivingDamageEvent.Post"));
+        assert!(java.contains("target.getMaxHealth() * rule.maxHealthMultiplier()"));
+        assert!(java.contains("List.of(\"Aquatic\")"));
+        assert!(java.contains("attacker.heal(result.getDamageDealt())"));
+        assert!(java.contains("player.removeAllEffects()"));
+        assert!(java.contains("player.setHealth(player.getMaxHealth())"));
     }
 
     #[test]
