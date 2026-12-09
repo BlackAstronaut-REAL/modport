@@ -64,7 +64,6 @@ pub struct LegacyMutationAttackBehavior {
     pub entity_class: String,
     pub divisor_base: f64,
     pub divisor_per_mutation: f64,
-    #[serde(default)]
     pub deals_true_damage: bool,
 }
 
@@ -346,6 +345,7 @@ fn source_mutation_attack_behavior(entity_class: &str, source: &str) -> Option<L
     }
     None
 }
+
 fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f64> {
     match instruction.opcode {
         0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f64),
@@ -472,6 +472,7 @@ fn compiled_mutation_attack_behavior(
     }
     None
 }
+
 fn simple_class_name(name: &str) -> &str {
     name.rsplit(['/', '.', '$']).next().unwrap_or(name)
 }
@@ -1335,8 +1336,6 @@ mod tests {
         assert_eq!(report.mutation_attacks[0].divisor_per_mutation, -1.0);
     }
 
-
-
     #[test]
     fn recovers_mutation_scaled_true_damage_from_target_max_health() {
         let temp = tempdir().unwrap();
@@ -1443,6 +1442,4 @@ mod tests {
             Some((0.35, 0.07))
         );
     }
-
-
 }
