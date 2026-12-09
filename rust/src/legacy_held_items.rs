@@ -763,7 +763,7 @@ fn dynamic_lore_state_pair(lore: &[String]) -> Option<(usize, usize)> {
         for (inactive_index, inactive_state, inactive_line) in &states {
             if *inactive_state || active_index == inactive_index { continue; }
             let shares_topic = TOPICS.iter().any(|topic| {
-                active_line.contains(topic) && inactive_line.contains(topic)
+                active_line.contains(*topic) && inactive_line.contains(*topic)
             });
             if shares_topic {
                 return Some((*active_index, *inactive_index));
