@@ -8977,7 +8977,7 @@ fn collect_native_projectile_models(
                 Err(error) => {
                     warnings.push(format!(
                         "Projectile model '{}' for '{}' could not be parsed: {error:#}",
-                        model_class, projectile.registry_name
+                        model_class, projectile.class_name
                     ));
                     continue;
                 }
@@ -8991,7 +8991,7 @@ fn collect_native_projectile_models(
             if !model_class.is_empty() {
                 warnings.push(format!(
                     "Projectile renderer model '{}' for '{}' was not found and no texture was resolved.",
-                    model_class, projectile.registry_name
+                    model_class, projectile.class_name
                 ));
             }
             continue;
@@ -9010,13 +9010,13 @@ fn collect_native_projectile_models(
             Err(error) => {
                 warnings.push(format!(
                     "Projectile model '{}' for '{}' could not be emitted for NeoForge: {error:#}",
-                    model_class, projectile.registry_name
+                    model_class, projectile.class_name
                 ));
                 continue;
             }
         };
 
-        let file_stem = normalized_id(&projectile.registry_name)
+        let file_stem = normalized_id(&projectile.class_name)
             .replace('/', "_").replace('-', "_");
         let texture_relative = format!("textures/entity/projectiles/{file_stem}.png");
         let target_texture = resources_root.join("assets").join(mod_id).join(&texture_relative);
@@ -9030,10 +9030,13 @@ fn collect_native_projectile_models(
                 fs::copy(&source_meta, PathBuf::from(format!("{}.mcmeta", target_texture.to_string_lossy())))?;
             }
         } else {
-            write_projectile_placeholder_texture(&target_texture)?;
+            if let Err(error) = write_projectile_placeholder_texture(&target_texture) {
+                warnings.push(format!("Could not write a placeholder projectile texture for '{}': {error}", projectile.class_name));
+                continue;
+            }
             warnings.push(format!(
                 "Projectile model '{}' for '{}' has no texture mapping; a checker texture was written so the recovered geometry remains visible.",
-                model_class, projectile.registry_name
+                model_class, projectile.class_name
             ));
         }
         output.push(NativeProjectileModelSource {
