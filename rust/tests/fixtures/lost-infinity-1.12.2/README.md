@@ -18,6 +18,7 @@ This checked-in fixture intentionally retains a representative subset rather tha
 - Forge metadata and manifest
 - Registration entry points for blocks, items, entities, armor, and dimensions
 - Basic and special blocks, tile entities, weapons/tools/armor
+- Infinity Trident and Infinity Trident MK2 item/projectile bytecode for compiled-only projectile, hit-damage, and returning-weapon regressions
 - Entity bases and boss entities, entity renderers, projectiles
 - Network packet registration
 - Dimension/biome generation

@@ -397,6 +397,7 @@ struct ProjectileRecord {
     source_path: String,
     bound_item: Option<String>,
     bound_items: Vec<String>,
+    primary_bound_items: Vec<String>,
     impact: Option<ProjectileImpactProfile>,
 }
 
@@ -1695,14 +1696,17 @@ pub fn port_to_neoforge(
     // that would conflict with their specialized constructor.
     let launchable_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
     let mut native_projectile_records = collect_native_projectiles(
-        &projectile_sources, &equipment, &launchable_item_ids, &projectile_effect_registry_names
+        &projectile_sources, &equipment, &launchable_item_ids,
+        &projectile_effect_registry_names, &graph.class_files
     );
     for projectile in &mut native_projectile_records {
         projectile.source_path = prepared.display_source_path(&projectile.source_path);
     }
     for item in &mut item_records {
         item.projectile_entity = native_projectile_records.iter()
-            .find(|projectile| projectile.bound_items.iter().any(|item_id| item_id == &item.id))
+            .find(|projectile| projectile.primary_bound_items.iter().any(|item_id| item_id == &item.id))
+            .or_else(|| native_projectile_records.iter()
+                .find(|projectile| projectile.bound_items.iter().any(|item_id| item_id == &item.id)))
             .map(|projectile| projectile.id.clone())
             // Only the empty critter cage is thrown; caged items release their mob when used on a block.
             .filter(|_| !(item.class_name == "CritterCage" && !item.id.ends_with("cageempty")));
@@ -6949,14 +6953,389 @@ fn armor_item_type(part: &str) -> &'static str {
     }
 }
 
+
+fn compiled_instruction_number(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<f64> {
+    use crate::bytecode::ConstantValue;
+    match instruction.opcode {
+        0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f64),
+        0x09..=0x0a => Some((instruction.opcode - 0x09) as f64),
+        0x0b..=0x0d => Some((instruction.opcode - 0x0b) as f64),
+        0x0e..=0x0f => Some((instruction.opcode - 0x0e) as f64),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as f64),
+        0x11 if instruction.operands.len() >= 2 => Some(
+            i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as f64
+        ),
+        0x12..=0x14 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([
+                    *instruction.operands.first()?,
+                    *instruction.operands.get(1)?,
+                ])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value as f64),
+                ConstantValue::Float(value) => Some(value as f64),
+                ConstantValue::Long(value) => Some(value as f64),
+                ConstantValue::Double(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_instruction_float(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<f32> {
+    use crate::bytecode::ConstantValue;
+    match instruction.opcode {
+        0x0b..=0x0d => Some((instruction.opcode - 0x0b) as f32),
+        0x12..=0x14 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([
+                    *instruction.operands.first()?,
+                    *instruction.operands.get(1)?,
+                ])
+            };
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value),
+                ConstantValue::Double(value) => Some(value as f32),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_instruction_string(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    if !matches!(instruction.opcode, 0x12 | 0x13) {
+        return None;
+    }
+    let index = if instruction.opcode == 0x12 {
+        *instruction.operands.first()? as u16
+    } else {
+        u16::from_be_bytes([
+            *instruction.operands.first()?,
+            *instruction.operands.get(1)?,
+        ])
+    };
+    match class.constant(index)? {
+        crate::bytecode::ConstantValue::String(value) => Some(value),
+        _ => class.string_constant(index).map(str::to_owned),
+    }
+}
+
+fn compiled_instruction_member(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<(String, String, String)> {
+    if !(0xb2..=0xb9).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+        return None;
+    }
+    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+    class.member_reference(index)
+}
+
+fn compiled_class_path<'a>(
+    class_files: &'a BTreeMap<String, PathBuf>,
+    class_name: &str,
+) -> Option<&'a PathBuf> {
+    let simple = class_name.rsplit(['/', '.']).next().unwrap_or(class_name);
+    class_files.get(simple).or_else(|| {
+        class_files.iter()
+            .find(|(name, _)| name.rsplit(['/', '.']).next() == Some(simple))
+            .map(|(_, path)| path)
+    })
+}
+
+fn compiled_item_projectile_use_offset(
+    item_class_path: &Path,
+    projectile_class: &str,
+) -> Option<usize> {
+    let bytes = fs::read(item_class_path).ok()?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+    let wanted = projectile_class.rsplit(['/', '.']).next().unwrap_or(projectile_class);
+    let method = class.methods.iter().find(|method| {
+        matches!(
+            method.name.as_str(),
+            "func_77659_a" | "onItemRightClick" | "use" | "useItem"
+        )
+    })?;
+    let code = method.code.as_ref()?;
+    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
+    instructions.iter().find_map(|instruction| {
+        if instruction.opcode != 0xbb || instruction.operands.len() < 2 {
+            return None;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let name = class.class_name(index)?;
+        (name.rsplit('/').next() == Some(wanted)).then_some(instruction.offset)
+    })
+}
+
+fn compiled_projectile_return_profile(
+    class: &crate::bytecode::ClassFile,
+) -> Option<ProjectileReturnProfile> {
+    let field_names = class.fields.iter()
+        .map(|field| (field.name.as_str(), field.descriptor.as_str()))
+        .collect::<BTreeSet<_>>();
+    if !field_names.iter().any(|(name, descriptor)| *name == "speed" && *descriptor == "D") {
+        return None;
+    }
+    if !field_names.iter().any(|(name, descriptor)| *name == "rebound" && *descriptor == "Z")
+        || !field_names.iter().any(|(name, descriptor)| *name == "returned" && *descriptor == "Z")
+    {
+        return None;
+    }
+
+    let tick = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70071_h_" | "tick")
+    })?;
+    let tick_code = tick.code.as_ref()?;
+    let tick_instructions = crate::bytecode::decode_instructions(&tick_code.code).ok()?;
+    let tick_refs = tick_instructions.iter()
+        .filter_map(|instruction| compiled_instruction_member(class, instruction))
+        .collect::<Vec<_>>();
+    let returns_to_owner = tick_refs.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_85052_h" | "getOwner" | "getThrower")
+    });
+    let restores_inventory = tick_refs.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_70441_a" | "addItemStackToInventory" | "add")
+    });
+    let writes_stack_data = tick_refs.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger")
+    });
+    let item_lock_tag = tick_instructions.iter()
+        .filter_map(|instruction| compiled_instruction_string(class, instruction))
+        .find(|value| value == "empty_data")?;
+    if !returns_to_owner || !restores_inventory || !writes_stack_data || item_lock_tag != "empty_data" {
+        return None;
+    }
+
+    let return_distance = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (_, name, _) = compiled_instruction_member(class, instruction)?;
+        if !matches!(name.as_str(), "func_72433_c" | "length") { return None; }
+        tick_instructions.iter().skip(index + 1).take(8)
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .filter(|value| value.is_finite() && *value > 0.1 && *value <= 32.0)
+            .map(|value| value as f32)
+    })?;
+
+    let mut initial_speed = None;
+    for constructor in class.methods.iter().filter(|method| method.name == "<init>") {
+        let Some(code) = constructor.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((owner, name, _)) = compiled_instruction_member(class, instruction) else { continue; };
+            if instruction.opcode != 0xb5 || name != "speed"
+                || owner.rsplit('/').next() != class.this_name().and_then(|value| value.rsplit('/').next())
+            {
+                continue;
+            }
+            initial_speed = instructions[..index].iter().rev().take(6)
+                .find_map(|candidate| compiled_instruction_number(class, candidate))
+                .map(|value| value as f32)
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0);
+            if initial_speed.is_some() { break; }
+        }
+        if initial_speed.is_some() { break; }
+    }
+    let initial_speed = initial_speed?;
+
+    let maximum_speed = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (owner, name, _) = compiled_instruction_member(class, instruction)?;
+        if instruction.opcode != 0xb4 || name != "speed"
+            || owner.rsplit('/').next() != class.this_name().and_then(|value| value.rsplit('/').next())
+        {
+            return None;
+        }
+        tick_instructions.iter().skip(index + 1).take(5)
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .filter(|value| value.is_finite() && *value > initial_speed as f64 && *value <= 4.0)
+            .map(|value| value as f32)
+    })?;
+
+    let speed_increment = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (owner, name, _) = compiled_instruction_member(class, instruction)?;
+        if instruction.opcode != 0xb5 || name != "speed"
+            || owner.rsplit('/').next() != class.this_name().and_then(|value| value.rsplit('/').next())
+        {
+            return None;
+        }
+        let preceding = &tick_instructions[..index];
+        if !preceding.iter().rev().take(8).any(|candidate| candidate.opcode == 0x63) {
+            return None;
+        }
+        preceding.iter().rev().take(8)
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .filter(|value| value.is_finite() && *value > 0.0 && *value < initial_speed as f64 * 10.0)
+            .map(|value| value as f32)
+    })?;
+
+    let flight_timeout_ticks = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (_, name, _) = compiled_instruction_member(class, instruction)?;
+        if !matches!(name.as_str(), "field_70173_aa" | "tickCount" | "ticksExisted") {
+            return None;
+        }
+        tick_instructions.iter().skip(index + 1).take(5)
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .and_then(|value| u32::try_from(value as i64).ok())
+            .filter(|value| (1..=12_000).contains(value))
+    })?;
+
+    let essence_tag = if field_names.iter().any(|(name, _)| *name == "essence") {
+        class.methods.iter().find(|method| {
+            matches!(method.name.as_str(), "func_70184_a" | "onHit")
+        }).and_then(|method| method.code.as_ref())
+            .and_then(|code| crate::bytecode::decode_instructions(&code.code).ok())
+            .and_then(|instructions| instructions.iter()
+                .filter_map(|instruction| compiled_instruction_string(class, instruction))
+                .find(|value| value == "essence"))
+    } else {
+        None
+    };
+
+    Some(ProjectileReturnProfile {
+        item_lock_tag,
+        return_distance,
+        initial_speed,
+        maximum_speed,
+        speed_increment,
+        flight_timeout_ticks,
+        essence_tag,
+    })
+}
+
+fn compiled_projectile_impact_profile(
+    class: &crate::bytecode::ClassFile,
+) -> Option<ProjectileImpactProfile> {
+    let hit = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70184_a" | "onHit")
+    })?;
+    let code = hit.code.as_ref()?;
+    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
+
+    let damage_calls = instructions.iter().enumerate().filter_map(|(index, instruction)| {
+        let (_, name, descriptor) = compiled_instruction_member(class, instruction)?;
+        (matches!(name.as_str(), "dealTrueDamage" | "dealMaxHealth")
+            && descriptor.contains(")"))
+            .then_some(index)
+    }).collect::<Vec<_>>();
+    if damage_calls.is_empty() { return None; }
+
+    let area_radius = instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (_, name, _) = compiled_instruction_member(class, instruction)?;
+        if !matches!(name.as_str(), "func_72872_a" | "getEntitiesWithinAABB" | "getEntitiesOfClass") {
+            return None;
+        }
+        instructions[..index].iter().rev().take(10)
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .filter(|value| value.is_finite() && *value > 0.1 && *value <= 128.0)
+            .map(|value| value as f32)
+    });
+
+    let mut rules = Vec::new();
+    for call_index in damage_calls {
+        let preceding = &instructions[..call_index];
+        let Some((_, call_name, descriptor)) =
+            compiled_instruction_member(class, &instructions[call_index]) else { continue; };
+        if call_name != "dealTrueDamage" { continue; }
+        let max_health_amount = preceding.iter().rev().take(18).any(|candidate| {
+            compiled_instruction_member(class, candidate).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_110138_aP" | "getMaxHealth")
+            })
+        });
+        if !max_health_amount || !descriptor.contains('F') { continue; }
+        let multiplier = preceding.iter().rev().take(18)
+            .find_map(|candidate| compiled_instruction_float(class, candidate))
+            .unwrap_or(1.0);
+        if !multiplier.is_finite() || multiplier <= 0.0 || multiplier > 10.0 {
+            continue;
+        }
+        let mut damage_classes = Vec::new();
+        for candidate in preceding.iter().rev().take(10) {
+            let Some(value) = compiled_instruction_string(class, candidate) else { continue; };
+            if !matches!(value.as_str(), "empty_data" | "essence")
+                && !value.trim().is_empty()
+                && !damage_classes.contains(&value)
+            {
+                damage_classes.push(value);
+            }
+        }
+        damage_classes.reverse();
+        rules.push(ProjectileImpactRule {
+            form: 0,
+            divisor: 1,
+            multiplier: 1.0,
+            true_damage_multiplier: Some(multiplier),
+            upgraded_true_damage_multiplier: None,
+            damage_classes,
+            attacker_min_fraction: None,
+            attacker_max_fraction: None,
+            target_min_fraction: None,
+            target_max_fraction: None,
+            target_effect: None,
+            target_effect_required: None,
+            consume_target_effect: false,
+            apply_target_effect_duration: None,
+        });
+    }
+    if rules.is_empty() { return None; }
+    rules.dedup_by(|left, right| {
+        left.form == right.form
+            && left.damage_classes == right.damage_classes
+            && (left.true_damage_multiplier.unwrap_or(0.0)
+                - right.true_damage_multiplier.unwrap_or(0.0)).abs() < 0.0001
+    });
+    Some(ProjectileImpactProfile {
+        area_radius,
+        rules,
+        boost_negative_effects_on_hit: false,
+        return_behavior: None,
+    })
+}
+
 fn collect_native_projectiles(
     sources: &[ProjectileSource],
     equipment: &[EquipmentSource],
     launchable_item_ids: &BTreeSet<String>,
     effect_registry_names: &BTreeMap<String, String>,
+    class_files: &BTreeMap<String, PathBuf>,
 ) -> Vec<ProjectileRecord> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut primary_targets = BTreeMap::<String, (usize, String)>::new();
+    for item in equipment {
+        for source in sources {
+            let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+            let offset = if !item.source_text.is_empty() {
+                Regex::new(&format!(r"(?s)\bnew\s+{}\s*\(", regex::escape(source_class)))
+                    .ok().and_then(|pattern| pattern.find(&item.source_text).map(|found| found.start()))
+            } else {
+                compiled_class_path(class_files, &item.class_name)
+                    .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name))
+            };
+            if let Some(offset) = offset {
+                let item_id = normalized_id(&item.registry_name);
+                let entry = primary_targets.entry(item_id)
+                    .or_insert((offset, source.class_name.clone()));
+                if offset < entry.0 {
+                    *entry = (offset, source.class_name.clone());
+                }
+            }
+        }
+    }
     for source in sources {
         let superclass = source.superclass.to_ascii_lowercase();
         // This adapter is intentionally limited to legacy throwable classes.
@@ -6976,31 +7355,81 @@ fn collect_native_projectiles(
         let id = normalized_id(&source.registry_name);
         if id.is_empty() || !seen.insert(id.clone()) { continue; }
 
-        let constructor_pattern = crate::regex_cache::cached_regex(&format!(
+        let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+        let constructor_pattern = Regex::new(&format!(
             r"(?s)\bnew\s+{}\s*\(",
-            regex::escape(&source.class_name)
+            regex::escape(source_class)
         )).expect("static projectile constructor regex");
-        let mut candidates: Vec<(u8, String)> = equipment.iter()
-            .filter(|item| constructor_pattern.is_match(&item.source_text))
-            .map(|item| {
+        let mut candidates: Vec<(u8, usize, String)> = equipment.iter()
+            .filter_map(|item| {
+                let source_use = if !item.source_text.is_empty() {
+                    constructor_pattern.find(&item.source_text).map(|found| found.start())
+                } else {
+                    compiled_class_path(class_files, &item.class_name)
+                        .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name))
+                }?;
+                let item_id = normalized_id(&item.registry_name);
+                if item_id.is_empty() || !launchable_item_ids.contains(&item_id) {
+                    return None;
+                }
                 let priority = if item.tool_type.is_some() { 1 } else { 2 };
-                (priority, normalized_id(&item.registry_name))
+                Some((priority, source_use, item_id))
             })
-            .filter(|(_, item_id)| !item_id.is_empty() && launchable_item_ids.contains(item_id))
             .collect();
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        candidates.dedup_by(|a, b| a.1 == b.1);
+        candidates.sort_by(|left, right| {
+            right.0.cmp(&left.0).then(left.1.cmp(&right.1)).then(left.2.cmp(&right.2))
+        });
+        candidates.dedup_by(|left, right| left.2 == right.2);
 
         let bound_items = candidates.iter()
-            .map(|(_, item_id)| item_id.clone())
+            .map(|(_, _, item_id)| item_id.clone())
             .collect::<Vec<_>>();
+        let primary_bound_items = candidates.iter()
+            .filter(|(_, _, item_id)| {
+                primary_targets.get(item_id)
+                    .is_some_and(|(_, target)| target == &source.class_name)
+            })
+            .map(|(_, _, item_id)| item_id.clone())
+            .collect::<Vec<_>>();
+
+        let compiled_path = compiled_class_path(class_files, &source.class_name);
+        let mut impact = if !source.source_text.is_empty() {
+            projectile_impact_profile_with_effects(&source.source_text, effect_registry_names)
+        } else { None };
+        let mut return_behavior = if !source.source_text.is_empty() {
+            projectile_return_profile(&source.source_text)
+        } else { None };
+        if let Some(path) = compiled_path {
+            if let Ok(bytes) = fs::read(path) {
+                if let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) {
+                    if impact.is_none() {
+                        impact = compiled_projectile_impact_profile(&class);
+                    }
+                    if return_behavior.is_none() {
+                        return_behavior = compiled_projectile_return_profile(&class);
+                    }
+                }
+            }
+        }
+        if let Some(return_profile) = return_behavior {
+            let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
+                area_radius: None,
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+            });
+            profile.return_behavior = Some(return_profile);
+        }
+
         records.push(ProjectileRecord {
             id,
             class_name: source.class_name.clone(),
             source_path: source.source_path.clone(),
-            bound_item: bound_items.first().cloned(),
+            bound_item: primary_bound_items.first().cloned()
+                .or_else(|| bound_items.first().cloned()),
             bound_items,
-            impact: projectile_impact_profile_with_effects(&source.source_text, effect_registry_names),
+            primary_bound_items,
+            impact,
         });
     }
     records.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
@@ -13977,6 +14406,7 @@ mod projectile_impact_tests {
             source_path: "EntityLaunchedKnife.java".into(),
             bound_item: Some("knife_gun".into()),
             bound_items: vec!["knife_gun".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14023,6 +14453,7 @@ mod projectile_impact_tests {
             source_path: "EntityConditionalShockProjectile.java".into(),
             bound_item: Some("conditional_shock".into()),
             bound_items: vec!["conditional_shock".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(impact),
         };
         let java = generate_projectile_impact_methods(&projectile);
@@ -14062,6 +14493,7 @@ mod projectile_impact_tests {
             source_path: "EntityWormholeShot.java".into(),
             bound_item: Some("wormhole_rifle".into()),
             bound_items: vec!["wormhole_rifle".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(profile.clone()),
         };
         let generated = generate_projectile_java("com.example", &projectile);
@@ -14097,6 +14529,7 @@ mod projectile_impact_tests {
             source_path: "EntityGalaxyBomb.java".into(),
             bound_item: Some("moonglow_galaxy_bomb".into()),
             bound_items: vec!["moonglow_galaxy_bomb".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 boost_negative_effects_on_hit: false,
@@ -14156,6 +14589,7 @@ mod projectile_impact_tests {
             source_path: "EntityGalaxyKnife.java".into(),
             bound_item: Some("moonglow_throwingknife".into()),
             bound_items: vec!["moonglow_throwingknife".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14313,6 +14747,7 @@ mod projectile_launcher_profile_tests {
             source_path: "EntityGalaxyBomb.java".into(),
             bound_item: Some("galaxy_bomb".into()),
             bound_items: vec!["galaxy_bomb".into()],
+            primary_bound_items: Vec::new(),
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -14368,6 +14803,7 @@ mod projectile_launcher_profile_tests {
             source_path: "EntityInkShot.java".into(),
             bound_item: Some("ink_gun".into()),
             bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
+            primary_bound_items: Vec::new(),
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -14424,6 +14860,7 @@ mod projectile_launcher_profile_tests {
             source_path: "EntityReturningWeapon.java".into(),
             bound_item: Some("returning_weapon".into()),
             bound_items: vec!["returning_weapon".into()],
+            primary_bound_items: Vec::new(),
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -14436,6 +14873,64 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("setReturnItem(String itemId)"));
         assert!(java.contains("getPersistentData().getString(\"modport_return_item\")"));
         assert!(java.contains("if (existing.is(getReturnItem()))"));
+    }
+
+    #[test]
+    fn recovers_compiled_lost_infinity_infinity_trident_projectiles() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let trident_path = fixture_root.join(
+            "xol/lostinfinity/projectile/entity/EntityInfinityTrident.class"
+        );
+        let trident_mk2_path = fixture_root.join(
+            "xol/lostinfinity/projectile/entity/EntityInfinityTridentMK2.class"
+        );
+        let trident_bytes = fs::read(&trident_path).unwrap();
+        let trident = crate::bytecode::ClassFile::parse(&trident_bytes).unwrap();
+        let trident_impact = compiled_projectile_impact_profile(&trident).unwrap();
+        assert_eq!(trident_impact.rules.len(), 1);
+        assert!((trident_impact.rules[0].true_damage_multiplier.unwrap() - 0.9).abs() < 0.001);
+        assert!(trident_impact.rules[0].damage_classes.is_empty());
+
+        let trident_return = compiled_projectile_return_profile(&trident).unwrap();
+        assert_eq!(trident_return.item_lock_tag, "empty_data");
+        assert_eq!(trident_return.essence_tag.as_deref(), Some("essence"));
+        assert!((trident_return.return_distance - 3.5).abs() < 0.001);
+        assert!((trident_return.initial_speed - 0.1).abs() < 0.001);
+        assert!((trident_return.maximum_speed - 1.5).abs() < 0.001);
+        assert!((trident_return.speed_increment - 0.1).abs() < 0.001);
+        assert_eq!(trident_return.flight_timeout_ticks, 40);
+
+        let trident_mk2_bytes = fs::read(&trident_mk2_path).unwrap();
+        let trident_mk2 = crate::bytecode::ClassFile::parse(&trident_mk2_bytes).unwrap();
+        let mk2_impact = compiled_projectile_impact_profile(&trident_mk2).unwrap();
+        assert_eq!(mk2_impact.rules.len(), 1);
+        assert!((mk2_impact.rules[0].true_damage_multiplier.unwrap() - 1.0).abs() < 0.001);
+        assert_eq!(mk2_impact.rules[0].damage_classes, vec!["Aquatic"]);
+        assert!((mk2_impact.area_radius.unwrap() - 15.0).abs() < 0.001);
+
+        let mk2_return = compiled_projectile_return_profile(&trident_mk2).unwrap();
+        assert_eq!(mk2_return.item_lock_tag, "empty_data");
+        assert_eq!(mk2_return.essence_tag, None);
+        assert!((mk2_return.return_distance - 3.5).abs() < 0.001);
+        assert!((mk2_return.initial_speed - 0.1).abs() < 0.001);
+        assert!((mk2_return.maximum_speed - 1.5).abs() < 0.001);
+        assert!((mk2_return.speed_increment - 0.1).abs() < 0.001);
+        assert_eq!(mk2_return.flight_timeout_ticks, 40);
+
+        let item_root = fixture_root.join("xol/lostinfinity/item/weapon");
+        let item_trident = item_root.join("ItemInfinityTrident.class");
+        let item_trident_mk2 = item_root.join("ItemInfinityTridentMK2.class");
+        assert!(compiled_item_projectile_use_offset(
+            &item_trident, "EntityInfinityTrident"
+        ).is_some());
+        let primary_mk2 = compiled_item_projectile_use_offset(
+            &item_trident_mk2, "EntityInfinityTridentMK2"
+        ).unwrap();
+        let secondary_base = compiled_item_projectile_use_offset(
+            &item_trident_mk2, "EntityInfinityTrident"
+        ).unwrap();
+        assert!(primary_mk2 < secondary_base);
     }
 
     #[test]
@@ -14484,6 +14979,7 @@ mod projectile_launcher_profile_tests {
             source_path: "EntityInfinityTrident.java".into(),
             bound_item: None,
             bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
