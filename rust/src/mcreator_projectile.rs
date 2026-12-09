@@ -8,6 +8,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+use crate::bytecode::{parse_method_descriptor, ClassFile, ConstantValue, Instruction, JvmType};
 use crate::model::{Cube, ParsedModel, Part};
 
 #[derive(Debug, Clone, Serialize)]
@@ -445,6 +446,286 @@ fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
         r"(?is)\b(?:setNoGravity|setNoGravityFlag)\s*\(\s*true\s*\)|\bnoGravity\s*=\s*true"
     ).ok().is_some_and(|regex| regex.is_match(&source));
     profile
+}
+
+fn compiled_numeric_constant(class: &ClassFile, instruction: &Instruction) -> Option<f64> {
+    match instruction.opcode {
+        0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f64),
+        0x09 => Some(0.0),
+        0x0a => Some(1.0),
+        0x0b..=0x0d => Some((instruction.opcode - 0x0b) as f64),
+        0x0e => Some(0.0),
+        0x0f => Some(1.0),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as f64),
+        0x11 if instruction.operands.len() >= 2 => Some(
+            i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as f64
+        ),
+        0x12..=0x14 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value as f64),
+                ConstantValue::Float(value) => Some(value as f64),
+                ConstantValue::Long(value) => Some(value as f64),
+                ConstantValue::Double(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn pop_numeric(stack: &mut Vec<Option<f64>>) -> Option<f64> {
+    stack.pop().flatten()
+}
+
+fn apply_compiled_projectile_call(
+    profile: &mut ProjectileBehaviorProfile,
+    name: &str,
+    arguments: &[Option<f64>],
+) {
+    let lower = name.to_ascii_lowercase();
+    let last = arguments.last().copied().flatten();
+    if matches!(lower.as_str(), "shoot" | "setthrowableheading" | "func_70186_c") {
+        let velocity_index = match arguments.len() {
+            5 => Some(3),
+            6 => Some(4),
+            _ => None,
+        };
+        if let Some(power) = velocity_index.and_then(|index| arguments.get(index).copied().flatten())
+            .filter(|value| *value > 0.0 && *value <= 64.0)
+        {
+            profile.power = Some(power);
+        }
+    }
+    if matches!(lower.as_str(), "setdamage" | "setprojectiledamage" | "func_70239_a") {
+        if let Some(damage) = last.filter(|value| *value >= 0.0 && *value <= 65_536.0) {
+            profile.damage = Some(damage);
+        }
+    }
+    if matches!(lower.as_str(), "setknockbackstrength" | "setknockback" | "func_70240_a") {
+        if let Some(knockback) = last.filter(|value| *value >= 0.0 && *value <= 255.0) {
+            profile.knockback = Some(knockback.round() as i32);
+        }
+    }
+    if matches!(lower.as_str(), "setsecondsonfire" | "setfire" | "igniteforseconds" | "func_70015_d")
+        && last.is_some_and(|value| value > 0.0)
+    {
+        profile.ignite_fire = true;
+    }
+    if matches!(lower.as_str(), "setnogravity" | "setnogravityflag" | "func_189654_d")
+        && last.is_some_and(|value| value != 0.0)
+    {
+        profile.disable_gravity = true;
+    }
+}
+
+fn compiled_projectile_behavior_profile_from_class(class: &ClassFile) -> ProjectileBehaviorProfile {
+    let mut profile = ProjectileBehaviorProfile::default();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        let mut stack = Vec::<Option<f64>>::new();
+
+        for instruction in &instructions {
+            if let Some(value) = compiled_numeric_constant(class, instruction) {
+                stack.push(Some(value));
+                continue;
+            }
+            match instruction.opcode {
+                0x00 => {}
+                0x01 => stack.push(None),
+                0x15..=0x2d => stack.push(None),
+                0x2e..=0x35 => {
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0x36..=0x4e => { pop_numeric(&mut stack); }
+                0x4f..=0x56 => {
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                }
+                0x57 => { pop_numeric(&mut stack); }
+                0x58 => {
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                }
+                0x59 => {
+                    if let Some(value) = stack.last().copied() {
+                        stack.push(value);
+                    }
+                }
+                0x5a => {
+                    if stack.len() >= 2 {
+                        let top = stack.pop().unwrap();
+                        let below = stack.pop().unwrap();
+                        stack.extend([top, below, top]);
+                    } else {
+                        stack.clear();
+                    }
+                }
+                0x5b..=0x5f => stack.clear(),
+                0x60..=0x73 => {
+                    let right = pop_numeric(&mut stack);
+                    let left = pop_numeric(&mut stack);
+                    let operation = (instruction.opcode - 0x60) / 4;
+                    let result = match (left, right) {
+                        (Some(left), Some(right)) => match operation {
+                            0 => Some(left + right),
+                            1 => Some(left - right),
+                            2 => Some(left * right),
+                            3 if right != 0.0 => Some(left / right),
+                            4 if right != 0.0 => Some(left % right),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    stack.push(result);
+                }
+                0x74..=0x77 => {
+                    let value = pop_numeric(&mut stack).map(|value| -value);
+                    stack.push(value);
+                }
+                0x78..=0x83 => {
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0x84 => {}
+                0x85..=0x93 => {}
+                0x94..=0x98 => {
+                    pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0x99..=0xab | 0xc6 | 0xc7 => {
+                    if matches!(instruction.opcode, 0x99..=0x9e | 0xc6 | 0xc7) {
+                        pop_numeric(&mut stack);
+                    } else if matches!(instruction.opcode, 0x9f..=0xa6) {
+                        pop_numeric(&mut stack);
+                        pop_numeric(&mut stack);
+                    }
+                    // A branch target can have a different operand stack. Reset
+                    // rather than associate an unrelated constant with a call.
+                    stack.clear();
+                }
+                0xb2 => stack.push(None),
+                0xb3 => { pop_numeric(&mut stack); }
+                0xb4 => {
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0xb5 => {
+                    let value = pop_numeric(&mut stack);
+                    pop_numeric(&mut stack);
+                    if instruction.operands.len() >= 2 {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let Some((_, field, _)) = class.member_reference(index) {
+                            match field.to_ascii_lowercase().as_str() {
+                                "damage" | "projectiledamage" | "field_70242_b" => {
+                                    if let Some(damage) = value.filter(|value| *value >= 0.0 && *value <= 65_536.0) {
+                                        profile.damage = Some(damage);
+                                    }
+                                }
+                                "knockback" | "knockbackstrength" | "field_70256_ap" => {
+                                    if let Some(knockback) = value.filter(|value| *value >= 0.0 && *value <= 255.0) {
+                                        profile.knockback = Some(knockback.round() as i32);
+                                    }
+                                }
+                                "nogravity" => {
+                                    profile.disable_gravity = value.is_some_and(|value| value != 0.0);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                0xb6..=0xb9 => {
+                    if instruction.operands.len() < 2 { stack.clear(); continue; }
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let Some((_, name, descriptor)) = class.member_reference(index) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let Ok(signature) = parse_method_descriptor(&descriptor) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let mut arguments = vec![None; signature.parameters.len()];
+                    for position in (0..arguments.len()).rev() {
+                        arguments[position] = stack.pop().flatten();
+                    }
+                    if instruction.opcode != 0xb8 {
+                        pop_numeric(&mut stack);
+                    }
+                    apply_compiled_projectile_call(&mut profile, &name, &arguments);
+                    if !matches!(signature.return_type, JvmType::Void) {
+                        stack.push(None);
+                    }
+                }
+                0xba => {
+                    if instruction.operands.len() >= 2 {
+                        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        if let Some((_, _, descriptor)) = class.invoke_dynamic(index) {
+                            if let Ok(signature) = parse_method_descriptor(&descriptor) {
+                                for _ in 0..signature.parameters.len() {
+                                    pop_numeric(&mut stack);
+                                }
+                                if !matches!(signature.return_type, JvmType::Void) {
+                                    stack.push(None);
+                                }
+                            } else {
+                                stack.clear();
+                            }
+                        }
+                    }
+                }
+                0xbb => stack.push(None),
+                0xbc | 0xbd => {
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0xbe => {
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0xbf => { pop_numeric(&mut stack); }
+                0xc0 => {}
+                0xc1 => {
+                    pop_numeric(&mut stack);
+                    stack.push(None);
+                }
+                0xc2 | 0xc3 => { pop_numeric(&mut stack); }
+                0xc4 => stack.clear(),
+                _ => {}
+            }
+        }
+    }
+    profile
+}
+
+fn compiled_projectile_behavior_profile(path: &Path) -> ProjectileBehaviorProfile {
+    let Ok(bytes) = fs::read(path) else { return ProjectileBehaviorProfile::default(); };
+    let Ok(class) = ClassFile::parse(&bytes) else { return ProjectileBehaviorProfile::default(); };
+    compiled_projectile_behavior_profile_from_class(&class)
+}
+
+fn merge_projectile_behavior_profiles(
+    source: ProjectileBehaviorProfile,
+    compiled: ProjectileBehaviorProfile,
+) -> ProjectileBehaviorProfile {
+    ProjectileBehaviorProfile {
+        power: source.power.or(compiled.power),
+        damage: source.damage.or(compiled.damage),
+        knockback: source.knockback.or(compiled.knockback),
+        ignite_fire: source.ignite_fire || compiled.ignite_fire,
+        disable_gravity: source.disable_gravity || compiled.disable_gravity,
+    }
 }
 
 fn projectile_sound(source: &str, template: &Value) -> String {
@@ -1053,7 +1334,10 @@ pub fn export_projectiles_to_workspace(
         if !information.is_empty() && definition.contains_key("specialInformation") {
             definition.insert("specialInformation".to_owned(), json!({"fixedValue": information}));
         }
-        let behavior = projectile_behavior_profile(&source.source_text);
+        let behavior = merge_projectile_behavior_profiles(
+            projectile_behavior_profile(&source.source_text),
+            compiled_projectile_behavior_profile(Path::new(&source.source_path)),
+        );
         if let Some(power) = behavior.power {
             definition.insert("power".to_owned(), json!(power));
         }
@@ -1181,6 +1465,80 @@ mod tests{
         assert_eq!(profile.damage, Some(7.5));
         assert_eq!(profile.knockback, Some(3));
         assert_eq!(profile.power, Some(2.75));
+        assert!(profile.ignite_fire);
+        assert!(profile.disable_gravity);
+    }
+
+    #[test]
+    fn compiled_projectile_bytecode_recovers_launch_and_hit_properties() {
+        use crate::bytecode::{
+            ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo,
+        };
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("demo/LaserShot".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("shoot".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(DDDFF)V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 }),
+                Some(ConstantPoolEntry::Utf8("net/minecraft/world/entity/projectile/AbstractArrow".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 6 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 7, name_and_type_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("setDamage".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(D)V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
+                Some(ConstantPoolEntry::Utf8("net/minecraft/world/entity/projectile/AbstractArrow".to_owned())),
+                Some(ConstantPoolEntry::Class { name_index: 12 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 13, name_and_type_index: 11 }),
+                Some(ConstantPoolEntry::Utf8("setKnockbackStrength".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(I)V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 15, descriptor_index: 16 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 13, name_and_type_index: 17 }),
+                Some(ConstantPoolEntry::Utf8("setSecondsOnFire".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(I)V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 19, descriptor_index: 20 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 13, name_and_type_index: 21 }),
+                Some(ConstantPoolEntry::Utf8("setNoGravity".to_owned())),
+                Some(ConstantPoolEntry::Utf8("(Z)V".to_owned())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 24 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 13, name_and_type_index: 25 }),
+                Some(ConstantPoolEntry::Float(2.75)),
+                Some(ConstantPoolEntry::Float(0.1)),
+                Some(ConstantPoolEntry::Double(8.5)),
+            ],
+            fields: vec![],
+            methods: vec![MemberInfo {
+                name: "<init>".to_owned(),
+                descriptor: "()V".to_owned(),
+                code: Some(CodeAttribute {
+                    code: vec![
+                        0x2a, 0x0e, 0x0e, 0x0f, 0x12, 27, 0x12, 28, 0xb6, 0, 8,
+                        0x2a, 0x14, 0, 29, 0xb6, 0, 14,
+                        0x2a, 0x06, 0xb6, 0, 18,
+                        0x2a, 0x08, 0xb6, 0, 22,
+                        0x2a, 0x04, 0xb6, 0, 26,
+                        0xb1,
+                    ],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+
+        let profile = compiled_projectile_behavior_profile_from_class(&class);
+        assert_eq!(profile.power, Some(2.75));
+        assert_eq!(profile.damage, Some(8.5));
+        assert_eq!(profile.knockback, Some(3));
         assert!(profile.ignite_fire);
         assert!(profile.disable_gravity);
     }

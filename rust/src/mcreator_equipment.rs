@@ -432,6 +432,41 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     updates
 }
 
+fn source_shoots_during_use_tick(text: &str) -> bool {
+    let source = crate::source::java::strip_java_comments(text);
+    let Ok(method) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:onUsingTick|onUseTick|tickUsing|onItemUsingTick)\s*\([^;{}]*\)\s*\{"
+    ) else { return false };
+    let projectile_constructor = crate::regex_cache::cached_regex(
+        r"(?i)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*(?:arrow|projectile|bolt|shot|beam|bullet|rocket|missile|dart|chakram|disc|bomb|orb|pulse|grenade|fireball|shuriken)\b"
+    ).ok();
+    let spawn_tokens = [
+        "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+        "spawnprojectile", "shootprojectile", "fireprojectile", "launchprojectile",
+        "shootbullet", "firebullet",
+    ];
+    let direct_fire_tokens = [
+        "spawnprojectile", "shootprojectile", "fireprojectile", "launchprojectile",
+        "shootbullet", "firebullet",
+    ];
+
+    for matched in method.find_iter(&source) {
+        let Some(open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((body, _)) = crate::source::java::extract_balanced(&source, open, '{', '}') else {
+            continue;
+        };
+        let lower = body.to_ascii_lowercase();
+        let constructs_projectile = projectile_constructor.as_ref()
+            .is_some_and(|regex| regex.is_match(&body));
+        let spawns_entity = spawn_tokens.iter().any(|token| lower.contains(token));
+        let invokes_projectile_fire = direct_fire_tokens.iter().any(|token| lower.contains(token));
+        if (constructs_projectile && spawns_entity) || invokes_projectile_fire {
+            return true;
+        }
+    }
+    false
+}
+
 fn ranged_updates(
     text: &str,
     superclass: &str,
@@ -467,7 +502,7 @@ fn ranged_updates(
     }
 
     updates.insert("enableRanged".to_owned(), json!(true));
-    updates.insert("shootConstantly".to_owned(), json!(false));
+    updates.insert("shootConstantly".to_owned(), json!(source_shoots_during_use_tick(text)));
     updates.insert("rangedItemChargesPower".to_owned(), json!(is_bow || is_crossbow));
     updates.insert("projectileDisableAmmoCheck".to_owned(), json!(false));
     updates.insert("animation".to_owned(), json!(
@@ -2845,10 +2880,32 @@ mod tests {
         assert_eq!(updates.get("enableRanged").and_then(Value::as_bool), Some(true));
         assert_eq!(updates.get("animation").and_then(Value::as_str), Some("none"));
         assert_eq!(updates.get("rangedItemChargesPower").and_then(Value::as_bool), Some(false));
+        assert_eq!(updates.get("shootConstantly").and_then(Value::as_bool), Some(false));
         assert_eq!(
             updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
             Some("EntityInkShot")
         );
+    }
+
+    #[test]
+    fn automatic_guns_fire_continuously_from_their_use_tick_hook() {
+        let source = r#"
+            public class ItemPulseRifle extends Item {
+                public void onUsingTick(ItemStack stack, World world, EntityLivingBase player, int remaining) {
+                    EntityPulseShot shot = new EntityPulseShot(world, player);
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        let (element, _) = build_tool_element(
+            None, "ItemPulseRifle", "Item", source,
+            "pulse_rifle", "pulse_rifle.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["animation"], "none");
+        assert_eq!(element["definition"]["rangedItemChargesPower"], false);
+        assert_eq!(element["definition"]["shootConstantly"], true);
+        assert_eq!(element["definition"]["mojmodelbridge_source_projectile_class"], "EntityPulseShot");
     }
 
     #[test]
