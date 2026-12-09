@@ -432,29 +432,57 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     updates
 }
 
-fn ranged_updates(text: &str, _definition: &Map<String, Value>, force_ranged: bool) -> Map<String, Value> {
+fn ranged_updates(
+    text: &str,
+    superclass: &str,
+    _definition: &Map<String, Value>,
+    force_ranged: bool,
+) -> Map<String, Value> {
     let mut updates = Map::new();
-    let is_crossbow = text.contains("UseAnim.CROSSBOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*CROSSBOW")
-        .is_ok_and(|regex| regex.is_match(text));
-    let is_bow = !is_crossbow && (force_ranged || text.contains("UseAnim.BOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*BOW")
-        .is_ok_and(|regex| regex.is_match(text)));
-    if !is_bow && !is_crossbow {
+    let source = text.to_ascii_lowercase();
+    let parent = superclass.to_ascii_lowercase();
+    let is_crossbow = source.contains("useanim.crossbow")
+        || source.contains("enumaction.crossbow")
+        || parent.contains("itemcrossbow")
+        || parent.contains("crossbowitem")
+        || crate::regex_cache::cached_regex(
+            r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*CROSSBOW"
+        ).is_ok_and(|regex| regex.is_match(text));
+
+    // A ranged tool classification is not proof that an item uses the bow
+    // draw animation. Legacy guns often fire immediately from right-click.
+    // Keep the bow pose only when its use action is present or inherited from
+    // a known bow/channeling base class.
+    let inherits_bow_use_action = parent.contains("itembow")
+        || parent.contains("bowitem")
+        || parent.contains("itemchanneling");
+    let declares_bow_use_action = source.contains("useanim.bow")
+        || source.contains("enumaction.bow")
+        || crate::regex_cache::cached_regex(
+            r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*BOW"
+        ).is_ok_and(|regex| regex.is_match(text));
+    let is_bow = !is_crossbow && (inherits_bow_use_action || declares_bow_use_action);
+    if !is_bow && !is_crossbow && !force_ranged {
         return updates;
     }
 
     updates.insert("enableRanged".to_owned(), json!(true));
     updates.insert("shootConstantly".to_owned(), json!(false));
-    updates.insert("rangedItemChargesPower".to_owned(), json!(true));
+    updates.insert("rangedItemChargesPower".to_owned(), json!(is_bow || is_crossbow));
     updates.insert("projectileDisableAmmoCheck".to_owned(), json!(false));
-    updates.insert("animation".to_owned(), json!(if is_bow { "bow" } else { "crossbow" }));
+    updates.insert("animation".to_owned(), json!(
+        if is_crossbow { "crossbow" } else if is_bow { "bow" } else { "none" }
+    ));
     updates.insert("projectile".to_owned(), json!("Arrow"));
-    if let Some(duration) = regex_number(text, &[r"\bgetUseDuration\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;"]) {
+    if let Some(duration) = regex_number(text, &[
+        r"\b(?:getUseDuration|getMaxItemUseDuration|func_77626_a)\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;"
+    ]) {
         updates.insert("useDuration".to_owned(), json!(duration as i64));
     }
     if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") {
         let has_entity_spawn = [
-            "spawnEntity", "func_72838_d", "addFreshEntity", "addEntity",
-        ].iter().any(|token| text.contains(token));
+            "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+        ].iter().any(|token| source.contains(token));
         let projectile_tokens = [
             "arrow", "projectile", "bolt", "shot", "beam", "bullet", "rocket",
             "missile", "dart", "chakram", "disc", "bomb", "orb", "pulse",
@@ -532,7 +560,7 @@ pub fn build_item_element(
         updates.insert("guiTexture".to_owned(), json!(texture));
     }
     updates.extend(food_updates(source_text, superclass));
-    updates.extend(ranged_updates(source_text, &definition, false));
+    updates.extend(ranged_updates(source_text, superclass, &definition, false));
     if updates.get("isFood").and_then(Value::as_bool) == Some(true) {
         updates.insert("creativeTabs".to_owned(), json!(["FOOD"]));
     }
@@ -690,7 +718,7 @@ pub fn build_tool_element(
     warnings.push("Material-specific mining speed, repair ingredient, and special behavior were not fully reconstructed.".to_owned());
     // Many legacy guns, launchers and channeling weapons extend Item rather than
     // ItemBow, so they need ranged fields based on their recovered tool category.
-    updates.extend(ranged_updates(source_text, &definition, tool_type == "Bow"));
+    updates.extend(ranged_updates(source_text, superclass, &definition, tool_type == "Bow"));
 
     let mut element = finish_element("tool", template, imported_fv, simple_class, registry, updates);
     if let Some(definition) = element.get_mut("definition").and_then(Value::as_object_mut) {
@@ -2750,7 +2778,7 @@ mod tests {
                     }}
                 }}
             "#);
-            let updates = ranged_updates(&source, &Map::new(), true);
+            let updates = ranged_updates(&source, "ItemCooldown", &Map::new(), true);
             assert_eq!(
                 updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
                 Some(projectile_class),
@@ -2781,7 +2809,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_item_ranged_tools_emit_projectile_fields_without_bow_animation() {
+    fn channeling_guns_keep_their_inherited_bow_use_animation() {
         let source = r#"
             public class ItemLaserGun extends ItemChanneling {
                 public ActionResult<ItemStack> chargeStart(World world, EntityPlayer player) {
@@ -2803,8 +2831,61 @@ mod tests {
     }
 
     #[test]
+    fn immediate_fire_guns_do_not_inherit_the_bow_draw_animation() {
+        let source = r#"
+            public class ItemInkGun extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player) {
+                    EntityInkShot shot = new EntityInkShot(world, player);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let updates = ranged_updates(source, "ItemCooldown", &Map::new(), true);
+        assert_eq!(updates.get("enableRanged").and_then(Value::as_bool), Some(true));
+        assert_eq!(updates.get("animation").and_then(Value::as_str), Some("none"));
+        assert_eq!(updates.get("rangedItemChargesPower").and_then(Value::as_bool), Some(false));
+        assert_eq!(
+            updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
+            Some("EntityInkShot")
+        );
+    }
+
+    #[test]
+    fn bow_and_crossbow_base_classes_preserve_their_native_use_animations() {
+        let bow = ranged_updates("", "net.minecraft.item.ItemBow", &Map::new(), true);
+        assert_eq!(bow.get("animation").and_then(Value::as_str), Some("bow"));
+        assert_eq!(bow.get("rangedItemChargesPower").and_then(Value::as_bool), Some(true));
+
+        let crossbow = ranged_updates("", "net.minecraft.item.CrossbowItem", &Map::new(), true);
+        assert_eq!(crossbow.get("animation").and_then(Value::as_str), Some("crossbow"));
+        assert_eq!(crossbow.get("rangedItemChargesPower").and_then(Value::as_bool), Some(true));
+    }
+
+    #[test]
+    fn bow_named_items_that_fire_immediately_use_click_fire_not_draw_charge() {
+        let source = r#"
+            public class ItemAstralBow extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player) {
+                    EntityAstralShot shot = new EntityAstralShot(world, player);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let (element, _) = build_tool_element(
+            None, "ItemAstralBow", "ItemCooldown", source,
+            "astral_bow", "astral_bow.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["animation"], "none");
+        assert_eq!(element["definition"]["rangedItemChargesPower"], false);
+        assert_eq!(element["definition"]["mojmodelbridge_source_projectile_class"], "EntityAstralShot");
+    }
+
+    #[test]
     fn crossbow_animation_is_not_overridden_by_bow_tool_fallback() {
-        let updates = ranged_updates("UseAnim.CROSSBOW", &Map::new(), true);
+        let updates = ranged_updates("UseAnim.CROSSBOW", "Item", &Map::new(), true);
         assert_eq!(updates.get("animation").and_then(Value::as_str), Some("crossbow"));
     }
 
