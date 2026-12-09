@@ -11309,7 +11309,7 @@ fn write_one_mode_item_model(
     // exist in 1.21.1. Preserve the original override model instead of replacing
     // it with a flat texture-only model, and drive the same override through
     // the modern custom_model_data component written by the recovered ability.
-    let mut legacy_predicate_count = 0_i64;
+    let mut legacy_predicate_counts = BTreeMap::<String, i64>::new();
     for entry in &mut overrides {
         let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
             continue;
@@ -11317,13 +11317,14 @@ fn write_one_mode_item_model(
         let legacy_keys = predicate.keys()
             .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
             .cloned().collect::<Vec<_>>();
-        if legacy_keys.is_empty() { continue; }
+        let Some(legacy_property) = legacy_keys.first().cloned() else { continue; };
         for key in legacy_keys {
             predicate.remove(&key);
         }
         if !predicate.contains_key("custom_model_data") {
-            legacy_predicate_count += 1;
-            predicate.insert("custom_model_data".to_owned(), json!(legacy_predicate_count));
+            let value = legacy_predicate_counts.entry(legacy_property).or_default();
+            *value += 1;
+            predicate.insert("custom_model_data".to_owned(), json!(*value));
         }
     }
 
@@ -16094,8 +16095,8 @@ mod legacy_item_override_predicate_tests {
         let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
         let overrides = generated["overrides"].as_array().unwrap();
         assert_eq!(overrides[0]["predicate"]["custom_model_data"], json!(1));
-        assert_eq!(overrides[1]["predicate"]["custom_model_data"], json!(2));
-        assert_eq!(overrides[2]["predicate"]["custom_model_data"], json!(3));
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], json!(2));
         assert_eq!(overrides[0]["model"], "lostinfinity:item/bladesofduality_flipped");
         assert_eq!(overrides[1]["model"], "lostinfinity:item/sword_of_selection_io");
         assert_eq!(overrides[2]["model"], "lostinfinity:item/sword_of_selection_pz");
