@@ -127,6 +127,11 @@ impl LocalizationCatalog {
         }
     }
 
+    /// Display name registered for exactly this registry id (no suffix guessing).
+    pub fn exact_name(&self, registry: &str) -> Option<String> {
+        self.names.get(&compact_registry(registry)).cloned()
+    }
+
     pub fn translated_name(&self, registry: &str, fallback: &str) -> String {
         let compact = compact_registry(registry);
         let mut candidates = vec![compact.clone()];

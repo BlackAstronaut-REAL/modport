@@ -1943,6 +1943,7 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
+    apply_source_armor_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
     let mut mode_model_variants = BTreeMap::<String, usize>::new();
     if let Some(combat) = native_combat.as_ref() {
         for rule in &combat.mode_switch_melee_items {
@@ -11684,6 +11685,33 @@ fn write_mode_item_model_variants(
     written.sort();
     written.dedup();
     Ok(written)
+}
+
+/// Armor pieces have no registry display-name entry from bytecode alone; take the
+/// `addNameForObject(Field, "en_US", "Name")` text from the sources instead of the
+/// texture-derived fallback.
+fn apply_source_armor_names(
+    roots: &[PathBuf], source_mod_id: &str, resources_root: &Path, mod_id: &str, armors: &[ArmorSetRecord],
+) {
+    let lang = resources_root.join("assets").join(mod_id).join("lang/en_us.json");
+    let Ok(bytes) = fs::read(&lang) else { return; };
+    let Some(mut map) = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.as_object().cloned()) else { return; };
+    let field_map = crate::recipe_bridge::source_field_registered_names(roots, source_mod_id);
+    let catalog = crate::localization::LocalizationCatalog::load(roots, &field_map);
+    let mut changed = false;
+    for armor in armors {
+        for piece in &armor.pieces {
+            let Some(name) = catalog.exact_name(&piece.id) else { continue; };
+            let key = format!("item.{mod_id}.{}", piece.id);
+            if map.get(&key).and_then(Value::as_str) != Some(name.as_str()) {
+                map.insert(key, json!(name));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) { let _ = fs::write(&lang, text); }
+    }
 }
 
 fn write_native_resources(
