@@ -2206,6 +2206,11 @@ pub fn port_to_neoforge(
                     Ok((written, skipped)) => warnings.push(format!("Code-defined crafting recipes: {written} converted from GameRegistry calls, {skipped} skipped (unresolved items, spawn eggs or stack variables).")),
                     Err(error) => warnings.push(format!("Could not convert code-defined recipes: {error:#}")),
                 }
+                match crate::legacy_spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                    Ok((0, 0)) => {}
+                    Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),
+                    Err(error) => warnings.push(format!("Could not convert spawn eggs: {error:#}")),
+                }
                 match crate::legacy_mob_drops::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
