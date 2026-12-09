@@ -345,6 +345,20 @@ pub struct NativeHeldItemReductionRule {
     pub health_threshold_fraction: Option<f32>,
     pub above_threshold_reduction: f32,
     pub at_or_below_threshold_reduction: f32,
+    #[serde(default)]
+    pub charge_tag: Option<String>,
+    #[serde(default)]
+    pub charge_maximum: u32,
+    #[serde(default)]
+    pub charge_per_max_health_percent: f32,
+    #[serde(default)]
+    pub charge_attack_threshold: u32,
+    #[serde(default)]
+    pub charge_player_target_divisor: u32,
+    #[serde(default)]
+    pub charge_other_target_divisor: u32,
+    #[serde(default)]
+    pub charge_multiplier_divisor: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -3603,6 +3617,136 @@ fn enhanced_class_returns_true(
 /// armor class, registry prefix, or mod namespace is assumed.
 /// Recover simple IMaxReducible item hooks as multiplier rules. This deliberately
 /// skips cooldown/NBT side-effect methods until their state adapters are available.
+#[derive(Debug, Clone)]
+struct NativeHeldItemDamageChargeProfile {
+    tag: String,
+    maximum: u32,
+    charge_per_max_health_percent: f32,
+    attack_threshold: u32,
+    player_target_divisor: u32,
+    other_target_divisor: u32,
+    multiplier_divisor: u32,
+}
+
+/// Recover a held item's normalized incoming-damage charge and its charged melee
+/// release. The tag, cap, charge rate, thresholds and target divisors all come
+/// from source; no registry name or Lost Infinity class name is required.
+fn source_held_item_damage_charge_profile(
+    source: &str,
+) -> Option<NativeHeldItemDamageChargeProfile> {
+    let source = crate::source::java::strip_java_comments(source);
+    let methods = source_method_bodies(&source);
+    let (_, reduction_body) = methods.iter()
+        .find(|(name, _)| name == "reduceMaxDamage")?;
+
+    let charge_rate = Regex::new(
+        r"(?is)Math\s*\.\s*round\s*\(\s*damage\s*/\s*player\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)"
+    ).ok()?.captures(reduction_body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10000.0)?;
+    let tag = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(reduction_body)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())?;
+    let tag_pattern = regex::escape(&tag);
+    let write_pattern = Regex::new(&format!(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag_pattern}"\s*,"#
+    )).ok()?;
+    if !write_pattern.is_match(reduction_body) {
+        return None;
+    }
+    if !Regex::new(r"(?is)newChargeTotal\s*=\s*[^;]*(?:getInteger|func_74762_e)\s*\(")
+        .ok()?.is_match(reduction_body) {
+        return None;
+    }
+    let maximum = Regex::new(
+        r"(?is)if\s*\(\s*newChargeTotal\s*>\s*(\d+)\s*\)"
+    ).ok()?.captures(reduction_body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| *value > 0 && *value <= 1_000_000)?;
+    if !Regex::new(r"(?is)newChargeTotal\s*=\s*\d+\s*;")
+        .ok()?.is_match(reduction_body) {
+        return None;
+    }
+
+    let (_, hit_body) = methods.iter().find(|(name, _)| {
+        name.eq_ignore_ascii_case("func_77644_a")
+            || name.eq_ignore_ascii_case("hitEntity")
+            || name.eq_ignore_ascii_case("hurtEnemy")
+    })?;
+    if !write_pattern.is_match(hit_body) {
+        return None;
+    }
+    let charge_read = Regex::new(&format!(
+        r#"(?is)(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_74762_e|getInteger)\s*\(\s*"{tag_pattern}"\s*\)"#
+    )).ok()?.captures(hit_body)?;
+    let charge_variable = charge_read.get(1)?.as_str();
+    let threshold = Regex::new(&format!(
+        r"(?is)\b{}\s*>=\s*(\d+)",
+        regex::escape(charge_variable)
+    )).ok()?.captures(hit_body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| *value > 0)?;
+    let multiplier = Regex::new(&format!(
+        r"(?is)(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*Math\s*\.\s*floorDiv\s*\(\s*{}\s*,\s*(\d+)\s*\)",
+        regex::escape(charge_variable)
+    )).ok()?.captures(hit_body)?;
+    let multiplier_variable = multiplier.get(1)?.as_str();
+    let multiplier_divisor = multiplier.get(2)?.as_str().parse::<u32>().ok()
+        .filter(|value| *value > 0)?;
+
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let call = damage_call.find(hit_body)?;
+    let open = call.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(hit_body, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    if arguments.len() < 4 {
+        return None;
+    }
+    let divisor_variable = arguments.get(2)?.trim();
+    let multiplier_argument = arguments.get(3)?.trim();
+    if !Regex::new(&format!(r"(?is)\b{}\b", regex::escape(multiplier_variable)))
+        .ok()?.is_match(multiplier_argument) {
+        return None;
+    }
+    let divisor_declaration = Regex::new(&format!(
+        r"(?is)(?:int|Integer)\s+{}\s*=\s*(\d+)",
+        regex::escape(divisor_variable)
+    )).ok()?.captures(hit_body)?;
+    let player_target_divisor = divisor_declaration.get(1)?.as_str().parse::<u32>().ok()
+        .filter(|value| *value > 0)?;
+    if !Regex::new(r"(?is)\btarget\s+instanceof\s+(?:EntityPlayer|Player|ServerPlayer)\b")
+        .ok()?.is_match(hit_body) {
+        return None;
+    }
+    let other_target_divisor = Regex::new(&format!(
+        r"(?is)\b{}\s*=\s*(\d+)",
+        regex::escape(divisor_variable)
+    )).ok()?.captures_iter(hit_body).filter_map(|capture| {
+        capture.get(1)?.as_str().parse::<u32>().ok()
+    }).find(|value| *value != player_target_divisor)
+        .filter(|value| *value > 0)?;
+    if !Regex::new(&format!(
+            r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag_pattern}"\s*,\s*0\s*\)"#
+        )).ok()?.is_match(hit_body) {
+        return None;
+    }
+
+    Some(NativeHeldItemDamageChargeProfile {
+        tag,
+        maximum,
+        charge_per_max_health_percent: charge_rate,
+        attack_threshold: threshold,
+        player_target_divisor,
+        other_target_divisor,
+        multiplier_divisor,
+    })
+}
+
 pub fn discover_held_item_reductions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeHeldItemReductionRule> {
@@ -3646,12 +3790,21 @@ pub fn discover_held_item_reductions(
             continue;
         }
 
+        let charge = source_held_item_damage_charge_profile(&item.source_text);
         rules.push(NativeHeldItemReductionRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
             health_threshold_fraction: threshold.map(|divisor| 1.0 / divisor),
             above_threshold_reduction: amounts[0],
             at_or_below_threshold_reduction: amounts.get(1).copied().unwrap_or(amounts[0]),
+            charge_tag: charge.as_ref().map(|profile| profile.tag.clone()),
+            charge_maximum: charge.as_ref().map(|profile| profile.maximum).unwrap_or(0),
+            charge_per_max_health_percent: charge.as_ref()
+                .map(|profile| profile.charge_per_max_health_percent).unwrap_or(0.0),
+            charge_attack_threshold: charge.as_ref().map(|profile| profile.attack_threshold).unwrap_or(0),
+            charge_player_target_divisor: charge.as_ref().map(|profile| profile.player_target_divisor).unwrap_or(0),
+            charge_other_target_divisor: charge.as_ref().map(|profile| profile.other_target_divisor).unwrap_or(0),
+            charge_multiplier_divisor: charge.as_ref().map(|profile| profile.multiplier_divisor).unwrap_or(0),
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -4179,14 +4332,23 @@ pub fn generate_equipment_damage_reduction_java(
     let held_rules = plan.held_item_reductions.iter().map(|rule| {
         let threshold = rule.health_threshold_fraction
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        let charge_tag = rule.charge_tag.as_deref()
+            .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new HeldRule({}, {}, {}, {})",
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {})",
             item_location(&rule.registry_name),
             threshold,
             java_float_literal(rule.above_threshold_reduction),
-            java_float_literal(rule.at_or_below_threshold_reduction)
+            java_float_literal(rule.at_or_below_threshold_reduction),
+            charge_tag,
+            rule.charge_maximum,
+            rule.charge_per_max_health_percent,
+            rule.charge_attack_threshold,
+            rule.charge_player_target_divisor,
+            rule.charge_other_target_divisor,
+            rule.charge_multiplier_divisor
         )
-    }).collect::<Vec<_>>().join(",\n");
+    }).collect::<Vec<_>>().join(",\\n");
     let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
         if rule.registry_names.len() != 4 { return None; }
         let ids = rule.registry_names.iter().map(|id| item_location(id))
@@ -4224,6 +4386,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
@@ -4262,7 +4427,9 @@ public final class EquipmentDamageReduction {{
     );
 
     private record SetRule(Set<ResourceLocation> pieces) {{}}
-    private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction) {{}}
+    private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
+        String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
+        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor) {{}}
     private record ReactionRule(ResourceLocation item, float radius) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
@@ -4304,6 +4471,31 @@ public final class EquipmentDamageReduction {{
         }}
     }}
 
+    @SubscribeEvent
+    public static void onHeldChargeAttack(AttackEntityEvent event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        if (!(event.getTarget() instanceof LivingEntity target)) return;
+        ItemStack held = player.getMainHandItem();
+        if (held.isEmpty()) return;
+        ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+        if (heldId == null) return;
+        for (HeldRule rule : HELD_ITEM_RULES) {{
+            if (rule.chargeTag() == null || !heldId.equals(rule.item())) continue;
+            CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            int charge = customData.getInt(rule.chargeTag());
+            if (charge < rule.chargeAttackThreshold()) return;
+            int divisor = target instanceof Player
+                ? rule.chargePlayerTargetDivisor() : rule.chargeOtherTargetDivisor();
+            if (divisor <= 0 || rule.chargeMultiplierDivisor() <= 0) return;
+            float multiplier = (float)Math.floorDiv(charge, rule.chargeMultiplierDivisor());
+            customData.putInt(rule.chargeTag(), 0);
+            held.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));
+            CombatDamage.dealMaxHealthDamage(player, target, divisor, multiplier);
+            return;
+        }}
+    }}
+
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
             (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) {{
@@ -4336,6 +4528,14 @@ public final class EquipmentDamageReduction {{
                     : player.getHealth() > player.getMaxHealth() * rule.healthThreshold()
                         ? rule.aboveReduction() : rule.belowReduction();
                 multiplier -= reduction;
+                if (rule.chargeTag() != null && player.getMaxHealth() > 0.0F) {{
+                    CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    int gained = Math.max(0, Math.round(damage / player.getMaxHealth()
+                        * rule.chargePerMaxHealthPercent()));
+                    int updated = Math.min(rule.chargeMaximum(), customData.getInt(rule.chargeTag()) + gained);
+                    customData.putInt(rule.chargeTag(), updated);
+                    held.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));
+                }}
             }}
         }}
 
@@ -8177,6 +8377,13 @@ mod tests {
             health_threshold_fraction: Some(0.5),
             above_threshold_reduction: 0.2,
             at_or_below_threshold_reduction: 0.45,
+            charge_tag: None,
+            charge_maximum: 0,
+            charge_per_max_health_percent: 0.0,
+            charge_attack_threshold: 0,
+            charge_player_target_divisor: 0,
+            charge_other_target_divisor: 0,
+            charge_multiplier_divisor: 0,
         };
         let plan = merge_held_item_reductions(None, vec![rule])
             .expect("held-item mitigation must create an equipment adapter by itself");
@@ -8190,6 +8397,60 @@ mod tests {
         assert!(java.contains("HELD_ITEM_RULES = List.of("));
         assert!(java.contains("fractional_guard"));
         assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
+    }
+
+    #[test]
+    fn discovers_sword_of_reverberance_charge_and_release_generically() {
+        let source = r#"
+            class ItemResonantSword extends ItemSword implements IMaxAttack, IMaxReducible {
+                public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                    EntityPlayer player = (EntityPlayer)attacker;
+                    int charge = stack.func_77978_p().func_74762_e("sword_charge");
+                    if (charge >= 10) {
+                        int percent_multi = Math.floorDiv(charge, 10);
+                        int divBase = 10;
+                        if (!(target instanceof EntityPlayer)) divBase = 30;
+                        IMaxAttack.dealMaxHealth(player, target, divBase, (float)percent_multi);
+                        stack.func_77978_p().func_74768_a("sword_charge", 0);
+                    }
+                    return false;
+                }
+                public float reduceMaxDamage(EntityPlayer player, boolean isMainHand, float damage, float reductionMultiplier, ItemStack stack) {
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74768_a("sword_charge", 0);
+                    }
+                    float newMulti = reductionMultiplier - 0.1F;
+                    int chargeGained = Math.round(damage / player.func_110138_aP() * 100.0F);
+                    int newChargeTotal = stack.func_77978_p().func_74762_e("sword_charge") + chargeGained;
+                    if (newChargeTotal > 250) newChargeTotal = 250;
+                    stack.func_77978_p().func_74768_a("sword_charge", newChargeTotal);
+                    return newMulti;
+                }
+            }
+        "#;
+        let rules = discover_held_item_reductions(&[NativeHeldItemReductionInput {
+            registry_name: "example:resonant_sword".into(),
+            class_name: "ItemResonantSword".into(),
+            source_text: source.into(),
+        }]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert!((rule.above_threshold_reduction - 0.1).abs() < 0.001);
+        assert_eq!(rule.charge_tag.as_deref(), Some("sword_charge"));
+        assert_eq!(rule.charge_maximum, 250);
+        assert!((rule.charge_per_max_health_percent - 100.0).abs() < 0.001);
+        assert_eq!(rule.charge_attack_threshold, 10);
+        assert_eq!(rule.charge_player_target_divisor, 10);
+        assert_eq!(rule.charge_other_target_divisor, 30);
+        assert_eq!(rule.charge_multiplier_divisor, 10);
+
+        let plan = merge_held_item_reductions(None, rules).unwrap();
+        let generated = generate_equipment_damage_reduction_java("com.example", "example", Some(&plan));
+        assert!(generated.contains("chargeTag"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(player, target, divisor, multiplier)"));
+        assert!(generated.contains("Math.floorDiv(charge, rule.chargeMultiplierDivisor())"));
+        assert!(generated.contains("customData.putInt(rule.chargeTag(), updated)"));
     }
 
     #[test]
