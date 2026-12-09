@@ -7460,7 +7460,7 @@ fn compiled_projectile_attacker_local(
         if !matches!(name.as_str(), "func_85052_h" | "getThrower" | "getOwner") {
             continue;
         }
-        if let Some(local) = instructions.iter().skip(index + 1).take(4)
+        if let Some(local) = instructions.iter().skip(index + 1).take(16)
             .find_map(compiled_local_store_index)
         {
             return Some(local);
@@ -7622,10 +7622,20 @@ fn compiled_projectile_impact_rule(
         if !multiplier.is_finite() || multiplier <= 0.0 || multiplier > 10.0 {
             return None;
         }
+        let mut damage_classes = Vec::new();
+        for candidate in instructions[region_start..call_index].iter().rev().take(10) {
+            let Some(value) = compiled_instruction_string(class, candidate) else { continue; };
+            if !matches!(value.as_str(), "empty_data" | "essence")
+                && !value.trim().is_empty() && !damage_classes.contains(&value)
+            {
+                damage_classes.push(value);
+            }
+        }
+        damage_classes.reverse();
         return Some(ProjectileImpactRule {
             form, divisor: 1, multiplier: 1.0,
             true_damage_multiplier: Some(multiplier),
-            upgraded_true_damage_multiplier: None, damage_classes: Vec::new(),
+            upgraded_true_damage_multiplier: None, damage_classes,
             attacker_min_fraction: conditions.attacker_health_min_fraction,
             attacker_max_fraction: conditions.attacker_health_max_fraction,
             target_min_fraction: conditions.target_health_min_fraction,
