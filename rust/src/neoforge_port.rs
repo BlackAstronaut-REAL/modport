@@ -9081,11 +9081,21 @@ fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let behavior = &entity.behavior;
-    let mutation_attack_code = mutation_attack.map(|attack| format!(
-        "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = true;\n        }}\n",
-        base = attack.divisor_base,
-        per = attack.divisor_per_mutation,
-    )).unwrap_or_default();
+    let mutation_attack_code = mutation_attack.map(|attack| {
+        if attack.deals_true_damage {
+            format!(
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * this.getLegacyMutation())));\n            hit = true;\n        }}\n",
+                base = attack.divisor_base,
+                per = attack.divisor_per_mutation,
+            )
+        } else {
+            format!(
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = true;\n        }}\n",
+                base = attack.divisor_base,
+                per = attack.divisor_per_mutation,
+            )
+        }
+    }).unwrap_or_default();
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
         let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
@@ -16161,6 +16171,37 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
         assert!(java.contains("setBaseValue(0.54D + 0.3D * mutation)"));
         assert!(java.contains("player.sendSystemMessage"));
+    }
+
+    #[test]
+    fn mutation_scaled_true_damage_uses_target_max_health_fraction() {
+        use crate::legacy_mob_interactions::LegacyMutationAttackBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantHusk".into(),
+            display_name: "Deviant Husk".into(),
+            registry_name: "deviant_husk".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 0.6, height: 1.95, health: 80.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let attack = LegacyMutationAttackBehavior {
+            entity_class: "EntityDeviantHusk".into(),
+            divisor_base: 0.5,
+            divisor_per_mutation: 0.2,
+            deals_true_damage: true,
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", &entity, None, None, true, Some(&attack)
+        );
+        assert!(java.contains(
+            "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
+        ));
+        assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
     }
 
     #[test]
