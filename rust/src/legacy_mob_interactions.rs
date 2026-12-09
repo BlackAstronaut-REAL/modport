@@ -1396,6 +1396,43 @@ mod tests {
     }
 
     #[test]
+    fn recovers_compiled_lost_infinity_deviant_max_health_attack() {
+        let temp = tempdir().unwrap();
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity");
+        let mut class_paths = BTreeMap::new();
+        class_paths.insert(
+            "EntityDeviantMob".to_owned(),
+            fixture_root.join("mob/entity/base/EntityDeviantMob.class"),
+        );
+        class_paths.insert(
+            "EntityDeviantPiglin".to_owned(),
+            fixture_root.join("mob/entity/deviant/EntityDeviantPiglin.class"),
+        );
+        let equipment = vec![equipment(
+            "ItemSupermutationRod",
+            "supermutationrod",
+            "class ItemSupermutationRod extends Item { boolean onLeftClickEntity() { superMutateCreature(); return true; } }",
+        )];
+        let entities = vec![entity(
+            "EntityDeviantPiglin", "deviant_piglin", "EntityDeviantMob"
+        )];
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &equipment,
+            &BTreeMap::new(),
+            &entities,
+            &class_paths,
+        );
+        let attack = report.mutation_attacks.iter()
+            .find(|attack| attack.entity_class == "EntityDeviantPiglin")
+            .expect("compiled Piglin attack should be recovered");
+        assert!(!attack.deals_true_damage);
+        assert_eq!(attack.divisor_base, 4.0);
+        assert_eq!(attack.divisor_per_mutation, -1.0);
+    }
+
+    #[test]
     fn parses_leading_decimal_supermutation_ai_expressions() {
         assert_eq!(
             parse_linear_mutation_expression("0.54 + 0.3 * (double)this.getMutation()"),
