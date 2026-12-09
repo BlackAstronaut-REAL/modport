@@ -329,7 +329,7 @@ fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::I
         0x11 => Some(i16::from_be_bytes([
             *instruction.operands.first()?, *instruction.operands.get(1)?
         ]) as f64),
-        0x12 | 0x13 => {
+        0x12 | 0x13 | 0x14 => {
             let index = if instruction.opcode == 0x12 {
                 *instruction.operands.first()? as u16
             } else {
@@ -453,6 +453,51 @@ fn compiled_class_calls(class: &ClassFile, wanted: &str) -> bool {
         })
 }
 
+fn compiled_linear_mutation_expression(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    call_index: usize,
+) -> Option<(f64, f64)> {
+    let mutation_index = instructions[..call_index].iter().rposition(|instruction| {
+        matches!(instruction.opcode, 0xb6..=0xb9)
+            && instruction.operands.get(0..2).and_then(|bytes| {
+                class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+            }).is_some_and(|(_, name, _)| name == "getMutation")
+    })?;
+
+    let operator_index = (mutation_index + 1..call_index).rev().find(|index| {
+        matches!(instructions[*index].opcode, 0x60 | 0x62 | 0x63 | 0x64 | 0x66 | 0x67)
+    })?;
+    let operator = instructions[operator_index].opcode;
+    let multiplier_index = (mutation_index + 1..operator_index).rev().find(|index| {
+        matches!(instructions[*index].opcode, 0x68 | 0x6a | 0x6b)
+    });
+
+    let base = if let Some(multiplier_index) = multiplier_index {
+        let after_product = instructions[multiplier_index + 1..operator_index].iter().rev()
+            .find_map(|instruction| compiled_numeric_constant(class, instruction));
+        after_product.or_else(|| {
+            let before_mutation = instructions[..mutation_index].iter()
+                .rev().take(14)
+                .filter_map(|instruction| compiled_numeric_constant(class, instruction))
+                .collect::<Vec<_>>();
+            (before_mutation.len() >= 2).then(|| before_mutation[1])
+        })?
+    } else {
+        instructions[..mutation_index].iter().rev().take(14)
+            .find_map(|instruction| compiled_numeric_constant(class, instruction))?
+    };
+
+    let magnitude = if let Some(multiplier_index) = multiplier_index {
+        instructions[..multiplier_index].iter().rev().take(14)
+            .find_map(|instruction| compiled_numeric_constant(class, instruction))?
+    } else {
+        1.0
+    };
+    let sign = if matches!(operator, 0x64 | 0x66 | 0x67) { -1.0 } else { 1.0 };
+    (base.is_finite() && magnitude.is_finite()).then_some((base, sign * magnitude))
+}
+
 fn compiled_supermutation_ai_behavior(
     entity_class: &str,
     class: &ClassFile,
@@ -468,30 +513,11 @@ fn compiled_supermutation_ai_behavior(
         let reference = u16::from_be_bytes([reference[0], reference[1]]);
         let Some((_, name, _)) = class.member_reference(reference) else { continue; };
         if name != "setBaseValue" && name != "func_111128_a" && name != "updateDelay" { continue; }
-        let constants = instructions[..index].iter().rev().take(14)
-            .filter_map(|candidate| compiled_numeric_constant(class, candidate))
-            .collect::<Vec<_>>();
-        let has_get_mutation = instructions[..index].iter().rev().take(14).any(|candidate| {
-            matches!(candidate.opcode, 0xb6..=0xb9)
-                && u16::from_be_bytes([
-                    *candidate.operands.first().unwrap_or(&0),
-                    *candidate.operands.get(1).unwrap_or(&0)
-                ])
-                .checked_sub(0)
-                .and_then(|index| class.member_reference(index))
-                .is_some_and(|(_, method, _)| method == "getMutation")
-        });
-        if !has_get_mutation { continue; }
-        let Some(base) = constants.last().copied() else { continue; };
-        let per = if instructions[..index].iter().rev().take(10).any(|candidate| matches!(candidate.opcode, 0x64 | 0x66 | 0x67)) {
-            -1.0
-        } else if instructions[..index].iter().rev().take(10).any(|candidate| matches!(candidate.opcode, 0x60 | 0x62 | 0x63)) {
-            1.0
-        } else { continue; };
+        let Some(expression) = compiled_linear_mutation_expression(class, &instructions, index) else { continue; };
         if name == "updateDelay" {
-            attack_delay = Some((base, per));
+            attack_delay = Some(expression);
         } else {
-            movement_speed = Some((base, per));
+            movement_speed = Some(expression);
         }
     }
     if movement_speed.is_none() && attack_delay.is_none() { return None; }
