@@ -16229,6 +16229,7 @@ mod legacy_mob_attack_event_regression_tests {
         use crate::mod_graph::{EntityBehavior, EntityMetadata};
 
         let interactions = LegacyMobInteractionReport {
+            deviant_entity_classes: vec!["EntityDeviantBear".into()],
             deviator_items: vec![LegacyDeviatorItemAction {
                 registry_name: "supermutationrod".into(),
                 item_class: "ItemSupermutationRod".into(),
