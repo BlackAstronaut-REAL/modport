@@ -732,6 +732,47 @@ fn java_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn lore_line_state(line: &str) -> Option<bool> {
+    let lower = line.to_ascii_lowercase();
+    let words = lower.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty()).collect::<BTreeSet<_>>();
+    let negative = words.iter().any(|word| matches!(
+        *word, "inactive" | "deactivated" | "disabled" | "off" | "false"
+            | "uncloaked" | "visible"
+    )) || (words.contains("not") && words.iter().any(|word| matches!(
+        *word, "active" | "activated" | "enabled" | "cloaking" | "cloaked"
+            | "invisible" | "on"
+    )));
+    if negative { return Some(false); }
+    let positive = words.iter().any(|word| matches!(
+        *word, "active" | "activated" | "enabled" | "on" | "true"
+            | "cloaked" | "invisible" | "hidden" | "stealth"
+    ));
+    positive.then_some(true)
+}
+
+fn dynamic_lore_state_pair(lore: &[String]) -> Option<(usize, usize)> {
+    const TOPICS: &[&str] = &[
+        "cloak", "cloaking", "cloaked", "invisibility", "invisible", "stealth",
+    ];
+    let states = lore.iter().enumerate()
+        .filter_map(|(index, line)| lore_line_state(line).map(|state| (index, state, line.to_ascii_lowercase())))
+        .collect::<Vec<_>>();
+    for (active_index, active_state, active_line) in &states {
+        if !active_state { continue; }
+        for (inactive_index, inactive_state, inactive_line) in &states {
+            if *inactive_state || active_index == inactive_index { continue; }
+            let shares_topic = TOPICS.iter().any(|topic| {
+                active_line.contains(topic) && inactive_line.contains(topic)
+            });
+            if shares_topic {
+                return Some((*active_index, *inactive_index));
+            }
+        }
+    }
+    None
+}
+
 pub fn generate_held_item_java(
     package: &str,
     class_name: &str,
@@ -835,25 +876,7 @@ pub fn generate_held_item_java(
     } else { String::new() };
 
     let dynamic_lore = plan.use_toggle_boolean_tag.as_ref().and_then(|tag| {
-        let inactive = lore.iter().position(|line| {
-            let lower = line.to_ascii_lowercase();
-            ["not activated", "not active", "deactivated", "disabled", "inactive"]
-                .iter().any(|marker| lower.contains(marker))
-        });
-        let active = lore.iter().position(|line| {
-            let lower = line.to_ascii_lowercase();
-            line.len() <= 64
-                && !lower.contains("not ")
-                && !lower.contains("toggle")
-                && !lower.contains("disabled")
-                && !lower.contains("deactivated")
-                && (lower.contains("cloaking") || lower.contains("activated")
-                    || lower.contains("active") || lower.contains("enabled"))
-        });
-        match (active, inactive) {
-            (Some(active), Some(inactive)) if active != inactive => Some((tag.clone(), active, inactive)),
-            _ => None,
-        }
+        dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
     let lore_method = if lore.is_empty() {
         String::new()
@@ -1075,12 +1098,25 @@ mod tests {
         assert_eq!(plan.use_toggle_boolean_tag.as_deref(), Some("Cloaking"));
         assert_eq!(plan.use_toggle_default_value, Some(true));
 
-        let generated = generate_held_item_java("com.example", "HeldItemCloakingDevice", &plan, &[]);
+        let lore = vec![
+            "Cloaking: Active".to_owned(),
+            "Cloaking: Inactive".to_owned(),
+        ];
+        let generated = generate_held_item_java(
+            "com.example", "HeldItemCloakingDevice", &plan, &lore
+        );
         assert!(generated.contains("MobEffects.INVISIBILITY"));
         assert!(generated.contains("new MobEffectInstance(MobEffects.INVISIBILITY, 12, 0)"));
-        assert!(generated.contains("stack.has(DataComponents.CUSTOM_DATA) ? !customData.getBoolean"));
+        assert!(generated.contains("customData.contains(\"Cloaking\") ? !customData.getBoolean(\"Cloaking\")"));
         assert!(generated.contains("customData.putBoolean(\"Cloaking\", enabled)"));
         assert!(generated.contains("player.tickCount % 10 != 0"));
+        assert!(generated.contains("if (loreState.getBoolean(\"Cloaking\"))"));
+        assert!(generated.contains("Cloaking: Active"));
+        assert!(generated.contains("Cloaking: Inactive"));
+        assert_eq!(dynamic_lore_state_pair(&[
+            "Cloaking: Inactive".to_owned(),
+            "Cloaking device".to_owned(),
+        ]), None);
     }
 
     #[test]
