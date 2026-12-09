@@ -7352,23 +7352,343 @@ fn compiled_projectile_return_profile(
     })
 }
 
+fn compiled_instruction_integer(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<i32> {
+    use crate::bytecode::ConstantValue;
+    match instruction.opcode {
+        0x02..=0x08 => Some(instruction.opcode as i32 - 0x03),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32),
+        0x12..=0x14 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_local_load_index(instruction: &crate::bytecode::Instruction) -> Option<u8> {
+    match instruction.opcode {
+        0x19 => instruction.operands.first().copied(),
+        0x2a..=0x2d => Some(instruction.opcode - 0x2a),
+        _ => None,
+    }
+}
+
+fn compiled_local_store_index(instruction: &crate::bytecode::Instruction) -> Option<u8> {
+    match instruction.opcode {
+        0x3a => instruction.operands.first().copied(),
+        0x4b..=0x4e => Some(instruction.opcode - 0x4b),
+        _ => None,
+    }
+}
+
+fn compiled_branch_target(instruction: &crate::bytecode::Instruction) -> Option<usize> {
+    if !(0x99..=0xa8).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+        return None;
+    }
+    let relative = i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i64;
+    usize::try_from(instruction.offset as i64 + relative).ok()
+}
+
+fn compiled_switch_case_targets(
+    instruction: &crate::bytecode::Instruction,
+) -> Option<(usize, Vec<(u8, usize)>)> {
+    if !matches!(instruction.opcode, 0xaa | 0xab) {
+        return None;
+    }
+    let bytes = &instruction.operands;
+    let mut cursor = 0usize;
+    while (instruction.offset + 1 + cursor) % 4 != 0 {
+        cursor = cursor.checked_add(1)?;
+    }
+    let read_i32 = |at: &mut usize| -> Option<i32> {
+        let end = (*at).checked_add(4)?;
+        let chunk = bytes.get(*at..end)?;
+        *at = end;
+        Some(i32::from_be_bytes(chunk.try_into().ok()?))
+    };
+    let default_relative = read_i32(&mut cursor)?;
+    let default_target = usize::try_from(instruction.offset as i64 + default_relative as i64).ok()?;
+    let mut cases = Vec::new();
+    if instruction.opcode == 0xaa {
+        let low = read_i32(&mut cursor)?;
+        let high = read_i32(&mut cursor)?;
+        if high < low || high as i64 - low as i64 > 255 {
+            return None;
+        }
+        for form in low..=high {
+            let relative = read_i32(&mut cursor)?;
+            let target = usize::try_from(instruction.offset as i64 + relative as i64).ok()?;
+            if (0..=255).contains(&form) {
+                cases.push((form as u8, target));
+            }
+        }
+    } else {
+        let count = read_i32(&mut cursor)?;
+        if !(0..=256).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            let form = read_i32(&mut cursor)?;
+            let relative = read_i32(&mut cursor)?;
+            let target = usize::try_from(instruction.offset as i64 + relative as i64).ok()?;
+            if (0..=255).contains(&form) {
+                cases.push((form as u8, target));
+            }
+        }
+    }
+    Some((default_target, cases))
+}
+
+fn compiled_projectile_attacker_local(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> Option<u8> {
+    for (index, instruction) in instructions.iter().enumerate() {
+        let Some((_, name, _)) = compiled_instruction_member(class, instruction) else { continue; };
+        if !matches!(name.as_str(), "func_85052_h" | "getThrower" | "getOwner") {
+            continue;
+        }
+        if let Some(local) = instructions.iter().skip(index + 1).take(4)
+            .find_map(compiled_local_store_index)
+        {
+            return Some(local);
+        }
+    }
+    None
+}
+
+fn compiled_projectile_health_conditions(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    region_start: usize,
+    damage_call_index: usize,
+    attacker_local: Option<u8>,
+) -> ProjectileHealthConditions {
+    let mut conditions = ProjectileHealthConditions::default();
+    let end = damage_call_index.min(instructions.len());
+    if region_start >= end {
+        return conditions;
+    }
+    for index in region_start..end {
+        let Some((_, name, _)) = compiled_instruction_member(class, &instructions[index]) else { continue; };
+        if !matches!(name.as_str(), "func_110143_aJ" | "getHealth") {
+            continue;
+        }
+        let Some(subject_local) = index.checked_sub(1)
+            .and_then(|previous| compiled_local_load_index(&instructions[previous]))
+        else { continue; };
+        let max_health_index = (index + 1..end.min(index + 12)).find(|candidate| {
+            compiled_instruction_member(class, &instructions[*candidate])
+                .is_some_and(|(_, method, _)| matches!(method.as_str(), "func_110138_aP" | "getMaxHealth"))
+        });
+        let Some(max_health_index) = max_health_index else { continue; };
+        let compare_index = (max_health_index + 1..end.min(max_health_index + 12))
+            .find(|candidate| matches!(instructions[*candidate].opcode, 0x95 | 0x96));
+        let Some(compare_index) = compare_index else { continue; };
+        let Some(branch) = instructions.iter().skip(compare_index + 1).take(3)
+            .find(|candidate| (0x99..=0x9e).contains(&candidate.opcode))
+        else { continue; };
+        let Some(branch_target) = compiled_branch_target(branch) else { continue; };
+
+        let coefficient = instructions[index + 1..max_health_index].iter().rev()
+            .find_map(|candidate| compiled_instruction_number(class, candidate))
+            .unwrap_or(1.0);
+        let after_max = &instructions[max_health_index + 1..compare_index];
+        let factor = after_max.iter().rev()
+            .find_map(|candidate| compiled_instruction_number(class, candidate));
+        let has_divide = after_max.iter().any(|candidate| candidate.opcode == 0x6e);
+        let has_multiply = after_max.iter().any(|candidate| candidate.opcode == 0x6a);
+        let fraction = match (has_divide, has_multiply, factor) {
+            (true, true, Some(value)) if value > 0.0 => Some(coefficient / value),
+            (true, false, Some(value)) if value > 0.0 => Some(1.0 / value),
+            (false, true, Some(value)) => Some(coefficient * value),
+            _ => None,
+        }.filter(|value| value.is_finite() && (0.0..=2.0).contains(value));
+        let Some(fraction) = fraction else { continue; };
+
+        let branch_skips_damage = branch_target > instructions[damage_call_index].offset;
+        let minimum_threshold = match branch.opcode {
+            0x9b | 0x9e => branch_skips_damage,
+            0x9c | 0x9d => !branch_skips_damage,
+            _ => continue,
+        };
+        if attacker_local == Some(subject_local) {
+            if minimum_threshold {
+                conditions.attacker_health_min_fraction = Some(fraction as f32);
+            } else {
+                conditions.attacker_health_max_fraction = Some(fraction as f32);
+            }
+        } else if minimum_threshold {
+            conditions.target_health_min_fraction = Some(fraction as f32);
+        } else {
+            conditions.target_health_max_fraction = Some(fraction as f32);
+        }
+    }
+    conditions
+}
+
+fn compiled_projectile_impact_rule(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    region_start: usize,
+    call_index: usize,
+    form: u8,
+    attacker_local: Option<u8>,
+) -> Option<ProjectileImpactRule> {
+    let (_, call_name, descriptor) = compiled_instruction_member(class, &instructions[call_index])?;
+    let conditions = compiled_projectile_health_conditions(class, instructions, region_start, call_index, attacker_local);
+    if call_name == "dealMaxHealth" {
+        let arguments = descriptor.split(')').next().unwrap_or("");
+        if !arguments.contains('I') {
+            return None;
+        }
+        let integer_constants = instructions[region_start..call_index].iter().enumerate()
+            .filter_map(|(offset, instruction)| compiled_instruction_integer(class, instruction)
+                .map(|value| (region_start + offset, value)))
+            .collect::<Vec<_>>();
+        if integer_constants.is_empty() {
+            return None;
+        }
+        let has_integer_multiply = instructions[region_start..call_index]
+            .iter().any(|instruction| instruction.opcode == 0x68);
+        let (divisor_index, divisor, integer_multiplier) =
+            if arguments.contains('F') && has_integer_multiply && integer_constants.len() >= 2 {
+                let divisor = integer_constants[integer_constants.len() - 2];
+                let multiplier = integer_constants[integer_constants.len() - 1];
+                (divisor.0, divisor.1, Some(multiplier.1 as f32))
+            } else {
+                let divisor = *integer_constants.last()?;
+                (divisor.0, divisor.1, None)
+            };
+        if divisor <= 0 {
+            return None;
+        }
+        let float_multiplier = if arguments.contains('F') && integer_multiplier.is_none() {
+            instructions[divisor_index + 1..call_index].iter().rev()
+                .find_map(|instruction| compiled_instruction_float(class, instruction))
+        } else {
+            None
+        };
+        let multiplier = integer_multiplier.or(float_multiplier).unwrap_or(1.0);
+        if !multiplier.is_finite() || multiplier < 0.0 || multiplier > 1000.0 {
+            return None;
+        }
+        let mut damage_classes = Vec::new();
+        for instruction in instructions[region_start..call_index].iter().rev().take(12) {
+            let Some(value) = compiled_instruction_string(class, instruction) else { continue; };
+            if !matches!(value.as_str(), "empty_data" | "essence")
+                && !value.trim().is_empty() && !damage_classes.contains(&value)
+            {
+                damage_classes.push(value);
+            }
+        }
+        damage_classes.reverse();
+        return Some(ProjectileImpactRule {
+            form, divisor: divisor as u32, multiplier,
+            true_damage_multiplier: None, upgraded_true_damage_multiplier: None,
+            damage_classes,
+            attacker_min_fraction: conditions.attacker_health_min_fraction,
+            attacker_max_fraction: conditions.attacker_health_max_fraction,
+            target_min_fraction: conditions.target_health_min_fraction,
+            target_max_fraction: conditions.target_health_max_fraction,
+            target_effect: None, target_effect_required: None,
+            consume_target_effect: false, apply_target_effect_duration: None,
+        });
+    }
+    if call_name == "dealTrueDamage" {
+        let has_max_health = instructions[region_start..call_index].iter().any(|candidate| {
+            compiled_instruction_member(class, candidate).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_110138_aP" | "getMaxHealth")
+            })
+        });
+        if !has_max_health || !descriptor.contains('F') {
+            return None;
+        }
+        let multiplier = instructions[region_start..call_index].iter().rev()
+            .find_map(|candidate| compiled_instruction_float(class, candidate))
+            .unwrap_or(1.0);
+        if !multiplier.is_finite() || multiplier <= 0.0 || multiplier > 10.0 {
+            return None;
+        }
+        return Some(ProjectileImpactRule {
+            form, divisor: 1, multiplier: 1.0,
+            true_damage_multiplier: Some(multiplier),
+            upgraded_true_damage_multiplier: None, damage_classes: Vec::new(),
+            attacker_min_fraction: conditions.attacker_health_min_fraction,
+            attacker_max_fraction: conditions.attacker_health_max_fraction,
+            target_min_fraction: conditions.target_health_min_fraction,
+            target_max_fraction: conditions.target_health_max_fraction,
+            target_effect: None, target_effect_required: None,
+            consume_target_effect: false, apply_target_effect_duration: None,
+        });
+    }
+    None
+}
+
+fn compiled_projectile_form_impact_rules(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> Option<Vec<ProjectileImpactRule>> {
+    let switch_index = instructions.iter().enumerate().find_map(|(index, instruction)| {
+        if !matches!(instruction.opcode, 0xaa | 0xab) {
+            return None;
+        }
+        let has_form_getter = instructions[..index].iter().rev().take(4).any(|candidate| {
+            compiled_instruction_member(class, candidate)
+                .is_some_and(|(_, name, _)| name == "getForm")
+        });
+        has_form_getter.then_some(index)
+    })?;
+    let (default_target, cases) = compiled_switch_case_targets(&instructions[switch_index])?;
+    if cases.is_empty() {
+        return None;
+    }
+    let attacker_local = compiled_projectile_attacker_local(class, instructions);
+    let mut boundaries = cases.iter().map(|(_, target)| *target).collect::<Vec<_>>();
+    boundaries.push(default_target);
+    boundaries.sort_unstable();
+    boundaries.dedup();
+
+    let mut rules = Vec::new();
+    for (form, target) in cases {
+        let end = boundaries.iter().copied().find(|boundary| *boundary > target)
+            .unwrap_or_else(|| instructions.last().map(|instruction| instruction.offset + 1).unwrap_or(target));
+        let start_index = instructions.iter().position(|instruction| instruction.offset == target)?;
+        let end_index = instructions.iter().position(|instruction| instruction.offset >= end)
+            .unwrap_or(instructions.len());
+        for call_index in start_index..end_index {
+            let Some((_, method, _)) = compiled_instruction_member(class, &instructions[call_index]) else { continue; };
+            if !matches!(method.as_str(), "dealMaxHealth" | "dealTrueDamage") {
+                continue;
+            }
+            if let Some(rule) = compiled_projectile_impact_rule(
+                class, instructions, start_index, call_index, form, attacker_local
+            ) {
+                rules.push(rule);
+            }
+        }
+    }
+    (!rules.is_empty()).then_some(rules)
+}
+
 fn compiled_projectile_impact_profile(
     class: &crate::bytecode::ClassFile,
 ) -> Option<ProjectileImpactProfile> {
-    let hit = class.methods.iter().find(|method| {
-        matches!(method.name.as_str(), "func_70184_a" | "onHit")
-    })?;
+    let hit = class.methods.iter().find(|method| matches!(method.name.as_str(), "func_70184_a" | "onHit"))?;
     let code = hit.code.as_ref()?;
     let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
-
-    let damage_calls = instructions.iter().enumerate().filter_map(|(index, instruction)| {
-        let (_, name, descriptor) = compiled_instruction_member(class, instruction)?;
-        (matches!(name.as_str(), "dealTrueDamage" | "dealMaxHealth")
-            && descriptor.contains(")"))
-            .then_some(index)
-    }).collect::<Vec<_>>();
-    if damage_calls.is_empty() { return None; }
-
     let area_radius = instructions.iter().enumerate().find_map(|(index, instruction)| {
         let (_, name, _) = compiled_instruction_member(class, instruction)?;
         if !matches!(name.as_str(), "func_72872_a" | "getEntitiesWithinAABB" | "getEntitiesOfClass") {
@@ -7380,64 +7700,36 @@ fn compiled_projectile_impact_profile(
             .map(|value| value as f32)
     });
 
-    let mut rules = Vec::new();
-    for call_index in damage_calls {
-        let preceding = &instructions[..call_index];
-        let Some((_, call_name, descriptor)) =
-            compiled_instruction_member(class, &instructions[call_index]) else { continue; };
-        if call_name != "dealTrueDamage" { continue; }
-        let max_health_amount = preceding.iter().rev().take(18).any(|candidate| {
-            compiled_instruction_member(class, candidate).is_some_and(|(_, name, _)| {
-                matches!(name.as_str(), "func_110138_aP" | "getMaxHealth")
-            })
-        });
-        if !max_health_amount || !descriptor.contains('F') { continue; }
-        let multiplier = preceding.iter().rev().take(18)
-            .find_map(|candidate| compiled_instruction_float(class, candidate))
-            .unwrap_or(1.0);
-        if !multiplier.is_finite() || multiplier <= 0.0 || multiplier > 10.0 {
-            continue;
-        }
-        let mut damage_classes = Vec::new();
-        for candidate in preceding.iter().rev().take(10) {
-            let Some(value) = compiled_instruction_string(class, candidate) else { continue; };
-            if !matches!(value.as_str(), "empty_data" | "essence")
-                && !value.trim().is_empty()
-                && !damage_classes.contains(&value)
-            {
-                damage_classes.push(value);
-            }
-        }
-        damage_classes.reverse();
-        rules.push(ProjectileImpactRule {
-            form: 0,
-            divisor: 1,
-            multiplier: 1.0,
-            true_damage_multiplier: Some(multiplier),
-            upgraded_true_damage_multiplier: None,
-            damage_classes,
-            attacker_min_fraction: None,
-            attacker_max_fraction: None,
-            target_min_fraction: None,
-            target_max_fraction: None,
-            target_effect: None,
-            target_effect_required: None,
-            consume_target_effect: false,
-            apply_target_effect_duration: None,
+    if let Some(rules) = compiled_projectile_form_impact_rules(class, &instructions) {
+        return Some(ProjectileImpactProfile {
+            area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
         });
     }
-    if rules.is_empty() { return None; }
+
+    let attacker_local = compiled_projectile_attacker_local(class, &instructions);
+    let mut rules = Vec::new();
+    for call_index in instructions.iter().enumerate().filter_map(|(index, instruction)| {
+        let (_, name, _) = compiled_instruction_member(class, instruction)?;
+        matches!(name.as_str(), "dealTrueDamage" | "dealMaxHealth").then_some(index)
+    }) {
+        if let Some(rule) = compiled_projectile_impact_rule(
+            class, &instructions, 0, call_index, 0, attacker_local
+        ) {
+            rules.push(rule);
+        }
+    }
+    if rules.is_empty() {
+        return None;
+    }
     rules.dedup_by(|left, right| {
-        left.form == right.form
+        left.form == right.form && left.divisor == right.divisor
             && left.damage_classes == right.damage_classes
+            && (left.multiplier - right.multiplier).abs() < 0.0001
             && (left.true_damage_multiplier.unwrap_or(0.0)
                 - right.true_damage_multiplier.unwrap_or(0.0)).abs() < 0.0001
     });
     Some(ProjectileImpactProfile {
-        area_radius,
-        rules,
-        boost_negative_effects_on_hit: false,
-        return_behavior: None,
+        area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
     })
 }
 
@@ -14864,6 +15156,43 @@ mod projectile_impact_tests {
         assert_eq!(profile.rules[1].divisor, 10);
         assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
         assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+    #[test]
+    fn recovers_compiled_four_color_lost_infinity_bomb_and_knife_impacts() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity");
+        let bomb_bytes = fs::read(fixture_root.join("EntityGalaxyBomb.class")).unwrap();
+        let bomb = crate::bytecode::ClassFile::parse(&bomb_bytes).unwrap();
+        let bomb_profile = compiled_projectile_impact_profile(&bomb).unwrap();
+        assert_eq!(bomb_profile.area_radius, Some(4.0));
+        assert_eq!(bomb_profile.rules.len(), 4);
+        assert_eq!((bomb_profile.rules[0].form, bomb_profile.rules[0].divisor), (0, 20));
+        assert!((bomb_profile.rules[0].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(bomb_profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!((bomb_profile.rules[1].form, bomb_profile.rules[1].divisor), (1, 10));
+        assert_eq!(bomb_profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!((bomb_profile.rules[2].form, bomb_profile.rules[2].divisor), (2, 10));
+        assert_eq!(bomb_profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!((bomb_profile.rules[3].form, bomb_profile.rules[3].divisor), (3, 5));
+        assert_eq!(bomb_profile.rules[3].attacker_max_fraction, Some(0.2));
+
+        let knife_bytes = fs::read(fixture_root.join("EntityGalaxyKnife.class")).unwrap();
+        let knife = crate::bytecode::ClassFile::parse(&knife_bytes).unwrap();
+        let knife_profile = compiled_projectile_impact_profile(&knife).unwrap();
+        assert_eq!(knife_profile.area_radius, None);
+        assert_eq!(knife_profile.rules.len(), 4);
+        assert_eq!((knife_profile.rules[0].form, knife_profile.rules[0].divisor), (0, 5));
+        assert!((knife_profile.rules[0].multiplier - 1.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!((knife_profile.rules[1].form, knife_profile.rules[1].divisor), (1, 20));
+        assert!((knife_profile.rules[1].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!((knife_profile.rules[2].form, knife_profile.rules[2].divisor), (2, 20));
+        assert!((knife_profile.rules[2].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!((knife_profile.rules[3].form, knife_profile.rules[3].divisor), (3, 4));
+        assert_eq!(knife_profile.rules[3].attacker_max_fraction, Some(0.2));
     }
 
     #[test]
