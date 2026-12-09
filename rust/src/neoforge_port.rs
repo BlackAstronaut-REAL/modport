@@ -9281,7 +9281,34 @@ public final class ModEntityRenderers {
     for projectile in projectiles {
         let field = projectile_entity_field(projectile);
         let class_name = generated_projectile_class(projectile);
-        if projectile.is_arrow {
+        if let Some(model) = projectile_models.iter()
+            .find(|model| model.registry_name == projectile.id) {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new net.minecraft.client.renderer.entity.EntityRenderer<{class_name}>(context) {{
+            private final {model_class}<{class_name}> model = new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION));
+            private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath("{mod_id}", "{texture_path}");
+
+            @Override
+            public void render({class_name} entity, float entityYaw, float partialTicks, PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource, int packedLight) {{
+                poseStack.pushPose();
+                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
+                poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
+                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
+                this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
+                poseStack.popPose();
+                super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
+            }}
+
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return this.texture;
+            }}
+        }});
+"#,
+                model_class = model.generated_class,
+                texture_path = model.texture_path,
+            ));
+        } else if projectile.is_arrow {
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new ArrowRenderer<{class_name}>(context) {{
             @Override
