@@ -9987,10 +9987,10 @@ public final class ModEntityRenderers {
                     format!("textures/entity/{raw_path}")
                 };
                 cases.push_str(&format!(
-                    "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\\\"{mod_id}\\\", \\\"{path}\\\");\\n"
+                    "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
                 ));
             }
-            format!("switch (entity.getLegacyMutation()) {{\\n{cases}                    default -> {texture_return};\\n                }}")
+            format!("switch (entity.getLegacyMutation()) {{\n{cases}                    default -> {texture_return};\n                }}")
         } else {
             texture_return
         };
@@ -13505,9 +13505,9 @@ mod tests {
             "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[],
             &[registration]
         );
-        assert!(generated.contains("case 1 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_1.png\\")"));
-        assert!(generated.contains("case 2 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_2.png\\")"));
-        assert!(generated.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\\"example\\", \\"textures/entity/deviant/super_deviantpiglin_3.png\\")"));
+        assert!(generated.contains("case 1 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_1.png\")"));
+        assert!(generated.contains("case 2 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_2.png\")"));
+        assert!(generated.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_3.png\")"));
         assert!(generated.contains("switch (entity.getLegacyMutation())"));
         assert!(generated.contains("net.minecraft.client.model.PigModel<ConvertedEntityDeviantPiglin>"));
     }
