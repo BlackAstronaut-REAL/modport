@@ -355,6 +355,62 @@ fn normalize_texture_values(
     changed
 }
 
+/// Legacy Forge item models may select variants using mod-registered item
+/// properties (for example `lostinfinity:mode`). Those client predicates are
+/// not registered by the converted mod. The corresponding generated runtime
+/// stores the state in the vanilla CustomModelData component, so translate
+/// source-mod predicate keys to the supported 1.21.1 item-model property.
+fn normalize_legacy_item_model_predicates(
+    value: &mut Value,
+    source_modid: &str,
+    target_modid: &str,
+) -> bool {
+    let source_modid = source_modid.trim();
+    let target_modid = target_modid.trim();
+    if source_modid.is_empty() && target_modid.is_empty() {
+        return false;
+    }
+
+    let mut changed = false;
+    match value {
+        Value::Object(values) => {
+            if let Some(Value::Array(overrides)) = values.get_mut("overrides") {
+                for entry in overrides {
+                    let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
+                        continue;
+                    };
+                    if predicate.contains_key("custom_model_data") {
+                        continue;
+                    }
+                    let custom_properties = predicate.keys().filter(|key| {
+                        let Some((namespace, _)) = key.split_once(':') else { return false; };
+                        namespace.eq_ignore_ascii_case(source_modid)
+                            || namespace.eq_ignore_ascii_case(target_modid)
+                    }).cloned().collect::<Vec<_>>();
+                    // A single legacy property maps cleanly to the one scalar
+                    // CustomModelData value supported by the 1.21.1 model predicate.
+                    if let [legacy_property] = custom_properties.as_slice() {
+                        if let Some(threshold) = predicate.remove(legacy_property) {
+                            predicate.insert("custom_model_data".to_owned(), threshold);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for child in values.values_mut() {
+                changed |= normalize_legacy_item_model_predicates(child, source_modid, target_modid);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                changed |= normalize_legacy_item_model_predicates(child, source_modid, target_modid);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
 /// Repair texture ResourceLocations in copied block/item model JSON. Legacy
 /// Forge assets commonly vary in path casing, use a textures/ prefix or .png
 /// suffix in references, or mix singular/plural item and block texture paths.
@@ -367,7 +423,7 @@ pub fn normalize_model_texture_references(
     let model_root = namespace_root.join("models");
     let textures_root = namespace_root.join("textures");
     let texture_map = relative_texture_map(&textures_root);
-    if !model_root.is_dir() || texture_map.is_empty() { return Ok(0); }
+    if !model_root.is_dir() { return Ok(0); }
 
     let mut files = Vec::new();
     for entry in WalkDir::new(&model_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
@@ -404,7 +460,13 @@ pub fn normalize_model_texture_references(
         let Some(mut value) = read_json(&path) else { continue };
         // Textures outside block/ and item/ follow the kind of model that uses them.
         let default_dir = if path.starts_with(&block_models) { "block" } else { "item" };
-        if normalize_texture_values(&mut value, source_modid, target_modid, &texture_map, default_dir, &mut relocations) {
+        let mut changed = normalize_texture_values(
+            &mut value, source_modid, target_modid, &texture_map, default_dir, &mut relocations
+        );
+        if path.starts_with(model_root.join("item")) {
+            changed |= normalize_legacy_item_model_predicates(&mut value, source_modid, target_modid);
+        }
+        if changed {
             write_json(&path, &value)?;
             rewritten += 1;
         }
@@ -934,6 +996,47 @@ mod tests {
             "legacy items/ texture must be copied into the item atlas folder");
         assert_eq!(rewritten["textures"]["particle"], "minecraft:item/diamond");
         assert!(resources.join("assets/newmod/textures/items/rubysword.png").is_file());
+    }
+
+    #[test]
+    fn converts_legacy_namespaced_item_predicates_to_custom_model_data() {
+        let mut model = json!({
+            "overrides": [
+                {
+                    "predicate": {"lostinfinity:mode": 1.0},
+                    "model": "lostinfinity:item/bladesofduality_flipped"
+                },
+                {
+                    "predicate": {"lostinfinity:characters": 0.33},
+                    "model": "lostinfinity:item/sword_of_selection_io"
+                },
+                {
+                    "predicate": {"lostinfinity:empty": 1.0},
+                    "model": "lostinfinity:item/infinity_trident_empty"
+                },
+                {
+                    "predicate": {"minecraft:pulling": 1.0},
+                    "model": "minecraft:item/bow_pulling_0"
+                },
+                {
+                    "predicate": {"lostinfinity:mode": 1.0, "minecraft:pulling": 1.0},
+                    "model": "lostinfinity:item/ambiguous"
+                }
+            ]
+        });
+        assert!(normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"));
+        let overrides = model["overrides"].as_array().unwrap();
+        assert_eq!(overrides[0]["predicate"]["custom_model_data"], 1.0);
+        assert!(overrides[0]["predicate"].get("lostinfinity:mode").is_none());
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], 0.33);
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], 1.0);
+        assert_eq!(overrides[3]["predicate"]["minecraft:pulling"], 1.0);
+        assert!(overrides[3]["predicate"].get("custom_model_data").is_none());
+        assert_eq!(overrides[4]["predicate"]["lostinfinity:mode"], 1.0);
+        assert_eq!(overrides[4]["predicate"]["minecraft:pulling"], 1.0);
+
+        assert!(!normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"),
+            "normalizing the converted model a second time must be a no-op");
     }
 
     #[test]
