@@ -87,7 +87,7 @@ fn ore_tag(name: &str) -> Option<&'static str> {
     })
 }
 
-struct Resolver {
+pub(crate) struct Resolver {
     mod_id: String,
     /// field name -> mod registry id (`orespawn:orespawn_foo`)
     fields: BTreeMap<String, String>,
@@ -107,7 +107,7 @@ impl Resolver {
     }
 
     /// An ingredient / result expression -> `(item id or "#tag", count, is_tag)`.
-    fn resolve(&self, expr: &str) -> Option<(String, u32, bool)> {
+    pub(crate) fn resolve(&self, expr: &str) -> Option<(String, u32, bool)> {
         let expr = expr.trim();
         if let Some(init) = self.stack_vars.get(expr) {
             if init != expr { return self.resolve(init); }
@@ -165,6 +165,53 @@ fn object_array(arg: &str) -> Vec<String> {
 
 fn ingredient(id: &str, tag: bool) -> Value { if tag { json!({"tag": id.trim_start_matches('#')}) } else { json!({"item": id}) } }
 
+
+/// Item resolver over every `GameRegistry` registration found in `texts` and the items that exist in the generated mod.
+pub(crate) fn build_resolver(texts: &str, output_root: &Path, mod_id: &str) -> Result<Resolver> {
+    let reg = Regex::new(r#"GameRegistry\.register(?:Item|Block)\((\w+),\s*"([^"]+)""#)?;
+    let mut fields = BTreeMap::new();
+    for c in reg.captures_iter(texts) {
+        let name = c[2].to_ascii_lowercase();
+        let name = if name.starts_with(&format!("{mod_id}_")) { name } else { format!("{mod_id}_{name}") };
+        fields.insert(c[1].to_owned(), format!("{mod_id}:{name}"));
+    }
+    let mut existing = BTreeSet::new();
+    let items_java = output_root.join("src/main/java");
+    for entry in walkdir::WalkDir::new(&items_java).into_iter().filter_map(Result::ok)
+        .filter(|e| e.file_name() == "ModItems.java")
+    {
+        if let Ok(text) = fs::read_to_string(entry.path()) {
+            let re = Regex::new(r#"\.register[A-Za-z]*\("([a-z0-9_./-]+)""#)?;
+            existing.extend(re.captures_iter(&text).map(|c| c[1].to_owned()));
+        }
+    }
+    Ok(Resolver {
+        mod_id: mod_id.to_owned(), fields, existing,
+        vanilla_hit: Regex::new(r"(?:Items|Blocks)\.(field_\d+_\w+)")?,
+        new_stack: Regex::new(r"^$")?,
+        stack_vars: {
+            let var_re = Regex::new(r"ItemStack\s+(\w+)\s*=\s*(new ItemStack\([^;]*\))\s*;")?;
+            let mut vars = BTreeMap::new();
+            for c in var_re.captures_iter(texts) { vars.entry(c[1].to_owned()).or_insert_with(|| c[2].to_owned()); }
+            vars
+        },
+    })
+}
+
+/// All source text that registers items/blocks or recipes (shared by the recipe and drop writers).
+pub(crate) fn registration_texts(java_files: &BTreeMap<String, PathBuf>) -> String {
+    let mut texts = String::new();
+    for path in java_files.values() {
+        if let Ok(text) = fs::read_to_string(path) {
+            if text.contains("GameRegistry.add") || text.contains("GameRegistry.registerItem") || text.contains("GameRegistry.registerBlock") {
+                texts.push_str(&text);
+                texts.push('\n');
+            }
+        }
+    }
+    texts
+}
+
 pub fn write_recipes(
     output_root: &Path,
     resources_root: &Path,
@@ -184,35 +231,8 @@ pub fn write_recipes(
         return Ok((0, 0));
     }
 
-    let reg = Regex::new(r#"GameRegistry\.register(?:Item|Block)\((\w+),\s*"([^"]+)""#)?;
-    let mut fields = BTreeMap::new();
-    for c in reg.captures_iter(&texts) {
-        let name = c[2].to_ascii_lowercase();
-        let name = if name.starts_with(&format!("{mod_id}_")) { name } else { format!("{mod_id}_{name}") };
-        fields.insert(c[1].to_owned(), format!("{mod_id}:{name}"));
-    }
-    let mut existing = BTreeSet::new();
-    let items_java = output_root.join("src/main/java");
-    for entry in walkdir::WalkDir::new(&items_java).into_iter().filter_map(Result::ok)
-        .filter(|e| e.file_name() == "ModItems.java")
-    {
-        if let Ok(text) = fs::read_to_string(entry.path()) {
-            let re = Regex::new(r#"\.register[A-Za-z]*\("([a-z0-9_./-]+)""#)?;
-            existing.extend(re.captures_iter(&text).map(|c| c[1].to_owned()));
-        }
-    }
-    let resolver = Resolver {
-        mod_id: mod_id.to_owned(), fields, existing,
-        vanilla_hit: Regex::new(r"(?:Items|Blocks)\.(field_\d+_\w+)")?,
-        new_stack: Regex::new(r"^$")?,
-        stack_vars: {
-            let var_re = Regex::new(r"ItemStack\s+(\w+)\s*=\s*(new ItemStack\([^;]*\))\s*;")?;
-            let mut vars = BTreeMap::new();
-            for c in var_re.captures_iter(&texts) { vars.entry(c[1].to_owned()).or_insert_with(|| c[2].to_owned()); }
-            vars
-        },
-    };
-    let _ = (&resolver.mod_id, &resolver.new_stack);
+    let resolver = build_resolver(&texts, output_root, mod_id)?;
+
 
     let debug = std::env::var_os("MODPORT_RECIPE_DEBUG").is_some();
     let dir = resources_root.join("data").join(mod_id).join("recipe");
