@@ -858,7 +858,7 @@ pub fn generate_held_item_java(
         let toggle_call = plan.use_toggle_boolean_tag.as_ref().map(|tag| format!(
             "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
             tag=java_string(tag),
-            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "false" } else { "true" }
+            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
         )).unwrap_or_default();
         format!(r#"
     @Override
@@ -1109,6 +1109,8 @@ mod tests {
         assert!(generated.contains("new MobEffectInstance(MobEffects.INVISIBILITY, 12, 0)"));
         assert!(generated.contains("customData.contains(\"Cloaking\") ? !customData.getBoolean(\"Cloaking\")"));
         assert!(generated.contains("customData.putBoolean(\"Cloaking\", enabled)"));
+        assert!(generated.contains(\"? !customData.getBoolean(\\\"Cloaking\\\") : true;\")
+            || generated.contains(\"? !customData.getBoolean(\\\"Cloaking\\\") : true\"));
         assert!(generated.contains("player.tickCount % 10 != 0"));
         assert!(generated.contains("if (loreState.getBoolean(\"Cloaking\"))"));
         assert!(generated.contains("Cloaking: Active"));
