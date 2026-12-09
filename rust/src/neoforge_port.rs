@@ -9120,7 +9120,7 @@ import {package}.NeoForgeMod;
 import {package}.entity.*;
 import {package}.registry.ModEntities;
 "#);
-    if !models.is_empty() {
+    if !models.is_empty() || !projectile_models.is_empty() {
         body.push_str(&format!("import {package}.client.model.*;\n"));
     }
     body.push_str(r#"import com.mojang.blaze3d.vertex.PoseStack;
@@ -9156,6 +9156,12 @@ public final class ModEntityRenderers {
         body.push_str(&format!(
             "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
             class_name = model.plan.generated_class
+        ));
+    }
+    for model in projectile_models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
+            class_name = model.generated_class
         ));
     }
     body.push_str("    }\n\n    @SubscribeEvent\n    public static void register(EntityRenderersEvent.RegisterRenderers event) {\n");
