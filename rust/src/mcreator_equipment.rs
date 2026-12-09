@@ -829,6 +829,71 @@ fn valid_registry(value: &str) -> bool {
         && !value.replace('_', "").chars().all(|ch| ch.is_ascii_digit())
 }
 
+/// Collect registry paths which have an explicit English item display-name key.
+fn localized_item_name_keys(source_roots: &[PathBuf]) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for root in source_roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let path = entry.path();
+            let is_lang = path.extension().and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("lang"))
+                && path.file_stem().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("en_us"));
+            let is_english_json = path.file_name().and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("en_us.json"));
+            if !is_lang && !is_english_json { continue; }
+            let Ok(contents) = fs::read_to_string(path) else { continue; };
+            if is_lang {
+                for line in contents.lines() {
+                    let Some((key, _)) = line.split_once('=') else { continue; };
+                    let Some(id) = key.trim().strip_prefix("item.")
+                        .and_then(|value| value.strip_suffix(".name")) else { continue; };
+                    let normalized = normalize_registry(id);
+                    if valid_registry(&normalized) { keys.insert(normalized); }
+                }
+            } else if let Ok(value) = serde_json::from_str::<Value>(&contents) {
+                if let Some(entries) = value.as_object() {
+                    for key in entries.keys() {
+                        let Some(id) = key.strip_prefix("item.")
+                            .and_then(|value| value.strip_suffix(".name")) else { continue; };
+                        let normalized = normalize_registry(id);
+                        if valid_registry(&normalized) { keys.insert(normalized); }
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Repair a truncated alias only when the class-derived identity has an English
+/// item-name key and the shorter registered path does not.
+fn localized_registry_alias(
+    class_name: &str,
+    registered_id: &str,
+    localized_keys: &BTreeSet<String>,
+) -> Option<String> {
+    let simple = simple_java_name(class_name);
+    let stem = simple.strip_prefix("Item").unwrap_or(&simple);
+    let candidate = normalize_registry(stem);
+    let registered = normalize_registry(registered_id);
+    let compact_candidate: String = candidate.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    let compact_registered: String = registered.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    if candidate.is_empty()
+        || candidate == registered
+        || compact_candidate.len() <= compact_registered.len()
+        || !compact_candidate.starts_with(&compact_registered)
+        || localized_keys.contains(&registered)
+        || !localized_keys.contains(&candidate)
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
 fn java_files(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for root in roots {
@@ -1609,6 +1674,7 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
             if !entry.contains(&line) { entry.push(line); }
         }
     }
+    let localized_item_keys = localized_item_name_keys(source_roots);
     let mut output = Vec::new();
     let mut seen = BTreeSet::<(String, String)>::new();
     for (class, registries) in registry_map {
@@ -1650,17 +1716,24 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
         }
         let Some((element_type, tool_type)) = equipment_kind(&class, superclass, &class_parents, &source_text) else { continue };
 
-        for registry in registries {
+        let has_single_registry = registries.len() == 1;
+        for source_registry in registries {
+            let registry = if has_single_registry {
+                localized_registry_alias(&class, &source_registry, &localized_item_keys)
+                    .unwrap_or_else(|| source_registry.clone())
+            } else {
+                source_registry.clone()
+            };
             if !seen.insert((class.clone(), registry.clone())) {
                 continue;
             }
             let mut source_text = source_text.clone();
-            if let Some(unloc) = compiled.registry_unlocalized.get(&registry) {
+            if let Some(unloc) = compiled.registry_unlocalized.get(&source_registry) {
                 // Legacy icons are usually built as "<modid>:" + unlocalizedName, so the
                 // per-registration name (not the shared class) identifies the sprite.
                 source_text.push_str(&format!("\n// @icon:{unloc}\n"));
             }
-            if let Some(lore) = instance_lore.get(&(class.clone(), registry.clone())) {
+            if let Some(lore) = instance_lore.get(&(class.clone(), source_registry.clone())) {
                 append_instance_lore_source(&mut source_text, lore);
             }
             output.push(EquipmentSource {
@@ -2257,6 +2330,40 @@ mod equipment_discovery_tests {
         assert_eq!(found.len(),2);
         assert!(found.iter().any(|source| source.class_name == "ExampleSword" && source.element_type == "tool" && source.tool_type.as_deref() == Some("Sword") && source.registry_name == "iron_sword"));
         assert!(found.iter().any(|source| source.class_name == "CrystalItem" && source.element_type == "item" && source.registry_name == "crystal"));
+    }
+
+
+    #[test]
+    fn resolves_truncated_pickaxe_registry_from_its_localized_item_key() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("ModItems.java"), r#"
+            public class ModItems {
+                public static final ItemForgefirePickaxe FORGEFIRE = new ItemForgefirePickaxe();
+                public static void register() {
+                    GameRegistry.registerItem(FORGEFIRE, "forgefire");
+                }
+            }
+            public class ItemForgefirePickaxe extends ItemPickaxe { }
+        "#).unwrap();
+        let lang = root.join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(&lang, "item.forgefirepickaxe.name=Forgefire Pickaxe\n").unwrap();
+
+        let found = discover_equipment_sources(&[root.to_path_buf()]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].class_name, "ItemForgefirePickaxe");
+        assert_eq!(found[0].registry_name, "forgefirepickaxe");
+        assert_eq!(found[0].tool_type.as_deref(), Some("Pickaxe"));
+    }
+
+    #[test]
+    fn does_not_override_a_registered_id_that_already_has_its_own_localized_name() {
+        let keys = BTreeSet::from(["forgefire".to_owned(), "forgefirepickaxe".to_owned()]);
+        assert_eq!(
+            localized_registry_alias("ItemForgefirePickaxe", "forgefire", &keys),
+            None
+        );
     }
 
     #[test]

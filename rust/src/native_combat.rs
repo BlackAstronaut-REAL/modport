@@ -43,6 +43,8 @@ pub struct NativeCombatPlan {
     pub phantom_blade_items: Vec<NativePhantomBladeRule>,
     #[serde(default)]
     pub mining_bonus_drops: Vec<NativeMiningBonusDropRule>,
+    #[serde(default)]
+    pub melee_potion_effect_items: Vec<NativeMeleePotionEffectRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -179,6 +181,14 @@ pub struct NativePhantomBladeRule {
     pub ray_tolerance: f32,
     pub cooldown_ticks: u32,
     pub damage_divisor: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMeleePotionEffectRule {
+    pub registry_name: String,
+    pub effect_registry_name: String,
+    pub duration_ticks: u32,
+    pub amplifier: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -620,6 +630,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
+                melee_potion_effect_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -654,6 +665,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
+                melee_potion_effect_items: Vec::new(),
 
         })
     }
@@ -927,6 +939,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
+                melee_potion_effect_items: Vec::new(),
 
         }));
     }
@@ -955,6 +968,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
+                melee_potion_effect_items: Vec::new(),
 
         })
     } else {
@@ -2195,6 +2209,61 @@ fn source_right_click_true_damage_rule(
     None
 }
 
+
+
+/// Recover potion effects applied directly by registered melee item hit hooks.
+/// This remains separate from max-health attacks because ordinary melee weapons
+/// can apply effects without calling the converter's IMaxAttack API.
+pub fn discover_melee_potion_effect_items(
+    items: &[NativeHeldItemReductionInput],
+    effect_fields: &BTreeMap<String, String>,
+) -> Vec<NativeMeleePotionEffectRule> {
+    let application = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addPotionEffect|addEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)\s*(?:,\s*(\d+)\s*)?"
+    ).unwrap();
+    let living_declaration = Regex::new(
+        r"(?is)\b(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    let mut rules = Vec::new();
+    for item in items {
+        if item.source_text.trim().is_empty() { continue; }
+        let variant_source = crate::native_lore::filter_legacy_registry_variant(
+            &item.source_text, &item.registry_name
+        ).unwrap_or_else(|| item.source_text.clone());
+        let source = crate::source::java::strip_java_comments(&variant_source);
+        let living_names = living_declaration.captures_iter(&source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        if living_names.is_empty() { continue; }
+        for (method_name, body) in source_method_bodies(&source) {
+            if !is_legacy_hit_hook(&method_name) { continue; }
+            for capture in application.captures_iter(&body) {
+                let Some(receiver) = capture.get(1).map(|value| value.as_str()) else { continue; };
+                if !living_names.contains(receiver) { continue; }
+                let Some(field) = capture.get(2).map(|value| value.as_str()) else { continue; };
+                let Some(effect_registry_name) = effect_fields.get(field) else { continue; };
+                let Some(duration_ticks) = capture.get(3).and_then(|value| value.as_str().parse::<u32>().ok()) else { continue; };
+                let amplifier = capture.get(4)
+                    .and_then(|value| value.as_str().parse::<u32>().ok()).unwrap_or(0);
+                if duration_ticks == 0 || duration_ticks > 20 * 60 * 60 * 24 {
+                    continue;
+                }
+                rules.push(NativeMeleePotionEffectRule {
+                    registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                        .trim().to_ascii_lowercase(),
+                    effect_registry_name: effect_registry_name.clone(),
+                    duration_ticks,
+                    amplifier: amplifier.min(255),
+                });
+            }
+        }
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name)
+        .then(left.effect_registry_name.cmp(&right.effect_registry_name)));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name
+        && left.effect_registry_name == right.effect_registry_name);
+    rules
+}
 
 /// Read a color/variant-specific max-health percentage and health threshold
 /// from the filtered tooltip text. The values are generic and can drive any
@@ -5849,6 +5918,85 @@ public final class MeleeMaxHealthAbility {{
     )
 }
 
+
+/// Generate a normal damage side-effect adapter for effects applied by legacy
+/// item hit hooks, without requiring IMaxAttack or a special weapon identifier.
+pub fn generate_melee_potion_effects_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeMeleePotionEffectRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let (namespace, path) = rule.effect_registry_name.split_once(':')
+            .unwrap_or((mod_id, rule.effect_registry_name.as_str()));
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name),
+            java_string_literal(namespace),
+            java_string_literal(path),
+            rule.duration_ticks,
+            rule.amplifier
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+
+/** Potion side effects recovered from registered legacy melee hit hooks. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class MeleePotionEffects {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, ResourceLocation effect,
+        int durationTicks, int amplifier) {{}}
+
+    private MeleePotionEffects() {{}}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return null;
+        for (Rule rule : RULES) if (id.equals(rule.item())) return rule;
+        return null;
+    }}
+
+    @SubscribeEvent
+    public static void onLivingDamage(LivingDamageEvent.Post event) {{
+        if (event.getNewDamage() <= 0.0F) return;
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide) return;
+        Entity source = event.getSource().getEntity();
+        if (!(source instanceof Player attacker) || event.getSource().getDirectEntity() != attacker) return;
+        Rule rule = matchingRule(attacker.getMainHandItem());
+        if (rule == null) return;
+        Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.effect()).orElse(null);
+        if (effect != null) {
+            target.addEffect(new MobEffectInstance(effect, rule.durationTicks(), rule.amplifier()));
+        }
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No directly-applied melee potion effects were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_melee_true_damage_ability_java(
     package: &str,
     mod_id: &str,
@@ -6116,6 +6264,13 @@ pub fn write_native_combat(
         generate_melee_max_health_ability_java(package, mod_id, &plan.max_health_attack_items),
     )?;
 
+    if !plan.melee_potion_effect_items.is_empty() {
+        fs::write(
+            java_root.join("MeleePotionEffects.java"),
+            generate_melee_potion_effects_java(package, mod_id, &plan.melee_potion_effect_items),
+        )?;
+    }
+
     if !plan.melee_true_damage_items.is_empty() {
         fs::write(
             java_root.join("MeleeTrueDamageAbility.java"),
@@ -6144,6 +6299,9 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.melee_potion_effect_items.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
+    }
     if !plan.melee_true_damage_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
     }
@@ -7296,6 +7454,7 @@ mod tests {
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
+                melee_potion_effect_items: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
@@ -8621,6 +8780,37 @@ mod tests {
         assert!(java.contains("HELD_ITEM_RULES = List.of("));
         assert!(java.contains("fractional_guard"));
         assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
+    }
+
+
+    #[test]
+    fn discovers_and_generates_direct_melee_potion_effect_side_effects() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:venom_blade".into(),
+            class_name: "ItemVenomBlade".into(),
+            source_text: r#"
+                class ItemVenomBlade extends ItemSword {
+                    public boolean hitEntity(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        target.addPotionEffect(new PotionEffect(PotionInit.VENOM, 160, 2));
+                        return true;
+                    }
+                }
+            "#.into(),
+        }];
+        let effects = BTreeMap::from([("VENOM".to_owned(), "venom".to_owned())]);
+        let rules = discover_melee_potion_effect_items(&items, &effects);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "venom_blade");
+        assert_eq!(rules[0].effect_registry_name, "venom");
+        assert_eq!(rules[0].duration_ticks, 160);
+        assert_eq!(rules[0].amplifier, 2);
+
+        let java = generate_melee_potion_effects_java("com.example", "ported", &rules);
+        assert!(java.contains("MeleePotionEffects"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"venom_blade\")"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"venom\")"));
+        assert!(java.contains("new MobEffectInstance(effect, rule.durationTicks(), rule.amplifier())"));
+        assert!(java.contains("LivingDamageEvent.Post"));
     }
 
     #[test]

@@ -1521,7 +1521,24 @@ pub fn port_to_neoforge(
             *registry_name = format!("{target_mod_id}:{registry_name}");
         }
     }
+    let melee_potion_effect_items =
+        crate::native_combat::discover_melee_potion_effect_items(
+            &held_item_reduction_inputs, &projectile_effect_registry_names
+        );
+    if native_combat.is_none() && !melee_potion_effect_items.is_empty() {
+        native_combat = Some(crate::native_combat::NativeCombatPlan {
+            source_class: "ItemMeleeEffectAdapter".to_owned(),
+            ..Default::default()
+        });
+    }
     if let Some(combat) = native_combat.as_mut() {
+        combat.melee_potion_effect_items = melee_potion_effect_items;
+        if !combat.melee_potion_effect_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
+                combat.melee_potion_effect_items.len()
+            ));
+        }
         combat.hotbar_damage_charge_items =
             crate::native_combat::discover_hotbar_damage_charge_items(&held_item_reduction_inputs, roots);
         if !combat.hotbar_damage_charge_items.is_empty() {
@@ -1659,7 +1676,9 @@ pub fn port_to_neoforge(
             }
         }
     }
-    if let Some(combat) = native_combat.as_ref() {
+    if let Some(combat) = native_combat.as_ref().filter(|combat| {
+        combat.max_health_fraction || combat.fixed_true_damage || !combat.damage_types.is_empty()
+    }) {
         warnings.push(format!(
             "Recovered generic max-health-scaled / fixed true-damage behavior from '{}'; shared damage helpers and the armor-bypassing damage type will be generated. Source-specific item, potion and life hooks remain separate adapters.",
             combat.source_class
