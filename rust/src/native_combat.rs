@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct NativeCombatPlan {
     pub source_class: String,
     pub source_path: String,
@@ -8747,8 +8747,11 @@ mod tests {
         assert!(rule.launch_attacker);
 
         let java = generate_mode_switch_melee_java("com.example", "lostinfinity", &rules);
-        assert!(java.contains("player.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
-        assert!(java.contains("directTarget.setDeltaMovement(0.0D, rule.launchY(), 0.0D)"));
+        // Both player and direct target use the shared synchronized launch helper.
+        assert!(java.contains("if (rule.launchAttacker()) launch(player, rule.launchY());"));
+        assert!(java.contains("launch(directTarget, rule.launchY());"));
+        assert!(java.contains("entity.setDeltaMovement(0.0D, velocityY, 0.0D);"));
+        assert!(java.contains("serverPlayer.connection.send(new ClientboundSetEntityMotionPacket(serverPlayer))"));
         assert!(java.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"bladesofduality\")"));
     }
 
