@@ -821,7 +821,7 @@ fn compiled_item_reaches_projectile(
     source_class: &str,
     projectile_class: &str,
 ) -> bool {
-    let Some(info) = compiled.classes.get(simple_name(source_class)) else { return false; };
+    let Some(info) = compiled.classes.get(&simple_name(source_class)) else { return false; };
     let Some(root_class) = compiled.parsed_class_paths.get(&info.path) else { return false; };
     let Some(root_owner) = root_class.this_name().map(str::to_owned) else { return false; };
 
