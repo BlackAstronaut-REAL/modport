@@ -1912,7 +1912,9 @@ pub fn discover_melee_true_damage_items(
             let reduce_negative_effect_amplifiers = reward_body.contains("negativeLostEffect")
                 || reward_body.contains("isBadEffect")
                 || reward_body.contains("level - 1")
-                || reward_body.contains("level-1");
+                || reward_body.contains("level-1")
+                || Regex::new(r"(?is)(?:getAmplifier|func_76441_d)\\s*\\(\\s*\\)\\s*-\\s*1")
+                    .is_ok_and(|pattern| pattern.is_match(reward_body));
             let heal_to_full_on_kill = Regex::new(
                 r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
             ).is_ok_and(|pattern| pattern.is_match(reward_body));
@@ -8084,6 +8086,9 @@ mod tests {
                         return true;
                     }
                     private void killReward(EntityLivingBase player) {
+                        for (PotionEffect effect : player.getActivePotionEffects()) {
+                            int amplifier = effect.getAmplifier() - 1;
+                        }
                         player.removeAllEffects();
                         player.heal(player.getMaxHealth());
                     }
@@ -8097,6 +8102,7 @@ mod tests {
         assert_eq!(rules[0].damage_classes, vec!["Aquatic"]);
         assert!(rules[0].lifesteal_on_hit);
         assert!(rules[0].cleanse_negative_effects_on_kill);
+        assert!(rules[0].reduce_negative_effect_amplifiers);
         assert!(rules[0].heal_to_full_on_kill);
 
         let java = generate_melee_true_damage_ability_java("com.example", "lostinfinity", &rules);
