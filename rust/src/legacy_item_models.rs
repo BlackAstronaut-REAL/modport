@@ -26,6 +26,8 @@ pub struct ItemRender {
     pub texture: String,
     pub third: Vec<GlOp>,
     pub first: Vec<GlOp>,
+    /// `Item.isFull3D()`: swords, tools and anything calling `setFull3D()` take the rotated "tool" hand pose.
+    pub full3d: bool,
 }
 
 fn find_class<'a>(index: &'a CompiledRegistryIndex, simple_name: &str) -> Option<&'a ClassFile> {
@@ -129,6 +131,27 @@ fn analyze_renderer(class: &ClassFile) -> Option<(String, String, Vec<GlOp>, Vec
     Some((model_class, texture, third, first))
 }
 
+/// Walks the item's class chain for vanilla tool/sword bases or a `setFull3D()` (`func_77664_n`) call.
+fn is_full3d(index: &CompiledRegistryIndex, field: &str) -> bool {
+    let suffix = format!("#{field}");
+    let mut name = index.field_classes.iter().find(|(k, _)| k.ends_with(&suffix) || k.as_str() == field).map(|(_, v)| v.clone());
+    for _ in 0..8 {
+        let Some(current) = name.take() else { break };
+        let leaf = simple(&current).to_owned();
+        if ["ItemSword", "ItemTool", "ItemPickaxe", "ItemAxe", "ItemSpade", "ItemHoe", "ItemFishingRod", "ItemCarrotOnAStick"].contains(&leaf.as_str()) { return true; }
+        let Some(class) = find_class(index, &leaf) else { break };
+        for method in class.methods.iter().filter(|m| m.name == "<init>") {
+            let Some(code) = &method.code else { continue };
+            let Ok(ins) = decode_instructions(&code.code) else { continue };
+            for i in ins.iter().filter(|i| i.opcode == 0xb6 || i.opcode == 0xb7) {
+                if class.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])).is_some_and(|(_, n, _)| n == "func_77664_n") { return true; }
+            }
+        }
+        name = class.super_name().map(str::to_owned);
+    }
+    false
+}
+
 pub fn scan(index: &CompiledRegistryIndex) -> Vec<ItemRender> {
     let Some(proxy) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| simple(n).starts_with("ClientProxy"))) else { return Vec::new() };
     let mut out = Vec::new();
@@ -152,7 +175,8 @@ pub fn scan(index: &CompiledRegistryIndex) -> Vec<ItemRender> {
                             let registry = index.field_registry.iter().find(|(k, _)| k.ends_with(&suffix) || k.as_str() == field).map(|(_, v)| v.clone());
                             let (Some(item), Some(class)) = (registry, find_class(index, &renderer)) else { continue };
                             if let Some((model_class, texture, third, first)) = analyze_renderer(class) {
-                                out.push(ItemRender { item, renderer, model_class, texture, third, first });
+                                let full3d = is_full3d(index, &field);
+                                out.push(ItemRender { item, renderer, model_class, texture, third, first, full3d });
                             }
                         }
                     }
@@ -232,8 +256,8 @@ pub fn write_item_models(
         fs::write(&model_json, "{\n  \"parent\": \"minecraft:builtin/entity\",\n  \"gui_light\": \"front\"\n}\n")?;
         flats.push_str(&format!("        event.register(ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"item/{}_flat\")));\n", r.item));
         entries.push_str(&format!(
-            "        ENTRIES.put(\"{}\", new Entry({generated}.class, \"{lower}\", new float[][]{{{}}}, new float[][]{{{}}}));\n",
-            r.item, ops_java(&r.third), ops_java(&r.first)
+            "        ENTRIES.put(\"{}\", new Entry({generated}.class, \"{lower}\", {}, new float[][]{{{}}}, new float[][]{{{}}}));\n",
+            r.item, r.full3d, ops_java(&r.third), ops_java(&r.first)
         ));
     }
     if entries.is_empty() { return Ok(written); }
@@ -271,7 +295,7 @@ import org.joml.Quaternionf;
 /** Draws legacy IItemRenderer models while held; GUI, ground and frame views use the flat item model. */
 @EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRenderer {{
-    private record Entry(Class<?> model, String texture, float[][] third, float[][] first) {{}}
+    private record Entry(Class<?> model, String texture, boolean full3d, float[][] third, float[][] first) {{}}
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
     private static final Map<Class<?>, Model> MODELS = new HashMap<>();
@@ -329,6 +353,25 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
             Minecraft.getInstance().getItemRenderer().render(stack, context, false, pose, buffer, light, overlay, flat);
             pose.popPose();
             return;
+        }}
+        // Rebuild the 1.7.10 hand frame the legacy GL code was written against (1.21 hands start from a different one).
+        if (context.firstPerson()) {{
+            pose.mulPose(com.mojang.math.Axis.YP.rotationDegrees(45.0F));
+            pose.scale(0.4F, 0.4F, 0.4F);
+        }} else {{
+            boolean left = context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
+            org.joml.Matrix4f vanilla = new org.joml.Matrix4f()
+                .rotateX((float) Math.toRadians(-90.0D)).rotateY((float) Math.toRadians(180.0D))
+                .translate(left ? -0.0625F : 0.0625F, 0.125F, -0.625F);
+            org.joml.Matrix4f legacy = new org.joml.Matrix4f().translate(-0.0625F, 0.4375F, 0.0625F);
+            if (entry.full3d()) {{
+                legacy.translate(0.0F, 0.1875F, 0.0F).scale(0.625F, -0.625F, 0.625F)
+                    .rotateX((float) Math.toRadians(-100.0D)).rotateY((float) Math.toRadians(45.0D));
+            }} else {{
+                legacy.translate(0.25F, 0.1875F, -0.1875F).scale(0.375F, 0.375F, 0.375F)
+                    .rotateZ((float) Math.toRadians(60.0D)).rotateX((float) Math.toRadians(-90.0D)).rotateZ((float) Math.toRadians(20.0D));
+            }}
+            pose.mulPose(vanilla.invert().mul(legacy));
         }}
         for (float[] op : context.firstPerson() ? entry.first() : entry.third()) {{
             switch ((int) op[0]) {{
