@@ -1912,6 +1912,7 @@ pub fn port_to_neoforge(
         &legacy_block_actions,
         &legacy_mob_interactions,
         &graph.class_files,
+        &graph.registrations,
         &legacy_held_items,
         &legacy_effect_ticks,
     )?;
@@ -4672,6 +4673,7 @@ fn write_native_registries(
     block_actions: &[LegacyBlockActionPlan],
     mob_interactions: &LegacyMobInteractionReport,
     class_files: &BTreeMap<String, PathBuf>,
+    renderer_registrations: &[crate::mod_graph::RendererRegistration],
     held_items: &[LegacyHeldItemPlan],
     effect_ticks: &[LegacyEffectTickPlan],
 ) -> Result<Vec<String>> {
@@ -4882,7 +4884,7 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
-            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, projectile_models, raw_cube_pickups)
+            generate_entity_renderers_java(package, mod_id, resources_root, entities, projectiles, entity_models, projectile_models, raw_cube_pickups, renderer_registrations)
         )?;
 
         generated.push(format!("src/main/java/{}/registry/ModEntities.java", package.replace('.', "/")));
@@ -9845,6 +9847,7 @@ fn generate_entity_renderers_java(
     models: &[NativeEntityModelSource],
     projectile_models: &[NativeProjectileModelSource],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
+    renderer_registrations: &[crate::mod_graph::RendererRegistration],
 ) -> String {
     let mut body = format!(r#"package {package}.client;
 
@@ -9965,25 +9968,33 @@ public final class ModEntityRenderers {
                 _ => "LEGACY_BIPED_64X32",
             },
         };
+        let mutation_texture_refs = models.iter()
+            .find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name))
+            .map(|model| &model.mutation_texture_refs)
+            .filter(|references| !references.is_empty())
+            .or_else(|| renderer_registrations.iter()
+                .find(|registration| compact(&registration.entity_class) == compact(&entity.class_name))
+                .map(|registration| &registration.mutation_texture_refs)
+                .filter(|references| !references.is_empty()));
+        let texture_return = if let Some(references) = mutation_texture_refs {
+            let mut cases = String::new();
+            for (stage, raw_path) in references {
+                let raw_path = raw_path.split_once(':').map(|(_, path)| path).unwrap_or(raw_path);
+                let raw_path = raw_path.trim_start_matches('/');
+                let path = if raw_path.starts_with("textures/") {
+                    raw_path.to_owned()
+                } else {
+                    format!("textures/entity/{raw_path}")
+                };
+                cases.push_str(&format!(
+                    "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\\\"{mod_id}\\\", \\\"{path}\\\");\\n"
+                ));
+            }
+            format!("switch (entity.getLegacyMutation()) {{\\n{cases}                    default -> {texture_return};\\n                }}")
+        } else {
+            texture_return
+        };
         if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
-            let mutation_texture_return = if model.mutation_texture_refs.is_empty() {
-                texture_return.clone()
-            } else {
-                let mut cases = String::new();
-                for (stage, raw_path) in &model.mutation_texture_refs {
-                    let raw_path = raw_path.split_once(':').map(|(_, path)| path).unwrap_or(raw_path);
-                    let raw_path = raw_path.trim_start_matches('/');
-                    let path = if raw_path.starts_with("textures/") {
-                        raw_path.to_owned()
-                    } else {
-                        format!("textures/entity/{raw_path}")
-                    };
-                    cases.push_str(&format!(
-                        "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
-                    ));
-                }
-                format!("switch (entity.getLegacyMutation()) {{\n{cases}                    default -> {texture_return};\n                }}")
-            };
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
             @Override
@@ -9994,7 +10005,7 @@ public final class ModEntityRenderers {
 "#,
                 model_class = model.plan.generated_class,
                 shadow = model.shadow_size.clamp(0.0, 8.0),
-                texture_return = mutation_texture_return,
+                texture_return = texture_return,
             ));
         } else if let Some((vanilla_class, layer)) = match entity.behavior.vanilla_model.as_deref() {
             Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
