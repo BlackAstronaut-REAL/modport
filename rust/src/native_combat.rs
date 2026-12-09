@@ -1913,7 +1913,7 @@ pub fn discover_melee_true_damage_items(
                 || reward_body.contains("isBadEffect")
                 || reward_body.contains("level - 1")
                 || reward_body.contains("level-1")
-                || Regex::new(r"(?is)(?:getAmplifier|func_76441_d)\\s*\\(\\s*\\)\\s*-\\s*1")
+                || Regex::new(r"(?is)(?:getAmplifier|func_76441_d)\s*\(\s*\)\s*-\s*1")
                     .is_ok_and(|pattern| pattern.is_match(reward_body));
             let heal_to_full_on_kill = Regex::new(
                 r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
