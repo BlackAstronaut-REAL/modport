@@ -750,7 +750,7 @@ mod tests {
 
     #[test]
     fn generated_arrow_is_a_three_dimensional_model_not_a_billboard() {
-        let model = arrow_model();
+        let model = arrow_model(1);
         assert_eq!(model.parts.len(), 8);
         assert!(model.cube_count() >= 6);
         assert_eq!(model.texture_width, 32);
