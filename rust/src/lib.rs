@@ -25,6 +25,7 @@ pub mod legacy_skylands;
 pub mod data_layout_121;
 pub mod legacy_block_drops;
 pub mod legacy_mob_drops;
+pub mod legacy_spawn_rules;
 pub mod legacy_spawn_eggs;
 pub mod legacy_projectile_hits;
 pub mod sound_aliases;
