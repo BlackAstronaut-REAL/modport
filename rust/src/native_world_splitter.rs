@@ -24,6 +24,7 @@ pub struct NativeWorldSplitterRule {
     pub lifetime_ticks: u32,
     pub sound_registry_name: Option<String>,
     pub sound_interval_ticks: Option<u32>,
+    pub sound_category: String,
     pub sound_volume: f32,
     pub sound_pitch_base: f32,
     pub sound_pitch_random_range: f32,
@@ -153,14 +154,14 @@ fn sound_profile(
     class: &ClassFile,
     instructions: &[crate::bytecode::Instruction],
     class_files: &BTreeMap<String, PathBuf>,
-) -> (Option<String>, Option<u32>, f32, f32, f32) {
+) -> (Option<String>, Option<u32>, String, f32, f32, f32) {
     let Some(sound_call_index) = instructions.iter().position(|instruction| {
         member_reference(class, instruction).is_some_and(|(_, name, descriptor)| {
             matches!(name.as_str(), "func_184133_a" | "playSound")
                 && descriptor.contains("SoundEvent")
         })
     }) else {
-        return (None, None, 1.0, 1.0, 0.0);
+        return (None, None, "BLOCKS".to_owned(), 1.0, 1.0, 0.0);
     };
 
     let sound_field = instructions[..sound_call_index].iter().enumerate().rev().find_map(
@@ -171,11 +172,18 @@ fn sound_profile(
         },
     );
     let Some((_, owner, field)) = sound_field else {
-        return (None, None, 1.0, 1.0, 0.0);
+        return (None, None, "BLOCKS".to_owned(), 1.0, 1.0, 0.0);
     };
 
     let registry_name = sound_event_registry_name(class_files, &owner, &field)
         .unwrap_or_else(|| field.to_ascii_lowercase());
+    let sound_category = instructions[..sound_call_index].iter().rev().find_map(|instruction| {
+        if instruction.opcode != 0xb2 { return None; }
+        let (category_owner, category_field, descriptor) = member_reference(class, instruction)?;
+        (descriptor.contains("SoundCategory")
+            && simple_class_name(&category_owner) == "SoundCategory")
+            .then_some(category_field)
+    }).unwrap_or_else(|| "BLOCKS".to_owned());
 
     let sound_interval_ticks = instructions[..sound_call_index].iter().rposition(
         |instruction| instruction.opcode == 0x70, // irem
@@ -221,6 +229,7 @@ fn sound_profile(
     (
         Some(registry_name),
         sound_interval_ticks,
+        sound_category,
         sound_volume,
         sound_pitch_base,
         sound_pitch_random_range,
@@ -391,6 +400,7 @@ pub fn discover_compiled_world_splitters(
         let (
             sound_registry_name,
             sound_interval_ticks,
+            sound_category,
             sound_volume,
             sound_pitch_base,
             sound_pitch_random_range,
@@ -414,6 +424,7 @@ pub fn discover_compiled_world_splitters(
             lifetime_ticks,
             sound_registry_name,
             sound_interval_ticks,
+            sound_category,
             sound_volume,
             sound_pitch_base,
             sound_pitch_random_range,
@@ -455,7 +466,7 @@ pub fn generate_world_splitter_java(
         let (intangible_ns, intangible_path) = split_registry(&rule.intangible_effect, mod_id);
         let (phased_ns, phased_path) = split_registry(&rule.phased_effect, mod_id);
         format!(
-            "        new Rule({}, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
+            "        new Rule({}, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
             resource_location(&item_namespace, &item_path),
             resource_location(&entity_namespace, &entity_path),
             rule.block_trace_range,
@@ -473,6 +484,7 @@ pub fn generate_world_splitter_java(
                 resource_location(&namespace, &path)
             }).unwrap_or_else(|| "null".to_owned()),
             rule.sound_interval_ticks.unwrap_or(0),
+            rule.sound_category,
             rule.sound_volume,
             rule.sound_pitch_base,
             rule.sound_pitch_random_range,
@@ -517,7 +529,8 @@ public final class WorldSplitterAbility {{
         int cooldownTicks, double auraRadius, int auraInterval, int effectDuration,
         int ultraheavyAmplifier, ResourceLocation ultraheavy, ResourceLocation intangible,
         ResourceLocation phased, int lifetimeTicks, ResourceLocation sound,
-        int soundInterval, float soundVolume, float soundPitchBase,
+        int soundInterval, net.minecraft.sounds.SoundSource soundCategory,
+        float soundVolume, float soundPitchBase,
         float soundPitchRandomRange) {{}}
 
     private WorldSplitterAbility() {{}}
@@ -608,7 +621,7 @@ public final class WorldSplitterAbility {{
             && splitter.tickCount % rule.soundInterval() == 0) {{
             BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
                 splitter.level().playSound(null, splitter.blockPosition(), sound,
-                    net.minecraft.sounds.SoundSource.BLOCKS, rule.soundVolume(),
+                    rule.soundCategory(), rule.soundVolume(),
                     rule.soundPitchBase() + splitter.getRandom().nextFloat() * rule.soundPitchRandomRange())
             );
         }}
@@ -682,6 +695,7 @@ mod tests {
         assert_eq!(rules[0].lifetime_ticks, 400);
         assert_eq!(rules[0].sound_registry_name.as_deref(), Some("infuser"));
         assert_eq!(rules[0].sound_interval_ticks, Some(40));
+        assert_eq!(rules[0].sound_category, "BLOCKS");
         assert!((rules[0].sound_volume - 1.5).abs() < 0.0001);
         assert!((rules[0].sound_pitch_base - 0.5).abs() < 0.0001);
         assert!((rules[0].sound_pitch_random_range - 1.0).abs() < 0.0001);
@@ -694,7 +708,8 @@ mod tests {
         assert!(java.contains("rule.auraRadius()"));
         assert!(java.contains("new MobEffectInstance(holder, duration, amplifier)"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"infuser\")"));
-        assert!(java.contains("SoundSource.BLOCKS"));
+        assert!(java.contains("net.minecraft.sounds.SoundSource.BLOCKS"));
+        assert!(java.contains("rule.soundCategory()"));
         assert!(java.contains("splitter.tickCount % rule.soundInterval() == 0"));
         assert!(java.contains("rule.soundPitchBase() + splitter.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
         assert!(!java.contains("if (splitter.tickCount % rule.auraInterval() != 0) return;"));
