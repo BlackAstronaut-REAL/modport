@@ -564,7 +564,9 @@ public final class PickleManBuffAbility {{
         targetData.putInt("modport_extra_lives",
             targetData.getInt("modport_extra_lives") + rule.livesPerStack() * stacks);
         AttributeInstance scale = target.getAttribute(Attributes.SCALE);
-        if (scale != null) scale.setBaseValue(scale.getBaseValue() + rule.scalePerStack() * stacks);
+        if (scale != null) scale.setBaseValue(Math.max(
+            scale.getBaseValue(), 1.0D + rule.scalePerStack() * stacks
+        ));
         if (rule.sound() != null) {{
             BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
                 player.level().playSound(null, player.blockPosition(), sound, rule.soundCategory(),
@@ -576,7 +578,7 @@ public final class PickleManBuffAbility {{
     }}
 
     @SubscribeEvent
-    public static void onDirectAttack(LivingDamageEvent.Pre event) {{
+    public static void onDirectAttack(LivingDamageEvent.Post event) {{
         if (event.getEntity().level().isClientSide) return;
         Entity source = event.getSource().getEntity();
         if (!(source instanceof LivingEntity attacker) || event.getSource().getDirectEntity() != attacker) return;
@@ -586,13 +588,11 @@ public final class PickleManBuffAbility {{
             LivingEntity target = event.getEntity();
             if (target == attacker || target.getMaxHealth() <= 0.0F) return;
 
-            float projectedHealth = target.getHealth() - event.getNewDamage();
             float bonus = attacker.getPersistentData().getFloat("modport_pickle_true_damage_bonus");
-            if (projectedHealth > 0.0F && bonus > 0.0F) {{
+            if (bonus > 0.0F) {{
                 CombatDamage.dealTrueDamage(null, target, target.getMaxHealth() * bonus);
-                projectedHealth = target.getHealth() - event.getNewDamage();
             }}
-            if (projectedHealth > 0.0F) {{
+            if (target.getHealth() > 0.0F) {{
                 CombatDamage.dealMaxHealthDamage(null, target, rule.attackMaxHealthDivisor());
             }}
 
@@ -676,7 +676,7 @@ mod tests {
         let java = generate_pickle_man_buff_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("PlayerInteractEvent.EntityInteractSpecific"));
         assert!(java.contains("rule.trueDamagePerStack() * stacks"));
-        assert!(java.contains("scale.setBaseValue"));
+        assert!(java.contains("Math.max(\n            scale.getBaseValue(), 1.0D + rule.scalePerStack() * stacks"));
         assert!(java.contains("modport_extra_lives"));
         assert!(java.contains("CombatDamage.dealTrueDamage(null"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_1\")"));
@@ -684,7 +684,7 @@ mod tests {
         assert!(java.contains("rule.soundVolume()"));
         assert!(java.contains("player.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(null, target, rule.attackMaxHealthDivisor())"));
-        assert!(java.contains("event.getNewDamage()"));
+        assert!(java.contains("LivingDamageEvent.Post event"));
         assert!(java.contains("rule.attackSoundPitchBase()"));
         assert!(java.contains("ParticleTypes.SWEEP_ATTACK"));
         assert!(java.contains("attacker.getY() + 1.5D"));
