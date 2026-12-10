@@ -10322,6 +10322,7 @@ mod tests {
                 target_effect_count_multiplier: false,
                 required_stack_boolean_tag: None,
                 mode_toggle_tag: None,
+                lifesteal_on_hit: false,
             },
             NativeMaxHealthAttackItemRule {
                 registry_name: "cane_of_venoms".into(),
@@ -10334,6 +10335,7 @@ mod tests {
                 health_exchange_target_players_only: false,
                 target_effect_count_multiplier: true,
                 required_stack_boolean_tag: Some("bane_mode".into()),
+                lifesteal_on_hit: false,
                 mode_toggle_tag: Some("bane_mode".into()),
             },
         ];

@@ -13544,6 +13544,7 @@ mod tests {
             target_effect_count_multiplier: false,
             required_stack_boolean_tag: None,
             mode_toggle_tag: None,
+            lifesteal_on_hit: false,
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
