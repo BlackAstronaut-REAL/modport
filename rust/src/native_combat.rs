@@ -4351,12 +4351,15 @@ fn compiled_name_selection_rule(
     let damage_window = use_instructions.iter().take(damage_call.0).rev().take(18)
         .collect::<Vec<_>>();
     let damage_divisor = damage_window.iter()
-        .find_map(|instruction| compiled_attack_integer(&class, instruction))
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| *value > 0)?;
+        .find_map(|instruction| {
+            compiled_attack_integer(&class, instruction).filter(|value| *value > 0)
+        })
+        .and_then(|value| u32::try_from(value).ok())?;
     let damage_multiplier = damage_window.iter()
-        .find_map(|instruction| compiled_attack_float(&class, instruction))
-        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)
+        .find_map(|instruction| {
+            compiled_attack_float(&class, instruction)
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)
+        })
         .unwrap_or(1.0);
 
     let mode_method = class.methods.iter().find(|method| method.name == "modeUpdate")?;
