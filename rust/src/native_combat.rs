@@ -10786,7 +10786,7 @@ mod tests {
             name_prefix_patterns: vec!["[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()],
         };
         let java = generate_right_click_max_health_java("com.example", "lostinfinity", &[rule.clone()]);
-        assert!(java.contains("data.getInt(rule.namePrefixGroupTag())"));
+        assert!(java.contains("selectionData.getInt(rule.namePrefixGroupTag())"));
         assert!(java.contains("targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
         assert!(java.contains("rule.requireBarHidden()"));
