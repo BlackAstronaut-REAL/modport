@@ -6151,7 +6151,7 @@ pub fn generate_forbidden_blade_area_java(
                 java_string_literal(mod_id), java_string_literal(name))
         }).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}F, {}F, {}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F)",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {}, {}, {}, {}, {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name),
             java_string_literal(&rule.mode_tag),
@@ -6183,6 +6183,9 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -12334,6 +12337,14 @@ mod hotbar_death_save_regression_tests {
                                     attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
                                 if (!near_pl.func_110124_au().equals(attacker.func_110124_au())) {
                                     near_pl.func_70606_j(lowestHP);
+                                    CustomParticleConfig config1 = new CustomParticleConfig();
+                                    config1.createInstance().setParticle(ParticleInit.QUANTUM_MARK)
+                                        .setSpread((double)2.0F, (double)1.0F, (double)2.0F)
+                                        .setCount(10).setIgnoreRange(true);
+                                    IParticleSpawner.spawnParticle(world, config1,
+                                        near_pl.field_70165_t,
+                                        near_pl.field_70163_u + (double)(near_pl.field_70131_O / 2.0F),
+                                        near_pl.field_70161_v);
                                 }
                             }
                             world.func_184133_a((EntityPlayer)null, attacker.func_180425_c(),
