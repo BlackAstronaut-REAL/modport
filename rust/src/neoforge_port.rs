@@ -1478,7 +1478,7 @@ pub fn port_to_neoforge(
     match crate::compiled_registry::scan_compiled_registrations(roots) {
         Ok(compiled_index) => {
             let compiled_recipes = discover_compiled_native_machine_recipes(
-                &compiled_index, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
+                &compiled_index, &target_mod_id, &machine_entity_bindings, &native_guis
             );
             let mut seen: std::collections::BTreeSet<(String, String, String)> =
                 native_machine_recipes.iter().map(|recipe| (
