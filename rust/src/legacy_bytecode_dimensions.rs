@@ -183,6 +183,28 @@ fn provider_height(index: &CompiledRegistryIndex, provider: &str) -> (f32, f32) 
     (0.1, 0.2)
 }
 
+/// Original per-chunk odds for each provider's tree routine (1.7.10 `addCrystalTrees`, `addScragglyTrees`).
+fn tree_rarity(dim: &str, tree: &str) -> serde_json::Value {
+    let chance = match (dim, tree.contains("tall")) {
+        ("crystal", true) => 25, // 1/5 chunks, 1/5 of those pick the tall tree
+        ("crystal", false) => 6, // 1/5 chunks, 4/5 pick the scraggly tree
+        ("chaos", _) => 4,       // 1/4 chunks
+        _ => 1,
+    };
+    json!({ "type": "minecraft:rarity_filter", "chance": chance })
+}
+
+fn tree_count(dim: &str, tree: &str) -> serde_json::Value {
+    let (lo, hi) = match (dim, tree.contains("tall")) {
+        ("crystal", true) => (1, 7),
+        ("crystal", false) => (1, 14), // doubled for the scraggly kind
+        ("chaos", _) => (1, 5),
+        ("islands", _) => (1, 10),
+        _ => (1, 2),
+    };
+    json!({ "type": "minecraft:count", "count": { "type": "minecraft:uniform", "min_inclusive": lo, "max_inclusive": hi } })
+}
+
 pub fn dimension_biome_id(mod_id: &str, slug: &str) -> String { format!("{mod_id}:dim_{slug}") }
 
 fn replace_plains(value: &mut serde_json::Value, biome: &str) {
@@ -236,7 +258,8 @@ pub fn write_dimension_content(
             put(format!("data/{mod_id}/worldgen/placed_feature/{id}.json"), json!({
                 "feature": format!("{mod_id}:{id}"),
                 "placement": [
-                    { "type": "minecraft:count", "count": 2 },
+                    tree_rarity(&dim.slug, &tree.name),
+                    tree_count(&dim.slug, &tree.name),
                     { "type": "minecraft:in_square" },
                     { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
                     { "type": "minecraft:block_predicate_filter", "predicate": { "type": "minecraft:all_of", "predicates": [
@@ -274,7 +297,10 @@ pub fn write_dimension_content(
             }))?;
             put(format!("data/{mod_id}/worldgen/placed_feature/{}_flowers.json", dim.slug), json!({
                 "feature": format!("{mod_id}:{}_flowers", dim.slug),
-                "placement": [ { "type": "minecraft:count", "count": 2 }, { "type": "minecraft:in_square" },
+                // addCrystalFlowers: one chunk in three, 1 + nextInt(13) flowers.
+                "placement": [ { "type": "minecraft:rarity_filter", "chance": 3 },
+                    { "type": "minecraft:count", "count": { "type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 13 } },
+                    { "type": "minecraft:in_square" },
                     { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" }, { "type": "minecraft:biome" } ]
             }))?;
             put(format!("data/{mod_id}/neoforge/biome_modifier/{}_flowers.json", dim.slug), json!({
