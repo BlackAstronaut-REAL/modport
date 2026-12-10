@@ -16721,6 +16721,58 @@ mod projectile_launcher_profile_tests {
             &item_trident_mk2, "EntityInfinityTrident"
         ).unwrap();
         assert!(primary_mk2 < secondary_base);
+
+        // Verify the MK1 item class as well as its projectile: a correct
+        // returning projectile is not useful if the launcher falls back to the
+        // generic speed/inaccuracy defaults or omits the item lock.
+        let trident_item_classes = BTreeMap::from([
+            ("ItemInfinityTrident".to_owned(), item_trident.clone()),
+        ]);
+        let trident_launch = compiled_projectile_launch_profile(
+            "ItemInfinityTrident", &trident_item_classes
+        ).expect("compiled MK1 launcher profile");
+        assert!((trident_launch.velocity - 2.0).abs() < 0.001);
+        assert!((trident_launch.inaccuracy - 0.0).abs() < 0.001);
+
+        let item = ItemRecord {
+            id: "infinity_trident".into(),
+            class_name: "ItemInfinityTrident".into(),
+            source_path: "ItemInfinityTrident.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let mut impact = trident_impact;
+        impact.return_behavior = Some(trident_return);
+        let projectile = ProjectileRecord {
+            id: "infinity_trident".into(),
+            class_name: "EntityInfinityTrident".into(),
+            source_path: "EntityInfinityTrident.class".into(),
+            bound_item: Some("infinity_trident".into()),
+            bound_items: vec!["infinity_trident".into()],
+            primary_bound_items: vec!["infinity_trident".into()],
+            is_arrow: false,
+            impact: Some(impact),
+        };
+        let launcher = generate_projectile_launcher_java_with_classes(
+            "com.example", "ProjectileLauncherInfinityTrident",
+            &item, &projectile, &trident_item_classes
+        );
+        assert!(launcher.contains("0.0F, 2F, 0F"));
+        assert!(launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
+        assert!(launcher.contains("projectile.setReturnItem(\"infinity_trident\")"));
+        assert!(launcher.contains("getInt(\"essence\")"));
+        let generated_projectile = generate_projectile_java("com.example", &projectile);
+        assert!(generated_projectile.contains("data.putInt(\"empty_data\", 0)"));
+        assert!(generated_projectile.contains("data.putInt(\"essence\", this.getEssence())"));
     }
 
     #[test]
