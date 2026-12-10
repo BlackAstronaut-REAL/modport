@@ -5962,7 +5962,7 @@ pub fn generate_right_click_max_health_java(
     let multi_life_support = if rules.iter().any(|rule| {
         rule.target_lives_to_remove.is_some_and(|count| count > 0)
     }) {
-        "if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) { MultiLifeEvents.removeLives(target, rule.targetLivesToRemove()); }"
+        "if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) { MultiLifeEvents.removeLives(target, rule.targetLivesToRemove()); }".to_owned()
     } else {
         String::new()
     };
