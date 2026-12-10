@@ -3984,7 +3984,7 @@ fn source_name_selection_rule(
     let source = crate::source::java::strip_java_comments(&variant_source);
     let methods = source_method_bodies(&source);
     let (hit_name, hit_body) = methods.iter().find(|(name, body)| {
-        is_legacy_hit_hook(name)
+        (is_legacy_hit_hook(name) || is_legacy_item_use_hook(name))
             && Regex::new(r"(?is)\bregexMatch\s*\(").is_ok_and(|pattern| pattern.is_match(body))
             && Regex::new(r"(?is)\bdealMaxHealth\s*\(").is_ok_and(|pattern| pattern.is_match(body))
     })?;
@@ -11421,8 +11421,8 @@ mod hotbar_death_save_regression_tests {
                     static Pattern pattern_io = Pattern.compile("[i-o]");
                     static Pattern pattern_pz = Pattern.compile("[p-z]");
                     static Pattern pattern_09 = Pattern.compile("[0-9]");
-                    boolean func_77644_a(ItemStack stack, EntityLivingBase target,
-                            EntityLivingBase attacker) {
+                    ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        ItemStack stack = player.getHeldItem(hand);
                         String hit_name = target.getName().toLowerCase();
                         if (!hit_name.isEmpty()
                                 && this.regexMatch(stack.getTagCompound().getInteger("characters_data"),
