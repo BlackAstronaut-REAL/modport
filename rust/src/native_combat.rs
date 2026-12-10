@@ -280,6 +280,10 @@ pub struct NativeForbiddenBladeAreaRule {
     pub sound_volume: f32,
     pub sound_pitch_base: f32,
     pub sound_pitch_random_range: f32,
+    pub particle_registry_name: Option<String>,
+    pub particle_spread: [f64; 3],
+    pub particle_count: u32,
+    pub particle_ignore_range: bool,
 }
 
 fn one_f32() -> f32 { 1.0 }
@@ -2664,6 +2668,26 @@ fn source_right_click_max_health_rule(
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .unwrap_or(0.0);
 
+    let particle_pattern = Regex::new(
+        r"(?is)setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*setSpread\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)\s*\.\s*setCount\s*\(\s*(\d+)\s*\)\s*\.\s*setIgnoreRange\s*\(\s*(true|false)\s*\)"
+    ).ok()?;
+    let particle = particle_pattern.captures(hit_body);
+    let particle_registry_name = particle.as_ref()
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let particle_spread = [
+        particle.as_ref().and_then(|capture| capture.get(2))
+            .and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(0.0),
+        particle.as_ref().and_then(|capture| capture.get(3))
+            .and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(0.0),
+        particle.as_ref().and_then(|capture| capture.get(4))
+            .and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(0.0),
+    ];
+    let particle_count = particle.as_ref().and_then(|capture| capture.get(5))
+        .and_then(|value| value.as_str().parse::<u32>().ok()).unwrap_or(0);
+    let particle_ignore_range = particle.as_ref().and_then(|capture| capture.get(6))
+        .is_some_and(|value| value.as_str().eq_ignore_ascii_case("true"));
+
     let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut divisor = None;
     for call in damage_call.find_iter(damage_source) {
@@ -4758,6 +4782,10 @@ fn source_forbidden_blade_area_rule(
         sound_volume,
         sound_pitch_base,
         sound_pitch_random_range,
+        particle_registry_name,
+        particle_spread,
+        particle_count,
+        particle_ignore_range,
     })
 }
 
