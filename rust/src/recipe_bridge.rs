@@ -248,7 +248,8 @@ pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
             }
             let path = entry.path();
             let lower = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !lower.contains("/recipes/") || !(lower.contains("/assets/") || lower.contains("/data/")) {
+            let recipe_directory = lower.contains("/recipes/") || lower.contains("/recipe/");
+            if !recipe_directory || !(lower.contains("/assets/") || lower.contains("/data/")) {
                 continue;
             }
             let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_lowercase();
@@ -268,6 +269,24 @@ mod tests {
             ("ironingot".to_owned(), "IronIngot".to_owned()),
             ("sword".to_owned(), "IronSword".to_owned()),
         ])
+    }
+
+
+    #[test]
+    fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        let legacy = root.join("assets/legacy/recipes/old.json");
+        let modern = root.join("data/modern/recipe/new.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(modern.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "{}").unwrap();
+        std::fs::write(&modern, "{}").unwrap();
+
+        let files = recipe_source_files(&[root]);
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().any(|path| path.ends_with("old.json")));
+        assert!(files.iter().any(|path| path.ends_with("new.json")));
     }
 
     #[test]
