@@ -77,6 +77,8 @@ pub fn create_neoforge_project(
         crate::native_combat::generate_legacy_particle_registry_java(package, mod_id)));
     files.push((format!("{java_root}/combat/LegacyClawMarksParticle.java"),
         crate::native_combat::generate_legacy_claw_marks_particle_java(package)));
+    files.push((format!("{java_root}/combat/LegacyQuantumMarkParticle.java"),
+        crate::native_combat::generate_legacy_quantum_mark_particle_java(package)));
     files.push((format!("{java_root}/registry/ModBlocks.java"), render(
         blocks_registry(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
