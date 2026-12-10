@@ -6549,6 +6549,115 @@ public final class RightClickMaxHealth {{
 /// Generate the offhand-gated low-health execute recovered from the legacy
 /// Hyper Knuckle right-click hook. The generated handler performs the teleport,
 /// true-damage execution, and full heal as one server-side action.
+
+pub fn generate_legacy_particle_registry_java(package: &str, mod_id: &str) -> String {
+    format!(r#"package {package}.combat;
+
+import net.minecraft.core.particles.ParticleType;
+import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** Particle types recovered from legacy custom particle calls. */
+public final class LegacyParticleRegistry {{
+    private static final DeferredRegister<ParticleType<?>> PARTICLES =
+        DeferredRegister.create(BuiltInRegistries.PARTICLE_TYPE, "{mod_id}");
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> CLAW_MARKS =
+        PARTICLES.register("claw_marks", () -> new SimpleParticleType(true));
+
+    private LegacyParticleRegistry() {{}}
+
+    public static void register(IEventBus modEventBus) {{
+        PARTICLES.register(modEventBus);
+    }}
+}}
+"#)
+}
+
+pub fn generate_legacy_claw_marks_particle_java(package: &str) -> String {
+    format!(r#"package {package}.combat;
+
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.ParticleProvider;
+import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.util.RandomSource;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import {package}.NeoForgeMod;
+
+/** Client renderer for the legacy CLAW_MARKS sprite particle. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID,
+    bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class LegacyClawMarksParticle implements ParticleProvider<SimpleParticleType> {{
+    private final SpriteSet sprites;
+
+    public LegacyClawMarksParticle(SpriteSet sprites) {{
+        this.sprites = sprites;
+    }}
+
+    @SubscribeEvent
+    public static void registerProviders(RegisterParticleProvidersEvent event) {{
+        event.registerSpriteSet(LegacyParticleRegistry.CLAW_MARKS.get(), LegacyClawMarksParticle::new);
+    }}
+
+    @Override
+    public Particle createParticle(SimpleParticleType type, ClientLevel level,
+        double x, double y, double z, double xSpeed, double ySpeed, double zSpeed) {{
+        return new ClawMarks(level, x, y, z, xSpeed, ySpeed, zSpeed, this.sprites);
+    }}
+
+    private static final class ClawMarks extends TextureSheetParticle {{
+        private final SpriteSet sprites;
+
+        private ClawMarks(ClientLevel level, double x, double y, double z,
+            double xSpeed, double ySpeed, double zSpeed, SpriteSet sprites) {{
+            super(level, x, y, z);
+            this.sprites = sprites;
+            RandomSource random = RandomSource.create();
+            this.xd = 0.5D - random.nextDouble();
+            this.yd = ySpeed;
+            this.zd = 0.5D - random.nextDouble();
+            this.yd *= 0.2D;
+            if (xSpeed == 0.0D && zSpeed == 0.0D) {{
+                this.xd *= 0.1D;
+                this.zd *= 0.1D;
+            }}
+            this.quadSize = random.nextFloat();
+            this.lifetime = (int)(14.0D / (random.nextDouble() * 0.8D + 0.2D));
+            this.gravity = -0.002F;
+            this.friction = 0.96F;
+            this.hasPhysics = true;
+            this.setSpriteFromAge(sprites);
+        }}
+
+        @Override
+        public void tick() {{
+            if (this.lifetime - this.age < 8) {{
+                if (this.quadSize > 0.5F) this.quadSize -= 0.5F;
+            }} else if (this.quadSize < 3.0F) {{
+                this.quadSize += 0.2F;
+            }}
+            this.setSpriteFromAge(this.sprites);
+            super.tick();
+        }}
+
+        @Override
+        public ParticleRenderType getRenderType() {{
+            return ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
+        }}
+    }}
+}}
+"#)
+}
+
 pub fn generate_hyper_knuckle_execute_java(
     package: &str,
     mod_id: &str,
@@ -6559,12 +6668,26 @@ pub fn generate_hyper_knuckle_execute_java(
             format!("ResourceLocation.fromNamespaceAndPath({}, {})",
                 java_string_literal(mod_id), java_string_literal(id))
         }).collect::<Vec<_>>().join(", ");
+        let sound = rule.sound_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
+        let particle = rule.particle_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), List.of({}), {}D, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), List.of({}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}F, {}F, {}F, {}, {}D, {}D, {}D, {}, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name), offhand,
             rule.range, rule.cooldown_ticks, java_float_literal(rule.target_health_fraction),
             java_float_literal(rule.current_health_damage_multiplier),
-            rule.teleport_to_target, rule.heal_to_full
+            rule.teleport_to_target, rule.heal_to_full, sound, rule.sound_category,
+            java_float_literal(rule.sound_volume), java_float_literal(rule.sound_pitch_base),
+            java_float_literal(rule.sound_pitch_random_range), particle,
+            rule.particle_spread[0], rule.particle_spread[1], rule.particle_spread[2],
+            rule.particle_count, rule.particle_ignore_range
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -6572,6 +6695,9 @@ pub fn generate_hyper_knuckle_execute_java(
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -6590,7 +6716,11 @@ public final class HyperKnuckleExecuteAbility {{
     );
     private record Rule(ResourceLocation item, List<ResourceLocation> offhandItems,
         double range, int cooldownTicks, float targetHealthFraction,
-        float currentHealthMultiplier, boolean teleport, boolean healToFull) {{}}
+        float currentHealthMultiplier, boolean teleport, boolean healToFull,
+        ResourceLocation sound, SoundSource soundCategory, float soundVolume,
+        float soundPitchBase, float soundPitchRandomRange, ResourceLocation particle,
+        double particleSpreadX, double particleSpreadY, double particleSpreadZ,
+        int particleCount, boolean particleIgnoreRange) {{}}
 
     private HyperKnuckleExecuteAbility() {{}}
 
@@ -6633,6 +6763,25 @@ public final class HyperKnuckleExecuteAbility {{
             if (rule.teleport()) player.teleportTo(selected.getX(), selected.getY(), selected.getZ());
             if (rule.healToFull()) player.setHealth(player.getMaxHealth());
             CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * rule.currentHealthMultiplier());
+
+            if (rule.sound() != null) {{
+                BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
+                    player.level().playSound(null, selected.blockPosition(), sound,
+                        rule.soundCategory(), rule.soundVolume(),
+                        rule.soundPitchBase() + player.getRandom().nextFloat() * rule.soundPitchRandomRange())
+                );
+            }}
+            if (rule.particle() != null
+                && rule.particle().equals(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "claw_marks"))
+                && player.level() instanceof ServerLevel level) {{
+                double particleY = selected.getY() + selected.getBbHeight() / 2.0D;
+                for (ServerPlayer recipient : level.players()) {{
+                    level.sendParticles(recipient, LegacyParticleRegistry.CLAW_MARKS.get(),
+                        rule.particleIgnoreRange(), selected.getX(), particleY, selected.getZ(),
+                        rule.particleCount(), rule.particleSpreadX(), rule.particleSpreadY(),
+                        rule.particleSpreadZ(), 0.0D);
+                }}
+            }}
             return;
         }}
     }}
@@ -11783,6 +11932,12 @@ mod tests {
         assert!(java.contains("player.teleportTo(selected.getX(), selected.getY(), selected.getZ())"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * 2.0F)"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"execute_effect\")"));
+        assert!(java.contains("SoundSource.PLAYERS"));
+        assert!(java.contains("rule.soundPitchBase() + player.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
+        assert!(java.contains("LegacyParticleRegistry.CLAW_MARKS.get()"));
+        assert!(java.contains("selected.getY() + selected.getBbHeight() / 2.0D"));
+        assert!(java.contains("rule.particleSpreadX(), rule.particleSpreadY()"));
     }
 
     #[test]
