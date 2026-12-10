@@ -274,6 +274,12 @@ pub struct NativeForbiddenBladeAreaRule {
     pub missing_health_base: f32,
     pub missing_health_coefficient: f32,
     pub missing_health_divisor: f32,
+    pub purple_sound_registry_name: Option<String>,
+    pub red_sound_registry_name: Option<String>,
+    pub sound_category: String,
+    pub sound_volume: f32,
+    pub sound_pitch_base: f32,
+    pub sound_pitch_random_range: f32,
 }
 
 fn one_f32() -> f32 { 1.0 }
@@ -2631,6 +2637,33 @@ fn source_right_click_max_health_rule(
         methods.iter().find(|(name, _)| name == helper_name)?.1.as_str()
     };
 
+    let sound_pattern = Regex::new(
+        r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*SoundCategory\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\+\s*[^,;]*?nextFloat\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+    ).ok()?;
+    let sounds = sound_pattern.captures_iter(hit_body).collect::<Vec<_>>();
+    let purple_sound_registry_name = sounds.first()
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let red_sound_registry_name = sounds.get(1)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let sound_category = sounds.first()
+        .and_then(|capture| capture.get(2))
+        .map(|value| value.as_str().to_owned())
+        .unwrap_or_else(|| "PLAYERS".to_owned());
+    let sound_volume = sounds.first()
+        .and_then(|capture| capture.get(3))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .unwrap_or(1.0);
+    let sound_pitch_base = sounds.first()
+        .and_then(|capture| capture.get(4))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .unwrap_or(1.0);
+    let sound_pitch_random_range = sounds.first()
+        .and_then(|capture| capture.get(5))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .unwrap_or(0.0);
+
     let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut divisor = None;
     for call in damage_call.find_iter(damage_source) {
@@ -4719,6 +4752,12 @@ fn source_forbidden_blade_area_rule(
         missing_health_base,
         missing_health_coefficient,
         missing_health_divisor,
+        purple_sound_registry_name,
+        red_sound_registry_name,
+        sound_category,
+        sound_volume,
+        sound_pitch_base,
+        sound_pitch_random_range,
     })
 }
 
@@ -5764,6 +5803,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -6074,19 +6114,31 @@ pub fn generate_forbidden_blade_area_java(
     mod_id: &str,
     rules: &[NativeForbiddenBladeAreaRule],
 ) -> String {
-    let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}F, {}F, {}, {}F, {}F, {}F)",
-        java_string_literal(mod_id),
-        java_string_literal(&rule.registry_name),
-        java_string_literal(&rule.mode_tag),
-        java_float_literal(rule.radius_x),
-        java_float_literal(rule.radius_y),
-        java_float_literal(rule.radius_z),
-        rule.max_health_divisor,
-        java_float_literal(rule.missing_health_base),
-        java_float_literal(rule.missing_health_coefficient),
-        java_float_literal(rule.missing_health_divisor)
-    )).collect::<Vec<_>>().join(",\n");
+    let entries = rules.iter().map(|rule| {
+        let sound_id = |value: &Option<String>| value.as_deref().map(|name| {
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(mod_id), java_string_literal(name))
+        }).unwrap_or_else(|| "null".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}F, {}F, {}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F)",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name),
+            java_string_literal(&rule.mode_tag),
+            java_float_literal(rule.radius_x),
+            java_float_literal(rule.radius_y),
+            java_float_literal(rule.radius_z),
+            rule.max_health_divisor,
+            java_float_literal(rule.missing_health_base),
+            java_float_literal(rule.missing_health_coefficient),
+            java_float_literal(rule.missing_health_divisor),
+            sound_id(&rule.purple_sound_registry_name),
+            sound_id(&rule.red_sound_registry_name),
+            rule.sound_category,
+            java_float_literal(rule.sound_volume),
+            java_float_literal(rule.sound_pitch_base),
+            java_float_literal(rule.sound_pitch_random_range)
+        )
+    }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
@@ -6114,7 +6166,10 @@ public final class ForbiddenBladeAreaAbility {{
     );
     private record Rule(ResourceLocation item, String modeTag, float radiusX, float radiusY,
         float radiusZ, int damageDivisor, float missingHealthBase,
-        float missingHealthCoefficient, float missingHealthDivisor) {{}}
+        float missingHealthCoefficient, float missingHealthDivisor,
+        ResourceLocation purpleSound, ResourceLocation redSound,
+        SoundSource soundCategory, float soundVolume, float soundPitchBase,
+        float soundPitchRandomRange) {{}}
 
     private ForbiddenBladeAreaAbility() {{}}
 
@@ -6159,6 +6214,7 @@ public final class ForbiddenBladeAreaAbility {{
             float lowestHealth = attacker.getHealth();
             for (LivingEntity candidate : nearby) lowestHealth = Math.min(lowestHealth, candidate.getHealth());
             for (LivingEntity candidate : nearby) candidate.setHealth(lowestHealth);
+            playModeSound(attacker, rule.purpleSound(), rule);
             return;
         }}
         for (LivingEntity candidate : nearby) {{
@@ -6169,6 +6225,16 @@ public final class ForbiddenBladeAreaAbility {{
             if (multiplier <= 0.0F) continue;
             CombatDamage.dealMaxHealthDamage(attacker, candidate, rule.damageDivisor(), multiplier);
         }}
+        playModeSound(attacker, rule.redSound(), rule);
+    }}
+
+    private static void playModeSound(Player player, ResourceLocation id, Rule rule) {{
+        if (id == null) return;
+        BuiltInRegistries.SOUND_EVENT.getOptional(id).ifPresent(sound ->
+            player.level().playSound(null, player.blockPosition(), sound, rule.soundCategory(),
+                rule.soundVolume(), rule.soundPitchBase()
+                    + player.getRandom().nextFloat() * rule.soundPitchRandomRange())
+        );
     }}
 }}
 "#,
@@ -12191,7 +12257,10 @@ mod hotbar_death_save_regression_tests {
                                     attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
                                 if (!near_pl.func_110124_au().equals(attacker.func_110124_au())) {
                                     near_pl.func_70606_j(lowestHP);
-                                }
+                                }}
+                            world.func_184133_a((EntityPlayer)null, attacker.func_180425_c(),
+                                SoundInit.GENERIC_POP, SoundCategory.PLAYERS, 0.7F,
+                                0.7F + attacker.field_70170_p.field_73012_v.nextFloat() * 0.6F);
                             }
                         } else {
                             for (EntityLivingBase near_pl : world.func_72872_a(
@@ -12203,7 +12272,10 @@ mod hotbar_death_save_regression_tests {
                                             / near_pl.func_110138_aP()) / 5.0F);
                                     IMaxAttack.dealMaxHealth(attacker, near_pl, 10,
                                         (float)healthLossMulti);
-                                }
+                                }}
+                            world.func_184133_a((EntityPlayer)null, attacker.func_180425_c(),
+                                SoundInit.GENERIC_WEAPON_7, SoundCategory.PLAYERS, 0.7F,
+                                0.7F + attacker.field_70170_p.field_73012_v.nextFloat() * 0.6F);
                             }
                         }
                         return true;
@@ -12230,12 +12302,22 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rule.missing_health_base, 100.0);
         assert_eq!(rule.missing_health_coefficient, 100.0);
         assert_eq!(rule.missing_health_divisor, 5.0);
+        assert_eq!(rule.purple_sound_registry_name.as_deref(), Some("generic_pop"));
+        assert_eq!(rule.red_sound_registry_name.as_deref(), Some("generic_weapon_7"));
+        assert_eq!(rule.sound_category, "PLAYERS");
+        assert!((rule.sound_volume - 0.7).abs() < 0.0001);
+        assert!((rule.sound_pitch_base - 0.7).abs() < 0.0001);
+        assert!((rule.sound_pitch_random_range - 0.6).abs() < 0.0001);
 
         let java = generate_forbidden_blade_area_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("attacker.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
         assert!(java.contains("candidate.setHealth(lowestHealth)"));
         assert!(java.contains("Math.floor(rule.missingHealthBase()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(attacker, candidate, rule.damageDivisor(), multiplier)"));
+        assert!(java.contains("generic_pop") == false);
+        assert!(java.contains("rule.purpleSound()"));
+        assert!(java.contains("rule.redSound()"));
+        assert!(java.contains("rule.soundPitchBase() + player.getRandom().nextFloat()"));
     }
 
     #[test]
