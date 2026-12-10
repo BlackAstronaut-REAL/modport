@@ -7991,6 +7991,21 @@ pub fn write_native_combat(
         java_root.join("LegacyClawMarksParticle.java"),
         generate_legacy_claw_marks_particle_java(package),
     )?;
+    fs::write(
+        java_root.join("LegacyQuantumMarkParticle.java"),
+        generate_legacy_quantum_mark_particle_java(package),
+    )?;
+    if plan.forbidden_blade_area_items.iter()
+        .any(|rule| rule.particle_registry_name.as_deref() == Some("quantum_mark")) {
+        let particle_dir = output_root.join("src/main/resources/assets")
+            .join(mod_id).join("particles");
+        fs::create_dir_all(&particle_dir)?;
+        fs::write(
+            particle_dir.join("quantum_mark.json"),
+            format!(r#"{{"textures":["{mod_id}:quantum_mark"]}}"#),
+        )?;
+    }
+
     if plan.hyper_knuckle_execute_items.iter()
         .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks")) {
         let particle_dir = output_root.join("src/main/resources/assets")
