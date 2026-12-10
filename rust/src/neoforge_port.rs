@@ -827,7 +827,7 @@ fn projectile_impact_profile_with_effects(
             };
             rules.push(ProjectileImpactRule {
                 form: 0, divisor, multiplier,
-                additional_target_multiplier: parse_additional_target_multiplier(&arguments),
+
                 true_damage_multiplier: None,
                 upgraded_true_damage_multiplier: None,
                 damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
@@ -837,7 +837,7 @@ fn projectile_impact_profile_with_effects(
                 target_max_fraction: conditions.target_health_max_fraction,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-                    additional_target_multiplier: 0.0,
+                    additional_target_multiplier: parse_additional_target_multiplier(&arguments),
                 });
         }
         }
@@ -849,7 +849,7 @@ fn projectile_impact_profile_with_effects(
         && source.contains("hitCreatures")
         && source.contains("func_72872_a");
     let excluded_entity_class = crate::regex_cache::cached_regex(
-        r"(?is)instanceof\\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
+        r"(?is)instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
     ).ok().and_then(|pattern| pattern.captures(&source))
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned());
@@ -860,11 +860,8 @@ fn projectile_impact_profile_with_effects(
         return_behavior,
         block_impact_only,
         accumulate_pierced_targets,
-    
-        block_impact_only: false,
-accumulate_pierced_targets: false,
-                excluded_entity_class: None,
-        excluded_entity_class: Option<String>,})
+        excluded_entity_class,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -7967,10 +7964,10 @@ fn compiled_projectile_impact_profile(
     if let Some(rules) = compiled_projectile_form_impact_rules(class, &instructions) {
         return Some(ProjectileImpactProfile {
             area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
-        
-            block_impact_only: false,
-accumulate_pierced_targets: false,
-            excluded_entity_class: Option<String>,});
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    });
     }
 
     let attacker_local = compiled_projectile_attacker_local(class, &instructions);
@@ -7997,10 +7994,10 @@ accumulate_pierced_targets: false,
     });
     Some(ProjectileImpactProfile {
         area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
-    
         block_impact_only: false,
-accumulate_pierced_targets: false,
-        excluded_entity_class: Option<String>,})
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    })
 }
 
 fn collect_native_projectiles(
@@ -8152,10 +8149,10 @@ fn collect_native_projectiles(
                 ],
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
-            
-                block_impact_only: false,
-accumulate_pierced_targets: false,
-                excluded_entity_class: Option<String>,});
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    });
         }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
@@ -8163,10 +8160,10 @@ accumulate_pierced_targets: false,
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
-            
-                block_impact_only: false,
-accumulate_pierced_targets: false,
-                excluded_entity_class: Option<String>,});
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    });
             profile.return_behavior = Some(return_profile);
         }
 
@@ -16074,10 +16071,10 @@ mod projectile_impact_tests {
                     consume_target_effect: false, apply_target_effect_duration: None,
                     additional_target_multiplier: 0.0,
                 }],
-            
-                block_impact_only: false,
-accumulate_pierced_targets: false,
-                excluded_entity_class: Option<String>,}),
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    }),
         };
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("protected void onHit(HitResult result)"));
@@ -16117,10 +16114,10 @@ accumulate_pierced_targets: false,
                     additional_target_multiplier: 0.0,
                 },
             ],
-        
-            block_impact_only: false,
-accumulate_pierced_targets: false,
-            excluded_entity_class: Option<String>,};
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+    };
         let projectile = ProjectileRecord {
             id: "galaxy_knife".into(),
             class_name: "EntityGalaxyKnife".into(),
