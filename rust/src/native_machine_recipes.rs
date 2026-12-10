@@ -470,785 +470,14 @@ pub fn discover_native_machine_recipes(
 
 
 fn compiled_simple_name(value: &str) -> &str {
-    value.rsplit('/').next().unwrap_or(value).rsplit('
-    resources_root: &Path,
-    target_modid: &str,
-    recipes: &[NativeMachineRecipePlan],
-) -> Result<Vec<String>> {
-    let mut generated = Vec::new();
-    for recipe in recipes {
-        let directory = resources_root.join("data").join(target_modid).join("modport_machine_recipes").join(&recipe.machine_id);
-        fs::create_dir_all(&directory)?;
-        let path = directory.join(format!("{}.json", recipe.recipe_id));
-        let payload = json!({
-            "machine": recipe.machine_id,
-            "ingredients": recipe.ingredients,
-            "result": recipe.result_item,
-            "count": recipe.result_count,
-            "matching": recipe.matching_mode,
-            "catalyst": recipe.catalyst_item,
-            "fuel": recipe.fuel_item,
-            "fuel_burn_ticks": recipe.fuel_burn_ticks,
-            "cook_ticks": recipe.cook_ticks,
-            "runtime_supported": recipe.runtime_supported
-        });
-        fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&payload)?))?;
-        generated.push(path.strip_prefix(resources_root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
-    }
-    Ok(generated)
+    let class = value.rsplit('/').next().unwrap_or(value);
+    class.split(char::from(36)).next().unwrap_or(class)
 }
 
-/// Emit the shared inventory matcher used by generated machine block entities.
-pub fn generate_machine_recipe_runtime_java(package: &str, recipes: &[NativeMachineRecipePlan]) -> String {
-    let mut body = format!(r#"package {package}.registry;
-
-import java.util.ArrayList;
-import java.util.List;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.item.ItemStack;
-
-public final class ModMachineRecipes {{
-    private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching, String catalyst, String fuel, int fuelTicks, int cookTicks) {{}}
-    private static final List<Entry> RECIPES = new ArrayList<>();
-    static {{
-"#);
-    for recipe in recipes.iter().filter(|recipe| recipe.runtime_supported) {
-        let ingredients = recipe.ingredients.iter().map(|ingredient| format!("\"{}\"", ingredient.item.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
-        let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
-        body.push_str(&format!(
-            "        RECIPES.add(new Entry(\"{machine}\", new String[]{{{ingredients}}}, new int[]{{{counts}}}, \"{result}\", {count}, \"{matching}\", \"{catalyst}\", \"{fuel}\", {fuel_ticks}, {cook_ticks}));\n",
-            machine = recipe.machine_id, ingredients = ingredients, counts = counts,
-            result = recipe.result_item, count = recipe.result_count, matching = recipe.matching_mode,
-            catalyst = recipe.catalyst_item.as_deref().unwrap_or(""),
-            fuel = recipe.fuel_item.as_deref().unwrap_or(""),
-            fuel_ticks = recipe.fuel_burn_ticks, cook_ticks = recipe.cook_ticks
-        ));
-    }
-    body.push_str(r#"    }
-
-    private ModMachineRecipes() {}
-
-    private static String key(ItemStack stack) {
-        return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-    }
-
-    public static boolean tick(String machine, SimpleContainer inventory, int[] machineState) {
-        if (inventory.getContainerSize() < 2) return false;
-        int outputIndex = inventory.getContainerSize() - 1;
-
-        // Choose the recipe matching the current input before advancing shared
-        // machine fuel/progress state. A machine may have many recipes and must
-        // only burn/tick once per game tick.
-        Entry fallbackFuelRecipe = null;
-        Entry activeFuelRecipe = null;
-        if (inventory.getContainerSize() == 3) {
-            for (Entry candidate : RECIPES) {
-                if (!candidate.machine().equals(machine) || !candidate.matching().equals("fuel_smelting")) continue;
-                if (fallbackFuelRecipe == null) fallbackFuelRecipe = candidate;
-                String expected = candidate.ingredients().length == 0 ? "" : candidate.ingredients()[0];
-                ItemStack input = inventory.getItem(0);
-                if (!expected.isEmpty() && !input.isEmpty() && key(input).equals(expected)) {
-                    activeFuelRecipe = candidate;
-                    break;
-                }
-            }
-        }
-        if (fallbackFuelRecipe != null) {
-            return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe, inventory, machineState);
-        }
-
-        for (Entry recipe : RECIPES) {
-            if (!recipe.machine().equals(machine) || recipe.matching().equals("fuel_smelting")) continue;
-            int ingredientCount = recipe.ingredients().length;
-            boolean slotCountMatches = !recipe.matching().equals("sequence") && (
-                    recipe.matching().equals("unordered_catalyst")
-                        ? ingredientCount + 1 == outputIndex
-                        : ingredientCount == outputIndex
-            );
-            if (!slotCountMatches) continue;
-            int[] consumeFrom = match(recipe, inventory, outputIndex);
-            if (consumeFrom == null) continue;
-            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
-            if (resultId == null) continue;
-            var item = BuiltInRegistries.ITEM.get(resultId);
-            ItemStack output = inventory.getItem(outputIndex);
-            if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(item))) continue;
-            if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) continue;
-            for (int slot = 0; slot < consumeFrom.length; slot++) {
-                int amount = consumeFrom[slot];
-                if (amount > 0) inventory.getItem(slot).shrink(amount);
-            }
-            if (output.isEmpty()) inventory.setItem(outputIndex, new ItemStack(item, recipe.resultCount()));
-            else output.grow(recipe.resultCount());
-            inventory.setChanged();
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean tickFuel(Entry recipe, SimpleContainer inventory, int[] state) {
-        if (inventory.getContainerSize() != 3 || state == null || state.length < 4) return false;
-        ItemStack input = inventory.getItem(0);
-        ItemStack fuel = inventory.getItem(1);
-        ItemStack output = inventory.getItem(2);
-        boolean changed = false;
-        if (state[0] > 0) {
-            state[0]--;
-            changed = true;
-        }
-
-        String expected = recipe.ingredients().length == 0 ? "" : recipe.ingredients()[0];
-        boolean inputMatches = !input.isEmpty() && !expected.isEmpty() && key(input).equals(expected);
-        if (!inputMatches) {
-            int cooled = Math.max(0, state[2] - 2);
-            changed |= cooled != state[2];
-            state[2] = cooled;
-            return changed;
-        }
-
-        ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
-        ResourceLocation fuelId = ResourceLocation.tryParse(recipe.fuel());
-        if (resultId == null || fuelId == null) return changed;
-        var resultItem = BuiltInRegistries.ITEM.get(resultId);
-        var fuelItem = BuiltInRegistries.ITEM.get(fuelId);
-        if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(resultItem))) {
-            changed |= state[2] != 0;
-            state[2] = 0;
-            return changed;
-        }
-        if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) {
-            changed |= state[2] != 0;
-            state[2] = 0;
-            return changed;
-        }
-
-        if (state[0] <= 0 && !fuel.isEmpty() && fuel.is(fuelItem)) {
-            fuel.shrink(1);
-            state[0] = recipe.fuelTicks();
-            state[1] = recipe.fuelTicks();
-            changed = true;
-            inventory.setChanged();
-        }
-        if (state[0] <= 0) {
-            int cooled = Math.max(0, state[2] - 2);
-            changed |= cooled != state[2];
-            state[2] = cooled;
-            return changed;
-        }
-
-        state[2]++;
-        changed = true;
-        if (state[2] >= recipe.cookTicks()) {
-            state[2] = 0;
-            input.shrink(1);
-            if (output.isEmpty()) inventory.setItem(2, new ItemStack(resultItem, recipe.resultCount()));
-            else output.grow(recipe.resultCount());
-            inventory.setChanged();
-        }
-        return changed;
-    }
-
-    public static boolean tickSequence(String machine, SimpleContainer inventory, int[] sequence, int sequenceSize) {
-        if (sequenceSize != 9 || inventory.getContainerSize() != 4) return false;
-        int outputIndex = inventory.getContainerSize() - 1;
-        for (Entry recipe : RECIPES) {
-            if (!recipe.machine().equals(machine) || !recipe.matching().equals("sequence")
-                    || recipe.ingredients().length != 9) continue;
-            boolean matches = true;
-            for (int step = 0; step < 9; step++) {
-                int slot = sequence[step];
-                if (slot < 0 || slot >= 3) { matches = false; break; }
-                ItemStack stack = inventory.getItem(slot);
-                String expected = recipe.ingredients()[step];
-                if (expected == null || expected.isEmpty() || stack.isEmpty() || !key(stack).equals(expected)) {
-                    matches = false;
-                    break;
-                }
-            }
-            if (!matches) continue;
-            ItemStack output = inventory.getItem(outputIndex);
-            if (!output.isEmpty()) continue;
-            int[] consume = new int[3];
-            for (int step = 0; step < 3; step++) consume[sequence[step]]++;
-            boolean enough = true;
-            for (int slot = 0; slot < 3; slot++) {
-                if (inventory.getItem(slot).getCount() < consume[slot]) { enough = false; break; }
-            }
-            if (!enough) continue;
-            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
-            if (resultId == null) continue;
-            var resultItem = BuiltInRegistries.ITEM.get(resultId);
-            for (int slot = 0; slot < 3; slot++) {
-                if (consume[slot] > 0) inventory.getItem(slot).shrink(consume[slot]);
-            }
-            inventory.setItem(outputIndex, new ItemStack(resultItem, recipe.resultCount()));
-            inventory.setChanged();
-            return true;
-        }
-        return false;
-    }
-
-    private static int[] match(Entry recipe, SimpleContainer inventory, int inputCount) {
-        String[] expected = recipe.ingredients();
-        int[] required = recipe.counts();
-        int[] consumed = new int[inputCount];
-        if (recipe.matching().equals("hybrid")) {
-            if (inputCount != 6 || expected.length != 6) return null;
-            boolean firstOrder = consumeOne(expected[0], required[0], inventory, consumed, 0)
-                    && consumeOne(expected[1], required[1], inventory, consumed, 1);
-            if (!firstOrder) {
-                java.util.Arrays.fill(consumed, 0);
-                if (!consumeOne(expected[1], required[1], inventory, consumed, 0)
-                        || !consumeOne(expected[0], required[0], inventory, consumed, 1)) return null;
-            }
-            if (!consumeOne(expected[2], required[2], inventory, consumed, 2)) return null;
-            if (!matchUnordered(expected, required, inventory, consumed, 3, 6, 3, 6)) return null;
-            for (int slot = 0; slot < inputCount; slot++) {
-                if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return null;
-            }
-            return consumed;
-        }
-        if (recipe.matching().equals("unordered")) {
-            return matchUnordered(expected, required, inventory, consumed, 0, expected.length, 0, inputCount) ? consumed : null;
-        }
-        if (recipe.matching().equals("unordered_catalyst")) {
-            if (expected.length + 1 != inputCount) return null;
-            if (!matchUnordered(expected, required, inventory, consumed, 0, expected.length, 0, expected.length)) return null;
-            ItemStack catalyst = inventory.getItem(inputCount - 1);
-            if (recipe.catalyst() == null || recipe.catalyst().isEmpty()
-                    || catalyst.isEmpty() || !key(catalyst).equals(recipe.catalyst())) return null;
-            consumed[inputCount - 1] = 1;
-            return consumed;
-        }
-        if (expected.length != inputCount) return null;
-        for (int slot = 0; slot < inputCount; slot++) {
-            if (!consumeOne(expected[slot], required[slot], inventory, consumed, slot)) return null;
-        }
-        return consumed;
-    }
-
-    private static boolean consumeOne(String item, int required, SimpleContainer inventory, int[] consumed, int slot) {
-        ItemStack stack = inventory.getItem(slot);
-        if (item == null || item.isEmpty()) return stack.isEmpty();
-        if (stack.isEmpty() || !key(stack).equals(item) || stack.getCount() < required) return false;
-        consumed[slot] += required;
-        return true;
-    }
-
-    private static boolean matchUnordered(
-            String[] expected, int[] required, SimpleContainer inventory, int[] consumed,
-            int firstIngredient, int endIngredient, int firstSlot, int endSlot
-    ) {
-        for (int ingredient = firstIngredient; ingredient < endIngredient; ingredient++) {
-            String item = expected[ingredient];
-            if (item == null || item.isEmpty()) continue;
-            int remaining = required[ingredient];
-            for (int slot = firstSlot; slot < endSlot && slot < inventory.getContainerSize() && slot < consumed.length && remaining > 0; slot++) {
-                ItemStack stack = inventory.getItem(slot);
-                if (!stack.isEmpty() && key(stack).equals(item)) {
-                    int available = stack.getCount() - consumed[slot];
-                    if (available > 0) {
-                        int take = Math.min(remaining, available);
-                        consumed[slot] += take;
-                        remaining -= take;
-                    }
-                }
-            }
-            if (remaining > 0) return false;
-        }
-        for (int slot = firstSlot; slot < endSlot && slot < consumed.length; slot++) {
-            if (!inventory.getItem(slot).isEmpty() && consumed[slot] == 0) return false;
-        }
-        return true;
-    }
-}
-"#);
-    body
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::tempdir;
-
-
-    #[test]
-    fn recovers_compiled_machine_recipe_result_and_input_fields() {
-        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
-
-        let class = ClassFile {
-            minor_version: 0,
-            major_version: 52,
-            access_flags: 0,
-            this_class: 2,
-            super_class: 4,
-            interfaces: Vec::new(),
-            constant_pool: vec![
-                None,
-                Some(ConstantPoolEntry::Utf8("test/ModulatorRecipes".into())),
-                Some(ConstantPoolEntry::Class { name_index: 1 }),
-                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
-                Some(ConstantPoolEntry::Class { name_index: 3 }),
-                Some(ConstantPoolEntry::Utf8("test/Recipe".into())),
-                Some(ConstantPoolEntry::Class { name_index: 5 }),
-                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())),
-                Some(ConstantPoolEntry::Class { name_index: 7 }),
-                Some(ConstantPoolEntry::Utf8("result".into())),
-                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())),
-                Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
-                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
-                Some(ConstantPoolEntry::Utf8("ingredient".into())),
-                Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 10 }),
-                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 14 }),
-                Some(ConstantPoolEntry::Utf8("<init>".into())),
-                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;[Lnet/minecraft/item/ItemStack;)V".into())),
-                Some(ConstantPoolEntry::NameAndType { name_index: 16, descriptor_index: 17 }),
-                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 18 }),
-            ],
-            fields: Vec::new(),
-            methods: vec![MemberInfo {
-                access_flags: 0x0008,
-                name: "init".into(),
-                descriptor: "()V".into(),
-                attributes: Vec::new(),
-                code: Some(CodeAttribute {
-                    max_stack: 3,
-                    max_locals: 0,
-                    code: vec![
-                        0xbb, 0, 6,       // new Recipe
-                        0x59,             // dup
-                        0xb2, 0, 12,      // getstatic ItemInit.result
-                        0xb2, 0, 15,      // getstatic ItemInit.ingredient
-                        0xb7, 0, 19,      // invokespecial Recipe.<init>
-                        0xb1,
-                    ],
-                    exception_table: Vec::new(),
-                    attributes: Vec::new(),
-                    line_numbers: Vec::new(),
-                }),
-            }],
-            attributes: Vec::new(),
-            bootstrap_methods: Vec::new(),
-        };
-        let mut index = CompiledRegistryIndex::default();
-        index.field_registry.insert("test/ItemInit#result".into(), "module_output".into());
-        index.field_registry.insert("test/ItemInit#ingredient".into(), "iron_ingot".into());
-
-        let entries = compiled_recipe_entries(&class, &index, "lostinfinity", "converted");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0, "converted:module_output");
-        assert_eq!(entries[0].1.len(), 1);
-        assert_eq!(entries[0].1[0].item.as_deref(), Some("converted:iron_ingot"));
-    }
-
-    #[test]
-    fn resolves_armor_set_outputs_and_inputs_in_modulator_recipe_declarations() {
-        let temp = tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir_all(root).unwrap();
-        fs::write(root.join("ArmorInit.java"), r#"
-            class ArmorInit {
-                static ArmorSet vampyreonSet, vampyreonPrimeSet;
-                static {
-                    vampyreonSet = new ArmorSet("Vampyreon", ItemVampyreonArmor.class);
-                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("ItemInit.java"), r#"
-            class ItemInit {
-                static Item moduleRange = new ItemBasicDescription("module_range", Tabs.MODULES);
-            }
-        "#).unwrap();
-        let recipe_source = r#"
-            class ModulatorRecipes {
-                static void init() {
-                    new Recipe(ArmorInit.vampyreonPrimeSet.helmet, new ItemStack[]{
-                        new ItemStack(ItemInit.moduleRange),
-                        new ItemStack(ItemInit.moduleRange),
-                        new ItemStack(ArmorInit.vampyreonSet.helmet),
-                        ItemStack.field_190927_a, ItemStack.field_190927_a, ItemStack.field_190927_a
-                    });
-                }
-                static ItemStack getResult(ItemStack[] inputs) {
-                    if (inputs[0].equals(inputs[1]) && inputs[1].equals(inputs[0]) && inputs.length == 6
-                        && inputs[0].equals(inputs[1]) && foundIngots.containsAll(ingots)) return null;
-                    return null;
-                }
-            }
-        "#;
-        let path = root.join("ModulatorRecipes.java");
-        fs::write(&path, recipe_source).unwrap();
-        let fields = source_field_registered_names(&[root.to_path_buf()], "oldmod");
-        let exact = registration_expression_map(&[root.to_path_buf()], "oldmod");
-        let recipes = parse_recipe_declarations(
-            &path, recipe_source, &fields, &exact, "oldmod", "newmod"
-        );
-        assert_eq!(recipes.len(), 1);
-        assert_eq!(recipes[0].result_item, "newmod:vampyreon_prime_helmet");
-        assert_eq!(recipes[0].ingredients[2].item.as_deref(), Some("newmod:vampyreon_helmet"));
-    }
-
-    #[test]
-    fn extracts_machine_recipe_arrays_and_local_stack_aliases() {
-        let temp = tempdir().unwrap();
-        let path = temp.path().join("ModuleCreatorRecipes.java");
-        fs::write(&path, r#"
-            class ModuleCreatorRecipes {
-                private static void init() {
-                    ItemStack powerDisc = new ItemStack(ItemInit.powerControlDisc);
-                    new Recipe(ItemInit.modulePower, new ItemStack[]{
-                        powerDisc, new ItemStack(ItemInit.overchargedCell), new ItemStack(ItemInit.powerClamp)
-                    });
-                }
-                public static ItemStack getResult(ItemStack... inputs) {
-                    ArrayList<ItemStack> foundInputs = new ArrayList();
-                    ArrayList<ItemStack> neededInputs = new ArrayList();
-                    if (foundInputs.containsAll(neededInputs)) return new ItemStack(ItemInit.modulePower);
-                    return null;
-                }
-            }
-        "#).unwrap();
-        let fields = BTreeMap::from([
-            ("powerControlDisc".to_owned(), BTreeSet::from(["power_control_disc".to_owned()])),
-            ("overchargedCell".to_owned(), BTreeSet::from(["overcharged_cell".to_owned()])),
-            ("powerClamp".to_owned(), BTreeSet::from(["power_clamp".to_owned()])),
-            ("modulePower".to_owned(), BTreeSet::from(["module_power".to_owned()])),
-        ]);
-        let recipes = parse_recipe_declarations(&path, &fs::read_to_string(&path).unwrap(), &fields, &BTreeMap::new(), "oldmod", "newmod");
-        assert_eq!(recipes.len(), 1);
-        assert_eq!(recipes[0].matching_mode, "unordered");
-        assert_eq!(recipes[0].ingredients[0].item.as_deref(), Some("newmod:power_control_disc"));
-        assert_eq!(recipes[0].result_item, "newmod:module_power");
-    }
-
-    #[test]
-    fn links_recipe_classes_called_by_custom_container_menus() {
-        let temp = tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir_all(root).unwrap();
-        fs::write(root.join("Items.java"), r#"
-            class Items {
-                static Item powerControlDisc, overchargedCell, powerClamp, modulePower;
-                void register() {
-                    registerItem(Items.powerControlDisc, "power_control_disc");
-                    registerItem(Items.overchargedCell, "overcharged_cell");
-                    registerItem(Items.powerClamp, "power_clamp");
-                    registerItem(Items.modulePower, "module_power");
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("ItemInit.java"), r#"
-            class ItemInit {
-                static Item moduleContainer;
-                void register() { registerItem(ItemInit.moduleContainer, "module_container"); }
-            }
-        "#).unwrap();
-        fs::write(root.join("ModuleCreatorRecipes.java"), r#"
-            class ModuleCreatorRecipes {
-                static void init() {
-                    new Recipe(Items.modulePower, new ItemStack[]{
-                        new ItemStack(Items.powerControlDisc),
-                        new ItemStack(Items.overchargedCell),
-                        new ItemStack(Items.powerClamp)
-                    });
-                }
-                static ItemStack getResult(ItemStack a, ItemStack b, ItemStack c) {
-                    ArrayList<ItemStack> foundInputs = new ArrayList<>();
-                    ArrayList<ItemStack> neededInputs = new ArrayList<>();
-                    if (foundInputs.containsAll(neededInputs)) return new ItemStack(Items.modulePower);
-                    return null;
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("ContainerModuleCreator.java"), r#"
-            class ContainerModuleCreator {
-                Inventory outputSlot = new InventoryCraftResult();
-                Slot catalyst = new Slot(inputSlots, 3, 43, 54) {
-                    public boolean mayPlace(ItemStack stack) { return stack.getItem().equals(ItemInit.moduleContainer); }
-                };
-                void updateOutput() {
-                    ModuleCreatorRecipes.getResult(a, b, c);
-                }
-            }
-        "#).unwrap();
-        let gui = NativeGuiPlan {
-            key: "module_creator".into(), source_gui_id: "module_creator".into(),
-            source_handler_class: "GuiHandler".into(), source_screen_class: "GuiModuleCreator".into(),
-            source_menu_class: "ContainerModuleCreator".into(), source_path: "GuiModuleCreator.java".into(),
-            texture_path: None, image_width: 176, image_height: 166,
-            slots: (0..5).map(|index| crate::native_gui::NativeGuiSlot {
-                index, x: (index as i32) * 18, y: 20,
-            }).collect(),
-            associated_blocks: vec!["module_creator".into()], buttons: Vec::new(), warnings: Vec::new(),
-        };
-        let plans = discover_native_machine_recipes(
-            &[root.to_path_buf()], "oldmod", "newmod", &[], &[gui]
-        ).unwrap();
-        assert_eq!(plans.len(), 1);
-        assert_eq!(plans[0].matching_mode, "unordered_catalyst");
-        assert!(plans[0].runtime_supported);
-        assert_eq!(plans[0].catalyst_item.as_deref(), Some("newmod:module_container"));
-        assert_eq!(plans[0].associated_blocks, vec!["module_creator"]);
-    }
-
-    #[test]
-    fn generated_runtime_preserves_hybrid_and_catalyst_recipe_modes() {
-        let recipes = vec![
-            NativeMachineRecipePlan {
-                machine_id: "modulator".into(), source_recipe_class: "ModulatorRecipes".into(),
-                source_path: "ModulatorRecipes.java".into(), recipe_id: "modulator_prime_helmet".into(),
-                ingredients: (0..6).map(|index| NativeMachineIngredient {
-                    item: Some(format!("newmod:item_{index}")), count: 1,
-                }).collect(),
-                result_item: "newmod:prime_helmet".into(), result_count: 1,
-                matching_mode: "hybrid".into(), catalyst_item: None, fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0, associated_blocks: vec!["modulator".into()],
-                gui_slot_count: 7, runtime_supported: true, warnings: Vec::new(),
-            },
-            NativeMachineRecipePlan {
-                machine_id: "module_creator".into(), source_recipe_class: "ModuleCreatorRecipes".into(),
-                source_path: "ModuleCreatorRecipes.java".into(), recipe_id: "module_creator_power".into(),
-                ingredients: (0..3).map(|index| NativeMachineIngredient {
-                    item: Some(format!("newmod:ingredient_{index}")), count: 1,
-                }).collect(),
-                result_item: "newmod:module_power".into(), result_count: 1,
-                matching_mode: "unordered_catalyst".into(), catalyst_item: Some("newmod:module_container".into()), fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0, associated_blocks: vec!["module_creator".into()],
-                gui_slot_count: 5, runtime_supported: true, warnings: Vec::new(),
-            },
-        ];
-        let java = generate_machine_recipe_runtime_java("com.example", &recipes);
-        assert!(java.contains("\"hybrid\""));
-        assert!(java.contains("\"unordered_catalyst\""));
-        assert!(java.contains("ingredientCount + 1 == outputIndex"));
-        assert!(java.contains("consumed[inputCount - 1] = 1"));
-        assert!(java.contains("!key(catalyst).equals(recipe.catalyst())"));
-        assert!(java.contains("private static boolean tickFuel"));
-        assert!(java.contains("state[2] >= recipe.cookTicks()"));
-        assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
-        assert!(java.contains("public static boolean tickSequence"));
-        assert!(java.contains("consume[sequence[step]]++"));
-    }
-
-    #[test]
-    fn links_fuel_driven_infuser_recipe_to_its_menu_and_tick_settings() {
-        let temp = tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir_all(root).unwrap();
-        fs::write(root.join("ItemInit.java"), r#"
-            class ItemInit {
-                static Item nicronium, infusedNicronium, powerfulPolarcronite;
-                void register() {
-                    registerItem(ItemInit.nicronium, "nicronium");
-                    registerItem(ItemInit.infusedNicronium, "infused_nicronium");
-                    registerItem(ItemInit.powerfulPolarcronite, "powerful_polarcronite");
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("NicroniumInfuserRecipes.java"), r#"
-            class NicroniumInfuserRecipes {
-                static void init() {
-                    new Recipe(ItemInit.infusedNicronium, new ItemStack[]{new ItemStack(ItemInit.nicronium)});
-                }
-                public static ItemStack getResult(ItemStack input) {
-                    return new ItemStack(ItemInit.infusedNicronium);
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("TileEntityNicroniumInfuser.java"), r#"
-            class TileEntityNicroniumInfuser {
-                void update() { NicroniumInfuserRecipes.getResult(inventory.get(0)); }
-                private int getCookTime(ItemStack stack) { return 1500; }
-                private static int getItemBurnTime(ItemStack fuel) {
-                    return fuel.getItem() == ItemInit.powerfulPolarcronite ? 1000 : 0;
-                }
-            }
-        "#).unwrap();
-        fs::write(root.join("ContainerNicroniumInfuser.java"), r#"
-            class ContainerNicroniumInfuser {
-                void update() { NicroniumInfuserRecipes.getResult(tile.getStackInSlot(0)); }
-            }
-        "#).unwrap();
-        let gui = NativeGuiPlan {
-            key: "nicronium_infuser_nicronium_infuser".into(),
-            source_gui_id: "nicronium_infuser".into(),
-            source_handler_class: "GuiHandler".into(),
-            source_screen_class: "GuiNicroniumInfuser".into(),
-            source_menu_class: "ContainerNicroniumInfuser".into(),
-            source_path: "GuiNicroniumInfuser.java".into(),
-            texture_path: None,
-            image_width: 176,
-            image_height: 166,
-            slots: vec![
-                crate::native_gui::NativeGuiSlot { index: 0, x: 17, y: 21 },
-                crate::native_gui::NativeGuiSlot { index: 1, x: 17, y: 57 },
-                crate::native_gui::NativeGuiSlot { index: 2, x: 98, y: 39 },
-            ],
-            buttons: Vec::new(),
-            associated_blocks: vec!["nicronium_infuser".into()],
-            warnings: Vec::new(),
-        };
-        let plans = discover_native_machine_recipes(
-            &[root.to_path_buf()],
-            "oldmod",
-            "newmod",
-            &[("TileEntityNicroniumInfuser".into(), vec!["nicronium_infuser".into()])],
-            &[gui],
-        ).unwrap();
-        assert_eq!(plans.len(), 1);
-        assert!(plans[0].runtime_supported);
-        assert_eq!(plans[0].matching_mode, "fuel_smelting");
-        assert_eq!(plans[0].fuel_item.as_deref(), Some("newmod:powerful_polarcronite"));
-        assert_eq!(plans[0].fuel_burn_ticks, 1000);
-        assert_eq!(plans[0].cook_ticks, 1500);
-    }
-
-    #[test]
-    fn fuel_runtime_selects_matching_recipe_before_advancing_shared_progress() {
-        let recipes = vec![
-            NativeMachineRecipePlan {
-                machine_id: "infuser".into(),
-                source_recipe_class: "InfuserRecipes".into(),
-                source_path: "InfuserRecipes.java".into(),
-                recipe_id: "infuser_first".into(),
-                ingredients: vec![NativeMachineIngredient { item: Some("newmod:first_input".into()), count: 1 }],
-                result_item: "newmod:first_result".into(),
-                result_count: 1,
-                matching_mode: "fuel_smelting".into(),
-                catalyst_item: None,
-                fuel_item: Some("newmod:fuel".into()),
-                fuel_burn_ticks: 500,
-                cook_ticks: 100,
-                associated_blocks: vec!["infuser".into()],
-                gui_slot_count: 3,
-                runtime_supported: true,
-                warnings: Vec::new(),
-            },
-            NativeMachineRecipePlan {
-                machine_id: "infuser".into(),
-                source_recipe_class: "InfuserRecipes".into(),
-                source_path: "InfuserRecipes.java".into(),
-                recipe_id: "infuser_second".into(),
-                ingredients: vec![NativeMachineIngredient { item: Some("newmod:second_input".into()), count: 1 }],
-                result_item: "newmod:second_result".into(),
-                result_count: 1,
-                matching_mode: "fuel_smelting".into(),
-                catalyst_item: None,
-                fuel_item: Some("newmod:fuel".into()),
-                fuel_burn_ticks: 500,
-                cook_ticks: 100,
-                associated_blocks: vec!["infuser".into()],
-                gui_slot_count: 3,
-                runtime_supported: true,
-                warnings: Vec::new(),
-            },
-        ];
-        let java = generate_machine_recipe_runtime_java("com.example", &recipes);
-        assert!(java.contains("Entry fallbackFuelRecipe = null"));
-        assert!(java.contains("Entry activeFuelRecipe = null"));
-        assert!(java.contains("key(input).equals(expected)"));
-        assert!(java.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
-    }
-
-    #[test]
-    fn generated_fuel_machine_recipe_contains_fuel_and_cook_configuration() {
-        let recipe = NativeMachineRecipePlan {
-            machine_id: "nicronium_infuser".into(),
-            source_recipe_class: "NicroniumInfuserRecipes".into(),
-            source_path: "NicroniumInfuserRecipes.java".into(),
-            recipe_id: "nicronium_infuser_infused_nicronium".into(),
-            ingredients: vec![NativeMachineIngredient {
-                item: Some("newmod:nicronium".into()), count: 1,
-            }],
-            result_item: "newmod:infused_nicronium".into(),
-            result_count: 1,
-            matching_mode: "fuel_smelting".into(),
-            catalyst_item: None,
-            fuel_item: Some("newmod:powerful_polarcronite".into()),
-            fuel_burn_ticks: 1000,
-            cook_ticks: 1500,
-            associated_blocks: vec!["nicronium_infuser".into()],
-            gui_slot_count: 3,
-            runtime_supported: true,
-            warnings: Vec::new(),
-        };
-        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
-        assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
-        assert!(java.contains("fuel.shrink(1)"));
-        assert!(java.contains("state[2] >= recipe.cookTicks()"));
-    }
-
-    #[test]
-    fn fossil_combiner_preserves_positional_empty_recipe_slots() {
-        let source = r#"
-            class FossilCombinerRecipes {
-                public static ItemStack getResult(ItemStack... inputs) {
-                    ArrayList<ItemStack> foundInputs = new ArrayList();
-                    ArrayList<ItemStack> neededInputs = new ArrayList();
-                    if (recipe.values.length == 15) {
-                        for (int k = 0; k < 15; ++k) {
-                            ItemStack stack = (ItemStack)neededInputs.get(k);
-                            if (stack.func_77969_a(inputs[k]) || inputs[k].func_190926_b() && stack.func_190926_b()) {
-                                foundInputs.add(stack);
-                            }
-                        }
-                        if (foundInputs.containsAll(neededInputs)) return new ItemStack(recipe.result);
-                    }
-                    return null;
-                }
-            }
-        "#;
-        assert_eq!(matching_mode(source, 15), "ordered");
-    }
-
-    #[test]
-    fn extracts_fuel_and_cook_durations_from_legacy_tile_entities() {
-        let source = r#"
-            class TileEntityNicroniumInfuser {
-                private int getCookTime(ItemStack stack) { return 1500; }
-                private static int getItemBurnTime(ItemStack fuel) {
-                    return fuel.getItem() == ItemInit.powerfulPolarcronite ? 1000 : 0;
-                }
-            }
-        "#;
-        let fields = BTreeMap::from([
-            ("powerfulPolarcronite".to_owned(), BTreeSet::from(["powerful_polarcronite".to_owned()])),
-        ]);
-        let result = fuel_machine_settings(
-            source, &fields, &BTreeMap::new(), "lostinfinity", "lostinfinity"
-        ).unwrap();
-        assert_eq!(result, ("lostinfinity:powerful_polarcronite".into(), 1000, 1500));
-    }
-
-    #[test]
-    fn generated_runtime_has_ordered_and_unordered_slot_matching() {
-        let recipe = NativeMachineRecipePlan {
-            machine_id: "press".into(), source_recipe_class: "PressRecipes".into(),
-            source_path: "PressRecipes.java".into(), recipe_id: "press_ingot".into(),
-            ingredients: vec![
-                NativeMachineIngredient { item: Some("newmod:ore".into()), count: 2 },
-                NativeMachineIngredient { item: None, count: 0 },
-            ],
-            result_item: "newmod:ingot".into(), result_count: 1, matching_mode: "ordered".into(), catalyst_item: None, fuel_item: None, fuel_burn_ticks: 0, cook_ticks: 0,
-            associated_blocks: vec!["press".into()], gui_slot_count: 3, runtime_supported: true, warnings: Vec::new(),
-        };
-        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
-        assert!(java.contains("RECIPES.add(new Entry(\"press\""));
-        assert!(java.contains("stack.getCount() < required"));
-        assert!(java.contains("inventory.setChanged()"));
-    }
-}
-).next().unwrap_or(value)
-}
-
-/// Resolve a GETSTATIC field in compiled legacy recipe code. The outer Option
-/// distinguishes an unrelated field from a recognized empty ItemStack slot.
 fn compiled_recipe_item_field(
     index: &CompiledRegistryIndex,
     owner: &str,
     field: &str,
-    source_modid: &str,
     target_modid: &str,
 ) -> Option<Option<String>> {
     if field == "field_190927_a" || field == "EMPTY" {
@@ -1258,65 +487,56 @@ fn compiled_recipe_item_field(
     if let Some(registry) = index.field_registry.get(&key) {
         return Some(Some(format!("{target_modid}:{registry}")));
     }
-
-    let owner_simple = compiled_simple_name(owner);
-    if matches!(owner_simple, "Items" | "Blocks") {
-        if owner_simple == "Items" && field.eq_ignore_ascii_case("AIR") {
+    if matches!(compiled_simple_name(owner), "Items" | "Blocks") {
+        if compiled_simple_name(owner) == "Items" && field.eq_ignore_ascii_case("AIR") {
             return Some(None);
         }
-        if let Some(vanilla) = crate::legacy_recipes::vanilla_item_for_field(field) {
-            return Some(Some(vanilla));
-        }
-        return native_item_id(&format!("{owner_simple}.{field}"), source_modid, target_modid)
-            .map(Some);
+        return crate::legacy_recipes::vanilla_item_for_field(field).map(Some);
     }
     None
 }
 
-/// Recover static Recipe(output, ItemStack[]) declarations from bytecode.
-/// Only item fields passed directly into a Recipe constructor are emitted.
 fn compiled_recipe_entries(
     class: &ClassFile,
     index: &CompiledRegistryIndex,
-    source_modid: &str,
     target_modid: &str,
 ) -> Vec<(String, Vec<NativeMachineIngredient>)> {
-    let mut output = Vec::new();
+    let mut recovered = Vec::new();
     for method in &class.methods {
         let Some(code) = &method.code else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
         for (start, instruction) in instructions.iter().enumerate() {
             if instruction.opcode != 0xbb { continue; }
-            let Some(cp_index) = instruction.operands.get(0..2)
-                .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
-            let Some(allocated) = class.class_name(cp_index) else { continue };
-            if compiled_simple_name(allocated) != "Recipe" { continue; }
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let allocated_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+            let Some(allocated_class) = class.class_name(allocated_index) else { continue };
+            if compiled_simple_name(allocated_class) != "Recipe" { continue; }
 
             let mut fields = Vec::<Option<String>>::new();
             let mut constructor_found = false;
             for candidate in instructions.iter().skip(start + 1) {
-                if candidate.opcode == 0xb7 {
-                    let Some(cp_index) = candidate.operands.get(0..2)
-                        .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
-                    if let Some((owner, name, _)) = class.member_reference(cp_index) {
-                        if name == "<init>" && owner == allocated {
+                if candidate.opcode == 0xb2 {
+                    let Some(bytes) = candidate.operands.get(0..2) else { continue };
+                    let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    let Some((owner, field, descriptor)) = class.member_reference(constant_index) else { continue };
+                    let empty_stack = compiled_simple_name(&owner) == "ItemStack"
+                        && (field == "field_190927_a" || field == "EMPTY");
+                    let registered_item = descriptor.contains("/item/Item;")
+                        || descriptor.contains("/block/Block;")
+                        || index.field_registry.contains_key(&format!("{owner}#{field}"));
+                    if !empty_stack && !registered_item { continue; }
+                    if let Some(item) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
+                        fields.push(item);
+                    }
+                } else if candidate.opcode == 0xb7 {
+                    let Some(bytes) = candidate.operands.get(0..2) else { continue };
+                    let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    if let Some((owner, name, _)) = class.member_reference(constant_index) {
+                        if owner == allocated_class && name == "<init>" {
                             constructor_found = true;
                             break;
                         }
                     }
-                }
-                if candidate.opcode != 0xb2 { continue; }
-                let Some(cp_index) = candidate.operands.get(0..2)
-                    .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
-                let Some((owner, field, descriptor)) = class.member_reference(cp_index) else { continue };
-                let is_item_stack_empty = compiled_simple_name(&owner) == "ItemStack"
-                    && (field == "field_190927_a" || field == "EMPTY");
-                let is_item_field = descriptor.contains("/item/Item;")
-                    || descriptor.contains("/block/Block;")
-                    || index.field_registry.contains_key(&format!("{owner}#{field}"));
-                if !is_item_stack_empty && !is_item_field { continue; }
-                if let Some(item) = compiled_recipe_item_field(index, &owner, &field, source_modid, target_modid) {
-                    fields.push(item);
                 }
             }
             if !constructor_found { continue; }
@@ -1328,24 +548,23 @@ fn compiled_recipe_entries(
             if ingredients.is_empty() || ingredients.iter().all(|ingredient| ingredient.item.is_none()) {
                 continue;
             }
-            output.push((result_item, ingredients));
+            recovered.push((result_item, ingredients));
         }
     }
-    output
+    recovered
 }
 
 fn compiled_recipe_matching_mode(class: &ClassFile) -> String {
-    for method in class.methods.iter().filter(|method| {
-        method.name.eq_ignore_ascii_case("getResult")
-            || method.name.to_ascii_lowercase().contains("recipe")
-    }) {
+    for method in &class.methods {
         let Some(code) = &method.code else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
-        for instruction in instructions.iter().filter(|instruction| (0xb6..=0xb9).contains(&instruction.opcode)) {
-            let Some(cp_index) = instruction.operands.get(0..2)
-                .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
-            if let Some((_, name, _)) = class.member_reference(cp_index) {
-                if name == "containsAll" { return "unordered".to_owned(); }
+        for instruction in instructions.iter().filter(|item| (0xb6..=0xb9).contains(&item.opcode)) {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+            if class.member_reference(constant_index)
+                .is_some_and(|(_, name, _)| name == "containsAll")
+            {
+                return "unordered".to_owned();
             }
         }
     }
@@ -1356,10 +575,12 @@ fn compiled_class_references_owner(class: &ClassFile, target_owner: &str) -> boo
     for method in &class.methods {
         let Some(code) = &method.code else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
-        for instruction in instructions.iter().filter(|instruction| (0xb2..=0xb9).contains(&instruction.opcode)) {
-            let Some(cp_index) = instruction.operands.get(0..2)
-                .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
-            if class.member_reference(cp_index).is_some_and(|(owner, _, _)| owner == target_owner) {
+        for instruction in instructions.iter().filter(|item| (0xb2..=0xb9).contains(&item.opcode)) {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+            if class.member_reference(constant_index)
+                .is_some_and(|(owner, _, _)| owner == target_owner)
+            {
                 return true;
             }
         }
@@ -1367,17 +588,15 @@ fn compiled_class_references_owner(class: &ClassFile, target_owner: &str) -> boo
     false
 }
 
-/// Bytecode counterpart to source discovery. This fills the compiled-only gap
-/// for JAR inputs, where recipe source files do not exist but their constructor
-/// calls and container references remain in class files.
+/// Bytecode counterpart to source discovery for compiled-only legacy JARs.
 pub fn discover_compiled_native_machine_recipes(
     index: &CompiledRegistryIndex,
-    source_modid: &str,
     target_modid: &str,
     block_entity_bindings: &[(String, Vec<String>)],
     guis: &[NativeGuiPlan],
 ) -> Vec<NativeMachineRecipePlan> {
-    let mut classes: Vec<&ClassFile> = index.parsed_classes.values().map(|class| class.as_ref()).collect();
+    let mut classes: Vec<&ClassFile> = index.parsed_classes.values()
+        .map(|class| class.as_ref()).collect();
     classes.sort_by_key(|class| class.this_name().unwrap_or("").to_owned());
     let mut output = Vec::new();
 
@@ -1385,21 +604,18 @@ pub fn discover_compiled_native_machine_recipes(
         let Some(internal_name) = class.this_name() else { continue };
         let class_name = compiled_simple_name(internal_name);
         let Some(machine_base) = class_name.strip_suffix("Recipes") else { continue };
-        let machine_id = snake_id(machine_base);
-        if machine_id.is_empty() { continue; }
-
-        let entries = compiled_recipe_entries(class, index, source_modid, target_modid);
+        let entries = compiled_recipe_entries(class, index, target_modid);
         if entries.is_empty() { continue; }
         let mode = compiled_recipe_matching_mode(class);
-
         let mut caller_names = BTreeSet::new();
         let mut caller_blocks = BTreeSet::new();
+
         for caller in index.parsed_classes.values() {
-            let Some(caller_internal) = caller.this_name() else { continue };
-            if caller_internal == internal_name || !compiled_class_references_owner(caller, internal_name) {
+            let Some(caller_name) = caller.this_name() else { continue };
+            if caller_name == internal_name || !compiled_class_references_owner(caller, internal_name) {
                 continue;
             }
-            let caller_simple = compiled_simple_name(caller_internal).to_owned();
+            let caller_simple = compiled_simple_name(caller_name).to_owned();
             caller_names.insert(caller_simple.clone());
             if let Some((_, blocks)) = block_entity_bindings.iter().find(|(source_class, _)| {
                 compiled_simple_name(source_class) == caller_simple
@@ -1408,54 +624,40 @@ pub fn discover_compiled_native_machine_recipes(
             }
         }
 
-        let mut linked_guis: Vec<&NativeGuiPlan> = guis.iter().filter(|gui| {
+        let token: String = machine_base.chars()
+            .filter(|character| character.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let linked_guis: Vec<&NativeGuiPlan> = guis.iter().filter(|gui| {
             let menu = gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class);
-            caller_names.contains(menu)
-                || (!gui.associated_blocks.is_empty()
-                    && gui.associated_blocks.iter().any(|block| caller_blocks.contains(block)))
-        }).collect();
-
-        // Some legacy containers inherit recipe lookup from a shared helper.
-        // Keep a conservative name-based fallback for direct ContainerFoo/FooRecipes pairs.
-        if linked_guis.is_empty() {
-            let token: String = machine_base.chars()
-                .filter(|character| character.is_ascii_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect();
-            linked_guis = guis.iter().filter(|gui| {
-                let menu: String = gui.source_menu_class.chars()
+            let menu_match = caller_names.contains(menu);
+            let block_match = gui.associated_blocks.iter().any(|block| {
+                let compact: String = block.chars()
                     .filter(|character| character.is_ascii_alphanumeric())
                     .flat_map(char::to_lowercase)
                     .collect();
-                let block_match = gui.associated_blocks.iter().any(|block| {
-                    let compact: String = block.chars()
-                        .filter(|character| character.is_ascii_alphanumeric())
-                        .flat_map(char::to_lowercase)
-                        .collect();
-                    compact.contains(&token)
-                });
-                !token.is_empty() && (menu.contains(&token) || block_match)
-            }).collect();
-        }
+                !token.is_empty() && compact.contains(&token)
+            });
+            menu_match || block_match || gui.associated_blocks.iter().any(|block| caller_blocks.contains(block))
+        }).collect();
 
         let source_path = index.classes.get(class_name)
             .map(|info| info.path.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-
-        let mut ids = BTreeSet::new();
+        let mut recipe_ids = BTreeSet::new();
         for (result_item, ingredients) in entries {
             let result_leaf = result_item.split(':').last().unwrap_or("result");
-            let base_id = snake_id(&format!("{machine_id}_{result_leaf}"));
+            let base_id = snake_id(&format!("{}_{}", snake_id(machine_base), result_leaf));
             let mut recipe_id = base_id.clone();
             let mut suffix = 2usize;
-            while !ids.insert(recipe_id.clone()) {
+            while !recipe_ids.insert(recipe_id.clone()) {
                 recipe_id = format!("{base_id}_{suffix}");
                 suffix += 1;
             }
 
             if linked_guis.is_empty() {
                 output.push(NativeMachineRecipePlan {
-                    machine_id: machine_id.clone(),
+                    machine_id: snake_id(machine_base),
                     source_recipe_class: class_name.to_owned(),
                     source_path: source_path.clone(),
                     recipe_id,
@@ -1470,9 +672,7 @@ pub fn discover_compiled_native_machine_recipes(
                     associated_blocks: Vec::new(),
                     gui_slot_count: 0,
                     runtime_supported: false,
-                    warnings: vec![
-                        "Compiled recipe declaration recovered, but no calling container or owning machine GUI was identified; it is exported for inspection only.".to_owned()
-                    ],
+                    warnings: vec!["Compiled recipe recovered, but no owning machine GUI was identified; exported for inspection only.".to_owned()],
                 });
                 continue;
             }
@@ -1486,12 +686,10 @@ pub fn discover_compiled_native_machine_recipes(
                 let runtime_supported = input_slots > 0
                     && ingredients.len() == input_slots
                     && matches!(mode.as_str(), "ordered" | "unordered");
-                let mut warnings = vec![
-                    "Recipe recovered from compiled bytecode; source-specific item counts, catalyst rules, processing state and effects still require runtime comparison.".to_owned()
-                ];
+                let mut warnings = vec!["Compiled recipe recovery does not yet cover non-unit stack counts or all custom processing effects.".to_owned()];
                 if !runtime_supported {
                     warnings.push(format!(
-                        "The compiled recipe has {} ingredient position(s), but the recovered GUI exposes {} input slot(s); a source-specific processing adapter is required.",
+                        "Compiled recipe has {} ingredient position(s), but the recovered GUI exposes {} input slot(s); a machine-specific adapter is required.",
                         ingredients.len(), input_slots
                     ));
                 }
@@ -1823,6 +1021,67 @@ public final class ModMachineRecipes {{
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+
+    #[test]
+    fn recovers_compiled_machine_recipe_result_and_input_fields() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/ModulatorRecipes".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                Some(ConstantPoolEntry::Class { name_index: 3 }),
+                Some(ConstantPoolEntry::Utf8("test/Recipe".into())),
+                Some(ConstantPoolEntry::Class { name_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())),
+                Some(ConstantPoolEntry::Class { name_index: 7 }),
+                Some(ConstantPoolEntry::Utf8("result".into())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
+                Some(ConstantPoolEntry::Utf8("ingredient".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 10 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 14 }),
+                Some(ConstantPoolEntry::Utf8("<init>".into())),
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;[Lnet/minecraft/item/ItemStack;)V".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 16, descriptor_index: 17 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 18 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0008,
+                name: "init".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 3,
+                    max_locals: 0,
+                    code: vec![0xbb, 0, 6, 0x59, 0xb2, 0, 12, 0xb2, 0, 15, 0xb7, 0, 19, 0xb1],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        index.field_registry.insert("test/ItemInit#result".into(), "module_output".into());
+        index.field_registry.insert("test/ItemInit#ingredient".into(), "iron_ingot".into());
+        let entries = compiled_recipe_entries(&class, &index, "converted");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "converted:module_output");
+        assert_eq!(entries[0].1.len(), 1);
+        assert_eq!(entries[0].1[0].item.as_deref(), Some("converted:iron_ingot"));
+    }
 
     #[test]
     fn resolves_armor_set_outputs_and_inputs_in_modulator_recipe_declarations() {
