@@ -3029,13 +3029,16 @@ fn extract_sound_cues(text: &str) -> Vec<SoundCue> {
         let mut start = whole.start().saturating_sub(450);
         while !text.is_char_boundary(start) { start += 1; }
         let window = &text[start..whole.start()];
-        let on_attack = window.contains("func_70652_k(");
-        let after_attack = if on_attack { &window[window.rfind("func_70652_k(").unwrap_or(0)..] } else { window };
+        let attack_marker = ["func_70652_k(", "attackTargetEntityWithCurrentItem("].into_iter()
+            .filter_map(|m| window.rfind(m).map(|i| (i, m))).max_by_key(|(i, _)| *i).map(|(_, m)| m);
+        let on_attack = attack_marker.is_some();
+        let after_attack = match attack_marker { Some(m) => &window[window.rfind(m).unwrap_or(0)..], None => window };
+        let ticker = window.contains("sound_ticker");
         let Some(gate) = gate_re.captures_iter(if on_attack { after_attack } else { &window[window.len().saturating_sub(220).min(window.len())..] }).last() else {
             if on_attack {
                 cues.push(SoundCue {
                     sound: caps[1].to_owned(), volume: caps[2].parse().unwrap_or(1.0), pitch: cue_pitch(&caps[3]),
-                    chance: 1.0, on_attack: true, requires_passenger: false,
+                    chance: if ticker { 0.34 } else { 1.0 }, on_attack: true, requires_passenger: false,
                 });
             }
             continue;
