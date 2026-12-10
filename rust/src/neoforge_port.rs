@@ -490,8 +490,11 @@ fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
     let patterns = patterns.captures_iter(&source).filter_map(|capture| Some((
         capture.get(1)?.as_str().to_owned(), capture.get(2)?.as_str().to_owned()
     ))).collect::<BTreeMap<_, _>>();
-    let Some(method) = crate::regex_cache::cached_regex(r"(?is)\bregexMatch\s*\(")
-        .ok().and_then(|regex| regex.find(&source)) else { return Vec::new(); };
+    // Find the declaration, not the first call site inside onHit. The
+    // call commonly appears before the helper declaration in legacy classes.
+    let Some(method) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:(?:private|public|protected)\s+)?(?:(?:static|final|synchronized)\s+)*(?:boolean|Boolean)\s+regexMatch\s*\("
+    ).ok().and_then(|regex| regex.find(&source)) else { return Vec::new(); };
     let Some(open) = method.end().checked_sub(1) else { return Vec::new(); };
     let Ok((_, signature_end)) = crate::source::java::extract_balanced(&source, open, '(', ')')
         else { return Vec::new(); };
