@@ -2428,6 +2428,11 @@ pub fn port_to_neoforge(
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
                 }
+                match crate::legacy_ultimate_bow::write(output_root, &target_package, &graph.java_files) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Ultimate Bow: now fires instantly at full velocity without ammo (original release-to-fire behaviour), with its built-in Flame/Power.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not convert the Ultimate Bow: {error:#}")),
+                }
                 match crate::legacy_spawn_rules::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, missed)) => warnings.push(format!("Natural spawning: {done} addSpawn rule groups became biome spawn modifiers, {missed} skipped (mob or biome not mapped).")),
