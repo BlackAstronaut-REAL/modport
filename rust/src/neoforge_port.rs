@@ -5878,7 +5878,7 @@ public final class LegacyItemEvents {{
     }
     for (index, (action, route)) in lava_actions.iter().enumerate() {
         body.push_str(&format!(
-            "    private static void onLavaContact{index}(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (player.level().isClientSide() || !player.isInLava()) return;\n        BlockPos lavaFeet = player.blockPosition();\n        for (int lavaDepth = 0; lavaDepth < 3; lavaDepth++) {{\n            if (!player.level().getFluidState(lavaFeet.below(lavaDepth)).is(net.minecraft.tags.FluidTags.LAVA)) return;\n        }\n"
+            "    private static void onLavaContact{index}(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (player.level().isClientSide() || !player.isInLava()) return;\n        BlockPos lavaFeet = player.blockPosition();\n        for (int lavaDepth = 0; lavaDepth < 3; lavaDepth++) {{\n            if (!player.level().getFluidState(lavaFeet.below(lavaDepth)).is(net.minecraft.tags.FluidTags.LAVA)) return;\n        }}\n"
         ));
         if let Some(dimension) = route.source_dimension.as_deref() {
             body.push_str(&format!(

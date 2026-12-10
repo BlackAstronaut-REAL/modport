@@ -5163,7 +5163,7 @@ public final class RightClickMaxHealth {{
         }}
     }}
 
-    private static boolean healthCondition(Rule rule, Player attacker, LivingEntity target) {{{
+    private static boolean healthCondition(Rule rule, Player attacker, LivingEntity target) {{
         float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F : attacker.getHealth() / attacker.getMaxHealth();
         float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F : target.getHealth() / target.getMaxHealth();
         return (rule.attackerMin() == null || attackerRatio >= rule.attackerMin())
