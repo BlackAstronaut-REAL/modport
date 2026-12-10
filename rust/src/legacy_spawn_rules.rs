@@ -118,6 +118,45 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
         placements.insert(field.clone(), category.clone());
         done += 1;
     }
+    // Per-dimension creature lists from the biome class (constructor = Utopia/Extreme, setters = the rest).
+    if let Some(biome_path) = java_files.get("BiomeGenUtopianPlains") {
+        if let Ok(text) = fs::read_to_string(biome_path) {
+            let entry = Regex::new(r"this\.(field_\w+)\.add\(new BiomeGenBase\.SpawnListEntry\((\w+)\.class,\s*(\d+),\s*(\d+),\s*(\d+)\)\)")?;
+            let segments: [(&str, &[&str]); 5] = [
+                ("", &["dim_utopia", "dim_extreme"]),
+                ("setVillageCreatures", &["dim_village_mania"]),
+                ("setIslandCreatures", &["dim_islands"]),
+                ("setCrystalCreatures", &["dim_crystal"]),
+                ("setChaosCreatures", &["dim_chaos"]),
+            ];
+            let mut starts: Vec<usize> = Vec::new();
+            for (name, _) in &segments {
+                starts.push(if name.is_empty() { 0 } else { text.find(&format!("public void {name}(")).unwrap_or(usize::MAX) });
+            }
+            for (i, (_, dims)) in segments.iter().enumerate() {
+                let start = starts[i];
+                if start == usize::MAX { continue; }
+                let end = if i == 0 {
+                    text.find("public void ").unwrap_or(text.len())
+                } else {
+                    text[start + 12..].find("public void ").map(|o| start + 12 + o).unwrap_or(text.len())
+                };
+                let list: Vec<String> = dims.iter().map(|d| format!("\"{mod_id}:{d}\"")).collect();
+                for c in entry.captures_iter(&text[start..end]) {
+                    let (Ok(w), Ok(lo), Ok(hi)) = (c[3].parse::<u32>(), c[4].parse::<u32>(), c[5].parse::<u32>()) else { continue };
+                    let class = c[2].to_owned();
+                    let hit = by_class.get(&class).and_then(|v| v.iter().find(|(_, id, _)| norm(id) == norm(&class)).or_else(|| v.first()));
+                    let Some((field, id, category)) = hit else { missed += 1; continue };
+                    let body = format!(
+                        "{{\n  \"type\": \"neoforge:add_spawns\",\n  \"biomes\": [{}],\n  \"spawners\": {{\"type\": \"{mod_id}:{id}\", \"weight\": {w}, \"minCount\": {lo}, \"maxCount\": {}}}\n}}\n",
+                        list.join(", "), hi.max(lo));
+                    fs::write(dir.join(format!("legacy_dim_spawn_{}_{id}_{w}_{lo}_{hi}.json", dims[0].trim_start_matches("dim_"))), body)?;
+                    placements.insert(field.clone(), category.clone());
+                    done += 1;
+                }
+            }
+        }
+    }
     if placements.is_empty() { return Ok((done, missed)); }
 
     let mut lines = String::new();
