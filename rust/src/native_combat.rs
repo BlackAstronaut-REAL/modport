@@ -7830,6 +7830,24 @@ pub fn write_native_combat(
         java_root.join("HyperKnuckleExecuteAbility.java"),
         generate_hyper_knuckle_execute_java(package, mod_id, &plan.hyper_knuckle_execute_items),
     )?;
+    fs::write(
+        java_root.join("LegacyParticleRegistry.java"),
+        generate_legacy_particle_registry_java(package, mod_id),
+    )?;
+    fs::write(
+        java_root.join("LegacyClawMarksParticle.java"),
+        generate_legacy_claw_marks_particle_java(package),
+    )?;
+    if plan.hyper_knuckle_execute_items.iter()
+        .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks")) {
+        let particle_dir = output_root.join("src/main/resources/assets")
+            .join(mod_id).join("particles");
+        fs::create_dir_all(&particle_dir)?;
+        fs::write(
+            particle_dir.join("claw_marks.json"),
+            format!(r#"{{"textures":["{mod_id}:claw_marks"]}}"#),
+        )?;
+    }
 
     fs::write(
         java_root.join("HotbarDeathSave.java"),
