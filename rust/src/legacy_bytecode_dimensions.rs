@@ -118,14 +118,19 @@ pub fn scan_noise_plans(
                 else if lower.contains("dirt") { dirt = Some(key); }
             }
         }
-        let (Some(top), Some(stone)) = (top, stone) else { continue };
-        let band = LegacyNoiseBand {
-            biome_slug: slug,
-            biome_id,
-            terrain_block: block_id_for_key(index, mod_id, &stone),
-            top_block: block_id_for_key(index, mod_id, &top),
-            filler_block: dirt.map(|d| block_id_for_key(index, mod_id, &d)).unwrap_or_else(|| block_id_for_key(index, mod_id, &stone)),
+        let has_noise = class.methods.iter().any(|m| m.name == "func_147424_a" || m.name == "func_147423_a");
+        let (terrain_block, top_block, filler_block) = match (top, stone) {
+            (Some(top), Some(stone)) => (
+                block_id_for_key(index, mod_id, &stone),
+                block_id_for_key(index, mod_id, &top),
+                dirt.map(|d| block_id_for_key(index, mod_id, &d)).unwrap_or_else(|| block_id_for_key(index, mod_id, &stone)),
+            ),
+            // Same 1.7.10 octave terrain with vanilla blocks (Utopia, Extreme, VillageMania).
+            _ if has_noise => ("minecraft:stone".to_owned(), "minecraft:grass_block".to_owned(), "minecraft:dirt".to_owned()),
+            _ => continue,
         };
+        let band = LegacyNoiseBand { biome_slug: slug, biome_id, terrain_block, top_block, filler_block };
+        let (biome_base_height, biome_height_variation) = provider_height(index, &dim.provider_class);
         // ChunkProviderGenerate defaults from 1.7.10.
         plans.push(LegacyNoisePlan {
             generator_class: generator.to_owned(),
@@ -137,10 +142,45 @@ pub fn scan_noise_plans(
             depth_noise_scale_x: 200.0, depth_noise_scale_z: 200.0,
             base_size: 8.5, lower_limit_scale: 512.0, upper_limit_scale: 512.0,
             // These providers use the plains biome's terrain shape (root height 0.125, variation 0.05).
-            biome_base_height: 0.125, biome_height_variation: 0.05,
+            biome_base_height: f64::from(biome_base_height), biome_height_variation: f64::from(biome_height_variation),
         });
     }
     plans
+}
+
+/// Terrain shape the provider's biome has: an explicit `new BiomeGenBase.Height(a, b)` in the world provider,
+/// a vanilla biome field (extreme hills), or the 1.7.10 default (0.1, 0.2).
+fn provider_height(index: &CompiledRegistryIndex, provider: &str) -> (f32, f32) {
+    use crate::bytecode::ConstantValue;
+    let Some(class) = provider_class(index, provider) else { return (0.1, 0.2) };
+    for method in &class.methods {
+        let Some(code) = &method.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let mut floats: Vec<f32> = Vec::new();
+        for i in &instructions {
+            match i.opcode {
+                0x0b => floats.push(0.0), 0x0c => floats.push(1.0), 0x0d => floats.push(2.0),
+                0x12 | 0x13 => {
+                    let index = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) } else { i.operands.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]])) };
+                    if let Some(ConstantValue::Float(f)) = index.and_then(|idx| class.constant(idx)) { floats.push(f); }
+                }
+                0xb7 => {
+                    if let Some((owner, name, _)) = class.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) {
+                        if name == "<init>" && owner.ends_with("BiomeGenBase$Height") && floats.len() >= 2 {
+                            return (floats[floats.len() - 2], floats[floats.len() - 1]);
+                        }
+                    }
+                }
+                0xb2 => {
+                    if let Some((owner, field, _)) = class.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) {
+                        if owner.ends_with("BiomeGenBase") && field == "field_76770_e" { return (1.0, 0.5); }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (0.1, 0.2)
 }
 
 pub fn dimension_biome_id(mod_id: &str, slug: &str) -> String { format!("{mod_id}:dim_{slug}") }
