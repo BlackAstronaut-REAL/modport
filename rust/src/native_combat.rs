@@ -4212,8 +4212,220 @@ fn source_name_selection_rule(
     })
 }
 
-/// Recover name-prefix selection attacks from an item's hit, use, and held-tick
-/// methods. Selection patterns and NBT keys are extracted from source fields.
+fn compiled_selection_instruction_member(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<(String, String, String)> {
+    if !matches!(instruction.opcode, 0xb2..=0xb9) || instruction.operands.len() < 2 {
+        return None;
+    }
+    class.member_reference(u16::from_be_bytes([
+        instruction.operands[0], instruction.operands[1]
+    ]))
+}
+
+fn compiled_selection_instruction_string(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 | 0x14 if instruction.operands.len() >= 2 =>
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]),
+        _ => return None,
+    };
+    match class.constant(index)? {
+        ConstantValue::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn compiled_selection_string_before(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    call_index: usize,
+) -> Option<String> {
+    instructions.iter().take(call_index).rev().take(10)
+        .find_map(|instruction| compiled_selection_instruction_string(class, instruction))
+}
+
+fn compiled_selection_method_key_set(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    call_names: &[&str],
+) -> BTreeSet<String> {
+    let Some(code) = method.code.as_ref() else { return BTreeSet::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return BTreeSet::new(); };
+    instructions.iter().enumerate().filter_map(|(index, instruction)| {
+        let (_, name, _) = compiled_selection_instruction_member(class, instruction)?;
+        call_names.contains(&name.as_str())
+            .then(|| compiled_selection_string_before(class, &instructions, index))
+            .flatten()
+    }).collect()
+}
+
+fn compiled_name_selection_patterns(class: &ClassFile) -> Option<Vec<String>> {
+    let initializer = class.methods.iter().find(|method| method.name == "<clinit>")?;
+    let code = initializer.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let class_name = class.this_name()?;
+    let mut field_patterns = BTreeMap::<String, String>::new();
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        let Some((_, name, _)) = compiled_selection_instruction_member(class, instruction) else {
+            continue;
+        };
+        if name != "compile" { continue; }
+        let Some(pattern) = compiled_selection_string_before(class, &instructions, index) else {
+            continue;
+        };
+        let Some(field) = instructions.iter().skip(index + 1).take(6).find_map(|candidate| {
+            if candidate.opcode != 0xb3 { return None; }
+            let (owner, name, descriptor) = compiled_selection_instruction_member(class, candidate)?;
+            (owner == class_name && descriptor == "Ljava/util/regex/Pattern;")
+                .then_some(name)
+        }) else { continue; };
+        field_patterns.insert(field, pattern);
+    }
+
+    let matcher = class.methods.iter().find(|method| method.name == "regexMatch")?;
+    let matcher_code = matcher.code.as_ref()?;
+    let matcher_instructions = decode_instructions(&matcher_code.code).ok()?;
+    let mut ordered_patterns = Vec::new();
+    let mut seen_fields = BTreeSet::new();
+    for instruction in matcher_instructions.iter().filter(|instruction| instruction.opcode == 0xb2) {
+        let Some((owner, field, descriptor)) =
+            compiled_selection_instruction_member(class, instruction) else { continue; };
+        if owner != class_name || descriptor != "Ljava/util/regex/Pattern;"
+            || !seen_fields.insert(field.clone()) {
+            continue;
+        }
+        if let Some(pattern) = field_patterns.get(&field) {
+            ordered_patterns.push(pattern.clone());
+        }
+    }
+    (ordered_patterns.len() >= 2 && ordered_patterns.len() <= 16)
+        .then_some(ordered_patterns)
+}
+
+fn compiled_name_selection_rule(
+    item: &NativeHeldItemReductionInput,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<NativeNameSelectionRule> {
+    let class_key = simple_java_class_name(&item.class_name);
+    let path = class_files.get(&class_key)?;
+    let bytes = fs::read(path).ok()?;
+    let class = ClassFile::parse(&bytes).ok()?;
+
+    let use_method = class.methods.iter().find(|method| {
+        is_legacy_item_use_hook(&method.name)
+    })?;
+    let use_code = use_method.code.as_ref()?;
+    let use_instructions = decode_instructions(&use_code.code).ok()?;
+    let regex_match_indices = use_instructions.iter().enumerate().filter_map(|(index, instruction)| {
+        let (_, name, _) = compiled_selection_instruction_member(&class, instruction)?;
+        (name == "regexMatch").then_some(index)
+    }).collect::<Vec<_>>();
+    if regex_match_indices.is_empty() { return None; }
+    let has_damage = use_instructions.iter().any(|instruction| {
+        compiled_selection_instruction_member(&class, instruction)
+            .is_some_and(|(_, name, _)| name == "dealMaxHealth")
+    });
+    if !has_damage { return None; }
+
+    let group_tag = use_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (_, name, _) = compiled_selection_instruction_member(&class, instruction)?;
+        if !matches!(name.as_str(), "func_74762_e" | "getInt" | "getInteger") {
+            return None;
+        }
+        let next_regex_call = regex_match_indices.iter()
+            .any(|regex_index| *regex_index > index && *regex_index <= index + 14);
+        next_regex_call.then(|| compiled_selection_string_before(&class, &use_instructions, index))
+            .flatten()
+    })?;
+
+    let damage_call = use_instructions.iter().enumerate().find(|(_, instruction)| {
+        compiled_selection_instruction_member(&class, instruction)
+            .is_some_and(|(_, name, _)| name == "dealMaxHealth")
+    })?;
+    let damage_window = use_instructions.iter().take(damage_call.0).rev().take(18)
+        .collect::<Vec<_>>();
+    let damage_divisor = damage_window.iter()
+        .find_map(|instruction| compiled_attack_integer(&class, instruction))
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0)?;
+    let damage_multiplier = damage_window.iter()
+        .find_map(|instruction| compiled_attack_float(&class, instruction))
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)
+        .unwrap_or(1.0);
+
+    let mode_method = class.methods.iter().find(|method| method.name == "modeUpdate")?;
+    let boolean_writes = compiled_selection_method_key_set(
+        &class, mode_method, &["func_74757_a", "putBoolean", "setBoolean"]
+    );
+    let boolean_reads = compiled_selection_method_key_set(
+        &class, mode_method, &["func_74767_n", "getBoolean"]
+    );
+    let cycling_tag = boolean_writes.intersection(&boolean_reads)
+        .next()?.to_owned();
+
+    let held_tick = class.methods.iter().find(|method| method.name == "heldTick")?;
+    let held_booleans = compiled_selection_method_key_set(
+        &class, held_tick, &["func_74767_n", "getBoolean"]
+    );
+    let held_integers = compiled_selection_method_key_set(
+        &class, held_tick, &["func_74762_e", "getInt", "getInteger"]
+    );
+    if !held_booleans.contains(&cycling_tag) || !held_integers.contains(&group_tag) {
+        return None;
+    }
+    let held_code = held_tick.code.as_ref()?;
+    let held_instructions = decode_instructions(&held_code.code).ok()?;
+    let reads_entity_age = held_instructions.iter().any(|instruction| {
+        compiled_selection_instruction_member(&class, instruction)
+            .is_some_and(|(_, name, descriptor)| {
+                matches!(name.as_str(), "field_70173_aa" | "ticksExisted" | "tickCount")
+                    && descriptor == "I"
+            })
+    });
+    if !reads_entity_age { return None; }
+    let cycle_interval_ticks = held_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        if instruction.opcode != 0x70 { return None; } // irem
+        held_instructions.iter().take(index).rev().take(8)
+            .find_map(|candidate| compiled_attack_integer(&class, candidate))
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=1200).contains(value))
+    })?;
+
+    Some(NativeNameSelectionRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        group_tag,
+        cycling_tag,
+        cycle_interval_ticks,
+        damage_divisor,
+        damage_multiplier,
+        group_patterns: compiled_name_selection_patterns(&class)?,
+    })
+}
+
+/// Recover name-prefix selection attacks from source or compiled classes. The
+/// bytecode path retains pattern field order and the original NBT toggle keys.
+pub fn discover_name_selection_items_with_classes(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<NativeNameSelectionRule> {
+    let mut rules = items.iter().filter_map(|item| {
+        source_name_selection_rule(item)
+            .or_else(|| compiled_name_selection_rule(item, class_files))
+    }).collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
+/// Source-only compatibility wrapper for focused parser tests and callers that
+/// do not have compiled class metadata.
 pub fn discover_name_selection_items(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeNameSelectionRule> {
@@ -11709,6 +11921,34 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rules[0].group_patterns, vec![
             "[a-h]".to_owned(), "[i-o]".to_owned(), "[p-z]".to_owned(), "[0-9]".to_owned()
         ]);
+    }
+
+    #[test]
+    fn discovers_compiled_only_sniper_selection_mode_and_five_tick_cycle() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let class_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemSniperOfSelection.class"
+        );
+        assert!(class_path.is_file(), "compiled Sniper of Selection fixture must exist");
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:sniper_of_selection".into(),
+            class_name: "ItemSniperOfSelection".into(),
+            source_text: String::new(),
+        }];
+        let class_files = BTreeMap::from([
+            ("ItemSniperOfSelection".to_owned(), class_path),
+        ]);
+        let rules = discover_name_selection_items_with_classes(&items, &class_files);
+        assert_eq!(rules.len(), 1, "compiled selection rule should be recovered");
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "sniper_of_selection");
+        assert_eq!(rule.group_tag, "characters_data");
+        assert_eq!(rule.cycling_tag, "cycling_style");
+        assert_eq!(rule.cycle_interval_ticks, 5);
+        assert_eq!(rule.damage_divisor, 2);
+        assert!((rule.damage_multiplier - 3.0).abs() < 0.001);
+        assert_eq!(rule.group_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
     }
 
     #[test]
