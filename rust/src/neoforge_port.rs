@@ -2332,6 +2332,11 @@ pub fn port_to_neoforge(
                     Ok((done, missed)) => warnings.push(format!("Natural spawning: {done} addSpawn rule groups became biome spawn modifiers, {missed} skipped (mob or biome not mapped).")),
                     Err(error) => warnings.push(format!("Could not convert spawn rules: {error:#}")),
                 }
+                match crate::legacy_mob_stats::write(output_root, &target_package, &graph.java_files) {
+                    Ok((0, 0)) => {}
+                    Ok((done, missed)) => warnings.push(format!("Mob stats: health/attack/armor patched on {done} mob entities from OreSpawnMain stats, {missed} not matched.")),
+                    Err(error) => warnings.push(format!("Could not apply mob stats: {error:#}")),
+                }
                 match crate::legacy_mob_drops::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
