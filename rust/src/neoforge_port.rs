@@ -1650,6 +1650,19 @@ pub fn port_to_neoforge(
         crate::native_pickle_buff::discover_compiled_pickle_man_buffs(
             &held_item_reduction_inputs, &graph.class_files, &pickle_entity_registry_names
         );
+    let world_splitter_items =
+        crate::native_world_splitter::discover_compiled_world_splitters(
+            &held_item_reduction_inputs,
+            &graph.class_files,
+            &pickle_entity_registry_names,
+            &projectile_effect_registry_names
+        );
+    if !world_splitter_items.is_empty() {
+        warnings.push(format!(
+            "Recovered {} compiled stationary area-effect summon(s), including owner exclusion, periodic potion refresh, and lifetime expiry.",
+            world_splitter_items.len()
+        ));
+    }
     let forbidden_blade_area_items =
         crate::native_combat::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
     let name_selection_items =
@@ -2649,6 +2662,13 @@ pub fn port_to_neoforge(
         generated_java_files.extend(
             crate::native_pickle_buff::write_pickle_man_buff_java(
                 output_root, &target_package, &target_mod_id, &pickle_man_buff_items
+            )?
+        );
+    }
+    if !world_splitter_items.is_empty() {
+        generated_java_files.extend(
+            crate::native_world_splitter::write_world_splitter_java(
+                output_root, &target_package, &target_mod_id, &world_splitter_items
             )?
         );
     }
