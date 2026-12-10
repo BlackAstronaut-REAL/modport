@@ -261,6 +261,10 @@ pub struct NativeRightClickMaxHealthRule {
     pub apply_target_effect_duration: Option<u32>,
     #[serde(default)]
     pub apply_effect_level_from_multiplier: bool,
+    #[serde(default)]
+    pub name_prefix_group_tag: Option<String>,
+    #[serde(default)]
+    pub name_prefix_patterns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2570,6 +2574,8 @@ fn source_right_click_max_health_rule(
         effect_base_level: effect_level_profile.as_ref().map(|profile| profile.2),
         apply_target_effect_duration: effect_level_profile.as_ref().map(|profile| profile.3),
         apply_effect_level_from_multiplier: effect_level_profile.is_some(),
+        name_prefix_group_tag: None,
+        name_prefix_patterns: Vec::new(),
     })
 }
 
@@ -2722,6 +2728,138 @@ pub fn discover_right_click_max_health_items(
     discover_right_click_max_health_items_with_effects(items, &BTreeMap::new())
 }
 
+
+/// Recover compiled right-click selection shots from their control flow, range,
+/// cooldown, damage call, NBT group key, and regex constants.
+pub fn discover_compiled_sniper_selection_items_with_classes(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<NativeRightClickMaxHealthRule> {
+    let mut rules = Vec::new();
+    for item in items {
+        let class_key = item.class_name.rsplit(|ch| ch == '/' || ch == '.')
+            .next().unwrap_or(&item.class_name);
+        let Some(path) = class_files.get(class_key) else { continue; };
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let Some(use_method) = class.methods.iter().find(|method| is_legacy_item_use_hook(&method.name)) else {
+            continue;
+        };
+        let Some(code) = use_method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+
+        let member_calls = instructions.iter().filter_map(|instruction| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                || instruction.operands.len() < 2 { return None; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index)
+        }).collect::<Vec<_>>();
+        let calls = member_calls.iter().map(|(_, name, _)| name.as_str()).collect::<BTreeSet<_>>();
+        let has_selection_trace = member_calls.iter().any(|(_, name, descriptor)| {
+            name == "standardFXTrace" && descriptor.contains("EntityLivingBase")
+                && descriptor.contains('I')
+        });
+        let has_regex_filter = calls.contains("regexMatch");
+        let has_max_health_damage = member_calls.iter().any(|(_, name, descriptor)| {
+            name == "dealMaxHealth" && descriptor.contains("IF")
+        });
+        let group_tag = class.constant_pool.iter().enumerate().find_map(|(index, _)| {
+            class.string_constant(index as u16)
+                .filter(|value| *value == "characters_data")
+                .map(str::to_owned)
+        });
+        let has_life_target = calls.contains("takeawayNumLives");
+        if !(has_selection_trace && has_regex_filter && has_max_health_damage && has_life_target
+            && group_tag.is_some()) {
+            continue;
+        }
+
+        let trace_index = instructions.iter().position(|instruction| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, _)| name == "standardFXTrace")
+        });
+        let Some(trace_index) = trace_index else { continue; };
+        let range = instructions[..trace_index].iter().rev().take(10)
+            .find_map(|instruction| compiled_attack_integer(&class, instruction))
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=4096).contains(value));
+        let Some(range) = range else { continue; };
+
+        let damage_index = instructions.iter().position(|instruction| {
+            if instruction.opcode != 0xb8 || instruction.operands.len() < 2 { return false; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, descriptor)| {
+                name == "dealMaxHealth" && descriptor.contains("IF")
+            })
+        });
+        let Some(damage_index) = damage_index else { continue; };
+        let divisor = instructions[..damage_index].iter().rev().take(14)
+            .find_map(|instruction| compiled_attack_integer(&class, instruction))
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0);
+        let multiplier = instructions[..damage_index].iter().rev().take(14)
+            .find_map(|instruction| compiled_attack_float(&class, instruction))
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0);
+        let (Some(divisor), Some(multiplier)) = (divisor, multiplier) else { continue; };
+
+        let mut patterns = class.constant_pool.iter().enumerate().filter_map(|(index, _)| {
+            class.string_constant(index as u16).filter(|value| {
+                let chars = value.trim_start_matches('[').trim_end_matches(']');
+                value.starts_with('[') && value.ends_with(']')
+                    && chars.contains('-') && chars.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+            }).map(str::to_owned)
+        }).collect::<Vec<_>>();
+        patterns.dedup();
+        if patterns.len() != 4 { continue; }
+
+        let cooldown_millis = class.methods.iter()
+            .find(|method| method.name == "getCooldown" && method.descriptor == "()I")
+            .and_then(|method| {
+                let code = method.code.as_ref()?;
+                let decoded = decode_instructions(&code.code).ok()?;
+                decoded.iter().rev().find_map(|instruction| compiled_attack_integer(&class, instruction))
+            })
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0);
+        let Some(cooldown_millis) = cooldown_millis else { continue; };
+
+        // The cooldown base's display predicate is explicitly consulted in the
+        // use hook, so the shot must wait until that bar is hidden.
+        let require_bar_hidden = calls.contains("showDurabilityBar");
+        rules.push(NativeRightClickMaxHealthRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            divisor,
+            damage_multiplier: multiplier,
+            health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+            range: range as f32,
+            cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
+            target_effect_count_multiplier: false,
+            required_stack_boolean_tag: None,
+            required_stack_boolean_value: None,
+            chain_extra_targets: 0,
+            chain_radius: 0.0,
+            require_not_sneaking: false,
+            require_block_target: false,
+            require_bar_hidden,
+            area_radius: 0.0,
+            target_effect: None,
+            effect_level_offset: None,
+            effect_base_level: None,
+            apply_target_effect_duration: None,
+            apply_effect_level_from_multiplier: false,
+            name_prefix_group_tag: group_tag,
+            name_prefix_patterns: patterns,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
 pub fn discover_right_click_max_health_items_with_effects(
     items: &[NativeHeldItemReductionInput],
     effect_registry_names: &BTreeMap<String, String>,
@@ -2828,6 +2966,8 @@ fn source_right_click_block_area_rule(
         effect_base_level: None,
         apply_target_effect_duration: None,
         apply_effect_level_from_multiplier: false,
+        name_prefix_group_tag: None,
+        name_prefix_patterns: Vec::new(),
     })
 }
 
@@ -5312,8 +5452,12 @@ pub fn generate_right_click_max_health_java(
         let condition = &rule.health_conditions;
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
+        let name_prefix_group_tag = rule.name_prefix_group_tag.as_deref()
+            .map(java_string_literal).unwrap_or_else(|| "\"\"".to_owned());
+        let name_prefix_patterns = rule.name_prefix_patterns.iter()
+            .map(|value| java_string_literal(value)).collect::<Vec<_>>().join(", ");
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, java_float_literal(rule.damage_multiplier),
             nullable_float(condition.attacker_health_min_fraction),
@@ -5328,13 +5472,16 @@ pub fn generate_right_click_max_health_java(
             rule.effect_base_level.unwrap_or(1),
             rule.apply_target_effect_duration.unwrap_or(0),
             rule.apply_effect_level_from_multiplier,
-            rule.require_bar_hidden
+            rule.require_bar_hidden,
+            name_prefix_group_tag,
+            name_prefix_patterns
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -5369,7 +5516,7 @@ public final class RightClickMaxHealth {{
         boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius,
         String targetEffect, int effectLevelOffset, int effectBaseLevel,
         int applyTargetEffectDuration, boolean applyEffectLevelFromMultiplier,
-        boolean requireBarHidden) {{}}
+        boolean requireBarHidden, String namePrefixGroupTag, List<String> namePrefixPatterns) {{}}
 
     private RightClickMaxHealth() {{}}
 
@@ -5481,6 +5628,19 @@ public final class RightClickMaxHealth {{
             }}
             for (LivingEntity target : targets) {{
                 if (!healthCondition(rule, player, target)) continue;
+                if (!rule.namePrefixGroupTag().isEmpty()) {{
+                    CompoundTag selectionData = stack.getOrDefault(
+                        DataComponents.CUSTOM_DATA, CustomData.EMPTY
+                    ).copyTag();
+                    int selectedGroup = selectionData.contains(rule.namePrefixGroupTag())
+                        ? selectionData.getInt(rule.namePrefixGroupTag()) : 0;
+                    String targetName = target.getName().getString().toLowerCase(Locale.ROOT);
+                    if (selectedGroup < 0 || selectedGroup >= rule.namePrefixPatterns().size()
+                        || targetName.isEmpty()
+                        || !targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))) continue;
+                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
+                    continue;
+                }}
                 if (rule.targetEffect() != null) {{
                     var effectHolder = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolder(
                         net.minecraft.resources.ResourceLocation.parse(rule.targetEffect())
@@ -9771,6 +9931,8 @@ mod tests {
             effect_base_level: None,
             apply_target_effect_duration: None,
             apply_effect_level_from_multiplier: false,
+            name_prefix_group_tag: None,
+            name_prefix_patterns: Vec::new(),
         }];
         let java = generate_right_click_max_health_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
@@ -10565,5 +10727,72 @@ mod tests {
         assert!(java.contains("player.teleportTo(selected.getX(), selected.getY(), selected.getZ())"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * 2.0F)"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+    }
+
+    #[test]
+    fn discovers_compiled_sniper_of_selection_prefix_shots() {
+        let directory = tempdir().unwrap();
+        let class_path = directory.path().join("ItemSniperOfSelection.class");
+        fs::write(
+            &class_path,
+            include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemSniperOfSelection.class"),
+        ).unwrap();
+        let class_files = BTreeMap::from([("ItemSniperOfSelection".to_owned(), class_path)]);
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:sniper_of_selection".to_owned(),
+            class_name: "ItemSniperOfSelection".to_owned(),
+            source_text: String::new(),
+        }];
+
+        let rules = discover_compiled_sniper_selection_items_with_classes(&items, &class_files);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "sniper_of_selection");
+        assert_eq!(rule.range, 100.0);
+        assert_eq!(rule.divisor, 2);
+        assert!((rule.damage_multiplier - 3.0).abs() < 0.0001);
+        assert_eq!(rule.cooldown_ticks, 50);
+        assert!(rule.require_bar_hidden);
+        assert_eq!(rule.name_prefix_group_tag.as_deref(), Some("characters_data"));
+        assert_eq!(rule.name_prefix_patterns, vec![
+            "[a-h]".to_owned(), "[i-o]".to_owned(), "[p-z]".to_owned(), "[0-9]".to_owned()
+        ]);
+    }
+
+    #[test]
+    fn right_click_max_health_generator_applies_compiled_name_prefix_selection() {
+        let mut rule = NativeRightClickMaxHealthRule {
+            registry_name: "sniper_of_selection".to_owned(),
+            divisor: 2,
+            damage_multiplier: 3.0,
+            health_conditions: NativeMaxHealthAttackHealthConditions::default(),
+            range: 100.0,
+            cooldown_ticks: 50,
+            target_effect_count_multiplier: false,
+            required_stack_boolean_tag: None,
+            required_stack_boolean_value: None,
+            chain_extra_targets: 0,
+            chain_radius: 0.0,
+            require_not_sneaking: false,
+            require_block_target: false,
+            require_bar_hidden: true,
+            area_radius: 0.0,
+            target_effect: None,
+            effect_level_offset: None,
+            effect_base_level: None,
+            apply_target_effect_duration: None,
+            apply_effect_level_from_multiplier: false,
+            name_prefix_group_tag: Some("characters_data".to_owned()),
+            name_prefix_patterns: vec!["[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()],
+        };
+        let java = generate_right_click_max_health_java("com.example", "lostinfinity", &[rule.clone()]);
+        assert!(java.contains("data.getInt(rule.namePrefixGroupTag())"));
+        assert!(java.contains("targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
+        assert!(java.contains("rule.requireBarHidden()"));
+        rule.name_prefix_group_tag = None;
+        rule.name_prefix_patterns.clear();
+        let ordinary = generate_right_click_max_health_java("com.example", "lostinfinity", &[rule]);
+        assert!(ordinary.contains("List.of()"));
     }
 }

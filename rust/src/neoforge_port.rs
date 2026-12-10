@@ -1639,9 +1639,16 @@ pub fn port_to_neoforge(
             ));
         }
         combat.hyper_knuckle_execute_items = hyper_knuckle_execute_items;
-        let right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
+        let mut right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
+        right_click_max_health.extend(
+            crate::native_combat::discover_compiled_sniper_selection_items_with_classes(
+                &held_item_reduction_inputs, &graph.class_files
+            )
+        );
+        right_click_max_health.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+        right_click_max_health.dedup_by(|left, right| left.registry_name == right.registry_name);
         if !right_click_max_health.is_empty() {
             warnings.push(format!(
                 "Recovered {} potion-scaled direct or chained max-health ray attack(s).",

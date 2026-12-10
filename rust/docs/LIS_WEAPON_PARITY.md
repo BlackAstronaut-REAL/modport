@@ -39,11 +39,11 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 
 ## Not yet individually verified / next candidates
 
-The compiled reference classes have now been located and inspected. Their behaviors are source-backed findings, but they are not yet wired into the NeoForge port or covered by regression tests:
+The compiled reference classes have now been located and inspected. Sniper of Selection has a partial generated shot adapter; the remaining abilities below are source-backed findings but are not yet wired into the NeoForge port or covered by regression tests:
 
 - **Sabre of the Pickle Lord** (`ItemPickleSabre`): max-health melee damage; tracks saved lethal-hit stacks; right-click buffs a nearby `EntityPickleMan` with true-damage attacks, scale, and extra lives.
 - **World Splitter** (`ItemWorldSplitter`): 40-block block trace that spawns an owned `EntityTotemSplitter` at the hit block; the spawned entity owns the Phased / Intangible / Ultraheavy effects.
-- **Sniper of Selection** (`ItemSniperOfSelection`): 100-block living-entity trace; four selectable name-prefix groups; matching targets receive 150% max-health damage and MultiLife targets lose four lives.
+- **Sniper of Selection** (`ItemSniperOfSelection`): the primary right-click shot has a compiled-class discovery/generation adapter for the 100-block trace, 150% max-health damage, 50-tick cooldown, and prefix filtering. Selecting/cycling the four groups and removing four MultiLife counts remain partial. The legacy class's `takeawayNumLives(4)` hook is detected but not yet reproduced.
 - **Ray of Selection** (`ItemRayOfSelection` / `EntitySelectionLaser`): throws a selection laser with the selected prefix group; matching impact targets receive 150% max-health damage.
 - **Blade of the Forbidden** (`ItemBladeOfTheForbidden`): two modes; Purple equalizes nearby living entities to the lowest health found, while Red damages nearby entities according to missing health, capped at 200%.
 - **Incarnation of the Knife**: the language entry describes a Nonexistence boss-room unlock / knife icon, and no matching weapon class exists in the weapon package. Treat this as progression content unless a separate source class proves otherwise; it is not currently counted as a missing combat weapon.
