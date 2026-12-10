@@ -779,6 +779,7 @@ pub fn generate_held_item_java(
     plan: &LegacyHeldItemPlan,
     lore: &[String],
 ) -> String {
+    let dynamic_lore_tag = plan.use_toggle_boolean_tag.as_ref().or(plan.held_effect_tag.as_ref());
     let mut imports = String::new();
     if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
         imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
@@ -791,7 +792,7 @@ pub fn generate_held_item_java(
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
     }
-    if plan.use_toggle_boolean_tag.is_some() {
+    if dynamic_lore_tag.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if !lore.is_empty() {
@@ -875,7 +876,7 @@ pub fn generate_held_item_java(
         toggle_call=toggle_call, sound_call=sound_call, effect_call=effect_call)
     } else { String::new() };
 
-    let dynamic_lore = plan.use_toggle_boolean_tag.as_ref().and_then(|tag| {
+    let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
     let lore_method = if lore.is_empty() {
@@ -1116,6 +1117,14 @@ mod tests {
         assert!(generated.contains("if (loreState.getBoolean(\"Cloaking\"))"));
         assert!(generated.contains("Cloaking: Active"));
         assert!(generated.contains("Cloaking: Inactive"));
+        assert_eq!(lore_line_state("CLOAKING"), Some(true));
+        let mut held_state_only = plan.clone();
+        held_state_only.use_toggle_boolean_tag = None;
+        let fallback = generate_held_item_java(
+            "com.example", "HeldItemCloakingDevice", &held_state_only, &lore
+        );
+        assert!(fallback.contains("if (loreState.getBoolean(\"Cloaking\"))"));
+        assert!(!fallback.contains("tooltip.add(Component.literal(\"Cloaking: Active\"))"));
         assert_eq!(dynamic_lore_state_pair(&[
             "Cloaking: Inactive".to_owned(),
             "Cloaking device".to_owned(),

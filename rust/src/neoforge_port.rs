@@ -10135,6 +10135,11 @@ public final class ModEntityRenderers {
                     }}
                 }};
             return new net.minecraft.client.renderer.entity.MobRenderer<{class_name}, net.minecraft.client.model.PlayerModel<{class_name}>>(context, ghostModel, 0.5F) {{
+                {{
+                    this.addLayer(new net.minecraft.client.renderer.entity.layers.ItemInHandLayer<>(
+                        this, context.getItemInHandRenderer()
+                    ));
+                }}
                 @Override
                 public ResourceLocation getTextureLocation({class_name} entity) {{
                     return ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
