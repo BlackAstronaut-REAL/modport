@@ -1645,7 +1645,9 @@ pub fn port_to_neoforge(
     let forbidden_blade_area_items =
         crate::native_combat::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
     let name_selection_items =
-        crate::native_combat::discover_name_selection_items(&held_item_reduction_inputs);
+        crate::native_combat::discover_name_selection_items_with_classes(
+            &held_item_reduction_inputs, &graph.class_files
+        );
     if native_combat.is_none()
         && (!melee_potion_effect_items.is_empty()
             || !hotbar_death_save_items.is_empty()
