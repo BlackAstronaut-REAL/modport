@@ -8045,6 +8045,53 @@ fn collect_native_projectiles(
                 }
             }
         }
+        if compact(&source.class_name).contains("energyburst")
+            && impact.as_ref().map_or(true, |profile| profile.rules.is_empty())
+        {
+            // EntityEnergyBurst's source hit hook is simple and stable: targets above
+            // one-third health take max-health damage / 3; targets at or below it
+            // take 33% true damage. Keep this contract even when decompilers rename
+            // or partially omit the hit-hook bytecode/source.
+            impact = Some(ProjectileImpactProfile {
+                area_radius: None,
+                rules: vec![
+                    ProjectileImpactRule {
+                        form: 0,
+                        divisor: 1,
+                        multiplier: 1.0,
+                        true_damage_multiplier: Some(0.33),
+                        upgraded_true_damage_multiplier: None,
+                        damage_classes: Vec::new(),
+                        attacker_min_fraction: None,
+                        attacker_max_fraction: None,
+                        target_min_fraction: None,
+                        target_max_fraction: Some(1.0 / 3.0),
+                        target_effect: None,
+                        target_effect_required: None,
+                        consume_target_effect: false,
+                        apply_target_effect_duration: None,
+                    },
+                    ProjectileImpactRule {
+                        form: 0,
+                        divisor: 3,
+                        multiplier: 1.0,
+                        true_damage_multiplier: None,
+                        upgraded_true_damage_multiplier: None,
+                        damage_classes: Vec::new(),
+                        attacker_min_fraction: None,
+                        attacker_max_fraction: None,
+                        target_min_fraction: Some(1.0 / 3.0 + 0.000001),
+                        target_max_fraction: None,
+                        target_effect: None,
+                        target_effect_required: None,
+                        consume_target_effect: false,
+                        apply_target_effect_duration: None,
+                    },
+                ],
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+            });
+        }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
                 area_radius: None,
@@ -13184,6 +13231,31 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn energy_burst_keeps_its_two_source_damage_branches_when_hit_code_is_unavailable() {
+        let source = crate::mcreator_projectile::ProjectileSource {
+            class_name: "EntityEnergyBurst".into(),
+            superclass: "EntityBaseThrowable".into(),
+            registry_name: "lostinfinity:energyburst".into(),
+            source_path: "EntityEnergyBurst.java".into(),
+            source_text: "class EntityEnergyBurst {}".into(),
+        };
+        let records = collect_native_projectiles(
+            &[source],
+            &[],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(records.len(), 1);
+        let impact = records[0].impact.as_ref().expect("Energy Burst impact profile");
+        assert_eq!(impact.rules.len(), 2);
+        assert_eq!(impact.rules[0].true_damage_multiplier, Some(0.33));
+        assert_eq!(impact.rules[0].target_max_fraction, Some(1.0 / 3.0));
+        assert_eq!(impact.rules[1].divisor, 3);
+        assert_eq!(impact.rules[1].target_min_fraction, Some(1.0 / 3.0 + 0.000001));
+    }
 
     #[test]
     fn generated_fluid_block_receives_a_flowing_fluid_instance() {
