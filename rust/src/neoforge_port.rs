@@ -786,7 +786,7 @@ fn projectile_impact_profile_with_effects(
                     .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
                 (value, None)
             } else if crate::regex_cache::cached_regex(
-                r"(?is)^\s*(?:\([^)]*\)\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*$"
+                r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*$"
             ).ok()?.is_match(amount) {
                 // A direct max-health amount is 100% max-health true damage.
                 (1.0, None)
@@ -16877,4 +16877,185 @@ mod legacy_item_override_predicate_tests {
         assert!(written.iter().any(|path| path.ends_with("selection_blade.json")));
         assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
     }
+    #[test]
+    fn recovers_full_health_true_damage_for_razor_of_infinity() {
+        let source = r#"
+            class EntityRecursor {
+                private boolean rebound = false;
+                private double speed = 0.1;
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.field_72308_g != null && this.func_85052_h() != null) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        if (!result.field_72308_g.equals(thrower)
+                            && result.field_72308_g instanceof EntityLivingBase) {
+                            IMaxAttack.dealTrueDamage(this,
+                                (EntityLivingBase)result.field_72308_g,
+                                ((EntityLivingBase)result.field_72308_g).func_110138_aP(),
+                                Arrays.asList("Darkborn"));
+                        }
+                        this.rebound = true;
+                    }
+                }
+                public void tick() {
+                    if (this.rebound) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        if (thrower != null) {
+                            Vec3d dir = thrower.getPositionVector().subtract(this.getPositionVector());
+                            if (dir.length() < 3.5D) {
+                                player.inventory.addItemStackToInventory(new ItemStack(ItemInit.razorOfInfinity));
+                                stack.getTagCompound().setInteger("empty_data", 0);
+                            }
+                            if (this.speed < 1.5D) this.speed += 0.1D;
+                        }
+                    } else if (this.ticksExisted > 40) {
+                        this.rebound = true;
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).expect("full-health throw impact");
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(1.0));
+        let returning = profile.return_behavior.expect("return profile");
+        assert_eq!(returning.item_lock_tag, "empty_data");
+        assert_eq!(returning.return_distance, 3.5);
+        assert_eq!(returning.initial_speed, 0.1);
+        assert_eq!(returning.maximum_speed, 1.5);
+        assert_eq!(returning.speed_increment, 0.1);
+        assert_eq!(returning.flight_timeout_ticks, 40);
+    }
+
+    #[test]
+    fn recovers_fury_of_feared_area_damage_bonus_per_target() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                List<EntityLivingBase> caughtCreatures = this.world.func_72872_a(
+                    EntityLivingBase.class, this.getBoundingBox().func_72314_b(4.0F, 4.0F, 4.0F));
+                List<EntityLivingBase> damageableCreatures = new ArrayList();
+                for (EntityLivingBase creature : caughtCreatures) {
+                    if (!(creature instanceof EntityParticleTrojan)
+                        && !creature.equals(this.func_85052_h())) damageableCreatures.add(creature);
+                }
+                for (EntityLivingBase target : damageableCreatures) {
+                    IMaxAttack.dealMaxHealth(this, target, 10,
+                        (float)(4 + 3 * (damageableCreatures.size() - 1)));
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.area_radius, Some(4.0));
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 10);
+        assert_eq!(profile.rules[0].multiplier, 4.0);
+        assert_eq!(profile.rules[0].additional_target_multiplier, 3.0);
+        let projectile = ProjectileRecord {
+            id: "fear_bomb".into(),
+            class_name: "EntityFearBomb".into(),
+            source_path: "EntityFearBomb.java".into(),
+            bound_item: Some("fury_of_feared".into()),
+            bound_items: vec!["fury_of_feared".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("additionalTargetMultiplier() * additionalTargets"));
+        assert!(java.contains("targets.size() - 1"));
+        assert!(java.contains("rule.divisor(), scaledMultiplier"));
+    }
+
+    #[test]
+    fn recovers_apex_piercing_targets_and_delayed_block_impact() {
+        let source = r#"
+            private List<EntityLivingBase> hitCreatures = new ArrayList();
+            protected void func_70184_a(RayTraceResult result) {
+                if (!this.world.isRemote && result.typeOfHit == RayTraceResult.Type.BLOCK) {
+                    for (EntityLivingBase hit : this.hitCreatures) {
+                        IMaxAttack.dealMaxHealth(this, hit, 10,
+                            (float)(6 + 3 * (this.hitCreatures.size() - 1)));
+                    }
+                    this.setDead();
+                }
+            }
+            public void tick() {
+                for (EntityLivingBase near : this.world.func_72872_a(
+                    EntityLivingBase.class, this.getBoundingBox().func_186662_g(0.5F))) {
+                    if (!this.hitCreatures.contains(near)) this.hitCreatures.add(near);
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert!(profile.block_impact_only);
+        assert!(profile.accumulate_pierced_targets);
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].multiplier, 6.0);
+        assert_eq!(profile.rules[0].additional_target_multiplier, 3.0);
+        let projectile = ProjectileRecord {
+            id: "piercing_shot".into(),
+            class_name: "EntityPiercingShot".into(),
+            source_path: "EntityPiercingShot.java".into(),
+            bound_item: Some("the_apex".into()),
+            bound_items: vec!["the_apex".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("modportPiercedTargets"));
+        assert!(java.contains("net.minecraft.world.phys.BlockHitResult"));
+        assert!(java.contains("this.modportPiercedTargets.size() - 1"));
+    }
+
+    #[test]
+    fn recovers_cluster_knives_randomized_form_and_double_damage_volley() {
+        let source = r#"
+            public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                for (int i = 0; i < 6; ++i) {
+                    EntityGalaxyKnife knife = new EntityGalaxyKnife(world, player);
+                    knife.setForm((byte)this.rand.nextInt(4));
+                    if (player.isSneaking()) knife.setDouble();
+                    knife.func_184538_a(player, 0, 0, 0.0F, 2.5F, 0.0F);
+                    world.spawnEntity(knife);
+                }
+                return super.func_77659_a(world, player, hand);
+            }
+            protected int getCooldown() { return 500; }
+        "#;
+        let profile = projectile_launch_profile("cluster_knives", source);
+        assert_eq!(profile.shot_count, 6);
+        assert_eq!(profile.random_weapon_form_bound, Some(4));
+        assert!(profile.upgraded);
+        assert_eq!(profile.velocity, 2.5);
+        assert_eq!(profile.cooldown_ticks, 10);
+        let impact = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase target = (EntityLivingBase)result.entityHit;
+                    boolean doubleDamage = this.getDouble();
+                    int multi = doubleDamage ? 2 : 1;
+                    switch (this.getForm()) {
+                        case 0:
+                            if (attacker.getHealth() >= 0.8F * attacker.getMaxHealth())
+                                IMaxAttack.dealMaxHealth(this, target, 5, (float)multi);
+                            break;
+                        case 1:
+                            if (target.getHealth() <= target.getMaxHealth() / 2.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            break;
+                        case 2:
+                            if (target.getHealth() >= target.getMaxHealth() / 2.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            break;
+                        case 3:
+                            if (attacker.getHealth() <= attacker.getMaxHealth() / 5.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 4, (float)multi);
+                    }
+                }
+            }
+        "#;
+        let impact_profile = projectile_impact_profile(impact).unwrap();
+        assert_eq!(impact_profile.rules.len(), 4);
+    }
+
+
 }
