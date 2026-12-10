@@ -340,6 +340,15 @@ pub struct NativeHyperKnuckleExecuteRule {
     pub current_health_damage_multiplier: f32,
     pub teleport_to_target: bool,
     pub heal_to_full: bool,
+    pub sound_registry_name: Option<String>,
+    pub sound_category: String,
+    pub sound_volume: f32,
+    pub sound_pitch_base: f32,
+    pub sound_pitch_random_range: f32,
+    pub particle_registry_name: Option<String>,
+    pub particle_spread: [f64; 3],
+    pub particle_count: u32,
+    pub particle_ignore_range: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3486,6 +3495,88 @@ pub fn discover_hyper_knuckle_execute_items_with_classes(
             .filter(|value| (1..=128).contains(value));
         let Some(range) = range else { continue; };
 
+        let member = |instruction: &crate::bytecode::Instruction| {
+            if instruction.operands.len() < 2 { return None; }
+            class.member_reference(u16::from_be_bytes([
+                instruction.operands[0], instruction.operands[1]
+            ]))
+        };
+        let static_fields = instructions.iter()
+            .filter(|instruction| instruction.opcode == 0xb2)
+            .filter_map(|instruction| member(instruction))
+            .collect::<Vec<_>>();
+        let sound_registry_name = static_fields.iter()
+            .find(|(_, _, descriptor)| descriptor.contains("SoundEvent"))
+            .map(|(_, field, _)| field.to_ascii_lowercase());
+        let sound_category = static_fields.iter()
+            .find(|(_, _, descriptor)| descriptor.contains("SoundCategory"))
+            .map(|(_, field, _)| field.clone())
+            .unwrap_or_else(|| "PLAYERS".to_owned());
+        let sound_call_index = instructions.iter().position(|instruction| {
+            member(instruction).is_some_and(|(_, name, descriptor)| {
+                matches!(name.as_str(), "func_184133_a" | "playSound")
+                    && descriptor.contains("SoundEvent")
+            })
+        });
+        let random_pitch_index = sound_call_index.and_then(|call_index| {
+            instructions[..call_index].iter().rposition(|instruction| {
+                member(instruction).is_some_and(|(_, name, _)| name == "nextFloat")
+            })
+        });
+        let (sound_volume, sound_pitch_base, sound_pitch_random_range) =
+            if let (Some(call_index), Some(random_index)) = (sound_call_index, random_pitch_index) {
+                let before_random = instructions[..random_index].iter()
+                    .filter_map(|instruction| compiled_attack_float(&class, instruction))
+                    .collect::<Vec<_>>();
+                let after_random = instructions[random_index + 1..call_index].iter()
+                    .rev().find_map(|instruction| compiled_attack_float(&class, instruction))
+                    .unwrap_or(0.0);
+                (
+                    before_random.get(before_random.len().saturating_sub(2)).copied().unwrap_or(1.0),
+                    before_random.last().copied().unwrap_or(1.0),
+                    after_random,
+                )
+            } else {
+                (1.0, 1.0, 0.0)
+            };
+
+        let particle_registry_name = static_fields.iter()
+            .find(|(_, _, descriptor)| descriptor.contains("EnumParticleTypes")
+                || descriptor.contains("ParticleType"))
+            .map(|(_, field, _)| field.to_ascii_lowercase());
+        let spread_call_index = instructions.iter().position(|instruction| {
+            member(instruction).is_some_and(|(_, name, descriptor)| {
+                name == "setSpread" && descriptor.starts_with("(DDD)")
+            })
+        });
+        let mut particle_spread_values = spread_call_index.map(|index| {
+            instructions[..index].iter().rev()
+                .filter_map(|instruction| compiled_attack_double(&class, instruction))
+                .take(3).collect::<Vec<_>>()
+        }).unwrap_or_default();
+        particle_spread_values.reverse();
+        let particle_spread = if particle_spread_values.len() == 3 {
+            [particle_spread_values[0], particle_spread_values[1], particle_spread_values[2]]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
+        let particle_count = instructions.iter().enumerate().find_map(|(index, instruction)| {
+            if !member(instruction).is_some_and(|(_, name, descriptor)| {
+                name == "setCount" && descriptor.starts_with("(I")
+            }) { return None; }
+            instructions[..index].iter().rev()
+                .find_map(|candidate| compiled_attack_integer(&class, candidate))
+                .and_then(|value| u32::try_from(value).ok())
+        }).unwrap_or(0);
+        let particle_ignore_range = instructions.iter().enumerate().find_map(|(index, instruction)| {
+            if !member(instruction).is_some_and(|(_, name, descriptor)| {
+                name == "setIgnoreRange" && descriptor.starts_with("(Z")
+            }) { return None; }
+            instructions[..index].iter().rev()
+                .find_map(|candidate| compiled_attack_integer(&class, candidate))
+                .map(|value| value != 0)
+        }).unwrap_or(false);
+
         let offhand_classes = instructions.iter().filter_map(|instruction| {
             if instruction.opcode != 0xc1 || instruction.operands.len() < 2 { return None; }
             let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
@@ -3527,6 +3618,15 @@ pub fn discover_hyper_knuckle_execute_items_with_classes(
             current_health_damage_multiplier: 2.0,
             teleport_to_target: true,
             heal_to_full: true,
+            sound_registry_name,
+            sound_category,
+            sound_volume,
+            sound_pitch_base,
+            sound_pitch_random_range,
+            particle_registry_name,
+            particle_spread,
+            particle_count,
+            particle_ignore_range,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -3891,6 +3991,42 @@ fn compiled_attack_float(
             let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             match class.constant(index)? {
                 ConstantValue::Float(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_attack_double(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<f64> {
+    match instruction.opcode {
+        0x0b => Some(0.0),
+        0x0c => Some(1.0),
+        0x0d => Some(2.0),
+        0x0e => Some(0.0),
+        0x0f => Some(1.0),
+        0x12 => {
+            let index = *instruction.operands.first()? as u16;
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value as f64),
+                _ => None,
+            }
+        }
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value as f64),
+                _ => None,
+            }
+        }
+        0x14 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Double(value) => Some(value),
+                ConstantValue::Float(value) => Some(value as f64),
                 _ => None,
             }
         }
@@ -11610,6 +11746,15 @@ mod tests {
         assert_eq!(rules[0].current_health_damage_multiplier, 2.0);
         assert!(rules[0].teleport_to_target);
         assert!(rules[0].heal_to_full);
+        assert_eq!(rules[0].sound_registry_name.as_deref(), Some("execute_effect"));
+        assert_eq!(rules[0].sound_category, "PLAYERS");
+        assert!((rules[0].sound_volume - 1.0).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_base - 0.8).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_random_range - 0.4).abs() < 0.0001);
+        assert_eq!(rules[0].particle_registry_name.as_deref(), Some("claw_marks"));
+        assert_eq!(rules[0].particle_spread, [4.0, 1.0, 4.0]);
+        assert_eq!(rules[0].particle_count, 8);
+        assert!(rules[0].particle_ignore_range);
     }
 
     #[test]
@@ -11623,6 +11768,15 @@ mod tests {
             current_health_damage_multiplier: 2.0,
             teleport_to_target: true,
             heal_to_full: true,
+            sound_registry_name: Some("execute_effect".to_owned()),
+            sound_category: "PLAYERS".to_owned(),
+            sound_volume: 1.0,
+            sound_pitch_base: 0.8,
+            sound_pitch_random_range: 0.4,
+            particle_registry_name: Some("claw_marks".to_owned()),
+            particle_spread: [4.0, 1.0, 4.0],
+            particle_count: 8,
+            particle_ignore_range: true,
         }]);
         assert!(java.contains("player.getOffhandItem()"));
         assert!(java.contains("selected.getHealth() >= selected.getMaxHealth() *"));
