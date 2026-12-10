@@ -339,7 +339,7 @@ pub fn generate_pickle_man_buff_java(
     package: &str, mod_id: &str, rules: &[NativePickleManBuffRule]
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
         java_string_literal(mod_id), java_string_literal(&rule.registry_name),
         java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
         rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
@@ -356,7 +356,7 @@ pub fn generate_pickle_man_buff_java(
         rule.sound_volume,
         rule.sound_pitch_base,
         rule.sound_pitch_random_range
-    )).collect::<Vec<_>>().join(",\\n");
+    )).collect::<Vec<_>>().join(",\n");
 
     format!(r#"package {package}.combat;
 
