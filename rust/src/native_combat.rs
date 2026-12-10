@@ -6786,10 +6786,11 @@ public final class HyperKnuckleExecuteAbility {{
             if (rule.teleport()) player.teleportTo(selected.getX(), selected.getY(), selected.getZ());
             if (rule.healToFull()) player.setHealth(player.getMaxHealth());
             CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * rule.currentHealthMultiplier());
+            net.minecraft.core.BlockPos selectedPosition = selected.blockPosition();
 
             if (rule.sound() != null) {{
                 BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
-                    player.level().playSound(null, selected.blockPosition(), sound,
+                    player.level().playSound(null, selectedPosition, sound,
                         rule.soundCategory(), rule.soundVolume(),
                         rule.soundPitchBase() + player.getRandom().nextFloat() * rule.soundPitchRandomRange())
                 );
