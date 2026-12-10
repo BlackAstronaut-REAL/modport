@@ -22,6 +22,11 @@ pub struct NativeWorldSplitterRule {
     pub intangible_effect: String,
     pub phased_effect: String,
     pub lifetime_ticks: u32,
+    pub sound_registry_name: Option<String>,
+    pub sound_interval_ticks: Option<u32>,
+    pub sound_volume: f32,
+    pub sound_pitch_base: f32,
+    pub sound_pitch_random_range: f32,
 }
 
 fn member_reference(
@@ -75,6 +80,151 @@ fn double_constant(
         },
         _ => None,
     }
+}
+
+fn float_constant(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<f32> {
+    let value = match instruction.opcode {
+        0x0b => 0.0,
+        0x0c => 1.0,
+        0x0d => 2.0,
+        0x12 | 0x13 => match class.constant(constant_index(instruction)?)? {
+            ConstantValue::Float(value) => value,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+fn string_constant(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    if !matches!(instruction.opcode, 0x12 | 0x13) { return None; }
+    match class.constant(constant_index(instruction)?)? {
+        ConstantValue::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Resolve a SoundEvent's registry path from its static field initializer when that class
+/// is present. Compiled-only fixture inputs may omit the registry class, so callers
+/// provide a stable field-name fallback in that case.
+fn sound_event_registry_name(
+    class_files: &BTreeMap<String, PathBuf>,
+    owner: &str,
+    field: &str,
+) -> Option<String> {
+    let path = class_files.get(simple_class_name(owner))?;
+    let bytes = fs::read(path).ok()?;
+    let class = ClassFile::parse(&bytes).ok()?;
+    let instructions = method_instructions(&class, &["<clinit>"])?;
+    let owner_simple = simple_class_name(owner);
+    let mut last_string = None;
+
+    for instruction in &instructions {
+        if let Some(value) = string_constant(&class, instruction) {
+            last_string = Some(value);
+        } else if instruction.opcode == 0xb3 {
+            let Some((field_owner, field_name, descriptor)) = member_reference(&class, instruction) else {
+                continue;
+            };
+            if simple_class_name(&field_owner) == owner_simple
+                && field_name == field
+                && descriptor.contains("SoundEvent")
+            {
+                if let Some(value) = last_string.take() {
+                    let value = value.trim().trim_matches('/').to_owned();
+                    if !value.is_empty() { return Some(value); }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Recover the periodic sound played by a compiled stationary entity. The event field
+/// comes from the entity's SoundEvent reference; interval and volume/pitch are read
+/// from the guarded playSound call rather than inferred from an item name.
+fn sound_profile(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> (Option<String>, Option<u32>, f32, f32, f32) {
+    let Some(sound_call_index) = instructions.iter().position(|instruction| {
+        member_reference(class, instruction).is_some_and(|(_, name, descriptor)| {
+            matches!(name.as_str(), "func_184133_a" | "playSound")
+                && descriptor.contains("SoundEvent")
+        })
+    }) else {
+        return (None, None, 1.0, 1.0, 0.0);
+    };
+
+    let sound_field = instructions[..sound_call_index].iter().enumerate().rev().find_map(
+        |(index, instruction)| {
+            if instruction.opcode != 0xb2 { return None; }
+            let (owner, field, descriptor) = member_reference(class, instruction)?;
+            descriptor.contains("SoundEvent").then_some((index, owner, field))
+        },
+    );
+    let Some((_, owner, field)) = sound_field else {
+        return (None, None, 1.0, 1.0, 0.0);
+    };
+
+    let registry_name = sound_event_registry_name(class_files, &owner, &field)
+        .unwrap_or_else(|| field.to_ascii_lowercase());
+
+    let sound_interval_ticks = instructions[..sound_call_index].iter().rposition(
+        |instruction| instruction.opcode == 0x70, // irem
+    ).and_then(|modulo_index| {
+        instructions[..modulo_index].iter().rev().take(4)
+            .find_map(|instruction| integer_constant(class, instruction))
+    }).and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (1..=20_000).contains(value));
+
+    let random_index = instructions[..sound_call_index].iter().rposition(|instruction| {
+        member_reference(class, instruction)
+            .is_some_and(|(_, name, _)| name == "nextFloat")
+    });
+    let constants = instructions[..sound_call_index].iter().enumerate()
+        .filter_map(|(index, instruction)| {
+            float_constant(class, instruction).map(|value| (index, value))
+        }).collect::<Vec<_>>();
+
+    let (sound_volume, sound_pitch_base) = if let Some(random_index) = random_index {
+        let pitch = constants.iter().rev().find(|(index, _)| *index < random_index);
+        let volume = pitch.and_then(|(pitch_index, _)| {
+            constants.iter().rev().find(|(index, _)| *index < *pitch_index)
+        });
+        (
+            volume.map(|(_, value)| *value).unwrap_or(1.0),
+            pitch.map(|(_, value)| *value).unwrap_or(1.0),
+        )
+    } else {
+        (
+            constants.get(constants.len().saturating_sub(2)).map(|(_, value)| *value).unwrap_or(1.0),
+            constants.last().map(|(_, value)| *value).unwrap_or(1.0),
+        )
+    };
+    let sound_pitch_random_range = if random_index.is_some()
+        && instructions[random_index.unwrap() + 1..sound_call_index].iter()
+            .any(|instruction| instruction.opcode == 0x62) // fadd
+    {
+        1.0
+    } else {
+        0.0
+    };
+
+    (
+        Some(registry_name),
+        sound_interval_ticks,
+        sound_volume,
+        sound_pitch_base,
+        sound_pitch_random_range,
+    )
 }
 
 fn simple_class_name(value: &str) -> &str {
@@ -226,8 +376,6 @@ pub fn discover_compiled_world_splitters(
         let radius = aura_radius(&target_class, &tick_instructions);
         let intervals = modulo_intervals(&target_class, &tick_instructions);
         let Some(aura_interval_ticks) = intervals.iter().copied().find(|value| *value == 7) else { continue; };
-        let Some(sound_interval_ticks) = intervals.iter().copied().find(|value| *value == 40) else { continue; };
-        let _ = sound_interval_ticks; // Preserved in the source audit; audio is emitted separately.
         let Some(aura_radius) = radius else { continue; };
         let Some(lifetime_ticks) = tick_instructions.iter()
             .filter_map(|instruction| integer_constant(&target_class, instruction))
@@ -240,6 +388,13 @@ pub fn discover_compiled_world_splitters(
             effects_and_amplifier(&target_class, &tick_instructions, effect_registry_names)
         else { continue; };
         let Some(cooldown_ticks) = cooldown_ticks(&item_class) else { continue; };
+        let (
+            sound_registry_name,
+            sound_interval_ticks,
+            sound_volume,
+            sound_pitch_base,
+            sound_pitch_random_range,
+        ) = sound_profile(&target_class, &tick_instructions, class_files);
 
         recovered.push(NativeWorldSplitterRule {
             item_registry_name: item.registry_name.rsplit(':').next()
@@ -257,6 +412,11 @@ pub fn discover_compiled_world_splitters(
             intangible_effect,
             phased_effect,
             lifetime_ticks,
+            sound_registry_name,
+            sound_interval_ticks,
+            sound_volume,
+            sound_pitch_base,
+            sound_pitch_random_range,
         });
     }
     recovered.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
@@ -295,7 +455,7 @@ pub fn generate_world_splitter_java(
         let (intangible_ns, intangible_path) = split_registry(&rule.intangible_effect, mod_id);
         let (phased_ns, phased_path) = split_registry(&rule.phased_effect, mod_id);
         format!(
-            "        new Rule({}, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {})",
+            "        new Rule({}, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
             resource_location(&item_namespace, &item_path),
             resource_location(&entity_namespace, &entity_path),
             rule.block_trace_range,
@@ -308,6 +468,14 @@ pub fn generate_world_splitter_java(
             resource_location(&intangible_ns, &intangible_path),
             resource_location(&phased_ns, &phased_path),
             rule.lifetime_ticks,
+            rule.sound_registry_name.as_deref().map(|value| {
+                let (namespace, path) = split_registry(value, mod_id);
+                resource_location(&namespace, &path)
+            }).unwrap_or_else(|| "null".to_owned()),
+            rule.sound_interval_ticks.unwrap_or(0),
+            rule.sound_volume,
+            rule.sound_pitch_base,
+            rule.sound_pitch_random_range,
         )
     }).collect::<Vec<_>>().join(",\n");
 
@@ -348,7 +516,9 @@ public final class WorldSplitterAbility {{
     private record Rule(ResourceLocation item, ResourceLocation entity, int traceRange,
         int cooldownTicks, double auraRadius, int auraInterval, int effectDuration,
         int ultraheavyAmplifier, ResourceLocation ultraheavy, ResourceLocation intangible,
-        ResourceLocation phased, int lifetimeTicks) {{}}
+        ResourceLocation phased, int lifetimeTicks, ResourceLocation sound,
+        int soundInterval, float soundVolume, float soundPitchBase,
+        float soundPitchRandomRange) {{}}
 
     private WorldSplitterAbility() {{}}
 
@@ -422,16 +592,25 @@ public final class WorldSplitterAbility {{
             splitter.discard();
             return;
         }}
-        if (splitter.tickCount % rule.auraInterval() != 0) return;
+        if (splitter.tickCount % rule.auraInterval() == 0) {{
+            AABB area = splitter.getBoundingBox().inflate(rule.auraRadius());
+            for (Player player : splitter.level().getEntitiesOfClass(
+                Player.class, area,
+                candidate -> !candidate.isCreative() && !candidate.getUUID().equals(owner)
+            )) {{
+                applyEffect(player, rule.ultraheavy(), rule.effectDuration(), rule.ultraheavyAmplifier());
+                applyEffect(player, rule.intangible(), rule.effectDuration(), 0);
+                applyEffect(player, rule.phased(), rule.effectDuration(), 0);
+            }}
+        }}
 
-        AABB area = splitter.getBoundingBox().inflate(rule.auraRadius());
-        for (Player player : splitter.level().getEntitiesOfClass(
-            Player.class, area,
-            candidate -> !candidate.isCreative() && !candidate.getUUID().equals(owner)
-        )) {{
-            applyEffect(player, rule.ultraheavy(), rule.effectDuration(), rule.ultraheavyAmplifier());
-            applyEffect(player, rule.intangible(), rule.effectDuration(), 0);
-            applyEffect(player, rule.phased(), rule.effectDuration(), 0);
+        if (rule.sound() != null && rule.soundInterval() > 0
+            && splitter.tickCount % rule.soundInterval() == 0) {{
+            BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
+                splitter.level().playSound(null, splitter.blockPosition(), sound,
+                    net.minecraft.sounds.SoundSource.BLOCKS, rule.soundVolume(),
+                    rule.soundPitchBase() + splitter.getRandom().nextFloat() * rule.soundPitchRandomRange())
+            );
         }}
     }}
 
@@ -501,6 +680,11 @@ mod tests {
         assert_eq!(rules[0].effect_duration_ticks, 10);
         assert_eq!(rules[0].ultraheavy_amplifier, 2);
         assert_eq!(rules[0].lifetime_ticks, 400);
+        assert_eq!(rules[0].sound_registry_name.as_deref(), Some("infuser"));
+        assert_eq!(rules[0].sound_interval_ticks, Some(40));
+        assert!((rules[0].sound_volume - 1.5).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_base - 0.5).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_random_range - 1.0).abs() < 0.0001);
 
         let java = generate_world_splitter_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("EntityTickEvent.Post"));
@@ -509,5 +693,10 @@ mod tests {
         assert!(java.contains("!candidate.getUUID().equals(owner)"));
         assert!(java.contains("rule.auraRadius()"));
         assert!(java.contains("new MobEffectInstance(holder, duration, amplifier)"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"infuser\")"));
+        assert!(java.contains("SoundSource.BLOCKS"));
+        assert!(java.contains("splitter.tickCount % rule.soundInterval() == 0"));
+        assert!(java.contains("rule.soundPitchBase() + splitter.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
+        assert!(!java.contains("if (splitter.tickCount % rule.auraInterval() != 0) return;"));
     }
 }
