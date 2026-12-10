@@ -300,7 +300,7 @@ pub fn discover_compiled_pickle_man_buffs(
         let Some(cooldown_millis) = cooldown_millis else { continue; };
 
         let (sound_registry_name, sound_category, sound_volume, sound_pitch_base, sound_pitch_random_range) =
-            sound_profile(&item_class_file, "func_77659_a", class_files);
+            sound_profile(&item_class_file, &use_method.name, class_files);
 
         recovered.push(NativePickleManBuffRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned(),
