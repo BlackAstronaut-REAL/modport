@@ -16790,6 +16790,7 @@ mod projectile_launcher_profile_tests {
             stack_size: 1,
             kind: "item".into(),
             lore: Vec::new(),
+            projectile_entity: Some("infinity_trident".into()),
             food: None,
             durability: None,
             rarity: None,
