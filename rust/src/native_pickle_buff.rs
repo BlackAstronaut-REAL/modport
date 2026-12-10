@@ -120,7 +120,9 @@ fn sound_registry_name(
     let mut last_string = None;
     for instruction in &instructions {
         let value = match instruction.opcode {
-            0x12 => class.string_constant(*instruction.operands.first()? as u16).map(str::to_owned),
+            0x12 => instruction.operands.first()
+                .and_then(|index| class.string_constant(*index as u16))
+                .map(str::to_owned),
             0x13 if instruction.operands.len() >= 2 => {
                 let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
                 class.string_constant(index).map(str::to_owned)
