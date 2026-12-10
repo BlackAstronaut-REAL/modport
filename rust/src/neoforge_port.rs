@@ -6414,7 +6414,7 @@ public class {class_name} extends Item {{
         ammo_setup=ammo_setup,
         essence_setup=essence_setup,
         ammo_consume=ammo_consume,
-        form_setup=profile.random_weapon_form_bound.map(|bound| format!("projectile.setWeaponForm(level.random.nextInt({bound}));"))
+        form_setup=profile.random_weapon_form_bound.map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
             .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
             .unwrap_or_default(),
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
@@ -16962,6 +16962,7 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(profile.rules[0].divisor, 10);
         assert_eq!(profile.rules[0].multiplier, 4.0);
         assert_eq!(profile.rules[0].additional_target_multiplier, 3.0);
+        assert_eq!(profile.excluded_entity_class.as_deref(), Some("EntityParticleTrojan"));
         let projectile = ProjectileRecord {
             id: "fear_bomb".into(),
             class_name: "EntityFearBomb".into(),
@@ -17041,6 +17042,7 @@ mod legacy_item_override_predicate_tests {
         assert!(profile.upgraded);
         assert_eq!(profile.velocity, 2.5);
         assert_eq!(profile.cooldown_ticks, 10);
+        assert_eq!(profile.random_weapon_form_bound, Some(4));
         let impact = r#"
             protected void func_70184_a(RayTraceResult result) {
                 if (result.entityHit instanceof EntityLivingBase) {
