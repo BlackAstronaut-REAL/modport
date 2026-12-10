@@ -73,6 +73,10 @@ pub fn create_neoforge_project(
         mod_entrypoint(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
     )));
+    files.push((format!("{java_root}/combat/LegacyParticleRegistry.java"),
+        crate::native_combat::generate_legacy_particle_registry_java(package, mod_id)));
+    files.push((format!("{java_root}/combat/LegacyClawMarksParticle.java"),
+        crate::native_combat::generate_legacy_claw_marks_particle_java(package)));
     files.push((format!("{java_root}/registry/ModBlocks.java"), render(
         blocks_registry(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
@@ -548,6 +552,7 @@ fn mod_entrypoint() -> &'static str {
     r#"package @PACKAGE@;
 
 import @PACKAGE@.registry.ModBlockEntities;
+import @PACKAGE@.combat.LegacyParticleRegistry;
 import @PACKAGE@.registry.ModBlocks;
 import @PACKAGE@.registry.ModEntities;
 import @PACKAGE@.registry.ModItems;
@@ -563,6 +568,7 @@ public final class NeoForgeMod {
         ModItems.register(modEventBus);
         ModEntities.register(modEventBus);
         ModBlockEntities.register(modEventBus);
+        LegacyParticleRegistry.register(modEventBus);
     }
 }
 "#
@@ -743,6 +749,7 @@ mod tests {
         let entrypoint = fs::read_to_string(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java")).unwrap();
         assert!(entrypoint.contains("@Mod(\"example_mod\")"));
         assert!(entrypoint.contains("ModEntities.register(modEventBus)"));
+        assert!(entrypoint.contains("LegacyParticleRegistry.register(modEventBus)"));
     }
 
     #[test]
