@@ -5928,7 +5928,7 @@ pub fn generate_melee_max_health_ability_java(
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             rule.divisor,
@@ -5941,6 +5941,7 @@ pub fn generate_melee_max_health_ability_java(
             nullable_float(condition.attacker_health_max_fraction),
             nullable_float(condition.target_health_min_fraction),
             nullable_float(condition.target_health_max_fraction),
+            rule.lifesteal_on_hit,
             effects
         )
     }).collect::<Vec<_>>().join(",\n");
@@ -5976,7 +5977,8 @@ public final class MeleeMaxHealthAbility {{
     private record Rule(ResourceLocation item, int divisor, float multiplier,
         boolean healthExchange, boolean exchangePlayersOnly, String requiredStackBooleanTag,
         boolean targetEffectCountMultiplier, Float attackerMin, Float attackerMax,
-        Float targetMin, Float targetMax, List<PostEffect> postHitEffects) {{}}
+        Float targetMin, Float targetMax, boolean lifestealOnHit,
+        List<PostEffect> postHitEffects) {{}}
 
     private MeleeMaxHealthAbility() {{}}
 
@@ -6034,6 +6036,7 @@ public final class MeleeMaxHealthAbility {{
             attacker, target, rule.divisor(), multiplier
         );
         if (!result.didSuccessfulHit()) return;
+        if (rule.lifestealOnHit()) attacker.heal(result.getDamageDealt());
         for (PostEffect post : rule.postHitEffects()) {{
             Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(post.effect()).orElse(null);
             if (effect == null) continue;
@@ -6067,13 +6070,15 @@ pub fn generate_melee_potion_effects_java(
         let (namespace, path) = rule.effect_registry_name.split_once(':')
             .unwrap_or((mod_id, rule.effect_registry_name.as_str()));
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name),
             java_string_literal(namespace),
             java_string_literal(path),
             rule.duration_ticks,
-            rule.amplifier
+            rule.amplifier,
+            rule.consumes_effect,
+            rule.true_damage_per_effect_level.map(java_float_literal).unwrap_or_else(|| "null".to_owned())
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -6100,7 +6105,8 @@ public final class MeleePotionEffects {{
 {entries}
     );
     private record Rule(ResourceLocation item, ResourceLocation effect,
-        int durationTicks, int amplifier) {{}}
+        int durationTicks, int amplifier, boolean consumesEffect,
+        Float trueDamagePerEffectLevel) {{}}
 
     private MeleePotionEffects() {{}}
 
@@ -6123,7 +6129,15 @@ public final class MeleePotionEffects {{
         if (rule == null) return;
         Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.effect()).orElse(null);
         if (effect != null) {{
-            target.addEffect(new MobEffectInstance(effect, rule.durationTicks(), rule.amplifier()));
+            if (rule.consumesEffect()) {{
+                MobEffectInstance active = target.getEffect(effect);
+                if (active == null || rule.trueDamagePerEffectLevel() == null) return;
+                target.removeEffect(effect);
+                CombatDamage.dealTrueDamage(attacker, target,
+                    target.getMaxHealth() * rule.trueDamagePerEffectLevel() * (active.getAmplifier() + 1));
+            }} else {{
+                target.addEffect(new MobEffectInstance(effect, rule.durationTicks(), rule.amplifier()));
+            }}
         }}
     }}
 }}
@@ -10177,5 +10191,63 @@ mod tests {
         assert!(client.contains("RenderGuiEvent.Post"));
         assert!(ray.contains("CombatDamage.dealTrueDamage"));
     }
+
+    #[test]
+    fn recovers_melee_effect_consumption_true_damage_per_effect_level() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "solar_spear".into(),
+            class_name: "ItemSolarSpear".into(),
+            source_text: r#"
+                class ItemSolarSpear {
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (target.func_70644_a(PotionInit.SHOCKED)) {
+                            int level = target.func_70660_b(PotionInit.SHOCKED).func_76458_c() + 1;
+                            target.func_184589_d(PotionInit.SHOCKED);
+                            IMaxAttack.dealTrueDamage(attacker, target,
+                                (float)level * target.func_110138_aP() / 10.0F);
+                        }
+                        return true;
+                    }
+                }
+            "#.into(),
+        }];
+        let effects = BTreeMap::from([("SHOCKED".to_owned(), "shocked".to_owned())]);
+        let rules = discover_melee_potion_effect_items(&items, &effects);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "solar_spear");
+        assert_eq!(rules[0].effect_registry_name, "shocked");
+        assert!(rules[0].consumes_effect);
+        assert!((rules[0].true_damage_per_effect_level.unwrap() - 0.1).abs() < 0.00001);
+        let java = generate_melee_potion_effects_java("com.example", "ported", &rules);
+        assert!(java.contains("target.removeEffect(effect)"));
+        assert!(java.contains("active.getAmplifier() + 1"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(attacker, target"));
+    }
+
+    #[test]
+    fn recovers_lifesteal_from_max_health_melee_damage_result() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "hyper_knuckle".into(),
+            class_name: "ItemHyperKnuckle".into(),
+            source_text: r#"
+                class ItemHyperKnuckle {
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        float damageDealt = IMaxAttack.dealMaxHealth(attacker, target, 4, 3.0F).getDamageDealt();
+                        attacker.func_70691_i(damageDealt);
+                        return true;
+                    }
+                }
+            "#.into(),
+        }];
+        let rules = discover_max_health_attack_items(&items, &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].divisor, 4);
+        assert!((rules[0].multiplier - 3.0).abs() < 0.00001);
+        assert!(rules[0].lifesteal_on_hit);
+        let java = generate_melee_max_health_ability_java("com.example", "ported", &rules);
+        assert!(java.contains("rule.lifestealOnHit()"));
+        assert!(java.contains("attacker.heal(result.getDamageDealt())"));
+    }
+
 
 }
