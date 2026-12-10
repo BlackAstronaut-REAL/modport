@@ -6125,12 +6125,12 @@ public final class RightClickMaxHealth {{
                     DamageResult selectionHit = CombatDamage.dealMaxHealthDamage(
                         player, target, rule.divisor(), rule.multiplier()
                     );
-                    if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) {
+                    if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) {{
                         var lifeData = target.getPersistentData();
                         long used = Math.max(0, lifeData.getInt("modport_lives_used"));
                         long nextUsed = Math.min(Integer.MAX_VALUE, used + rule.targetLivesToRemove());
                         lifeData.putInt("modport_lives_used", (int)nextUsed);
-                    }
+                    }}
                     continue;
                 }}
                 if (rule.targetEffect() != null) {{
