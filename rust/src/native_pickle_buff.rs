@@ -23,6 +23,13 @@ pub struct NativePickleManBuffRule {
     pub sound_volume: f32,
     pub sound_pitch_base: f32,
     pub sound_pitch_random_range: f32,
+    pub attack_max_health_divisor: u32,
+    pub attack_sound_registry_name: Option<String>,
+    pub attack_sound_category: String,
+    pub attack_sound_volume: f32,
+    pub attack_sound_pitch_base: f32,
+    pub attack_sound_pitch_random_range: f32,
+    pub attack_particle_registry_name: Option<String>,
 }
 
 fn member_reference(
@@ -302,6 +309,56 @@ pub fn discover_compiled_pickle_man_buffs(
         let (sound_registry_name, sound_category, sound_volume, sound_pitch_base, sound_pitch_random_range) =
             sound_profile(&item_class_file, &use_method.name, class_files);
 
+        let attack_method = target_class_file.methods.iter().find(|method| {
+            matches!(method.name.as_str(), "func_70652_k" | "doHurtTarget")
+        });
+        let mut attack_max_health_divisor = 0;
+        let mut attack_sound_registry_name = None;
+        let mut attack_sound_category = "HOSTILE".to_owned();
+        let mut attack_sound_volume = 1.0;
+        let mut attack_sound_pitch_base = 1.0;
+        let mut attack_sound_pitch_random_range = 0.0;
+        let mut attack_particle_registry_name = None;
+        if let Some(method) = attack_method {
+            if let Some(code) = method.code.as_ref() {
+                if let Ok(attack_instructions) = decode_instructions(&code.code) {
+                    for (index, instruction) in attack_instructions.iter().enumerate() {
+                        if member_reference(&target_class_file, instruction)
+                            .is_some_and(|(_, name, descriptor)| {
+                                name == "dealMaxHealth" && descriptor.contains("I")
+                            })
+                        {
+                            attack_max_health_divisor = attack_instructions[..index].iter().rev()
+                                .take(8).find_map(|candidate| integer_constant(&target_class_file, candidate))
+                                .and_then(|value| u32::try_from(value).ok())
+                                .filter(|value| *value > 0 && *value <= 100)
+                                .unwrap_or(0);
+                            break;
+                        }
+                    }
+                    let has_world_particle_call = attack_instructions.iter().any(|instruction| {
+                        member_reference(&target_class_file, instruction)
+                            .is_some_and(|(_, name, _)| name == "func_175739_a" || name == "sendParticles")
+                    });
+                    if has_world_particle_call {
+                        attack_particle_registry_name = attack_instructions.iter().find_map(|instruction| {
+                            if instruction.opcode != 0xb2 { return None; }
+                            let (owner, field, descriptor) = member_reference(&target_class_file, instruction)?;
+                            (descriptor.contains("EnumParticleTypes") || descriptor.contains("ParticleType"))
+                                .then_some(field.to_ascii_lowercase())
+                        }).filter(|field| field == "sweep_attack");
+                    }
+                }
+            }
+            let profile = sound_profile(&target_class_file, &method.name, class_files);
+            attack_sound_registry_name = profile.0;
+            attack_sound_category = profile.1;
+            attack_sound_volume = profile.2;
+            attack_sound_pitch_base = profile.3;
+            attack_sound_pitch_random_range = profile.4;
+        }
+        if attack_max_health_divisor == 0 { continue; }
+
         recovered.push(NativePickleManBuffRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned(),
             target_entity_registry_name: target_registry_name.rsplit(':').next()
@@ -318,6 +375,13 @@ pub fn discover_compiled_pickle_man_buffs(
             sound_volume,
             sound_pitch_base,
             sound_pitch_random_range,
+            attack_max_health_divisor,
+            attack_sound_registry_name,
+            attack_sound_category,
+            attack_sound_volume,
+            attack_sound_pitch_base,
+            attack_sound_pitch_random_range,
+            attack_particle_registry_name,
         });
     }
     recovered.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -340,25 +404,39 @@ fn java_float_literal(value: f32) -> String {
 pub fn generate_pickle_man_buff_java(
     package: &str, mod_id: &str, rules: &[NativePickleManBuffRule]
 ) -> String {
-    let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
-        java_string_literal(mod_id), java_string_literal(&rule.registry_name),
-        java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
-        rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
-        java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
-        rule.lives_per_stack,
-        rule.sound_registry_name.as_deref().map(|value| {
+    let entries = rules.iter().map(|rule| {
+        let sound = rule.sound_registry_name.as_deref().map(|value| {
             let (namespace, path) = value.split_once(':')
-                .map(|(namespace, path)| (namespace, path))
                 .unwrap_or((mod_id, value));
             format!("ResourceLocation.fromNamespaceAndPath({}, {})",
                 java_string_literal(namespace), java_string_literal(path))
-        }).unwrap_or_else(|| "null".to_owned()),
-        rule.sound_category,
-        rule.sound_volume,
-        rule.sound_pitch_base,
-        rule.sound_pitch_random_range
-    )).collect::<Vec<_>>().join(",\n");
+        }).unwrap_or_else(|| "null".to_owned());
+        let attack_sound = rule.attack_sound_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':')
+                .unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
+        let sweep_particles = rule.attack_particle_registry_name.as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("sweep_attack"));
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F, {}, ResourceLocation.fromNamespaceAndPath({}, {}), SoundSource.{}, {}F, {}F, {}F, {})",
+            java_string_literal(mod_id), java_string_literal(&rule.registry_name),
+            java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
+            rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
+            java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
+            rule.lives_per_stack, sound, rule.sound_category, rule.sound_volume,
+            rule.sound_pitch_base, rule.sound_pitch_random_range,
+            rule.attack_max_health_divisor,
+            java_string_literal(mod_id),
+            java_string_literal(rule.attack_sound_registry_name.as_deref().unwrap_or("generic_whack")),
+            rule.attack_sound_category,
+            java_float_literal(rule.attack_sound_volume),
+            java_float_literal(rule.attack_sound_pitch_base),
+            java_float_literal(rule.attack_sound_pitch_random_range),
+            sweep_particles
+        )
+    }).collect::<Vec<_>>().join(",\\n");
 
     format!(r#"package {package}.combat;
 
@@ -368,6 +446,9 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -396,8 +477,11 @@ public final class PickleManBuffAbility {{
     private record Rule(ResourceLocation item, ResourceLocation target, double range,
         int cooldownTicks, String stacksTag, float trueDamagePerStack,
         float scalePerStack, int livesPerStack, ResourceLocation sound,
-        net.minecraft.sounds.SoundSource soundCategory, float soundVolume,
-        float soundPitchBase, float soundPitchRandomRange) {{}}
+        SoundSource soundCategory, float soundVolume, float soundPitchBase,
+        float soundPitchRandomRange, int attackMaxHealthDivisor,
+        ResourceLocation attackSound, SoundSource attackSoundCategory,
+        float attackSoundVolume, float attackSoundPitchBase,
+        float attackSoundPitchRandomRange, boolean sweepAttackParticles) {{}}
 
     private PickleManBuffAbility() {{}}
 
@@ -502,10 +586,31 @@ public final class PickleManBuffAbility {{
         ResourceLocation attackerType = BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType());
         for (Rule rule : RULES) {{
             if (!rule.target().equals(attackerType)) continue;
+            LivingEntity target = event.getEntity();
+            if (target == attacker || target.getMaxHealth() <= 0.0F) return;
+
+            float projectedHealth = target.getHealth() - event.getNewDamage();
             float bonus = attacker.getPersistentData().getFloat("modport_pickle_true_damage_bonus");
-            if (bonus > 0.0F && event.getEntity() != attacker && event.getEntity().getMaxHealth() > 0.0F) {{
-                CombatDamage.dealTrueDamage(null, event.getEntity(),
-                    event.getEntity().getMaxHealth() * bonus);
+            if (projectedHealth > 0.0F && bonus > 0.0F) {{
+                CombatDamage.dealTrueDamage(null, target, target.getMaxHealth() * bonus);
+                projectedHealth = target.getHealth() - event.getNewDamage();
+            }}
+            if (projectedHealth > 0.0F) {{
+                CombatDamage.dealMaxHealthDamage(null, target, rule.attackMaxHealthDivisor());
+            }}
+
+            if (rule.attackSound() != null) {{
+                BuiltInRegistries.SOUND_EVENT.getOptional(rule.attackSound()).ifPresent(sound ->
+                    attacker.level().playSound(null, attacker.blockPosition(), sound,
+                        rule.attackSoundCategory(), rule.attackSoundVolume(),
+                        rule.attackSoundPitchBase()
+                            + attacker.getRandom().nextFloat() * rule.attackSoundPitchRandomRange())
+                );
+            }}
+            if (rule.sweepAttackParticles() && attacker.level() instanceof ServerLevel level) {{
+                level.sendParticles(ParticleTypes.SWEEP_ATTACK,
+                    attacker.getX(), attacker.getY() + 1.5D, attacker.getZ(),
+                    2, 0.5D, 0.15D, 0.5D, 0.15D);
             }}
             return;
         }}
@@ -564,6 +669,13 @@ mod tests {
         assert!((rules[0].sound_volume - 0.7).abs() < 0.0001);
         assert!((rules[0].sound_pitch_base - 0.7).abs() < 0.0001);
         assert!((rules[0].sound_pitch_random_range - 0.6).abs() < 0.0001);
+        assert_eq!(rules[0].attack_max_health_divisor, 2);
+        assert_eq!(rules[0].attack_sound_registry_name.as_deref(), Some("generic_whack"));
+        assert_eq!(rules[0].attack_sound_category, "HOSTILE");
+        assert!((rules[0].attack_sound_volume - 1.0).abs() < 0.0001);
+        assert!((rules[0].attack_sound_pitch_base - 0.7).abs() < 0.0001);
+        assert!((rules[0].attack_sound_pitch_random_range - 0.6).abs() < 0.0001);
+        assert_eq!(rules[0].attack_particle_registry_name.as_deref(), Some("sweep_attack"));
         let java = generate_pickle_man_buff_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("PlayerInteractEvent.EntityInteractSpecific"));
         assert!(java.contains("rule.trueDamagePerStack() * stacks"));
@@ -574,5 +686,10 @@ mod tests {
         assert!(java.contains("SoundSource.PLAYERS"));
         assert!(java.contains("rule.soundVolume()"));
         assert!(java.contains("player.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(null, target, rule.attackMaxHealthDivisor())"));
+        assert!(java.contains("event.getNewDamage()"));
+        assert!(java.contains("rule.attackSoundPitchBase()"));
+        assert!(java.contains("ParticleTypes.SWEEP_ATTACK"));
+        assert!(java.contains("attacker.getY() + 1.5D"));
     }
 }
