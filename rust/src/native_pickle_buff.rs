@@ -420,17 +420,14 @@ pub fn generate_pickle_man_buff_java(
         let sweep_particles = rule.attack_particle_registry_name.as_deref()
             .is_some_and(|name| name.eq_ignore_ascii_case("sweep_attack"));
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F, {}, ResourceLocation.fromNamespaceAndPath({}, {}), SoundSource.{}, {}F, {}F, {}F, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name),
             java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
             rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
             java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
             rule.lives_per_stack, sound, rule.sound_category, rule.sound_volume,
             rule.sound_pitch_base, rule.sound_pitch_random_range,
-            rule.attack_max_health_divisor,
-            java_string_literal(mod_id),
-            java_string_literal(rule.attack_sound_registry_name.as_deref().unwrap_or("generic_whack")),
-            rule.attack_sound_category,
+            rule.attack_max_health_divisor, attack_sound, rule.attack_sound_category,
             java_float_literal(rule.attack_sound_volume),
             java_float_literal(rule.attack_sound_pitch_base),
             java_float_literal(rule.attack_sound_pitch_random_range),
