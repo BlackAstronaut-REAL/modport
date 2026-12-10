@@ -368,6 +368,7 @@ struct ProjectileImpactRule {
     form: u8,
     divisor: u32,
     multiplier: f32,
+    additional_target_multiplier: f32,
     true_damage_multiplier: Option<f32>,
     upgraded_true_damage_multiplier: Option<f32>,
     damage_classes: Vec<String>,
@@ -398,6 +399,8 @@ struct ProjectileImpactProfile {
     rules: Vec<ProjectileImpactRule>,
     boost_negative_effects_on_hit: bool,
     return_behavior: Option<ProjectileReturnProfile>,
+    block_impact_only: bool,
+    accumulate_pierced_targets: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -532,6 +535,16 @@ fn projectile_impact_profile_with_effects(
             .and_then(|value| value.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 1000.0)
             .unwrap_or(1.0)
+    };
+    let parse_additional_target_multiplier = |arguments: &[String]| -> f32 {
+        arguments.get(3)
+            .and_then(|argument| crate::regex_cache::cached_regex(
+                r"(?is)\+\s*(\d+(?:\.\d+)?)\s*\*\s*\([^)]*(?:\.size|size)\s*\(\s*\)\s*-\s*1\s*\)"
+            ).ok().and_then(|regex| regex.captures(argument)))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 1000.0)
+            .unwrap_or(0.0)
     };
     let parse_health_conditions = |fragment: &str| -> ProjectileHealthConditions {
         let mut conditions = ProjectileHealthConditions::default();
@@ -683,7 +696,8 @@ fn projectile_impact_profile_with_effects(
                 target_effect_required: Some(required_present),
                 consume_target_effect: consume,
                 apply_target_effect_duration: apply_duration,
-            });
+            
+    additional_target_multiplier: 0.0,});
         }
     }
 
@@ -729,7 +743,8 @@ fn projectile_impact_profile_with_effects(
                 target_min_fraction: None, target_max_fraction: None,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            };
+            
+    additional_target_multiplier: 0.0,};
             let condition = parse_health_conditions(case_body);
             rule.attacker_min_fraction = condition.attacker_health_min_fraction;
             rule.attacker_max_fraction = condition.attacker_health_max_fraction;
@@ -756,19 +771,28 @@ fn projectile_impact_profile_with_effects(
             let amount = arguments.get(2)?;
             let maximum_health = crate::regex_cache::cached_regex(
                 r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
-            ).ok()?.captures(amount)?;
-            let (fallback_value, upgraded_value) = if amount.contains('?') {
+            ).ok()?.captures(amount);
+            let (fallback_multiplier, upgraded_multiplier) = if amount.contains('?') {
                 let captures = crate::regex_cache::cached_regex(
                     r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
                 ).ok()?.captures(amount)?;
-                (captures.get(2)?.as_str(), Some(captures.get(1)?.as_str()))
+                let fallback = captures.get(2)?.as_str().parse::<f32>().ok()
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
+                let upgraded = captures.get(1)?.as_str().parse::<f32>().ok()
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0);
+                (fallback, upgraded)
+            } else if let Some(capture) = maximum_health {
+                let value = capture.get(1)?.as_str().parse::<f32>().ok()
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
+                (value, None)
+            } else if crate::regex_cache::cached_regex(
+                r"(?is)^\s*(?:\([^)]*\)\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*$"
+            ).ok()?.is_match(amount) {
+                // A direct max-health amount is 100% max-health true damage.
+                (1.0, None)
             } else {
-                (maximum_health.get(1)?.as_str(), None)
+                return None;
             };
-            let fallback_multiplier = fallback_value.parse::<f32>().ok()
-                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
-            let upgraded_multiplier = upgraded_value.and_then(|value| value.parse::<f32>().ok())
-                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0);
             let conditions = if first_max.is_some() && first_max.unwrap().start() < call.start() {
                 invert_conditions(shared_conditions.clone())
             } else {
@@ -785,7 +809,8 @@ fn projectile_impact_profile_with_effects(
                 target_max_fraction: conditions.target_health_max_fraction,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            });
+            
+    additional_target_multiplier: 0.0,});
         }
 
         if let Some(call) = first_max {
@@ -802,6 +827,7 @@ fn projectile_impact_profile_with_effects(
             };
             rules.push(ProjectileImpactRule {
                 form: 0, divisor, multiplier,
+                additional_target_multiplier: parse_additional_target_multiplier(&arguments),
                 true_damage_multiplier: None,
                 upgraded_true_damage_multiplier: None,
                 damage_classes: parse_damage_classes(&arguments, if multiplier != 1.0 { 4 } else { 3 }),
@@ -811,17 +837,24 @@ fn projectile_impact_profile_with_effects(
                 target_max_fraction: conditions.target_health_max_fraction,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            });
+            
+    additional_target_multiplier: 0.0,});
         }
         }
     }
     if rules.is_empty() && return_behavior.is_none() { return None; }
     rules.sort_by_key(|rule| rule.form);
+    let block_impact_only = body.contains("Type.BLOCK") || body.contains(".BLOCK");
+    let accumulate_pierced_targets = block_impact_only
+        && source.contains("hitCreatures")
+        && source.contains("func_72872_a");
     Some(ProjectileImpactProfile {
         area_radius,
         rules,
         boost_negative_effects_on_hit,
         return_behavior,
+        block_impact_only,
+        accumulate_pierced_targets,
     })
 }
 
@@ -832,6 +865,7 @@ struct ProjectileLaunchProfile {
     inaccuracy: f32,
     cooldown_ticks: u32,
     weapon_form: Option<u8>,
+    random_weapon_form_bound: Option<u8>,
     upgraded: bool,
     ammo_tag: Option<String>,
     maximum_ammo: Option<u32>,
@@ -854,6 +888,7 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
         inaccuracy: 1.0,
         cooldown_ticks: 0,
         weapon_form: None,
+        random_weapon_form_bound: None,
         upgraded: false,
         ammo_tag: None,
         maximum_ammo: None,
@@ -903,7 +938,7 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
     }
 
     profile.upgraded = crate::regex_cache::cached_regex(
-        r"(?is)\.setUpgraded\s*\(\s*\)"
+        r"(?is)\.(?:setUpgraded|setDouble)\s*\(\s*\)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
     // Legacy counted projectiles store a finite reserve on the stack, then
     // decrement it once per use and delete the last item when exhausted.
@@ -939,6 +974,12 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
         .and_then(|capture| capture.as_str().parse::<u8>().ok()) {
         profile.weapon_form = Some(form);
     }
+    profile.random_weapon_form_bound = crate::regex_cache::cached_regex(
+        r"(?is)\.setForm\s*\(\s*\(byte\)\s*[A-Za-z_$][A-Za-z0-9_$.]*\.nextInt\s*\(\s*(\d+)\s*\)\s*\)"
+    ).ok().and_then(|regex| regex.captures(&body))
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u8>().ok())
+        .filter(|bound| (1..=32).contains(bound));
 
     if let Some(cooldown) = crate::regex_cache::cached_regex(
         r"(?is)\bgetCooldown\s*\([^)]*\)\s*\{"
@@ -7805,7 +7846,8 @@ fn compiled_projectile_impact_rule(
             target_max_fraction: conditions.target_health_max_fraction,
             target_effect: None, target_effect_required: None,
             consume_target_effect: false, apply_target_effect_duration: None,
-        });
+        
+    additional_target_multiplier: 0.0,});
     }
     if call_name == "dealTrueDamage" {
         let has_max_health = instructions[region_start..call_index].iter().any(|candidate| {
@@ -7842,7 +7884,8 @@ fn compiled_projectile_impact_rule(
             target_max_fraction: conditions.target_health_max_fraction,
             target_effect: None, target_effect_required: None,
             consume_target_effect: false, apply_target_effect_duration: None,
-        });
+        
+    additional_target_multiplier: 0.0,});
     }
     None
 }
@@ -8070,7 +8113,8 @@ fn collect_native_projectiles(
                         target_effect_required: None,
                         consume_target_effect: false,
                         apply_target_effect_duration: None,
-                    },
+                    
+    additional_target_multiplier: 0.0,},
                     ProjectileImpactRule {
                         form: 0,
                         divisor: 3,
@@ -8086,7 +8130,8 @@ fn collect_native_projectiles(
                         target_effect_required: None,
                         consume_target_effect: false,
                         apply_target_effect_duration: None,
-                    },
+                    
+    additional_target_multiplier: 0.0,},
                 ],
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
@@ -15959,7 +16004,8 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: None,
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                }],
+                
+    additional_target_multiplier: 0.0,}],
             }),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -15986,7 +16032,8 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: None,
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                },
+                
+    additional_target_multiplier: 0.0,},
                 ProjectileImpactRule {
                     form: 1, divisor: 20, multiplier: 6.0,
                     true_damage_multiplier: None,
@@ -15996,7 +16043,8 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: Some(0.5),
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                },
+                
+    additional_target_multiplier: 0.0,},
             ],
         };
         let projectile = ProjectileRecord {
