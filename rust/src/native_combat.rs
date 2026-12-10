@@ -5831,6 +5831,9 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -6164,7 +6167,13 @@ pub fn generate_forbidden_blade_area_java(
             rule.sound_category,
             java_float_literal(rule.sound_volume),
             java_float_literal(rule.sound_pitch_base),
-            java_float_literal(rule.sound_pitch_random_range)
+            java_float_literal(rule.sound_pitch_random_range),
+            rule.particle_registry_name.as_deref().map(|name| format!(
+                "ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(mod_id), java_string_literal(name)
+            )).unwrap_or_else(|| "null".to_owned()),
+            rule.particle_spread[0], rule.particle_spread[1], rule.particle_spread[2],
+            rule.particle_count, rule.particle_ignore_range
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -6197,7 +6206,9 @@ public final class ForbiddenBladeAreaAbility {{
         float missingHealthCoefficient, float missingHealthDivisor,
         ResourceLocation purpleSound, ResourceLocation redSound,
         SoundSource soundCategory, float soundVolume, float soundPitchBase,
-        float soundPitchRandomRange) {{}}
+        float soundPitchRandomRange, ResourceLocation particle,
+        double particleSpreadX, double particleSpreadY, double particleSpreadZ,
+        int particleCount, boolean particleIgnoreRange) {{}}
 
     private ForbiddenBladeAreaAbility() {{}}
 
@@ -6241,7 +6252,20 @@ public final class ForbiddenBladeAreaAbility {{
         if (mode == 0) {{
             float lowestHealth = attacker.getHealth();
             for (LivingEntity candidate : nearby) lowestHealth = Math.min(lowestHealth, candidate.getHealth());
-            for (LivingEntity candidate : nearby) candidate.setHealth(lowestHealth);
+            for (LivingEntity candidate : nearby) {{
+                candidate.setHealth(lowestHealth);
+                if (rule.particle() != null && rule.particle().equals(
+                    ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "quantum_mark"))
+                    && attacker.level() instanceof ServerLevel level) {{
+                    double particleY = candidate.getY() + candidate.getBbHeight() / 2.0D;
+                    for (ServerPlayer recipient : level.players()) {{
+                        level.sendParticles(recipient, LegacyParticleRegistry.QUANTUM_MARK.get(),
+                            rule.particleIgnoreRange(), candidate.getX(), particleY, candidate.getZ(),
+                            rule.particleCount(), rule.particleSpreadX(), rule.particleSpreadY(),
+                            rule.particleSpreadZ(), 0.0D);
+                    }}
+                }}
+            }}
             playModeSound(attacker, rule.purpleSound(), rule);
             return;
         }}
@@ -6683,6 +6707,8 @@ public final class LegacyParticleRegistry {{
         DeferredRegister.create(BuiltInRegistries.PARTICLE_TYPE, "{mod_id}");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> CLAW_MARKS =
         PARTICLES.register("claw_marks", () -> new SimpleParticleType(true));
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> QUANTUM_MARK =
+        PARTICLES.register("quantum_mark", () -> new SimpleParticleType(true));
 
     private LegacyParticleRegistry() {{}}
 
@@ -6773,6 +6799,14 @@ public final class LegacyClawMarksParticle implements ParticleProvider<SimplePar
     }}
 }}
 "#)
+}
+
+
+pub fn generate_legacy_quantum_mark_particle_java(package: &str) -> String {
+    generate_legacy_claw_marks_particle_java(package)
+        .replace("LegacyClawMarksParticle", "LegacyQuantumMarkParticle")
+        .replace("CLAW_MARKS", "QUANTUM_MARK")
+        .replace("ClawMarks", "QuantumMark")
 }
 
 pub fn generate_hyper_knuckle_execute_java(
@@ -12336,6 +12370,10 @@ mod hotbar_death_save_regression_tests {
         assert!((rule.sound_volume - 0.7).abs() < 0.0001);
         assert!((rule.sound_pitch_base - 0.7).abs() < 0.0001);
         assert!((rule.sound_pitch_random_range - 0.6).abs() < 0.0001);
+        assert_eq!(rule.particle_registry_name.as_deref(), Some("quantum_mark"));
+        assert_eq!(rule.particle_spread, [2.0, 1.0, 2.0]);
+        assert_eq!(rule.particle_count, 10);
+        assert!(rule.particle_ignore_range);
 
         let java = generate_forbidden_blade_area_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("attacker.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
@@ -12347,6 +12385,9 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("rule.purpleSound()"));
         assert!(java.contains("rule.redSound()"));
         assert!(java.contains("rule.soundPitchBase() + player.getRandom().nextFloat()"));
+        assert!(java.contains("LegacyParticleRegistry.QUANTUM_MARK.get()"));
+        assert!(java.contains("rule.particleSpreadX(), rule.particleSpreadY()"));
+        assert!(java.contains("candidate.getY() + candidate.getBbHeight() / 2.0D"));
     }
 
     #[test]
