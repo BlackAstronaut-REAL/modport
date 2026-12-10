@@ -696,8 +696,8 @@ fn projectile_impact_profile_with_effects(
                 target_effect_required: Some(required_present),
                 consume_target_effect: consume,
                 apply_target_effect_duration: apply_duration,
-            
-    additional_target_multiplier: 0.0,});
+                    additional_target_multiplier: 0.0,
+                });
         }
     }
 
@@ -743,8 +743,8 @@ fn projectile_impact_profile_with_effects(
                 target_min_fraction: None, target_max_fraction: None,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            
-    additional_target_multiplier: 0.0,};
+                    additional_target_multiplier: 0.0,
+                };
             let condition = parse_health_conditions(case_body);
             rule.attacker_min_fraction = condition.attacker_health_min_fraction;
             rule.attacker_max_fraction = condition.attacker_health_max_fraction;
@@ -809,8 +809,8 @@ fn projectile_impact_profile_with_effects(
                 target_max_fraction: conditions.target_health_max_fraction,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            
-    additional_target_multiplier: 0.0,});
+                    additional_target_multiplier: 0.0,
+                });
         }
 
         if let Some(call) = first_max {
@@ -837,8 +837,8 @@ fn projectile_impact_profile_with_effects(
                 target_max_fraction: conditions.target_health_max_fraction,
                 target_effect: None, target_effect_required: None,
                 consume_target_effect: false, apply_target_effect_duration: None,
-            
-    additional_target_multiplier: 0.0,});
+                    additional_target_multiplier: 0.0,
+                });
         }
         }
     }
@@ -855,7 +855,9 @@ fn projectile_impact_profile_with_effects(
         return_behavior,
         block_impact_only,
         accumulate_pierced_targets,
-    })
+    
+        block_impact_only: false,
+accumulate_pierced_targets: false,})
 }
 
 #[derive(Debug, Clone)]
@@ -6408,7 +6410,9 @@ public class {class_name} extends Item {{
         ammo_setup=ammo_setup,
         essence_setup=essence_setup,
         ammo_consume=ammo_consume,
-        form_setup=profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")).unwrap_or_default(),
+        form_setup=profile.random_weapon_form_bound.map(|bound| format!("projectile.setWeaponForm(level.random.nextInt({bound}));"))
+            .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
+            .unwrap_or_default(),
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
     if !components.is_empty() || has_ammo {
@@ -7846,8 +7850,8 @@ fn compiled_projectile_impact_rule(
             target_max_fraction: conditions.target_health_max_fraction,
             target_effect: None, target_effect_required: None,
             consume_target_effect: false, apply_target_effect_duration: None,
-        
-    additional_target_multiplier: 0.0,});
+                    additional_target_multiplier: 0.0,
+                });
     }
     if call_name == "dealTrueDamage" {
         let has_max_health = instructions[region_start..call_index].iter().any(|candidate| {
@@ -7884,8 +7888,8 @@ fn compiled_projectile_impact_rule(
             target_max_fraction: conditions.target_health_max_fraction,
             target_effect: None, target_effect_required: None,
             consume_target_effect: false, apply_target_effect_duration: None,
-        
-    additional_target_multiplier: 0.0,});
+                    additional_target_multiplier: 0.0,
+                });
     }
     None
 }
@@ -7956,7 +7960,9 @@ fn compiled_projectile_impact_profile(
     if let Some(rules) = compiled_projectile_form_impact_rules(class, &instructions) {
         return Some(ProjectileImpactProfile {
             area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
-        });
+        
+            block_impact_only: false,
+accumulate_pierced_targets: false,});
     }
 
     let attacker_local = compiled_projectile_attacker_local(class, &instructions);
@@ -7983,7 +7989,9 @@ fn compiled_projectile_impact_profile(
     });
     Some(ProjectileImpactProfile {
         area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
-    })
+    
+        block_impact_only: false,
+accumulate_pierced_targets: false,})
 }
 
 fn collect_native_projectiles(
@@ -8113,8 +8121,8 @@ fn collect_native_projectiles(
                         target_effect_required: None,
                         consume_target_effect: false,
                         apply_target_effect_duration: None,
-                    
-    additional_target_multiplier: 0.0,},
+                    additional_target_multiplier: 0.0,
+                },
                     ProjectileImpactRule {
                         form: 0,
                         divisor: 3,
@@ -8130,12 +8138,14 @@ fn collect_native_projectiles(
                         target_effect_required: None,
                         consume_target_effect: false,
                         apply_target_effect_duration: None,
-                    
-    additional_target_multiplier: 0.0,},
+                    additional_target_multiplier: 0.0,
+                },
                 ],
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
-            });
+            
+                block_impact_only: false,
+accumulate_pierced_targets: false,});
         }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
@@ -8143,7 +8153,9 @@ fn collect_native_projectiles(
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
-            });
+            
+                block_impact_only: false,
+accumulate_pierced_targets: false,});
             profile.return_behavior = Some(return_profile);
         }
 
@@ -8582,10 +8594,11 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             .map(|class| format!("\"{}\"", class.replace('\\', "").replace('"', "")))
             .collect::<Vec<_>>().join(", ");
         format!(
-            "        new ImpactRule({}, {}, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {}, {}, {}, {}, {})",
+            "        new ImpactRule({}, {}, {}F, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {}, {}, {}, {}, {})",
             rule.form,
             rule.divisor,
             rule.multiplier,
+            rule.additional_target_multiplier,
             nullable(rule.true_damage_multiplier),
             nullable(rule.upgraded_true_damage_multiplier),
             classes,
@@ -8625,13 +8638,15 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         "                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());".to_owned()
     };
     let max_health_call = if has_success_actions {
-        format!(r#"                var damageResult = rule.damageClasses().isEmpty()
-                    ? CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())
-                    : CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());
+        format!(r#"                float scaledMultiplier = (rule.multiplier()
+                    + rule.additionalTargetMultiplier() * additionalTargets) * (this.getUpgraded() ? 2.0F : 1.0F);
+                var damageResult = rule.damageClasses().isEmpty()
+                    ? CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)
+                    : CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses());
                 if (damageResult.didSuccessfulHit()) {{
 {success_actions}                }}"#)
     } else {
-        "                if (rule.damageClasses().isEmpty()) {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier());\n                } else {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses());\n                }".to_owned()
+        "                float scaledMultiplier = (rule.multiplier() + rule.additionalTargetMultiplier() * additionalTargets) * (this.getUpgraded() ? 2.0F : 1.0F);\n                if (rule.damageClasses().isEmpty()) {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier);\n                } else {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses());\n                }".to_owned()
     };
     let boost_method = if profile.boost_negative_effects_on_hit {
         r#"
@@ -8657,7 +8672,42 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
 "#.to_owned()
     } else { String::new() };
 
-    let on_hit = if let Some(radius) = profile.area_radius {
+    let on_hit = if profile.block_impact_only && profile.accumulate_pierced_targets {
+        r#"    private final java.util.Map<java.util.UUID, LivingEntity> modportPiercedTargets =
+        new java.util.LinkedHashMap<>();
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!this.level().isClientSide()) {
+            for (LivingEntity target : this.level().getEntitiesOfClass(
+                LivingEntity.class, this.getBoundingBox().inflate(0.5D),
+                candidate -> candidate != this.getOwner())) {
+                this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
+            }
+        }
+    }
+
+    @Override
+    protected void onHit(HitResult result) {
+        if (this.level().isClientSide()) return;
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != this.getOwner()) {
+            this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
+            return;
+        }
+        if (result instanceof net.minecraft.world.phys.BlockHitResult) {
+            if (this.getOwner() instanceof LivingEntity attacker) {
+                int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);
+                for (LivingEntity target : this.modportPiercedTargets.values()) {
+                    applyImpactRules(attacker, target, additionalTargets);
+                }
+            }
+            this.discard();
+        }
+    }
+"#.to_owned()
+    } else if let Some(radius) = profile.area_radius {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
         super.onHit(result);
@@ -8667,10 +8717,12 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             return;
         }}
         AABB area = this.getBoundingBox().inflate({radius}D);
-        for (LivingEntity target : this.level().getEntitiesOfClass(
+        java.util.List<LivingEntity> targets = this.level().getEntitiesOfClass(
             LivingEntity.class, area, candidate -> candidate != attacker
-        )) {{
-            applyImpactRules(attacker, target);
+        );
+        int additionalTargets = Math.max(0, targets.size() - 1);
+        for (LivingEntity target : targets) {{
+            applyImpactRules(attacker, target, additionalTargets);
             {essence_increment}
         }}
         {finish}
@@ -8694,7 +8746,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     }}
 "#, finish=finish, essence_increment=essence_increment)
     };
-    format!(r#"    private record ImpactRule(int form, int divisor, float multiplier,
+    format!(r#"    private record ImpactRule(int form, int divisor, float multiplier, float additionalTargetMultiplier,
         Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
         Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
         String targetEffect, Boolean targetEffectRequired, boolean consumeTargetEffect,
@@ -8704,7 +8756,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
 {rules}
     );
 
-    private void applyImpactRules(LivingEntity attacker, LivingEntity target) {{
+    private void applyImpactRules(LivingEntity attacker, LivingEntity target, int additionalTargets) {{
         float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F
             : attacker.getHealth() / attacker.getMaxHealth();
         float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F
@@ -8728,6 +8780,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
             if (rule.trueDamageMultiplier() != null) {{
                 float fraction = rule.upgradedTrueDamageMultiplier() != null && this.getUpgraded()
                     ? rule.upgradedTrueDamageMultiplier() : rule.trueDamageMultiplier();
+                if (rule.upgradedTrueDamageMultiplier() == null && this.getUpgraded()) fraction *= 2.0F;
 {true_damage_call}
             }} else {{
 {max_health_call}
@@ -16004,9 +16057,11 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: None,
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                
-    additional_target_multiplier: 0.0,}],
-            }),
+                    additional_target_multiplier: 0.0,
+                }],
+            
+                block_impact_only: false,
+accumulate_pierced_targets: false,}),
         };
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("protected void onHit(HitResult result)"));
@@ -16032,8 +16087,8 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: None,
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                
-    additional_target_multiplier: 0.0,},
+                    additional_target_multiplier: 0.0,
+                },
                 ProjectileImpactRule {
                     form: 1, divisor: 20, multiplier: 6.0,
                     true_damage_multiplier: None,
@@ -16043,10 +16098,12 @@ mod projectile_impact_tests {
                     target_min_fraction: None, target_max_fraction: Some(0.5),
                     target_effect: None, target_effect_required: None,
                     consume_target_effect: false, apply_target_effect_duration: None,
-                
-    additional_target_multiplier: 0.0,},
+                    additional_target_multiplier: 0.0,
+                },
             ],
-        };
+        
+            block_impact_only: false,
+accumulate_pierced_targets: false,};
         let projectile = ProjectileRecord {
             id: "galaxy_knife".into(),
             class_name: "EntityGalaxyKnife".into(),
