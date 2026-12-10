@@ -145,6 +145,9 @@ pub struct NativeMaxHealthAttackItemRule {
     pub required_stack_boolean_tag: Option<String>,
     #[serde(default)]
     pub mode_toggle_tag: Option<String>,
+    /// Heal by the recovered max-health damage amount after a successful hit.
+    #[serde(default)]
+    pub lifesteal_on_hit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -189,6 +192,10 @@ pub struct NativeMeleePotionEffectRule {
     pub effect_registry_name: String,
     pub duration_ticks: u32,
     pub amplifier: u32,
+    #[serde(default)]
+    pub consumes_effect: bool,
+    #[serde(default)]
+    pub true_damage_per_effect_level: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1974,6 +1981,17 @@ pub fn discover_melee_true_damage_items(
     rules
 }
 
+fn source_max_health_attack_has_lifesteal(body: &str) -> bool {
+    let Some(capture) = Regex::new(
+        r"(?is)\b(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*\bdealMaxHealth\s*\([^;]*\)\s*\.\s*getDamageDealt\s*\(\s*\)"
+    ).ok().and_then(|pattern| pattern.captures(body)) else { return false; };
+    let Some(variable) = capture.get(1).map(|value| value.as_str()) else { return false; };
+    Regex::new(&format!(
+        r"(?is)(?:heal|func_70691_i)\s*\(\s*{}\s*\)",
+        regex::escape(variable)
+    )).is_ok_and(|pattern| pattern.is_match(body))
+}
+
 fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
     let Ok(call) = Regex::new(r"(?is)\bdealMaxHealth\s*\(") else { return false; };
     let Ok(effect_count) = Regex::new(
@@ -2243,6 +2261,47 @@ pub fn discover_melee_potion_effect_items(
         if living_names.is_empty() { continue; }
         for (method_name, body) in source_method_bodies(&source) {
             if !is_legacy_hit_hook(&method_name) { continue; }
+            if body.contains("dealTrueDamage") {
+                let removals = Regex::new(
+                    r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+                ).unwrap();
+                for removal in removals.captures_iter(&body) {
+                    let Some(receiver) = removal.get(1).map(|value| value.as_str()) else { continue; };
+                    if !living_names.contains(receiver) { continue; }
+                    let Some(field) = removal.get(2).map(|value| value.as_str()) else { continue; };
+                    let Some(effect_registry_name) = effect_fields.get(field) else { continue; };
+                    let level_pattern = Regex::new(&format!(
+                        r"(?is)\b(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70660_b|getActivePotionEffect|getEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)\s*\.\s*(?:func_76458_c|getAmplifier)\s*\(\s*\)\s*\+\s*1",
+                        regex::escape(field)
+                    ));
+                    let Some(level_variable) = level_pattern.ok()
+                        .and_then(|pattern| pattern.captures(&body))
+                        .and_then(|capture| capture.get(1))
+                        .map(|value| value.as_str().to_owned()) else { continue; };
+                    let Some(call) = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()
+                        .and_then(|pattern| pattern.find(&body)) else { continue; };
+                    let Some(open) = call.end().checked_sub(1) else { continue; };
+                    let Ok((arguments, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
+                    let arguments = crate::source::java::split_top_level(&arguments, ',');
+                    let Some(amount) = arguments.get(2) else { continue; };
+                    if !amount.contains(&level_variable) { continue; }
+                    let Some(denominator) = Regex::new(
+                        r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
+                    ).ok().and_then(|pattern| pattern.captures(amount))
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1000.0) else { continue; };
+                    rules.push(NativeMeleePotionEffectRule {
+                        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                            .trim().to_ascii_lowercase(),
+                        effect_registry_name: effect_registry_name.clone(),
+                        duration_ticks: 0,
+                        amplifier: 0,
+                        consumes_effect: true,
+                        true_damage_per_effect_level: Some(1.0 / denominator),
+                    });
+                }
+            }
             for capture in application.captures_iter(&body) {
                 let Some(receiver) = capture.get(1).map(|value| value.as_str()) else { continue; };
                 if !living_names.contains(receiver) { continue; }
@@ -2260,6 +2319,8 @@ pub fn discover_melee_potion_effect_items(
                     effect_registry_name: effect_registry_name.clone(),
                     duration_ticks,
                     amplifier: amplifier.min(255),
+                    consumes_effect: false,
+                    true_damage_per_effect_level: None,
                 });
             }
         }
@@ -3765,6 +3826,7 @@ pub fn discover_max_health_attack_items(
                 target_effect_count_multiplier: false,
                 required_stack_boolean_tag: None,
                 mode_toggle_tag: None,
+                lifesteal_on_hit: false,
             });
             continue;
         }
@@ -3815,6 +3877,9 @@ pub fn discover_max_health_attack_items(
             target_effect_count_multiplier,
             required_stack_boolean_tag,
             mode_toggle_tag,
+            lifesteal_on_hit: source_hit_hook.as_ref().is_some_and(|(_, body)| {
+                source_max_health_attack_has_lifesteal(body)
+            }),
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -9553,6 +9618,7 @@ mod tests {
             target_effect_count_multiplier: true,
             required_stack_boolean_tag: Some("bane_mode".into()),
             mode_toggle_tag: Some("bane_mode".into()),
+            lifesteal_on_hit: false,
         };
         let java = generate_item_mode_toggle_java("com.example", "example", &[rule.clone()]);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
