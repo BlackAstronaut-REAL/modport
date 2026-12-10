@@ -157,12 +157,9 @@ fn looks_like_multiple_life_base(name: &str) -> bool {
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect::<String>()
         .to_ascii_lowercase();
-    compact == "multiplelives"
-        || compact.ends_with("multiplelives")
-        || compact == "multilife"
-        || compact.ends_with("multilife")
-        || compact == "multilives"
-        || compact.ends_with("multilives")
+    compact.contains("multiplelives")
+        || compact.contains("multilife")
+        || compact.contains("multilives")
 }
 
 fn is_compiled_multi_life_base(class: &ClassFile) -> bool {
