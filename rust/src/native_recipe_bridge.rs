@@ -271,7 +271,9 @@ fn source_namespace(path: &Path) -> Option<String> {
             Component::Normal(value) => Some(value.to_string_lossy().to_string()),
             _ => None,
         }).collect();
-    let recipe = components.iter().position(|part| part.eq_ignore_ascii_case("recipes"))?;
+    let recipe = components.iter().position(|part| {
+        part.eq_ignore_ascii_case("recipe") || part.eq_ignore_ascii_case("recipes")
+    })?;
     if recipe >= 2 && (components[recipe - 2].eq_ignore_ascii_case("assets")
         || components[recipe - 2].eq_ignore_ascii_case("data")) {
         Some(components[recipe - 1].clone())
@@ -414,6 +416,15 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+
+
+    #[test]
+    fn resolves_namespace_from_modern_singular_recipe_directory() {
+        assert_eq!(
+            source_namespace(Path::new("/tmp/source/data/examplemod/recipe/test.json")),
+            Some("examplemod".to_owned())
+        );
+    }
 
     #[test]
     fn normalizes_legacy_recipe_ids_and_generates_recipe_book_unlocks() {
