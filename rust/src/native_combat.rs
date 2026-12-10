@@ -5959,6 +5959,13 @@ pub fn generate_right_click_max_health_java(
             rule.target_lives_to_remove.unwrap_or(0)
         )
     }).collect::<Vec<_>>().join(",\n");
+    let multi_life_support = if rules.iter().any(|rule| {
+        rule.target_lives_to_remove.is_some_and(|count| count > 0)
+    }) {
+        "if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) { MultiLifeEvents.removeLives(target, rule.targetLivesToRemove()); }"
+    } else {
+        String::new()
+    };
     format!(r#"package {package}.combat;
 
 import java.util.ArrayList;
@@ -6123,9 +6130,7 @@ public final class RightClickMaxHealth {{
                         || targetName.isEmpty()
                         || !targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))) continue;
                     DamageResult selectionHit = CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
-                    if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) {{
-                        MultiLifeEvents.removeLives(target, rule.targetLivesToRemove());
-                    }}
+                    {multi_life_support}
                     continue;
                 }}
                 if (rule.targetEffect() != null) {{
@@ -6165,7 +6170,8 @@ public final class RightClickMaxHealth {{
             "        // No source-backed potion-scaled ray attacks were identified.".to_owned()
         } else {
             entries
-        }
+        },
+        multi_life_support=multi_life_support
     )
 }
 
