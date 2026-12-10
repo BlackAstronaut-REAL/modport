@@ -746,7 +746,7 @@ fn lore_line_state(line: &str) -> Option<bool> {
     if negative { return Some(false); }
     let positive = words.iter().any(|word| matches!(
         *word, "active" | "activated" | "enabled" | "on" | "true"
-            | "cloaked" | "invisible" | "hidden" | "stealth"
+            | "cloaking" | "cloaked" | "invisible" | "hidden" | "stealth"
     ));
     positive.then_some(true)
 }
@@ -987,6 +987,8 @@ pub fn generate_held_item_events_java(
                 Level world = living.level();
                 {class_name} shot = new {class_name}(ModEntities.{field}.get(), living, world);
                 shot.shootFromRotation(living, living.getXRot(), living.getYRot(), 0.0F, {speed}F, {inaccuracy}F);
+                shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()));
+                shot.hasImpulse = true;
                 world.addFreshEntity(shot);
                 world.playSound(null, living.blockPosition(), ModEntities.{sound}.get(),
                     SoundSource.{category}, {volume}F,
@@ -1159,5 +1161,7 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_LASER_WEAPON_7.get()"));
         assert!(generated.contains("ModEntities.PROJECTILE_ENERGYBURST.get()"));
+        assert!(generated.contains("shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()))"));
+        assert!(generated.contains("shot.hasImpulse = true"));
     }
 }

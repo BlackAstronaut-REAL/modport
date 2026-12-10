@@ -1686,6 +1686,17 @@ pub fn port_to_neoforge(
     }
 
     let mut native_entities = collect_native_entities(&graph.entities);
+    if let Some(combat) = native_combat.as_mut() {
+        for rule in &mut combat.right_click_true_damage_items {
+            if let Some(ghost_class) = rule.ghost_entity_class_name.as_deref() {
+                if let Some(entity) = native_entities.iter().find(|entity| {
+                    compact(&entity.class_name) == compact(ghost_class)
+                }) {
+                    rule.ghost_entity_registry_name = Some(normalized_id(&entity.registry_name));
+                }
+            }
+        }
+    }
     if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
         let flyers = crate::legacy_flying::flying_entity_classes(&index);
         for entity in &mut native_entities {
@@ -5063,7 +5074,7 @@ fn write_native_registries(
         }) {
             let action = item_actions.iter().find(|action| {
                 action.registry_name == item.id && !action.use_routes.is_empty()
-            });
+            }).filter(|_| item.projectile_entity.is_none());
             let parent_class = if let Some(action) = action {
                 let base_class = legacy_action_item_class_name(&item.id);
                 let source = generate_legacy_action_item_java(
@@ -5867,7 +5878,7 @@ public final class LegacyItemEvents {{
     }
     for (index, (action, route)) in lava_actions.iter().enumerate() {
         body.push_str(&format!(
-            "    private static void onLavaContact{index}(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (player.level().isClientSide() || !player.isInLava()) return;\n"
+            "    private static void onLavaContact{index}(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {{\n        if (!(event.getEntity() instanceof ServerPlayer player)) return;\n        if (player.level().isClientSide() || !player.isInLava()) return;\n        BlockPos lavaFeet = player.blockPosition();\n        for (int lavaDepth = 0; lavaDepth < 3; lavaDepth++) {{\n            if (!player.level().getFluidState(lavaFeet.below(lavaDepth)).is(net.minecraft.tags.FluidTags.LAVA)) return;\n        }\n"
         ));
         if let Some(dimension) = route.source_dimension.as_deref() {
             body.push_str(&format!(
@@ -6337,6 +6348,8 @@ public class {class_name} extends Item {{
                 {essence_setup}projectile.shootFromRotation(
                     player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
                 );
+                projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));
+                projectile.hasImpulse = true;
                 level.addFreshEntity(projectile);
             }}
 {ammo_consume}            if ({cooldown_ticks} > 0) {{
@@ -9044,6 +9057,8 @@ public final class RawCubeItem extends Item {{
         cube.setRawCubeItemId(this.rawCubeId);
         cube.setRawCubeCount(stack.getCount());
         cube.moveTo(location.getX(), location.getY(), location.getZ(), location.getYRot(), 0.0F);
+        cube.setDeltaMovement(location.getDeltaMovement());
+        cube.hasImpulse = true;
         return cube;
     }}
 
@@ -9082,6 +9097,77 @@ fn generate_entity_java_with_mutation(
         return generate_raw_cube_entity_java(package, entity, pickup);
     }
     let class_name = generated_entity_class(entity);
+    let multiversal_ghost = compact(&entity.class_name).contains("multiverseghost");
+    let multiversal_ghost_members = if multiversal_ghost {
+        r#"
+    private static final net.minecraft.network.syncher.EntityDataAccessor<String> MODPORT_GHOST_OWNER =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.STRING);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_GHOST_POSE =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private final java.util.Set<java.util.UUID> modportGhostHits = new java.util.HashSet<>();
+
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(MODPORT_GHOST_OWNER, "");
+        builder.define(MODPORT_GHOST_POSE, 0);
+    }
+
+    public int getMultiversalPose() {
+        return this.entityData.get(MODPORT_GHOST_POSE);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level().isClientSide()) return;
+        net.minecraft.nbt.CompoundTag data = this.getPersistentData();
+        if (this.tickCount >= 30) {
+            this.discard();
+            return;
+        }
+        String ownerId = data.getString("modport_multiversal_owner");
+        if (!ownerId.isEmpty() && this.entityData.get(MODPORT_GHOST_OWNER).isEmpty()) {
+            this.entityData.set(MODPORT_GHOST_OWNER, ownerId);
+            this.entityData.set(MODPORT_GHOST_POSE, this.getRandom().nextInt(3));
+        }
+        net.minecraft.world.phys.Vec3 motion = new net.minecraft.world.phys.Vec3(
+            data.getDouble("modport_multiversal_motion_x"),
+            data.getDouble("modport_multiversal_motion_y"),
+            data.getDouble("modport_multiversal_motion_z")
+        );
+        this.setDeltaMovement(motion);
+        this.hasImpulse = true;
+        data.putDouble("modport_multiversal_motion_x", motion.x * 1.15D);
+        data.putDouble("modport_multiversal_motion_y", motion.y * 1.15D);
+        data.putDouble("modport_multiversal_motion_z", motion.z * 1.15D);
+        if (ownerId.isEmpty()) return;
+        java.util.UUID ownerUuid;
+        try {
+            ownerUuid = java.util.UUID.fromString(ownerId);
+        } catch (IllegalArgumentException ignored) {
+            return;
+        }
+        net.minecraft.world.entity.player.Player owner = this.level().getPlayerByUUID(ownerUuid);
+        if (owner == null) return;
+        for (net.minecraft.world.entity.LivingEntity target : this.level().getEntitiesOfClass(
+            net.minecraft.world.entity.LivingEntity.class, this.getBoundingBox().inflate(0.45D)
+        )) {
+            if (target == owner || target == this || !this.modportGhostHits.add(target.getUUID())) continue;
+            PACKAGE_NAME.combat.CombatDamage.dealTrueDamage(
+                owner, target, (float)(target.getMaxHealth() * 0.7D)
+            );
+        }
+    }
+"#.replace("CLASS_NAME", &class_name).replace("PACKAGE_NAME", package)
+    } else {
+        String::new()
+    };
+    let ghost_constructor = if multiversal_ghost {
+        "        this.setNoAi(true);\n        this.setNoGravity(true);\n        this.setInvulnerable(true);\n        this.noPhysics = true;\n".to_owned()
+    } else {
+        String::new()
+    };
     let mutation_state = if has_mutation_state {
         r#"
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LEGACY_MUTATION =
@@ -9383,10 +9469,10 @@ import {base_import};
 import net.minecraft.world.level.Level;
 
 public final class {class_name} extends {base_class} {{
-{mutation_state}
+{mutation_state}{multiversal_ghost_members}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
-{movement_ctor}{pathfinding_malus}    }}
+{movement_ctor}{ghost_constructor}{pathfinding_malus}    }}
 {movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
 {deviant_interaction}
     @Override
@@ -10033,6 +10119,36 @@ public final class ModEntityRenderers {
         } else {
             texture_return
         };
+        if compact(&entity.class_name).contains("multiverseghost") {
+            body.push_str(&format!(r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> {{
+            net.minecraft.client.model.PlayerModel<{class_name}> ghostModel =
+                new net.minecraft.client.model.PlayerModel<>(context.bakeLayer(net.minecraft.client.model.geom.ModelLayers.PLAYER), false) {{
+                    @Override
+                    public void setupAnim({class_name} entity, float limbSwing, float limbSwingAmount,
+                            float ageInTicks, float netHeadYaw, float headPitch) {{
+                        super.setupAnim(entity, limbSwing, 0.0F, ageInTicks, netHeadYaw, headPitch);
+                        switch (entity.getMultiversalPose()) {{
+                            case 0 -> {{ this.rightArm.xRot = -1.1F; this.leftArm.xRot = -1.1F; }}
+                            case 1 -> {{ this.rightArm.xRot = -2.3F; this.leftArm.xRot = -2.3F; }}
+                            default -> {{ this.rightArm.xRot = -1.8F; this.leftArm.xRot = 0.35F; this.body.xRot = 0.12F; }}
+                        }}
+                    }}
+                }};
+            return new net.minecraft.client.renderer.entity.MobRenderer<{class_name}, net.minecraft.client.model.PlayerModel<{class_name}>>(context, ghostModel, 0.5F) {{
+                @Override
+                public ResourceLocation getTextureLocation({class_name} entity) {{
+                    return ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
+                }}
+                @Override
+                protected net.minecraft.client.renderer.RenderType getRenderType({class_name} entity,
+                        boolean bodyVisible, boolean translucent, boolean glowing) {{
+                    return net.minecraft.client.renderer.RenderType.entityTranslucent(this.getTextureLocation(entity));
+                }}
+            }};
+        }});
+"#, field = field, class_name = class_name));
+            continue;
+        }
         if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
@@ -10084,6 +10200,11 @@ public final class ModEntityRenderers {
         let class_name = generated_projectile_class(projectile);
         if let Some(model) = projectile_models.iter()
             .find(|model| model.registry_name == projectile.id) {
+            let energy_burst_axis_fix = if compact(&projectile.class_name).contains("energyburst") {
+                "                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));\n"
+            } else {
+                ""
+            };
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new net.minecraft.client.renderer.entity.EntityRenderer<{class_name}>(context) {{
             private final {model_class}<{class_name}> model = new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION));
@@ -10094,7 +10215,7 @@ public final class ModEntityRenderers {
                 poseStack.pushPose();
                 poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
                 poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
-                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
+{energy_burst_axis_fix}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
                 this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
                 poseStack.popPose();
                 super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
@@ -10108,6 +10229,7 @@ public final class ModEntityRenderers {
 "#,
                 model_class = model.generated_class,
                 texture_path = model.texture_path,
+                energy_burst_axis_fix = energy_burst_axis_fix,
             ));
         } else if projectile.is_arrow {
             body.push_str(&format!(
@@ -11429,7 +11551,8 @@ public final class ModItems {
             ));
             continue;
         }
-        if item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
+        if item.projectile_entity.is_none()
+            && item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
             let class_name = legacy_action_item_class_name(&item.id);
             body.push_str(&format!(
                 "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
@@ -15338,6 +15461,8 @@ mod tests {
         assert!(item_java.contains("createEntity(Level level, Entity location, ItemStack stack)"));
         assert!(item_java.contains("setRawCubeItemId(this.rawCubeId)"));
         assert!(item_java.contains("setRawCubeCount(stack.getCount())"));
+        assert!(item_java.contains("cube.setDeltaMovement(location.getDeltaMovement())"));
+        assert!(item_java.contains("cube.hasImpulse = true"));
 
         let entity_java = generate_raw_cube_entity_java("com.example", &entity, &pickup);
         assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));

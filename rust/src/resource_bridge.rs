@@ -392,6 +392,13 @@ fn normalize_legacy_item_model_predicates(
                     if predicate.len() == 1 && custom_properties.len() == 1 {
                         if let [legacy_property] = custom_properties.as_slice() {
                         if let Some(threshold) = predicate.remove(legacy_property) {
+                            let threshold = if legacy_property.rsplit(':').next() == Some("characters") {
+                                threshold.as_f64()
+                                    .map(|value| Value::from((value * 3.0).round()))
+                                    .unwrap_or(threshold)
+                            } else {
+                                threshold
+                            };
                             predicate.insert("custom_model_data".to_owned(), threshold);
                             changed = true;
                         }

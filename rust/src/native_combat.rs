@@ -264,6 +264,10 @@ pub struct NativeRightClickTrueDamageRule {
     pub target_players_only: bool,
     #[serde(default)]
     pub track_players_while_held: bool,
+    #[serde(default)]
+    pub ghost_entity_class_name: Option<String>,
+    #[serde(default)]
+    pub ghost_entity_registry_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2204,6 +2208,8 @@ fn source_right_click_true_damage_rule(
             cooldown_ticks,
             target_players_only: true,
             track_players_while_held,
+            ghost_entity_class_name: None,
+            ghost_entity_registry_name: None,
         });
     }
     None
@@ -2858,6 +2864,10 @@ fn source_multiversal_ghost_strike_rule(
         || !lower_use.contains("setcopied") {
         return None;
     }
+    let ghost_entity_class_name = Regex::new(
+        r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*ghost)\s*\("
+    ).ok()?.captures(use_body).and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())?;
     let percent = Regex::new(
         r"(?is)(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:the\s*)?(?:target(?:'s)?\s*)?(?:max(?:imum)?\s*)?health\s+true\s+damage"
     ).ok()?.captures(&source).and_then(|capture| capture.get(1))
@@ -2884,6 +2894,8 @@ fn source_multiversal_ghost_strike_rule(
         cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
         target_players_only: false,
         track_players_while_held: false,
+        ghost_entity_class_name: Some(ghost_entity_class_name),
+        ghost_entity_registry_name: None,
     })
 }
 
@@ -2907,13 +2919,18 @@ fn compiled_multiversal_ghost_strike_rule(
 
     let mut trace_index = None;
     let mut creates_ghost = false;
+    let mut ghost_entity_class_name = None;
     let mut copies_player = false;
     for (index, instruction) in instructions.iter().enumerate() {
         if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
             let class_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-            creates_ghost |= class.class_name(class_index).is_some_and(|name| {
-                name.rsplit('/').next().is_some_and(|simple| simple.to_ascii_lowercase().contains("multiverseghost"))
-            });
+            if let Some(name) = class.class_name(class_index) {
+                let simple = name.rsplit('/').next().unwrap_or(&name);
+                if simple.to_ascii_lowercase().contains("multiverseghost") {
+                    creates_ghost = true;
+                    ghost_entity_class_name = Some(simple.to_owned());
+                }
+            }
         }
         if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) && instruction.operands.len() >= 2 {
             let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
@@ -2989,6 +3006,8 @@ fn compiled_multiversal_ghost_strike_rule(
         cooldown_ticks: cooldown_millis.saturating_add(49) / 50,
         target_players_only: false,
         track_players_while_held: false,
+        ghost_entity_class_name,
+        ghost_entity_registry_name: None,
     })
 }
 
@@ -5132,7 +5151,19 @@ public final class RightClickMaxHealth {{
 
     private RightClickMaxHealth() {{}}
 
-    private static boolean healthCondition(Rule rule, Player attacker, LivingEntity target) {{
+    private static void renderTrace(Player player, Vec3 from, Vec3 to,
+            net.minecraft.core.particles.ParticleOptions particle) {{
+        if (!(player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) return;
+        Vec3 delta = to.subtract(from);
+        int steps = Math.max(2, Math.min(160, (int)Math.ceil(delta.length() * 3.0D)));
+        for (int step = 0; step <= steps; step++) {{
+            Vec3 point = from.add(delta.scale(step / (double)steps));
+            serverLevel.sendParticles(particle, point.x, point.y, point.z,
+                1, 0.0D, 0.0D, 0.0D, 0.0D);
+        }}
+    }}
+
+    private static boolean healthCondition(Rule rule, Player attacker, LivingEntity target) {{{
         float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F : attacker.getHealth() / attacker.getMaxHealth();
         float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F : target.getHealth() / target.getMaxHealth();
         return (rule.attackerMin() == null || attackerRatio >= rule.attackerMin())
@@ -5221,6 +5252,11 @@ public final class RightClickMaxHealth {{
                 targets.add(closest);
             }}
 
+            renderTrace(player, start, first.getEyePosition(), net.minecraft.core.particles.ParticleTypes.SMOKE);
+            for (int link = 1; link < targets.size(); link++) {{
+                renderTrace(player, targets.get(link - 1).getEyePosition(),
+                    targets.get(link).getEyePosition(), net.minecraft.core.particles.ParticleTypes.CRIT);
+            }}
             for (LivingEntity target : targets) {{
                 if (!healthCondition(rule, player, target)) continue;
                 if (rule.targetEffect() != null) {{
@@ -5269,12 +5305,18 @@ pub fn generate_right_click_true_damage_java(
     mod_id: &str,
     rules: &[NativeRightClickTrueDamageRule],
 ) -> String {
-    let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {}, {}, {})",
-        rule.registry_name.replace('"', "").replace('\\', ""),
-        rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks,
-        rule.target_players_only, rule.track_players_while_held
-    )).collect::<Vec<_>>().join(",\n");
+    let entries = rules.iter().map(|rule| {
+        let ghost_entity = rule.ghost_entity_registry_name.as_deref().map(|id| {
+            let path = id.rsplit(':').next().unwrap_or(id);
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", {})", java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}F, {}D, {}F, {}, {}, {}, {})",
+            rule.registry_name.replace('"', "").replace('\\', ""),
+            rule.max_health_multiplier, rule.range, rule.ray_tolerance, rule.cooldown_ticks,
+            rule.target_players_only, rule.track_players_while_held, ghost_entity
+        )
+    }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
@@ -5299,9 +5341,20 @@ public final class RightClickTrueDamage {{
 
     private record Rule(ResourceLocation item, float multiplier, double range,
         float tolerance, int cooldownTicks, boolean targetPlayersOnly,
-        boolean trackPlayersWhileHeld) {{}}
+        boolean trackPlayersWhileHeld, ResourceLocation ghostEntity) {{}}
 
     private RightClickTrueDamage() {{}}
+
+    private static void renderTrace(Player player, Vec3 from, Vec3 to) {{
+        if (!(player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) return;
+        Vec3 delta = to.subtract(from);
+        int steps = Math.max(2, Math.min(200, (int)Math.ceil(delta.length() * 3.0D)));
+        for (int step = 0; step <= steps; step++) {{
+            Vec3 point = from.add(delta.scale(step / (double)steps));
+            serverLevel.sendParticles(net.minecraft.core.particles.ParticleTypes.END_ROD,
+                point.x, point.y, point.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+        }}
+    }}
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
@@ -5337,7 +5390,26 @@ public final class RightClickTrueDamage {{
                     }}
                 }}
             }}
-            if (selectedTarget != null) {{
+            net.minecraft.world.entity.Entity ghost = rule.ghostEntity() == null ? null
+                : BuiltInRegistries.ENTITY_TYPE.get(rule.ghostEntity()).create(player.level());
+            boolean spawnedGhost = ghost instanceof net.minecraft.world.entity.Mob;
+            if (ghost instanceof net.minecraft.world.entity.Mob ghostMob) {{
+                Vec3 side = new Vec3(-player.getLookAngle().z, 0.0D, player.getLookAngle().x)
+                    .scale(player.getRandom().nextBoolean() ? 2.5D : -2.5D);
+                Vec3 spawn = player.position().add(side).add(0.0D, -0.5D, 0.0D);
+                Vec3 destination = selectedTarget == null ? end
+                    : selectedTarget.position().add(0.0D, 1.5D, 0.0D);
+                Vec3 motion = destination.subtract(spawn).normalize().scale(0.1D);
+                ghost.getPersistentData().putString("modport_multiversal_owner", player.getStringUUID());
+                ghost.getPersistentData().putDouble("modport_multiversal_motion_x", motion.x);
+                ghost.getPersistentData().putDouble("modport_multiversal_motion_y", motion.y);
+                ghost.getPersistentData().putDouble("modport_multiversal_motion_z", motion.z);
+                ghost.moveTo(spawn.x, spawn.y, spawn.z, player.getYRot(), 0.0F);
+                ghostMob.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, stack.copy());
+                player.level().addFreshEntity(ghost);
+            }}
+            if (!spawnedGhost && selectedTarget != null) {{
+                renderTrace(player, start, selectedTarget.getEyePosition());
                 CombatDamage.dealTrueDamage(
                     player, selectedTarget, selectedTarget.getMaxHealth() * rule.multiplier()
                 );
