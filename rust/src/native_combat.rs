@@ -6124,10 +6124,7 @@ public final class RightClickMaxHealth {{
                         || !targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))) continue;
                     DamageResult selectionHit = CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
                     if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) {{
-                        var lifeData = target.getPersistentData();
-                        long used = Math.max(0, lifeData.getInt("modport_lives_used"));
-                        long nextUsed = Math.min(Integer.MAX_VALUE, used + rule.targetLivesToRemove());
-                        lifeData.putInt("modport_lives_used", (int)nextUsed);
+                        MultiLifeEvents.removeLives(target, rule.targetLivesToRemove());
                     }}
                     continue;
                 }}
@@ -11452,6 +11449,7 @@ mod tests {
         assert!(java.contains("selectionData.getInt(rule.namePrefixGroupTag())"));
         assert!(java.contains("targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
+        assert!(java.contains("MultiLifeEvents.removeLives(target, rule.targetLivesToRemove())"));
         assert!(java.contains("rule.requireBarHidden()"));
         rule.name_prefix_group_tag = None;
         rule.name_prefix_patterns.clear();

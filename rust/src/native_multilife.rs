@@ -290,6 +290,7 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.damagesource.DamageSource;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -299,11 +300,28 @@ public final class MultiLifeEvents {{
     public static final String LIVES_USED_KEY = "modport_lives_used";
     private MultiLifeEvents() {{}}
 
+    public static void removeLives(LivingEntity entity, int count) {{
+        if (entity == null || entity.level().isClientSide || count <= 0) return;
+        boolean supported = {supported_entities};
+        if (!supported) return;
+        DamageSource source = entity.damageSources().magic();
+        for (int removed = 0; removed < count && entity.isAlive(); removed++) {{
+            entity.setHealth(0.0F);
+            entity.die(source);
+        }}
+    }}
+
     @SubscribeEvent
     public static void onLivingDeath(LivingDeathEvent event) {{
         LivingEntity entity = event.getEntity();
         if (entity.level().isClientSide) return;
-"#);
+"#, supported_entities=if plan.entities.is_empty() {
+    "false".to_owned()
+} else {
+    plan.entities.iter().map(|entry| format!(
+        "entity.getType() == ModEntities.{}.get()", entity_field(&entry.registry_name)
+    )).collect::<Vec<_>>().join(" || ")
+});
     for entry in &plan.entities {
         let field = entity_field(&entry.registry_name);
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
@@ -540,6 +558,9 @@ mod tests {
         assert!(java.contains("import net.neoforged.bus.api.SubscribeEvent;"));
         assert!(java.contains("@SubscribeEvent"));
         assert!(java.contains("public static void onLivingDeath(LivingDeathEvent event)"));
+        assert!(java.contains("public static void removeLives(LivingEntity entity, int count)"));
+        assert!(java.contains("entity.setHealth(0.0F);"));
+        assert!(java.contains("entity.die(source);"));
         assert!(java.contains("if (entity.level().isClientSide) return;"));
     }
 }
