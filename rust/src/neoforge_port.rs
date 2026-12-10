@@ -16246,7 +16246,7 @@ mod projectile_impact_tests {
         };
         let generated = generate_projectile_java("com.example", &projectile);
         assert!(generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
-        assert!(generated.contains("java.util.List.of(\\"[a-h]\\", \\"[i-o]\\", \\"[p-z]\\", \\"[0-9]\\")"));
+        assert!(generated.contains(r#"java.util.List.of("[a-h]", "[i-o]", "[p-z]", "[0-9]")"#));
         assert!(generated.contains("targetName.substring(0, 1).matches(SELECTION_PATTERNS.get(selectedGroup))"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
     }
