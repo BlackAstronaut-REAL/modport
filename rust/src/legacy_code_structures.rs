@@ -584,21 +584,39 @@ fn feature_java(package: &str, mod_id: &str) -> String {
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.minecraft.world.level.saveddata.SavedData;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-/** Places a baked code-built legacy structure template; offsets come from the template recorder. */
+/**
+ * Places a baked code-built legacy structure template; offsets come from the template recorder.
+ * Feature placement may only touch the chunks around the one being generated, so the part of a large
+ * template outside that area is queued and placed chunk by chunk as the neighbouring chunks load.
+ */
 public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {{
     public record Config(String template, int variants, int offsetX, int offsetY, int offsetZ) implements FeatureConfiguration {{
         public static final Codec<Config> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -616,10 +634,120 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
 
     public static void register(IEventBus bus) {{
         FEATURES.register(bus);
+        NeoForge.EVENT_BUS.addListener(CodeStructureFeature::onLevelTick);
+        NeoForge.EVENT_BUS.addListener(CodeStructureFeature::onChunkLoad);
     }}
 
     public CodeStructureFeature(Codec<Config> codec) {{
         super(codec);
+    }}
+
+    /** A template whose far parts are still waiting for their chunks. */
+    private static final class Entry {{
+        final String id;
+        final BlockPos origin;
+        final long seed;
+        final int minCx, maxCx, minCz, maxCz;
+        final Set<Long> done = new HashSet<>();
+
+        Entry(String id, BlockPos origin, long seed, int minCx, int maxCx, int minCz, int maxCz) {{
+            this.id = id; this.origin = origin; this.seed = seed;
+            this.minCx = minCx; this.maxCx = maxCx; this.minCz = minCz; this.maxCz = maxCz;
+        }}
+
+        boolean covers(int cx, int cz) {{ return cx >= minCx && cx <= maxCx && cz >= minCz && cz <= maxCz; }}
+        int total() {{ return (maxCx - minCx + 1) * (maxCz - minCz + 1); }}
+    }}
+
+    private record Fresh(ServerLevel level, Entry entry) {{}}
+    private static final ConcurrentLinkedQueue<Fresh> FRESH = new ConcurrentLinkedQueue<>();
+
+    private static final class Pending extends SavedData {{
+        final List<Entry> entries = new ArrayList<>();
+
+        static Pending get(ServerLevel level) {{
+            return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(Pending::new, Pending::load, null), "{mod_id}_pending_structures");
+        }}
+
+        static Pending load(CompoundTag tag, HolderLookup.Provider registries) {{
+            Pending pending = new Pending();
+            ListTag list = tag.getList("entries", 10);
+            for (int i = 0; i < list.size(); i++) {{
+                CompoundTag t = list.getCompound(i);
+                Entry e = new Entry(t.getString("id"), new BlockPos(t.getInt("x"), t.getInt("y"), t.getInt("z")), t.getLong("seed"),
+                    t.getInt("minCx"), t.getInt("maxCx"), t.getInt("minCz"), t.getInt("maxCz"));
+                for (long v : t.getLongArray("done")) e.done.add(v);
+                pending.entries.add(e);
+            }}
+            return pending;
+        }}
+
+        @Override
+        public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {{
+            ListTag list = new ListTag();
+            for (Entry e : entries) {{
+                CompoundTag t = new CompoundTag();
+                t.putString("id", e.id);
+                t.putInt("x", e.origin.getX()); t.putInt("y", e.origin.getY()); t.putInt("z", e.origin.getZ());
+                t.putLong("seed", e.seed);
+                t.putInt("minCx", e.minCx); t.putInt("maxCx", e.maxCx); t.putInt("minCz", e.minCz); t.putInt("maxCz", e.maxCz);
+                t.putLongArray("done", e.done.stream().mapToLong(Long::longValue).toArray());
+                list.add(t);
+            }}
+            tag.put("entries", list);
+            return tag;
+        }}
+    }}
+
+    private static void fill(ServerLevel level, Pending pending, int cx, int cz) {{
+        if (!level.hasChunk(cx, cz)) return;
+        Iterator<Entry> it = pending.entries.iterator();
+        while (it.hasNext()) {{
+            Entry e = it.next();
+            long key = ChunkPos.asLong(cx, cz);
+            if (e.covers(cx, cz) && !e.done.contains(key)) {{
+                var template = level.getServer().getStructureManager().get(ResourceLocation.parse(e.id)).orElse(null);
+                if (template != null) {{
+                    BoundingBox clip = new BoundingBox(cx << 4, level.getMinBuildHeight(), cz << 4,
+                        (cx << 4) + 15, level.getMaxBuildHeight() - 1, (cz << 4) + 15);
+                    template.placeInWorld(level, e.origin, e.origin,
+                        new StructurePlaceSettings().setIgnoreEntities(true).setBoundingBox(clip), RandomSource.create(e.seed), 2);
+                }}
+                e.done.add(key);
+                pending.setDirty();
+            }}
+            if (e.done.size() >= e.total()) {{
+                it.remove();
+                pending.setDirty();
+            }}
+        }}
+    }}
+
+    private static void onLevelTick(LevelTickEvent.Post event) {{
+        if (!(event.getLevel() instanceof ServerLevel level) || FRESH.isEmpty()) return;
+        Pending pending = Pending.get(level);
+        List<Fresh> keep = new ArrayList<>();
+        Fresh fresh;
+        while ((fresh = FRESH.poll()) != null) {{
+            if (fresh.level() != level) {{ keep.add(fresh); continue; }}
+            Entry e = fresh.entry();
+            pending.entries.add(e);
+            pending.setDirty();
+            for (int cx = e.minCx; cx <= e.maxCx; cx++) {{
+                for (int cz = e.minCz; cz <= e.maxCz; cz++) {{
+                    fill(level, pending, cx, cz);
+                }}
+            }}
+        }}
+        FRESH.addAll(keep);
+    }}
+
+    private static void onChunkLoad(ChunkEvent.Load event) {{
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        ChunkPos pos = event.getChunk().getPos();
+        Pending pending = Pending.get(level);
+        if (pending.entries.isEmpty()) return;
+        level.getServer().execute(() -> fill(level, pending, pos.x, pos.z));
     }}
 
     @Override
@@ -639,8 +767,22 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
         ChunkPos chunk = new ChunkPos(context.origin());
         BoundingBox clip = new BoundingBox(chunk.getMinBlockX() - 16, level.getMinBuildHeight(), chunk.getMinBlockZ() - 16,
             chunk.getMaxBlockX() + 16, level.getMaxBuildHeight() - 1, chunk.getMaxBlockZ() + 16);
-        return template.placeInWorld(context.level(), origin, origin,
-            new StructurePlaceSettings().setIgnoreEntities(true).setBoundingBox(clip), context.random(), 2);
+        long seed = context.random().nextLong();
+        StructurePlaceSettings settings = new StructurePlaceSettings().setIgnoreEntities(true);
+        BoundingBox full = template.getBoundingBox(settings, origin);
+        boolean placed = template.placeInWorld(context.level(), origin, origin,
+            new StructurePlaceSettings().setIgnoreEntities(true).setBoundingBox(clip), RandomSource.create(seed), 2);
+        int minCx = full.minX() >> 4, maxCx = full.maxX() >> 4, minCz = full.minZ() >> 4, maxCz = full.maxZ() >> 4;
+        if (minCx < chunk.x - 1 || maxCx > chunk.x + 1 || minCz < chunk.z - 1 || maxCz > chunk.z + 1) {{
+            Entry entry = new Entry(id, origin, seed, minCx, maxCx, minCz, maxCz);
+            for (int cx = chunk.x - 1; cx <= chunk.x + 1; cx++) {{
+                for (int cz = chunk.z - 1; cz <= chunk.z + 1; cz++) {{
+                    entry.done.add(ChunkPos.asLong(cx, cz));
+                }}
+            }}
+            FRESH.add(new Fresh(level, entry));
+        }}
+        return placed;
     }}
 }}
 "#)
