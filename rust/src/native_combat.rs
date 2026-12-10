@@ -4160,7 +4160,27 @@ fn source_name_selection_rule(
         return None;
     }
 
-    let (_, mode_body) = methods.iter().find(|(name, _)| name == "modeUpdate")?;
+    let mode_body = methods.iter()
+        .find(|(name, _)| name == "modeUpdate")
+        .map(|(_, body)| body.as_str())
+        .or_else(|| {
+            // Some legacy selection items initialize and toggle their cycling
+            // flag directly in the right-click hook instead of using modeUpdate.
+            let setter = Regex::new(
+                r#"(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
+            ).ok()?;
+            let getter = Regex::new(
+                r#"(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+            ).ok()?;
+            methods.iter().find_map(|(_, body)| {
+                setter.captures_iter(body).find_map(|capture| {
+                    let tag = capture.get(1)?.as_str();
+                    getter.captures_iter(body)
+                        .any(|read| read.get(1).is_some_and(|value| value.as_str() == tag))
+                        .then_some(body.as_str())
+                })
+            })
+        })?;
     let cycling_tag = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?.captures_iter(mode_body).find_map(|capture| {
@@ -10305,11 +10325,14 @@ mod tests {
         let java = generate_name_selection_ability_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(!java.contains("PlayerTickEvent.Post"));
-        assert!(java.contains("int selected = Math.floorMod(current + 1, rule.patterns().size())"));
+        assert!(java.contains("ServerTickEvent.Post"));
+        assert!(java.contains("player.tickCount % rule.interval() != 0"));
+        assert!(java.contains("int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size())"));
+        assert!(java.contains("if (!data.getBoolean(rule.cyclingTag())) return;"));
         assert!(java.contains("new CustomModelData(selected)"));
-        assert!(java.contains("AttackEntityEvent"));
-        assert!(java.contains("name.substring(0, 1).matches(rule.patterns().get(group))"));
-        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier())"));
+        // Attack filtering/damage is emitted by the max-health item adapter;
+        // this listener owns only the mode toggle and five-tick cycling.
+        assert!(!java.contains("AttackEntityEvent"));
     }
 
     #[test]
