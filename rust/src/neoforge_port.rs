@@ -1573,9 +1573,22 @@ pub fn port_to_neoforge(
         crate::native_combat::discover_melee_potion_effect_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
-    if native_combat.is_none() && !melee_potion_effect_items.is_empty() {
+    let hotbar_death_save_items =
+        crate::native_combat::discover_hotbar_death_save_items(
+            &held_item_reduction_inputs, &projectile_effect_registry_names
+        );
+    let forbidden_blade_area_items =
+        crate::native_combat::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
+    let name_selection_items =
+        crate::native_combat::discover_name_selection_items(&held_item_reduction_inputs);
+    if native_combat.is_none()
+        && (!melee_potion_effect_items.is_empty()
+            || !hotbar_death_save_items.is_empty()
+            || !forbidden_blade_area_items.is_empty()
+            || !name_selection_items.is_empty())
+    {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
-            source_class: "ItemMeleeEffectAdapter".to_owned(),
+            source_class: "ItemCombatAbilityAdapter".to_owned(),
             ..Default::default()
         });
     }
@@ -1595,6 +1608,27 @@ pub fn port_to_neoforge(
             warnings.push(format!(
                 "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
                 combat.melee_potion_effect_items.len()
+            ));
+        }
+        combat.hotbar_death_save_items = hotbar_death_save_items;
+        if !combat.hotbar_death_save_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} IHotbarDeath-style lethal max-health damage save hook(s), including cooldown and source-specific rewards.",
+                combat.hotbar_death_save_items.len()
+            ));
+        }
+        combat.forbidden_blade_area_items = forbidden_blade_area_items;
+        if !combat.forbidden_blade_area_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-backed two-mode area health-exchange / missing-health damage weapon profile(s).",
+                combat.forbidden_blade_area_items.len()
+            ));
+        }
+        combat.name_selection_items = name_selection_items;
+        if !combat.name_selection_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-driven item selection-mode cycling rule(s), including timed held-item group rotation.",
+                combat.name_selection_items.len()
             ));
         }
         combat.hotbar_damage_charge_items =

@@ -30,6 +30,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub melee_true_damage_items: Vec<NativeMeleeTrueDamageRule>,
     #[serde(default)]
+    pub hotbar_death_save_items: Vec<NativeHotbarDeathSaveRule>,
+    #[serde(default)]
     pub hotbar_damage_charge_items: Vec<NativeHotbarDamageChargeRule>,
     #[serde(default)]
     pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
@@ -39,6 +41,8 @@ pub struct NativeCombatPlan {
     pub right_click_max_health_items: Vec<NativeRightClickMaxHealthRule>,
     #[serde(default)]
     pub mode_switch_melee_items: Vec<NativeModeSwitchMeleeRule>,
+    #[serde(default)]
+    pub forbidden_blade_area_items: Vec<NativeForbiddenBladeAreaRule>,
     #[serde(default)]
     pub name_selection_items: Vec<NativeNameSelectionRule>,
     #[serde(default)]
@@ -179,6 +183,24 @@ pub struct NativeNameSelectionRule {
     pub group_patterns: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct NativeHotbarDeathSaveRule {
+    pub registry_name: String,
+    pub last_use_tag: String,
+    pub cooldown_millis: u64,
+    pub heal_to_full: bool,
+    #[serde(default)]
+    pub damage_stack_tag: Option<String>,
+    #[serde(default)]
+    pub damage_stack_divisor: Option<u32>,
+    #[serde(default)]
+    pub damage_stack_maximum: Option<u32>,
+    #[serde(default)]
+    pub potion_effect_registry_name: Option<String>,
+    #[serde(default)]
+    pub potion_duration_ticks: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativePhantomBladeRule {
     pub registry_name: String,
@@ -212,6 +234,20 @@ pub struct NativeMiningBonusDropRule {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeModeSwitchMeleeRule {
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct NativeForbiddenBladeAreaRule {
+    pub registry_name: String,
+    pub mode_tag: String,
+    pub radius_x: f32,
+    pub radius_y: f32,
+    pub radius_z: f32,
+    pub max_health_divisor: u32,
+    pub missing_health_base: f32,
+    pub missing_health_coefficient: f32,
+    pub missing_health_divisor: f32,
+}
+
+
     pub registry_name: String,
     pub mode_tag: String,
     pub max_health_divisor: u32,
@@ -3842,6 +3878,103 @@ fn discover_successful_hit_effects(
     effects
 }
 
+
+fn source_hotbar_death_save_rule(
+    item: &NativeHeldItemReductionInput,
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Option<NativeHotbarDeathSaveRule> {
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, death_body) = methods.iter().find(|(name, _)| name == "playedKilled")?;
+
+    if !Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\(")
+        .ok()?.is_match(death_body)
+        || !death_body.contains("System.currentTimeMillis")
+        || !death_body.contains("lastUse") {
+        return None;
+    }
+
+    let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
+        .and_then(|(_, body)| Regex::new(r"(?is)return\s+(\d+)\s*;").ok()?.captures(body))
+        .and_then(|capture| capture.get(1)?.as_str().parse::<u64>().ok())
+        .filter(|value| *value > 0 && *value <= 3_600_000)?;
+
+    let heal_to_full = Regex::new(
+        r"(?is)(?:func_70691_i|heal)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\("
+    ).ok()?.is_match(death_body);
+    if !heal_to_full { return None; }
+
+    let last_use_tag = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"([^"]+)"\s*,\s*System\s*\.\s*currentTimeMillis"#
+    ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())?;
+
+    let damage_stack_tag = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned());
+    let damage_stack_divisor = if let Some(tag) = damage_stack_tag.as_deref() {
+        let reads_stack = Regex::new(&format!(
+            r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{}"\s*\)"#,
+            regex::escape(tag)
+        )).ok()?.is_match(death_body);
+        let max_health_divisor = Regex::new(
+            r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+)\s*(?:\.0)?[fFdD]?"
+        ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0);
+        if reads_stack { max_health_divisor } else { None }
+    } else {
+        None
+    };
+    let damage_stack_maximum = damage_stack_tag.as_ref().and_then(|_| {
+        Regex::new(r"(?is)Math\s*\.\s*min\s*\([^,]+,\s*(\d+)\s*\)")
+            .ok()?.captures(death_body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0)
+    });
+
+    let (potion_effect_registry_name, potion_duration_ticks) =
+        Regex::new(r"(?is)new\s+PotionEffect\s*\(\s*(?:PotionInit|Potion)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)")
+            .ok()?.captures(death_body).and_then(|capture| {
+                let field = capture.get(1)?.as_str();
+                let effect = effect_registry_names.get(field)?.clone();
+                let duration = capture.get(2)?.as_str().parse::<u32>().ok()?;
+                Some((Some(effect), Some(duration)))
+            }).unwrap_or((None, None));
+
+    Some(NativeHotbarDeathSaveRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        last_use_tag,
+        cooldown_millis,
+        heal_to_full,
+        damage_stack_tag: damage_stack_tag.filter(|_| damage_stack_divisor.is_some()),
+        damage_stack_divisor,
+        damage_stack_maximum,
+        potion_effect_registry_name,
+        potion_duration_ticks,
+    })
+}
+
+/// Recover the IHotbarDeath contract used by max-health damage when a player would
+/// otherwise be killed. Rules preserve the item's own cooldown, heal, stack, and
+/// potion side effects rather than replacing the hook with a generic resurrection.
+pub fn discover_hotbar_death_save_items(
+    items: &[NativeHeldItemReductionInput],
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Vec<NativeHotbarDeathSaveRule> {
+    let mut rules = items.iter()
+        .filter_map(|item| source_hotbar_death_save_rule(item, effect_registry_names))
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
 fn source_name_selection_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeNameSelectionRule> {
@@ -3898,16 +4031,16 @@ fn source_name_selection_rule(
         return None;
     }
 
-    let (use_name, use_body) = methods.iter().find(|(name, _)| is_legacy_item_use_hook(name))?;
+    let (_, mode_body) = methods.iter().find(|(name, _)| name == "modeUpdate")?;
     let cycling_tag = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
-    ).ok()?.captures_iter(use_body).find_map(|capture| {
+    ).ok()?.captures_iter(mode_body).find_map(|capture| {
         let tag = capture.get(1)?.as_str();
         let getter = Regex::new(
             &format!(r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"{}"\s*\)"#, regex::escape(tag))
         ).ok()?;
-        getter.is_match(use_body).then_some(tag.to_owned())
-    })?;
+        getter.is_match(mode_body).then_some(tag.to_owned())
+    }).or_else(|| source_mode_switch_tag(&source, mode_body))?;
     let held_tick = methods.iter().find(|(name, _)| name == "heldTick")?.1.as_str();
     let cycle_interval_ticks = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
@@ -3918,7 +4051,6 @@ fn source_name_selection_rule(
         return None;
     }
     let _ = hit_name;
-    let _ = use_name;
     Some(NativeNameSelectionRule {
         registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
             .trim().to_ascii_lowercase(),
@@ -3981,6 +4113,104 @@ fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
         if queue.is_empty() { break; }
     }
     None
+}
+
+
+fn source_forbidden_blade_area_rule(
+    item: &NativeHeldItemReductionInput,
+) -> Option<NativeForbiddenBladeAreaRule> {
+    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, hit_body) = methods.iter().find(|(name, _)| is_legacy_hit_hook(name))?;
+    if !hit_body.contains("setHealth") || !hit_body.contains("lowestHP") {
+        return None;
+    }
+    let mode_tag = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(hit_body).and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())?;
+    let (_, mode_body) = methods.iter().find(|(name, _)| name == "modeUpdate")?;
+    let int_setter = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*([01])\s*\)"#
+    ).ok()?;
+    let mode_values = int_setter.captures_iter(mode_body)
+        .filter(|capture| capture.get(1).is_some_and(|value| value.as_str() == mode_tag.as_str()))
+        .filter_map(|capture| capture.get(2)?.as_str().parse::<u8>().ok())
+        .collect::<BTreeSet<_>>();
+    if !mode_values.contains(&0) || !mode_values.contains(&1) {
+        return None;
+    }
+
+    let radius = Regex::new(
+        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
+    ).ok()?.captures(hit_body)?;
+    let radius_x = radius.get(1)?.as_str().parse::<f32>().ok()?;
+    let radius_y = radius.get(2)?.as_str().parse::<f32>().ok()?;
+    let radius_z = radius.get(3)?.as_str().parse::<f32>().ok()?;
+    if ![radius_x, radius_y, radius_z].iter().all(|value| value.is_finite() && *value > 0.0 && *value <= 128.0) {
+        return None;
+    }
+
+    let health_loss_assignment = Regex::new(
+        r"(?is)(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:MathHelper\s*\.\s*func_76141_d|Math\s*\.\s*floor)\s*\(\s*([^;]+?)\s*\)\s*;"
+    ).ok()?;
+    let (multiplier_name, expression) = health_loss_assignment.captures(hit_body).and_then(|capture| {
+        let name = capture.get(1)?.as_str().to_owned();
+        let expr = capture.get(2)?.as_str().to_owned();
+        (expr.contains("func_110143_aJ") || expr.contains("getHealth"))
+            .then_some((name, expr))
+    })?;
+    let numbers = Regex::new(r"\d+(?:\.\d+)?").ok()?
+        .captures_iter(&expression)
+        .filter_map(|capture| capture.get(0)?.as_str().parse::<f32>().ok())
+        .collect::<Vec<_>>();
+    if numbers.len() < 3 { return None; }
+    let missing_health_base = numbers[0];
+    let missing_health_coefficient = numbers[1];
+    let missing_health_divisor = *numbers.last()?;
+    if ![missing_health_base, missing_health_coefficient, missing_health_divisor]
+        .iter().all(|value| value.is_finite() && *value > 0.0) {
+        return None;
+    }
+
+    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let max_health_divisor = damage_call.find_iter(hit_body).find_map(|call| {
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(hit_body, open, '(', ')').ok()?;
+        let parts = crate::source::java::split_top_level(&arguments, ',');
+        let divisor = parts.get(2)?.trim().parse::<u32>().ok()?;
+        let multiplier = parts.get(3)?.trim();
+        (divisor > 0 && multiplier.contains(&multiplier_name)).then_some(divisor)
+    })?;
+    Some(NativeForbiddenBladeAreaRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        mode_tag,
+        radius_x,
+        radius_y,
+        radius_z,
+        max_health_divisor: max_health_divisor,
+        missing_health_base,
+        missing_health_coefficient,
+        missing_health_divisor,
+    })
+}
+
+/// Recover the Forbidden Blade's two mode-driven area effects without relying on
+/// the item's localized name: health equalization in one mode, and missing-health
+/// scaled max-health damage in the other.
+pub fn discover_forbidden_blade_area_items(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeForbiddenBladeAreaRule> {
+    let mut rules = items.iter()
+        .filter_map(source_forbidden_blade_area_rule)
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
 }
 
 fn source_mode_switch_melee_rule(
@@ -5215,22 +5445,22 @@ pub fn generate_name_selection_ability_java(
         let patterns = rule.group_patterns.iter().map(|pattern| java_string_literal(pattern))
             .collect::<Vec<_>>().join(", ");
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), \"{}\", \"{}\", {}, {}, {}F, List.of({}))",
-            rule.registry_name.replace('"', "").replace('\\', ""),
-            rule.group_tag.replace('"', "").replace('\\', ""),
-            rule.cycling_tag.replace('"', "").replace('\\', ""),
-            rule.cycle_interval_ticks, rule.damage_divisor, rule.damage_multiplier, patterns
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, List.of({}))",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
+            java_string_literal(&rule.group_tag.replace('"', "").replace('\\', "")),
+            java_string_literal(&rule.cycling_tag.replace('"', "").replace('\\', "")),
+            rule.cycle_interval_ticks, patterns
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
-import java.util.Locale;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -5238,17 +5468,17 @@ import net.minecraft.world.item.component.CustomModelData;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-/** Dynamic name-prefix group selection attacks recovered from legacy item source. */
+/** Source-driven selection-group toggle and held-tick cycling for name-filter weapons. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class NameSelectionAbility {{
     private static final List<Rule> RULES = List.of(
 {entries}
     );
-    private record Rule(ResourceLocation item, String groupTag, String cyclingTag, int interval,
-        int divisor, float multiplier, List<String> patterns) {{}}
+    private record Rule(ResourceLocation item, String groupTag, String cyclingTag,
+        int interval, List<String> patterns) {{}}
 
     private NameSelectionAbility() {{}}
 
@@ -5261,44 +5491,159 @@ public final class NameSelectionAbility {{
     }}
 
     @SubscribeEvent
-    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+    public static void onModeToggle(PlayerInteractEvent.RightClickItem event) {{
+        if (event.isCanceled()) return;
         Player player = event.getEntity();
-        if (player.level().isClientSide()) return;
+        if (player.level().isClientSide() || !player.isShiftKeyDown()) return;
+        ItemStack stack = player.getItemInHand(event.getHand());
+        Rule rule = matchingRule(stack);
+        if (rule == null) return;
+
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (!data.contains(rule.cyclingTag())) {{
+            data.putInt(rule.groupTag(), 0);
+            data.putBoolean(rule.cyclingTag(), true);
+        }} else {{
+            data.putBoolean(rule.cyclingTag(), !data.getBoolean(rule.cyclingTag()));
+        }}
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA,
+            new CustomModelData(Math.floorMod(data.getInt(rule.groupTag()), rule.patterns().size())));
+        event.setCanceled(true);
+    }}
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {{
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {{
+            cycleHeldStack(player, player.getMainHandItem());
+            cycleHeldStack(player, player.getOffhandItem());
+        }}
+    }}
+
+    private static void cycleHeldStack(Player player, ItemStack stack) {{
+        Rule rule = matchingRule(stack);
+        if (rule == null || rule.interval() <= 0 || player.tickCount % rule.interval() != 0) return;
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (!data.getBoolean(rule.cyclingTag())) return;
+        int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size());
+        data.putInt(rule.groupTag(), selected);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+    }}
+}}
+"#,
+        entries = if entries.is_empty() {
+            "        // No source-backed dynamic name-selection weapons were identified.".to_owned()
+        } else { entries }
+    )
+}
+
+
+pub fn generate_forbidden_blade_area_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeForbiddenBladeAreaRule],
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}F, {}F, {}, {}F, {}F, {}F)",
+        java_string_literal(mod_id),
+        java_string_literal(&rule.registry_name),
+        java_string_literal(&rule.mode_tag),
+        java_float_literal(rule.radius_x),
+        java_float_literal(rule.radius_y),
+        java_float_literal(rule.radius_z),
+        rule.max_health_divisor,
+        java_float_literal(rule.missing_health_base),
+        java_float_literal(rule.missing_health_coefficient),
+        java_float_literal(rule.missing_health_divisor)
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
+import net.minecraft.world.phys.AABB;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Source-derived two-mode area health equalization and missing-health damage. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ForbiddenBladeAreaAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, String modeTag, float radiusX, float radiusY,
+        float radiusZ, int damageDivisor, float missingHealthBase,
+        float missingHealthCoefficient, float missingHealthDivisor) {{}}
+
+    private ForbiddenBladeAreaAbility() {{}}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return null;
+        for (Rule rule : RULES) if (id.equals(rule.item())) return rule;
+        return null;
+    }}
+
+    @SubscribeEvent
+    public static void onModeToggle(PlayerInteractEvent.RightClickItem event) {{
+        if (event.isCanceled()) return;
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || !player.isShiftKeyDown()) return;
         ItemStack stack = player.getItemInHand(event.getHand());
         Rule rule = matchingRule(stack);
         if (rule == null) return;
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        int current = data.contains(rule.groupTag()) ? data.getInt(rule.groupTag()) : -1;
-        int selected = Math.floorMod(current + 1, rule.patterns().size());
-        data.putInt(rule.groupTag(), selected);
-        data.putBoolean(rule.cyclingTag(), false);
+        int nextMode = Math.floorMod(data.getInt(rule.modeTag()) + 1, 2);
+        data.putInt(rule.modeTag(), nextMode);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        // One click advances one group and leaves it selected; never spin on held ticks.
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
         event.setCanceled(true);
     }}
 
     @SubscribeEvent
     public static void onAttack(AttackEntityEvent event) {{
-        Player player = event.getEntity();
-        if (player.level().isClientSide() || !(event.getTarget() instanceof LivingEntity target)) return;
-        ItemStack stack = player.getMainHandItem();
+        Player attacker = event.getEntity();
+        if (attacker.level().isClientSide()) return;
+        ItemStack stack = attacker.getMainHandItem();
         Rule rule = matchingRule(stack);
         if (rule == null) return;
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        if (!data.contains(rule.groupTag())) return;
-        String name = target.getName().getString().toLowerCase(Locale.ROOT);
-        if (name.isEmpty()) return;
-        int group = data.getInt(rule.groupTag());
-        if (group < 0 || group >= rule.patterns().size()) return;
-        if (name.substring(0, 1).matches(rule.patterns().get(group))) {{
-            CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
+        int mode = Math.floorMod(data.getInt(rule.modeTag()), 2);
+        AABB bounds = attacker.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ());
+        List<LivingEntity> nearby = attacker.level().getEntitiesOfClass(
+            LivingEntity.class, bounds, candidate -> candidate != attacker
+        );
+        if (mode == 0) {{
+            float lowestHealth = attacker.getHealth();
+            for (LivingEntity candidate : nearby) lowestHealth = Math.min(lowestHealth, candidate.getHealth());
+            for (LivingEntity candidate : nearby) candidate.setHealth(lowestHealth);
+            return;
+        }}
+        for (LivingEntity candidate : nearby) {{
+            if (candidate.getMaxHealth() <= 0.0F) continue;
+            float healthRatio = candidate.getHealth() / candidate.getMaxHealth();
+            float multiplier = (float)Math.floor(rule.missingHealthBase()
+                - rule.missingHealthCoefficient() * healthRatio / rule.missingHealthDivisor());
+            if (multiplier <= 0.0F) continue;
+            CombatDamage.dealMaxHealthDamage(attacker, candidate, rule.damageDivisor(), multiplier);
         }}
     }}
 }}
 "#,
         entries=if entries.is_empty() {
-            "        // No source-backed dynamic name-selection weapons were identified.".to_owned()
+            "        // No source-backed Forbidden Blade area modes were identified.".to_owned()
         } else { entries }
     )
 }
@@ -5544,14 +5889,15 @@ public final class RightClickMaxHealth {{
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide()) return;
+        if (event.isCanceled() || player.level().isClientSide()) return;
         ItemStack stack = player.getItemInHand(event.getHand());
         if (stack.isEmpty()) return;
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return;
         for (Rule rule : RULES) {{
             if (!itemId.equals(rule.item())) continue;
-            if (player.isShiftKeyDown() && (rule.requireNotSneaking() || !rule.modeTag().isEmpty())) return;
+            if (player.isShiftKeyDown() && (rule.requireNotSneaking() || !rule.modeTag().isEmpty()
+                || !rule.namePrefixGroupTag().isEmpty())) return;
             if (rule.modeValue() != null) {{
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (data.getBoolean(rule.modeTag()) != rule.modeValue()) return;
@@ -6800,6 +7146,11 @@ pub fn write_native_combat(
     )?;
 
     fs::write(
+        java_root.join("HotbarDeathSave.java"),
+        generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
+    )?;
+
+    fs::write(
         java_root.join("RightClickMaxHealth.java"),
         generate_right_click_max_health_java(package, mod_id, &plan.right_click_max_health_items),
     )?;
@@ -6808,6 +7159,12 @@ pub fn write_native_combat(
         java_root.join("ModeSwitchMelee.java"),
         generate_mode_switch_melee_java(package, mod_id, &plan.mode_switch_melee_items),
     )?;
+    if !plan.forbidden_blade_area_items.is_empty() {
+        fs::write(
+            java_root.join("ForbiddenBladeAreaAbility.java"),
+            generate_forbidden_blade_area_java(package, mod_id, &plan.forbidden_blade_area_items),
+        )?;
+    }
 
     fs::write(
         java_root.join("NameSelectionAbility.java"),
@@ -6865,12 +7222,16 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HyperKnuckleExecuteAbility.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/HotbarDeathSave.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.forbidden_blade_area_items.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/ForbiddenBladeAreaAbility.java", package.replace('.', "/")));
+    }
     if !plan.melee_potion_effect_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
     }
@@ -6880,28 +7241,14 @@ pub fn write_native_combat(
     if !plan.mining_bonus_drops.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MiningBonusDrops.java", package.replace('.', "/")));
     }
+    if plan.right_click_true_damage_items.iter().any(|rule| rule.track_players_while_held) {
+        generated_java.push(format!("src/main/java/{}/combat/HeadHunterTracker.java", package.replace('.', "/")));
+        generated_java.push(format!("src/main/java/{}/combat/HeadHunterTrackerClient.java", package.replace('.', "/")));
+    }
     if !plan.biome_damage_classes.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
-
-        // The registry generator runs before compiled biome allowlists are discovered.
-        // Wire the bootstrap here as well so late-recovered policies are not inert.
-        let entrypoint = output_root.join("src/main/java").join(package.replace('.', "/")).join("NeoForgeMod.java");
-        if entrypoint.is_file() {
-            let mut source = fs::read_to_string(&entrypoint)?;
-            let import = format!("import {package}.combat.DamagePolicyBootstrap;\n");
-            if !source.contains(&import) {
-                let package_line = format!("package {package};\n");
-                source = source.replacen(&package_line, &format!("{package_line}\n{import}"), 1);
-            }
-            if !source.contains("DamagePolicyBootstrap.register();") {
-                let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
-                let position = source.find(constructor)
-                    .ok_or_else(|| anyhow::anyhow!("Could not locate NeoForgeMod constructor for damage policy registration"))?;
-                source.insert_str(position + constructor.len(), "\n        DamagePolicyBootstrap.register();");
-            }
-            fs::write(&entrypoint, source)?;
-        }
     }
+
     let mut generated_resources = Vec::new();
     let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
     if true_damage_enabled {
@@ -7625,6 +7972,105 @@ public final class HotbarDamageCharge {{
 "#)
 }
 
+
+pub fn generate_hotbar_death_save_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeHotbarDeathSaveRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let effect = rule.potion_effect_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}L, {}, {}, {}, {}, {}, {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
+            java_string_literal(&rule.last_use_tag.replace('"', "").replace('\\', "")),
+            rule.cooldown_millis,
+            rule.heal_to_full,
+            rule.damage_stack_tag.as_deref().map(|tag| java_string_literal(tag)).unwrap_or_else(|| "null".to_owned()),
+            rule.damage_stack_divisor.unwrap_or(0),
+            rule.damage_stack_maximum.unwrap_or(0),
+            rule.potion_duration_ticks.unwrap_or(0),
+            effect
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import net.neoforged.fml.common.EventBusSubscriber;
+
+/** Recreates legacy IHotbarDeath saves before max-health damage is committed. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class HotbarDeathSave {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, String lastUseTag, long cooldownMillis,
+        boolean healToFull, String damageStackTag, int damageStackDivisor,
+        int damageStackMaximum, int potionDurationTicks, ResourceLocation potionEffect) {{}}
+
+    private HotbarDeathSave() {{}}
+
+    public static boolean trySave(Player player, Entity attacker, float damageDealt) {{
+        if (player == null || player.level().isClientSide()) return false;
+        List<ItemStack> hotbar = player.getInventory().items;
+        long now = System.currentTimeMillis();
+        for (int slot = 0; slot < Math.min(9, hotbar.size()); slot++) {{
+            ItemStack stack = hotbar.get(slot);
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (id == null) continue;
+            for (Rule rule : RULES) {{
+                if (!id.equals(rule.item())) continue;
+                CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                if (now - data.getLong(rule.lastUseTag()) <= rule.cooldownMillis()) break;
+
+                data.putLong(rule.lastUseTag(), now);
+                if (rule.damageStackTag() != null && rule.damageStackDivisor() > 0
+                    && rule.damageStackMaximum() > 0 && player.getMaxHealth() > 0.0F) {{
+                    float cappedDamage = Math.min(Math.max(0.0F, damageDealt), player.getMaxHealth());
+                    float oneStackDamage = player.getMaxHealth() / (float)rule.damageStackDivisor();
+                    int stacksToAdd = oneStackDamage <= 0.0F ? 0
+                        : (int)Math.floor(cappedDamage / oneStackDamage);
+                    data.putInt(rule.damageStackTag(), Math.min(rule.damageStackMaximum(),
+                        data.getInt(rule.damageStackTag()) + stacksToAdd));
+                }}
+                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                if (rule.healToFull()) player.setHealth(player.getMaxHealth());
+                if (rule.potionEffect() != null) {{
+                    Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.potionEffect()).orElse(null);
+                    if (effect != null) player.addEffect(new MobEffectInstance(effect, rule.potionDurationTicks()));
+                }}
+                return true;
+            }}
+        }}
+        return false;
+    }}
+
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed hotbar death saves were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.combat;
 
@@ -7638,6 +8084,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import {package}.NeoForgeMod;
 
 public final class CombatDamage {{
@@ -7688,6 +8135,11 @@ public final class CombatDamage {{
         }}
         amount = effects.amount();
         if (HotbarDamageCharge.apply(target, amount)) {{
+            result.markMissed();
+            return result;
+        }}
+        if (target instanceof Player player && target.getHealth() - amount <= 0.0F
+            && HotbarDeathSave.trySave(player, attacker, amount)) {{
             result.markMissed();
             return result;
         }}
@@ -10796,5 +11248,252 @@ mod tests {
         rule.name_prefix_patterns.clear();
         let ordinary = generate_right_click_max_health_java("com.example", "lostinfinity", &[rule]);
         assert!(ordinary.contains("List.of()"));
+    }
+}
+
+
+#[cfg(test)]
+mod hotbar_death_save_regression_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_sabre_and_rapier_hotbar_death_save_hooks() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "lostinfinity:sabre_of_the_pickle_lord".into(),
+                class_name: "ItemPickleSabre".into(),
+                source_text: r#"
+                    class ItemPickleSabre {
+                        protected int getCooldown() { return 20000; }
+                        public boolean playedKilled(ItemStack stack, EntityPlayer player,
+                                Entity attacker, float damageDealt) {
+                            if (!this.showDurabilityBar(stack)) {
+                                stack.getTagCompound().func_74772_a("lastUse", System.currentTimeMillis());
+                                if (!player.world.isRemote) {
+                                    player.func_70691_i(player.func_110138_aP());
+                                    float cappedDamage = Math.min(damageDealt, player.func_110138_aP());
+                                    int stacksToAdd = MathHelper.floor(
+                                        cappedDamage / (player.func_110138_aP() / 20.0F));
+                                    stack.getTagCompound().func_74768_a("PickleStacks",
+                                        Math.min(stack.getTagCompound().func_74762_e("PickleStacks") + stacksToAdd, 20));
+                                }
+                                return false;
+                            }
+                            return true;
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "lostinfinity:rapier_of_revenge".into(),
+                class_name: "ItemRapierOfRevenge".into(),
+                source_text: r#"
+                    class ItemRapierOfRevenge {
+                        protected int getCooldown() { return 33000; }
+                        public boolean playedKilled(ItemStack stack, EntityPlayer player,
+                                Entity attacker, float damageDealt) {
+                            if (!this.showDurabilityBar(stack)) {
+                                stack.getTagCompound().func_74772_a("lastUse", System.currentTimeMillis());
+                                if (!player.world.isRemote) {
+                                    player.func_70691_i(player.func_110138_aP());
+                                    player.addPotionEffect(new PotionEffect(PotionInit.RACING_HEART, 400));
+                                }
+                                return false;
+                            }
+                            return true;
+                        }
+                    }
+                "#.into(),
+            },
+        ];
+        let effects = BTreeMap::from([
+            ("RACING_HEART".to_owned(), "lostinfinity:racing_heart".to_owned())
+        ]);
+        let rules = discover_hotbar_death_save_items(&items, &effects);
+        assert_eq!(rules.len(), 2);
+
+        let sabre = rules.iter().find(|rule| rule.registry_name == "sabre_of_the_pickle_lord").unwrap();
+        assert_eq!(sabre.cooldown_millis, 20_000);
+        assert!(sabre.heal_to_full);
+        assert_eq!(sabre.last_use_tag, "lastUse");
+        assert_eq!(sabre.damage_stack_tag.as_deref(), Some("PickleStacks"));
+        assert_eq!(sabre.damage_stack_divisor, Some(20));
+        assert_eq!(sabre.damage_stack_maximum, Some(20));
+
+        let rapier = rules.iter().find(|rule| rule.registry_name == "rapier_of_revenge").unwrap();
+        assert_eq!(rapier.cooldown_millis, 33_000);
+        assert!(rapier.heal_to_full);
+        assert_eq!(rapier.potion_effect_registry_name.as_deref(),
+            Some("lostinfinity:racing_heart"));
+        assert_eq!(rapier.potion_duration_ticks, Some(400));
+
+        let java = generate_hotbar_death_save_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("PickleStacks"));
+        assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+        assert!(java.contains("rule.potionDurationTicks()"));
+        assert!(java.contains("33000L"));
+        assert!(generate_combat_damage_java("com.example", "lostinfinity")
+            .contains("HotbarDeathSave.trySave(player, attacker, amount)"));
+    }
+
+    #[test]
+    fn discovers_forbidden_blade_two_mode_area_health_rules() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:blade_of_the_forbidden".into(),
+            class_name: "ItemBladeOfTheForbidden".into(),
+            source_text: r#"
+                class ItemBladeOfTheForbidden implements IModeSelect {
+                    public boolean func_77644_a(ItemStack stack, EntityLivingBase target,
+                            EntityLivingBase attacker) {
+                        if (!stack.func_77942_o()) stack.func_77982_d(new NBTTagCompound());
+                        World world = attacker.field_70170_p;
+                        int attack_style = stack.func_77978_p().func_74762_e("swordtype_data");
+                        if (attack_style == 0) {
+                            float lowestHP = attacker.func_110143_aJ();
+                            for (EntityLivingBase near_pl : world.func_72872_a(
+                                    EntityLivingBase.class,
+                                    attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
+                                if (!near_pl.field_70128_L
+                                        && near_pl.func_110143_aJ() < lowestHP) {
+                                    lowestHP = near_pl.func_110143_aJ();
+                                }
+                            }
+                            for (EntityLivingBase near_pl : world.func_72872_a(
+                                    EntityLivingBase.class,
+                                    attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
+                                if (!near_pl.func_110124_au().equals(attacker.func_110124_au())) {
+                                    near_pl.func_70606_j(lowestHP);
+                                }
+                            }
+                        } else {
+                            for (EntityLivingBase near_pl : world.func_72872_a(
+                                    EntityLivingBase.class,
+                                    attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
+                                if (!near_pl.func_110124_au().equals(attacker.func_110124_au())) {
+                                    int healthLossMulti = MathHelper.func_76141_d(
+                                        100.0F - 100.0F * (near_pl.func_110143_aJ()
+                                            / near_pl.func_110138_aP()) / 5.0F);
+                                    IMaxAttack.dealMaxHealth(attacker, near_pl, 10,
+                                        (float)healthLossMulti);
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                    public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                        if (!stack.func_77942_o()) stack.func_77982_d(new NBTTagCompound());
+                        int attack_style = stack.func_77978_p().func_74762_e("swordtype_data");
+                        if (attack_style == 0) {
+                            stack.func_77978_p().func_74768_a("swordtype_data", 1);
+                        } else {
+                            stack.func_77978_p().func_74768_a("swordtype_data", 0);
+                        }
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_forbidden_blade_area_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "blade_of_the_forbidden");
+        assert_eq!(rule.mode_tag, "swordtype_data");
+        assert_eq!([rule.radius_x, rule.radius_y, rule.radius_z], [25.0, 15.0, 25.0]);
+        assert_eq!(rule.max_health_divisor, 10);
+        assert_eq!(rule.missing_health_base, 100.0);
+        assert_eq!(rule.missing_health_coefficient, 100.0);
+        assert_eq!(rule.missing_health_divisor, 5.0);
+
+        let java = generate_forbidden_blade_area_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("attacker.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
+        assert!(java.contains("candidate.setHealth(lowestHealth)"));
+        assert!(java.contains("Math.floor(rule.missingHealthBase()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(attacker, candidate, rule.damageDivisor(), multiplier)"));
+    }
+
+    #[test]
+    fn discovers_sniper_selection_mode_key_and_five_tick_cycle() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:sniper_of_selection".into(),
+            class_name: "ItemSniperOfSelection".into(),
+            source_text: r#"
+                class ItemSniperOfSelection implements IHeldTick, IModeSelect {
+                    static Pattern pattern_ah = Pattern.compile("[a-h]");
+                    static Pattern pattern_io = Pattern.compile("[i-o]");
+                    static Pattern pattern_pz = Pattern.compile("[p-z]");
+                    static Pattern pattern_09 = Pattern.compile("[0-9]");
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target,
+                            EntityLivingBase attacker) {
+                        String hit_name = target.getName().toLowerCase();
+                        if (!hit_name.isEmpty()
+                                && this.regexMatch(stack.getTagCompound().getInteger("characters_data"),
+                                    hit_name.substring(0, 1))) {
+                            IMaxAttack.dealMaxHealth(attacker, target, 2, 3.0F);
+                        }
+                        return true;
+                    }
+                    private boolean regexMatch(int selection, String ch) {
+                        switch (selection) {
+                            case 0: return pattern_ah.matcher(ch).matches();
+                            case 1: return pattern_io.matcher(ch).matches();
+                            case 2: return pattern_pz.matcher(ch).matches();
+                            case 3: return pattern_09.matcher(ch).matches();
+                            default: return false;
+                        }
+                    }
+                    public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                        if (stack.hasTagCompound()
+                                && player.ticksExisted % 5 == 0
+                                && stack.getTagCompound().getBoolean("cycling_style")) {
+                            int data = stack.getTagCompound().getInteger("characters_data");
+                            if (data < 3) ++data; else data = 0;
+                            stack.getTagCompound().setInteger("characters_data", data);
+                        }
+                    }
+                    public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                        if (!stack.hasTagCompound()) {
+                            stack.setTagCompound(new NBTTagCompound());
+                            stack.getTagCompound().setBoolean("cycling_style", true);
+                            stack.getTagCompound().setInteger("characters_data", 0);
+                        } else {
+                            stack.getTagCompound().setBoolean("cycling_style",
+                                !stack.getTagCompound().getBoolean("cycling_style"));
+                        }
+                    }
+                }
+            "#.into(),
+        };
+        let rules = discover_name_selection_items(&[item]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "sniper_of_selection");
+        assert_eq!(rules[0].group_tag, "characters_data");
+        assert_eq!(rules[0].cycling_tag, "cycling_style");
+        assert_eq!(rules[0].cycle_interval_ticks, 5);
+        assert_eq!(rules[0].damage_divisor, 2);
+        assert!((rules[0].damage_multiplier - 3.0).abs() < 0.0001);
+        assert_eq!(rules[0].group_patterns, vec![
+            "[a-h]".to_owned(), "[i-o]".to_owned(), "[p-z]".to_owned(), "[0-9]".to_owned()
+        ]);
+    }
+
+    #[test]
+    fn name_selection_generator_cycles_groups_only_while_toggled() {
+        let rule = NativeNameSelectionRule {
+            registry_name: "sniper_of_selection".into(),
+            group_tag: "characters_data".into(),
+            cycling_tag: "cycling_style".into(),
+            cycle_interval_ticks: 5,
+            damage_divisor: 2,
+            damage_multiplier: 3.0,
+            group_patterns: vec![
+                "[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()
+            ],
+        };
+        let java = generate_name_selection_ability_java("com.example", "lostinfinity", &[rule]);
+        assert!(java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(java.contains("player.isShiftKeyDown()"));
+        assert!(java.contains("ServerTickEvent.Post"));
+        assert!(java.contains("player.tickCount % rule.interval()"));
+        assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1"));
+        assert!(java.contains("new CustomModelData(selected)"));
     }
 }
