@@ -13675,6 +13675,7 @@ mod tests {
             required_stack_boolean_tag: None,
             mode_toggle_tag: None,
             lifesteal_on_hit: false,
+            cooldown_true_damage: None,
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
