@@ -300,6 +300,9 @@ pub struct NativeRightClickMaxHealthRule {
     pub name_prefix_group_tag: Option<String>,
     #[serde(default)]
     pub name_prefix_patterns: Vec<String>,
+    /// Number of MultiLife death counters removed by a qualifying selection hit.
+    #[serde(default)]
+    pub target_lives_to_remove: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2585,6 +2588,12 @@ fn source_right_click_max_health_rule(
             .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
     }).unwrap_or(0);
     let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+    let lives_pattern = Regex::new(r"(?is)\btakeawayNumLives\s*\(\s*(\d+)\s*\)").ok()?;
+    let target_lives_to_remove = [use_body.as_str(), damage_source].into_iter()
+        .find_map(|body| lives_pattern.captures_iter(body).last()
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=100).contains(value)));
     let (tooltip_percent, health_conditions) =
         source_tooltip_max_health_attack_profile(&source)
             .unwrap_or((0.0, NativeMaxHealthAttackHealthConditions::default()));
@@ -2619,6 +2628,7 @@ fn source_right_click_max_health_rule(
         apply_effect_level_from_multiplier: effect_level_profile.is_some(),
         name_prefix_group_tag: None,
         name_prefix_patterns: Vec::new(),
+        target_lives_to_remove,
     })
 }
 
@@ -2812,8 +2822,21 @@ pub fn discover_compiled_sniper_selection_items_with_classes(
                 .map(str::to_owned)
         });
         let has_life_target = calls.contains("takeawayNumLives");
+        let life_call = instructions.iter().enumerate().find(|(_, instruction)| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                || instruction.operands.len() < 2 { return false; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, descriptor)| {
+                name == "takeawayNumLives" && descriptor.contains('I')
+            })
+        });
+        let target_lives_to_remove = life_call.and_then(|(index, _)| {
+            instructions[..index].iter().rev().take(8)
+                .find_map(|instruction| compiled_attack_integer(&class, instruction))
+        }).and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=100).contains(value));
         if !(has_selection_trace && has_regex_filter && has_max_health_damage && has_life_target
-            && group_tag.is_some()) {
+            && group_tag.is_some() && target_lives_to_remove.is_some()) {
             continue;
         }
 
@@ -2896,6 +2919,7 @@ pub fn discover_compiled_sniper_selection_items_with_classes(
             apply_effect_level_from_multiplier: false,
             name_prefix_group_tag: group_tag,
             name_prefix_patterns: patterns,
+            target_lives_to_remove,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -3011,6 +3035,7 @@ fn source_right_click_block_area_rule(
         apply_effect_level_from_multiplier: false,
         name_prefix_group_tag: None,
         name_prefix_patterns: Vec::new(),
+        target_lives_to_remove: None,
     })
 }
 
@@ -5809,7 +5834,7 @@ pub fn generate_right_click_max_health_java(
         let name_prefix_patterns = rule.name_prefix_patterns.iter()
             .map(|value| java_string_literal(value)).collect::<Vec<_>>().join(", ");
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\"), {}, {}, {}, {}, {}, {}, {}D, {}, \"{}\", {}, {}, {}D, {}, {}, {}, {}D, {}, {}, {}, {}, {}, {}, {}, List.of({}), {})",
             rule.registry_name.replace('"', "").replace('\\', ""),
             rule.divisor, java_float_literal(rule.damage_multiplier),
             nullable_float(condition.attacker_health_min_fraction),
@@ -5826,7 +5851,8 @@ pub fn generate_right_click_max_health_java(
             rule.apply_effect_level_from_multiplier,
             rule.require_bar_hidden,
             name_prefix_group_tag,
-            name_prefix_patterns
+            name_prefix_patterns,
+            rule.target_lives_to_remove.unwrap_or(0)
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -5868,7 +5894,8 @@ public final class RightClickMaxHealth {{
         boolean requireNotSneaking, boolean requireBlockTarget, double areaRadius,
         String targetEffect, int effectLevelOffset, int effectBaseLevel,
         int applyTargetEffectDuration, boolean applyEffectLevelFromMultiplier,
-        boolean requireBarHidden, String namePrefixGroupTag, List<String> namePrefixPatterns) {{}}
+        boolean requireBarHidden, String namePrefixGroupTag, List<String> namePrefixPatterns,
+        int targetLivesToRemove) {{}}
 
     private RightClickMaxHealth() {{}}
 
@@ -5991,7 +6018,15 @@ public final class RightClickMaxHealth {{
                     if (selectedGroup < 0 || selectedGroup >= rule.namePrefixPatterns().size()
                         || targetName.isEmpty()
                         || !targetName.substring(0, 1).matches(rule.namePrefixPatterns().get(selectedGroup))) continue;
-                    CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), rule.multiplier());
+                    DamageResult selectionHit = CombatDamage.dealMaxHealthDamage(
+                        player, target, rule.divisor(), rule.multiplier()
+                    );
+                    if (selectionHit.didSuccessfulHit() && rule.targetLivesToRemove() > 0) {
+                        var lifeData = target.getPersistentData();
+                        long used = Math.max(0, lifeData.getInt("modport_lives_used"));
+                        long nextUsed = Math.min(Integer.MAX_VALUE, used + rule.targetLivesToRemove());
+                        lifeData.putInt("modport_lives_used", (int)nextUsed);
+                    }
                     continue;
                 }}
                 if (rule.targetEffect() != null) {{
@@ -10394,6 +10429,7 @@ mod tests {
             apply_effect_level_from_multiplier: false,
             name_prefix_group_tag: None,
             name_prefix_patterns: Vec::new(),
+            target_lives_to_remove: None,
         }];
         let java = generate_right_click_max_health_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
@@ -11220,6 +11256,7 @@ mod tests {
         assert_eq!(rule.name_prefix_patterns, vec![
             "[a-h]".to_owned(), "[i-o]".to_owned(), "[p-z]".to_owned(), "[0-9]".to_owned()
         ]);
+        assert_eq!(rule.target_lives_to_remove, Some(4));
     }
 
     #[test]
@@ -11247,6 +11284,7 @@ mod tests {
             apply_effect_level_from_multiplier: false,
             name_prefix_group_tag: Some("characters_data".to_owned()),
             name_prefix_patterns: vec!["[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()],
+            target_lives_to_remove: Some(4),
         };
         let java = generate_right_click_max_health_java("com.example", "lostinfinity", &[rule.clone()]);
         assert!(java.contains("selectionData.getInt(rule.namePrefixGroupTag())"));
