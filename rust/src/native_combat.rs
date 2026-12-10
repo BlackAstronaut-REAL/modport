@@ -1984,9 +1984,9 @@ fn source_cooldown_gated_true_damage_branch(
     methods: &[(String, String)],
 ) -> Option<NativeCooldownTrueDamageBranch> {
     let (multiplier, _) = source_true_damage_max_health_parameters(hit_body)?;
-    let if_pattern = Regex::new(r"(?is)\\bif\\s*\\(").ok()?;
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
     let method_pattern = Regex::new(
-        r"(?is)(?:this\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?;
 
     for if_match in if_pattern.find_iter(hit_body) {
@@ -2028,10 +2028,10 @@ fn source_cooldown_gated_true_damage_branch(
             None
         };
 
-        let true_damage_in_then = Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(")
+        let true_damage_in_then = Regex::new(r"(?is)\bdealTrueDamage\s*\(")
             .ok()?.is_match(&then_body);
         let true_damage_in_else = else_body.as_ref().is_some_and(|body| {
-            Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(")
+            Regex::new(r"(?is)\bdealTrueDamage\s*\(")
                 .is_ok_and(|pattern| pattern.is_match(body))
         });
         if !((true_damage_in_then && !negated) || (true_damage_in_else && negated)) {
@@ -2039,19 +2039,19 @@ fn source_cooldown_gated_true_damage_branch(
         }
 
         let last_use_tag = Regex::new(
-            r#"(?is)(?:getLong|func_74763_f)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+            r#"(?is)(?:getLong|func_74763_f)\s*\(\s*"([^"]+)"\s*\)"#
         ).ok()?.captures(gate_body)
             .and_then(|capture| capture.get(1))
             .map(|value| value.as_str().to_owned())?;
         let cooldown_divisor = Regex::new(
-            r"(?is)\\bgetCooldown\\s*\\(\\s*\\)\\s*/\\s*(\\d+)"
+            r"(?is)\bgetCooldown\s*\(\s*\)\s*/\s*(\d+)"
         ).ok()?.captures(gate_body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .filter(|value| *value > 0)?;
         let cooldown_body = methods.iter().find(|(name, _)| name == "getCooldown")
             .map(|(_, body)| body.as_str())?;
-        let cooldown_millis = Regex::new(r"(?is)\\breturn\\s+(\\d+)\\s*;").ok()?
+        let cooldown_millis = Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
             .captures(cooldown_body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())?;
