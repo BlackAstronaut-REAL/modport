@@ -129,6 +129,39 @@ pub fn write(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, Pat
         }
     }
 
+    // Crystal dimension ores (ChunkProviderOreSpawn5.generateCrystalOres): veins replace crystal stone only.
+    let mut crystal_rules: Vec<Rule> = Vec::new();
+    let crystal_stone = blocks.get("CrystalStone").cloned();
+    if let (Some(path), Some(_)) = (java_files.get("ChunkProviderOreSpawn5"), crystal_stone.as_ref()) {
+        if let Ok(text) = fs::read_to_string(path) {
+            if let Some(start) = text.find("public void generateCrystalOres(") {
+                let body = &text[start..];
+                let vein = Regex::new(r"(?s)patchy = (\d+) \+ random\.nextInt\((\d+)\);(.*?)this\.generateOre\([^;]*?chunk, ([\w.]+), (\d+), OreSpawnMain\.CrystalStone\)")?;
+                let cond = Regex::new(r"randPosY ([<>]) (\d+)")?;
+                let case_re = Regex::new(r"case \d+:\s*b = OreSpawnMain\.(\w+);")?;
+                for c in vein.captures_iter(body) {
+                    let (Ok(base), Ok(spread), Ok(size)) = (c[1].parse::<i64>(), c[2].parse::<i64>(), c[5].parse::<i64>()) else { continue };
+                    let (mut ymin, mut ymax) = (0, 127);
+                    if let Some(k) = cond.captures(&c[3]) {
+                        let n: i64 = k[2].parse().unwrap_or(0);
+                        if &k[1] == "<" { ymax = n - 1 } else { ymin = n + 1 }
+                    }
+                    let chosen = c[4].trim_start_matches("OreSpawnMain.").to_owned();
+                    let names: Vec<String> = if chosen == "b" {
+                        case_re.captures_iter(&c[3]).map(|k| k[1].to_owned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+                    } else { vec![chosen] };
+                    let share = names.len().max(1) as f64;
+                    // One chunk in 20 adds 30 more attempts to the first (spawn block) group.
+                    let bonus = if c[4].trim() == "b" { 1.5 } else { 0.0 };
+                    for field in names {
+                        let Some(block) = blocks.get(&field) else { continue };
+                        let (lo, hi) = counts(base as f64 + bonus, (spread - 1) as f64, ymin, ymax);
+                        crystal_rules.push(Rule { name: format!("crystal_{}", field.to_ascii_lowercase()), block: block.clone(), size, min_count: lo / share, max_count: hi / share, ymin, ymax, nether: false });
+                    }
+                }
+            }
+        }
+    }
     let data = output_root.join("src/main/resources/data").join(mod_id);
     let (feature_dir, placed_dir, modifier_dir) = (data.join("worldgen/configured_feature"), data.join("worldgen/placed_feature"), data.join("neoforge/biome_modifier"));
     for dir in [&feature_dir, &placed_dir, &modifier_dir] { fs::create_dir_all(dir)?; }
@@ -142,13 +175,15 @@ pub fn write(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, Pat
         ("overworld", &surface_rules, 1.0, json!("#minecraft:is_overworld")),
         ("nether", &nether_rules, 1.0, json!("#minecraft:is_nether")),
         ("dimensions", &surface_rules, 1.0, json!(dim_biomes)),
+        ("crystal", &crystal_rules, 1.0, json!(if data.join("worldgen/biome/dim_crystal.json").exists() { vec![format!("{mod_id}:dim_crystal")] } else { vec![] })),
     ];
     for (scope, rules, multiplier, biomes) in scopes {
         if rules.is_empty() || biomes == json!([]) { continue; }
         let mut features = Vec::new();
         for rule in rules {
             let id = format!("legacy_ore_{scope}_{}", rule.name.to_ascii_lowercase());
-            let target = if rule.nether { json!({"predicate_type": "minecraft:tag_match", "tag": "minecraft:base_stone_nether"}) }
+            let target = if rule.name.starts_with("crystal_") { json!({"predicate_type": "minecraft:block_match", "block": crystal_stone.clone().unwrap_or_default()}) }
+                else if rule.nether { json!({"predicate_type": "minecraft:tag_match", "tag": "minecraft:base_stone_nether"}) }
                 else { json!({"predicate_type": "minecraft:tag_match", "tag": "minecraft:stone_ore_replaceables"}) };
             fs::write(feature_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
                 "type": "minecraft:ore",
@@ -164,6 +199,62 @@ pub fn write(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, Pat
         fs::write(modifier_dir.join(format!("legacy_ores_{scope}.json")), serde_json::to_string_pretty(&json!({
             "type": "neoforge:add_features", "biomes": biomes, "features": features, "step": "underground_ores"
         }))?)?;
+    }
+    if data.join("worldgen/biome/dim_crystal.json").exists() {
+        if let Some(stone) = &crystal_stone {
+            // Tourmaline / tiger's eye: rare chunks with a bundle of diagonal crystal columns (approximated as one vein).
+            let mut vein_features = Vec::new();
+            for (name, field, size, chance, lo, hi) in [("pink_tourmaline", "CrystalCrystal", 32, 30, 30, 34), ("tigers_eye", "TigersEye", 8, 30, 5, 9)] {
+                let Some(block) = blocks.get(field) else { continue };
+                let id = format!("legacy_crystal_{name}");
+                fs::write(feature_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
+                    "type": "minecraft:ore",
+                    "config": {"size": size, "discard_chance_on_air_exposure": 0.0,
+                        "targets": [{"target": {"predicate_type": "minecraft:block_match", "block": stone}, "state": {"Name": block}}]}
+                }))?)?;
+                fs::write(placed_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
+                    "feature": format!("{mod_id}:{id}"), "placement": [
+                        {"type": "minecraft:rarity_filter", "chance": chance}, {"type": "minecraft:in_square"},
+                        {"type": "minecraft:height_range", "height": {"type": "minecraft:uniform", "min_inclusive": {"absolute": lo}, "max_inclusive": {"absolute": hi}}},
+                        {"type": "minecraft:biome"}]
+                }))?)?;
+                vein_features.push(format!("{mod_id}:{id}"));
+                written += 1;
+            }
+            if !vein_features.is_empty() {
+                fs::write(modifier_dir.join("legacy_crystal_veins.json"), serde_json::to_string_pretty(&json!({
+                    "type": "neoforge:add_features", "biomes": [format!("{mod_id}:dim_crystal")], "features": vein_features, "step": "underground_ores"
+                }))?)?;
+            }
+        }
+        // Rice (1 chunk in 10) and quinoa (1 in 20): five plants on crystal grass.
+        if let Some(grass) = blocks.get("CrystalGrass") {
+            let mut crop_features = Vec::new();
+            for (name, field, chance) in [("rice", "MyRicePlant", 10), ("quinoa", "MyQuinoaPlant1", 20)] {
+                let Some(block) = blocks.get(field) else { continue };
+                let id = format!("legacy_crystal_{name}");
+                fs::write(feature_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
+                    "type": "minecraft:random_patch",
+                    "config": {"tries": 5, "xz_spread": 7, "y_spread": 3, "feature": {
+                        "feature": {"type": "minecraft:simple_block", "config": {"to_place": {"type": "minecraft:simple_state_provider", "state": {"Name": block}}}},
+                        "placement": [{"type": "minecraft:block_predicate_filter", "predicate": {"type": "minecraft:all_of", "predicates": [
+                            {"type": "minecraft:matching_blocks", "blocks": "minecraft:air"},
+                            {"type": "minecraft:matching_blocks", "offset": [0, -1, 0], "blocks": grass}]}}]}}
+                }))?)?;
+                fs::write(placed_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
+                    "feature": format!("{mod_id}:{id}"), "placement": [
+                        {"type": "minecraft:rarity_filter", "chance": chance}, {"type": "minecraft:in_square"},
+                        {"type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG"}, {"type": "minecraft:biome"}]
+                }))?)?;
+                crop_features.push(format!("{mod_id}:{id}"));
+                written += 1;
+            }
+            if !crop_features.is_empty() {
+                fs::write(modifier_dir.join("legacy_crystal_crops.json"), serde_json::to_string_pretty(&json!({
+                    "type": "neoforge:add_features", "biomes": [format!("{mod_id}:dim_crystal")], "features": crop_features, "step": "vegetal_decoration"
+                }))?)?;
+            }
+        }
     }
     // Extreme runs the generator three times per chunk.
     if let Some(extreme) = data.join("worldgen/biome/dim_extreme.json").exists().then(|| format!("{mod_id}:dim_extreme")) {
