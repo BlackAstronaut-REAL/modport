@@ -127,6 +127,13 @@ pub struct NativeMaxHealthAttackHealthConditions {
     pub target_health_max_fraction: Option<f32>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeCooldownTrueDamageBranch {
+    pub last_use_tag: String,
+    pub window_millis: u32,
+    pub multiplier: f32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeMaxHealthAttackItemRule {
     pub registry_name: String,
@@ -154,6 +161,8 @@ pub struct NativeMaxHealthAttackItemRule {
     /// Heal by the recovered max-health damage amount after a successful hit.
     #[serde(default)]
     pub lifesteal_on_hit: bool,
+    #[serde(default)]
+    pub cooldown_true_damage: Option<NativeCooldownTrueDamageBranch>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -1966,6 +1975,94 @@ fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<Stri
             }
         }
         return Some((multiplier, classes));
+    }
+    None
+}
+
+fn source_cooldown_gated_true_damage_branch(
+    hit_body: &str,
+    methods: &[(String, String)],
+) -> Option<NativeCooldownTrueDamageBranch> {
+    let (multiplier, _) = source_true_damage_max_health_parameters(hit_body)?;
+    let if_pattern = Regex::new(r"(?is)\\bif\\s*\\(").ok()?;
+    let method_pattern = Regex::new(
+        r"(?is)(?:this\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\("
+    ).ok()?;
+
+    for if_match in if_pattern.find_iter(hit_body) {
+        let condition_open = if_match.end().checked_sub(1)?;
+        let (condition, after_condition) =
+            crate::source::java::extract_balanced(hit_body, condition_open, '(', ')').ok()?;
+
+        let mut gate_offset = None;
+        let mut gate_body = None;
+        for capture in method_pattern.captures_iter(&condition) {
+            let Some(method_name) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            let Some((_, body)) = methods.iter().find(|(name, body)| {
+                name == method_name
+                    && body.contains("currentTimeMillis")
+                    && (body.contains("getLong") || body.contains("func_74763_f"))
+                    && body.contains("getCooldown")
+            }) else { continue; };
+            gate_offset = capture.get(0).map(|value| value.start());
+            gate_body = Some(body.as_str());
+            break;
+        }
+        let (Some(gate_offset), Some(gate_body)) = (gate_offset, gate_body) else { continue; };
+
+        let negated = condition[..gate_offset].trim_end().ends_with('!');
+        let Some(body_offset) = hit_body[after_condition..].find(|ch: char| !ch.is_whitespace())
+            .map(|offset| after_condition + offset) else { continue; };
+        if hit_body[body_offset..].chars().next() != Some('{') { continue; }
+        let (then_body, after_then) =
+            crate::source::java::extract_balanced(hit_body, body_offset, '{', '}').ok()?;
+        let rest = &hit_body[after_then..];
+        let rest_trimmed = rest.trim_start();
+        let else_body = if rest_trimmed.starts_with("else") {
+            let else_offset = after_then + (rest.len() - rest_trimmed.len()) + "else".len();
+            let Some(brace_offset) = hit_body[else_offset..].find(|ch: char| !ch.is_whitespace())
+                .map(|offset| else_offset + offset) else { continue; };
+            if hit_body[brace_offset..].chars().next() != Some('{') { continue; }
+            Some(crate::source::java::extract_balanced(hit_body, brace_offset, '{', '}').ok()?.0)
+        } else {
+            None
+        };
+
+        let true_damage_in_then = Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(")
+            .ok()?.is_match(&then_body);
+        let true_damage_in_else = else_body.as_ref().is_some_and(|body| {
+            Regex::new(r"(?is)\\bdealTrueDamage\\s*\\(")
+                .is_ok_and(|pattern| pattern.is_match(body))
+        });
+        if !((true_damage_in_then && !negated) || (true_damage_in_else && negated)) {
+            continue;
+        }
+
+        let last_use_tag = Regex::new(
+            r#"(?is)(?:getLong|func_74763_f)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        ).ok()?.captures(gate_body)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())?;
+        let cooldown_divisor = Regex::new(
+            r"(?is)\\bgetCooldown\\s*\\(\\s*\\)\\s*/\\s*(\\d+)"
+        ).ok()?.captures(gate_body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0)?;
+        let cooldown_body = methods.iter().find(|(name, _)| name == "getCooldown")
+            .map(|(_, body)| body.as_str())?;
+        let cooldown_millis = Regex::new(r"(?is)\\breturn\\s+(\\d+)\\s*;").ok()?
+            .captures(cooldown_body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())?;
+        let window_millis = cooldown_millis.checked_div(cooldown_divisor)
+            .filter(|value| (1..=300_000).contains(value))?;
+
+        return Some(NativeCooldownTrueDamageBranch {
+            last_use_tag,
+            window_millis,
+            multiplier,
+        });
     }
     None
 }
@@ -4367,8 +4464,10 @@ pub fn discover_max_health_attack_items(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant_source);
-        let hit_hooks = source_method_bodies(&source).into_iter()
+        let source_methods = source_method_bodies(&source);
+        let hit_hooks = source_methods.iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
+            .cloned()
             .collect::<Vec<_>>();
         if let Some((_, player_only)) = hit_hooks.iter()
             .find_map(|(_, body)| source_health_exchange_parameters(body).map(|player_only| (body, player_only))) {
@@ -4386,6 +4485,7 @@ pub fn discover_max_health_attack_items(
                 required_stack_boolean_tag: None,
                 mode_toggle_tag: None,
                 lifesteal_on_hit: false,
+                cooldown_true_damage: None,
             });
             continue;
         }
@@ -4399,6 +4499,9 @@ pub fn discover_max_health_attack_items(
         let required_stack_boolean_tag = source_hit_hook.as_ref()
             .and_then(|(_, body)| source_stack_boolean_tag(&source, body));
         let mode_toggle_tag = source_mode_toggle_tag(&source);
+        let cooldown_true_damage = source_hit_hook.as_ref().and_then(|(_, body)| {
+            source_cooldown_gated_true_damage_branch(body, &source_methods)
+        });
         let source_parameters = source_hit_hook.as_ref().map(|(parameters, _)| *parameters);
         let source_divisor = source_parameters.map(|(divisor, _)| divisor);
         let mut post_hit_effects = source_hit_hook.as_ref()
@@ -4439,6 +4542,7 @@ pub fn discover_max_health_attack_items(
             lifesteal_on_hit: source_hit_hook.as_ref().is_some_and(|(_, body)| {
                 source_max_health_attack_has_lifesteal(body)
             }),
+            cooldown_true_damage,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -6731,7 +6835,7 @@ pub fn generate_melee_max_health_ability_java(
         let nullable_float = |value: Option<f32>| value.map(java_float_literal)
             .unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}))",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}F, {}, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}), {}, {}L, {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             rule.divisor,
@@ -6745,7 +6849,13 @@ pub fn generate_melee_max_health_ability_java(
             nullable_float(condition.target_health_min_fraction),
             nullable_float(condition.target_health_max_fraction),
             rule.lifesteal_on_hit,
-            effects
+            effects,
+            rule.cooldown_true_damage.as_ref()
+                .map(|branch| java_string_literal(&branch.last_use_tag))
+                .unwrap_or_else(|| java_string_literal("")),
+            rule.cooldown_true_damage.as_ref().map(|branch| branch.window_millis).unwrap_or(0),
+            rule.cooldown_true_damage.as_ref().map(|branch| java_float_literal(branch.multiplier))
+                .unwrap_or_else(|| "0.0F".to_owned())
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -6781,7 +6891,8 @@ public final class MeleeMaxHealthAbility {{
         boolean healthExchange, boolean exchangePlayersOnly, String requiredStackBooleanTag,
         boolean targetEffectCountMultiplier, Float attackerMin, Float attackerMax,
         Float targetMin, Float targetMax, boolean lifestealOnHit,
-        List<PostEffect> postHitEffects) {{}}
+        List<PostEffect> postHitEffects, String cooldownTrueDamageLastUseTag,
+        long cooldownTrueDamageWindowMillis, float cooldownTrueDamageMultiplier) {{}}
 
     private MeleeMaxHealthAbility() {{}}
 
@@ -6817,6 +6928,18 @@ public final class MeleeMaxHealthAbility {{
             if (!data.getBoolean(rule.requiredStackBooleanTag())) return;
         }}
         if (!passesHealthConditions(rule, attacker, target)) return;
+
+        if (rule.cooldownTrueDamageWindowMillis() > 0L) {{
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            long lastUse = data.getLong(rule.cooldownTrueDamageLastUseTag());
+            long elapsedSinceUse = System.currentTimeMillis() - lastUse;
+            if (lastUse > 0L && elapsedSinceUse >= 0L
+                && elapsedSinceUse <= rule.cooldownTrueDamageWindowMillis()) {{
+                CombatDamage.dealTrueDamage(attacker, target,
+                    target.getMaxHealth() * rule.cooldownTrueDamageMultiplier());
+                return;
+            }}
+        }}
 
         if (rule.healthExchange()) {{
             if (rule.exchangePlayersOnly() && !(target instanceof Player)) return;
@@ -10554,6 +10677,7 @@ mod tests {
             required_stack_boolean_tag: Some("bane_mode".into()),
             mode_toggle_tag: Some("bane_mode".into()),
             lifesteal_on_hit: false,
+            cooldown_true_damage: None,
         };
         let java = generate_item_mode_toggle_java("com.example", "example", &[rule.clone()]);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
@@ -10820,6 +10944,7 @@ mod tests {
                 required_stack_boolean_tag: None,
                 mode_toggle_tag: None,
                 lifesteal_on_hit: false,
+                cooldown_true_damage: None,
             },
             NativeMaxHealthAttackItemRule {
                 registry_name: "cane_of_venoms".into(),
@@ -10834,6 +10959,7 @@ mod tests {
                 required_stack_boolean_tag: Some("bane_mode".into()),
                 lifesteal_on_hit: false,
                 mode_toggle_tag: Some("bane_mode".into()),
+                cooldown_true_damage: None,
             },
         ];
         let java = generate_melee_max_health_ability_java("com.example", "example", &rules);
@@ -10848,6 +10974,44 @@ mod tests {
         assert!(java.contains("cane_of_venoms"));
     }
 
+
+    #[test]
+    fn discovers_rapier_of_revenge_cooldown_gated_true_damage_branch() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:rapier_of_revenge".into(),
+            class_name: "ItemRapierOfRevenge".into(),
+            source_text: r#"
+                class ItemRapierOfRevenge {
+                    boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                        if (!this.isRevengeMode(attacker.getMainHandItem())) {
+                            IMaxAttack.dealMaxHealth(attacker, target, 5, 4.0F);
+                        } else {
+                            IMaxAttack.dealTrueDamage(attacker, target, target.getMaxHealth() * 0.8F);
+                        }
+                        return true;
+                    }
+                    boolean isRevengeMode(ItemStack stack) {
+                        long lastUse = stack.getTagCompound().getLong("lastUse");
+                        long maxDelay = (long)(this.getCooldown() / 3);
+                        return System.currentTimeMillis() - lastUse <= maxDelay;
+                    }
+                    protected int getCooldown() { return 33000; }
+                }
+            "#.into(),
+        };
+        let rules = discover_max_health_attack_items(&[item], &BTreeMap::new(), &[]);
+        assert_eq!(rules.len(), 1);
+        let branch = rules[0].cooldown_true_damage.as_ref().unwrap();
+        assert_eq!(branch.last_use_tag, "lastUse");
+        assert_eq!(branch.window_millis, 11_000);
+        assert!((branch.multiplier - 0.8).abs() < 0.0001);
+
+        let java = generate_melee_max_health_ability_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("rule.cooldownTrueDamageWindowMillis() > 0L"));
+        assert!(java.contains("System.currentTimeMillis() - lastUse"));
+        assert!(java.contains("target.getMaxHealth() * rule.cooldownTrueDamageMultiplier()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
+    }
 
     #[test]
     fn discovers_cane_of_venoms_right_click_mode_and_potion_damage() {
