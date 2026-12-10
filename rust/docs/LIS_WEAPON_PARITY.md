@@ -58,6 +58,7 @@ These names are present in the Lost Infinity language fixture, but the current a
 - `94fcbe1` — fixed Forgefire Pickaxe identity and added melee potion abilities
 - `84cc4c7`, `5b3bd4e` — recovered Solar Spear effect consumption and Hyper Knuckle lifesteal rules
 - `d2d296d`, `1b3ba47`, `e56941a`, `811a9f1` — added projectile impact, volley, return, area, and piercing behavior coverage
+- `6e4077` — fixed projectile profile metadata declarations and compiled launcher defaults
 
 ## Completion rule
 
