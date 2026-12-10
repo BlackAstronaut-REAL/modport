@@ -12658,5 +12658,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("player.tickCount % rule.interval()"));
         assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1"));
         assert!(java.contains("new CustomModelData(selected)"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_3\")"));
+        assert!(java.contains("SoundSource.MASTER"));
+        assert!(java.contains("cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange()"));
     }
 }
