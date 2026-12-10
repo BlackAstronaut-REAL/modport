@@ -182,6 +182,15 @@ pub struct NativeMeleeTrueDamageRule {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NativeSelectionSoundCue {
+    pub registry_name: String,
+    pub category: String,
+    pub volume: f32,
+    pub pitch_base: f32,
+    pub pitch_random_range: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeNameSelectionRule {
     pub registry_name: String,
     pub group_tag: String,
@@ -190,6 +199,8 @@ pub struct NativeNameSelectionRule {
     pub damage_divisor: u32,
     pub damage_multiplier: f32,
     pub group_patterns: Vec<String>,
+    #[serde(default)]
+    pub cycle_sound: Option<NativeSelectionSoundCue>,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -4273,6 +4284,25 @@ pub fn discover_hotbar_death_save_items(
     rules
 }
 
+fn source_selection_sound_profile(
+    body: &str,
+    default_category: &str,
+) -> Option<NativeSelectionSoundCue> {
+    let pattern = Regex::new(
+        r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:SoundCategory\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?(?:\s*\+\s*[^,;]*?nextFloat\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?)?"
+    ).ok()?;
+    let capture = pattern.captures(body)?;
+    Some(NativeSelectionSoundCue {
+        registry_name: capture.get(1)?.as_str().to_ascii_lowercase(),
+        category: capture.get(2).map(|value| value.as_str().to_owned())
+            .unwrap_or_else(|| default_category.to_owned()),
+        volume: capture.get(3)?.as_str().parse::<f32>().ok()?,
+        pitch_base: capture.get(4)?.as_str().parse::<f32>().ok()?,
+        pitch_random_range: capture.get(5)
+            .and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(0.0),
+    })
+}
+
 fn source_name_selection_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeNameSelectionRule> {
@@ -4368,6 +4398,7 @@ fn source_name_selection_rule(
     if !held_tick.contains(&group_tag) || !held_tick.contains(&cycling_tag) {
         return None;
     }
+    let cycle_sound = source_selection_sound_profile(held_tick, "MASTER");
     let _ = hit_name;
     Some(NativeNameSelectionRule {
         registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
@@ -4378,6 +4409,7 @@ fn source_name_selection_rule(
         damage_divisor,
         damage_multiplier,
         group_patterns,
+        cycle_sound,
     })
 }
 
@@ -4477,6 +4509,71 @@ fn compiled_name_selection_patterns(class: &ClassFile) -> Option<Vec<String>> {
         .then_some(ordered_patterns)
 }
 
+fn compiled_selection_sound_profile(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<NativeSelectionSoundCue> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let call_index = instructions.iter().position(|instruction| {
+        compiled_selection_instruction_member(class, instruction)
+            .is_some_and(|(_, name, descriptor)| {
+                matches!(name.as_str(), "func_184133_a" | "func_184185_a" | "playSound")
+                    && descriptor.contains("SoundEvent")
+            })
+    })?;
+    let (_, call_name, _) = compiled_selection_instruction_member(class, &instructions[call_index])?;
+    let (sound_owner, sound_field, _) = instructions[..call_index].iter().rev()
+        .filter(|instruction| instruction.opcode == 0xb2)
+        .find_map(|instruction| {
+            let (owner, field, descriptor) = compiled_selection_instruction_member(class, instruction)?;
+            descriptor.contains("SoundEvent").then_some((owner, field, descriptor))
+        })?;
+    let category = instructions[..call_index].iter().rev()
+        .filter(|instruction| instruction.opcode == 0xb2)
+        .find_map(|instruction| {
+            let (_, field, descriptor) = compiled_selection_instruction_member(class, instruction)?;
+            descriptor.contains("SoundCategory").then_some(field)
+        })
+        .unwrap_or_else(|| if call_name == "func_184185_a" {
+            "PLAYERS".to_owned()
+        } else {
+            "MASTER".to_owned()
+        });
+    let random_index = instructions[..call_index].iter().rposition(|instruction| {
+        compiled_selection_instruction_member(class, instruction)
+            .is_some_and(|(_, name, _)| name == "nextFloat")
+    });
+    let constants = instructions[..call_index].iter().enumerate()
+        .filter_map(|(index, instruction)| {
+            compiled_attack_float(class, instruction).map(|value| (index, value))
+        }).collect::<Vec<_>>();
+    let (volume, pitch_base, pitch_random_range) = if let Some(random_index) = random_index {
+        let before = constants.iter().filter(|(index, _)| *index < random_index)
+            .map(|(_, value)| *value).collect::<Vec<_>>();
+        let range = instructions[random_index + 1..call_index].iter().rev()
+            .find_map(|instruction| compiled_attack_float(class, instruction)).unwrap_or(0.0);
+        (
+            before.get(before.len().saturating_sub(2)).copied().unwrap_or(1.0),
+            before.last().copied().unwrap_or(1.0),
+            range,
+        )
+    } else {
+        (
+            constants.get(constants.len().saturating_sub(2)).map(|(_, value)| *value).unwrap_or(1.0),
+            constants.last().map(|(_, value)| *value).unwrap_or(1.0),
+            0.0,
+        )
+    };
+    Some(NativeSelectionSoundCue {
+        registry_name: sound_field.to_ascii_lowercase(),
+        category,
+        volume,
+        pitch_base,
+        pitch_random_range,
+    })
+}
+
 fn compiled_name_selection_rule(
     item: &NativeHeldItemReductionInput,
     class_files: &BTreeMap<String, PathBuf>,
@@ -4561,6 +4658,7 @@ fn compiled_name_selection_rule(
             })
     });
     if !reads_entity_age { return None; }
+    let cycle_sound = compiled_selection_sound_profile(&class, held_tick);
     let cycle_interval_ticks = held_instructions.iter().enumerate().find_map(|(index, instruction)| {
         if instruction.opcode != 0x70 { return None; } // irem
         held_instructions.iter().take(index).rev().take(8)
@@ -4578,6 +4676,7 @@ fn compiled_name_selection_rule(
         damage_divisor,
         damage_multiplier,
         group_patterns: compiled_name_selection_patterns(&class)?,
+        cycle_sound,
     })
 }
 
