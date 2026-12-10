@@ -12257,11 +12257,11 @@ mod hotbar_death_save_regression_tests {
                                     attacker.func_174813_aQ().func_72314_b(25.0F, 15.0F, 25.0F))) {
                                 if (!near_pl.func_110124_au().equals(attacker.func_110124_au())) {
                                     near_pl.func_70606_j(lowestHP);
-                                }}
+                                }
+                            }
                             world.func_184133_a((EntityPlayer)null, attacker.func_180425_c(),
                                 SoundInit.GENERIC_POP, SoundCategory.PLAYERS, 0.7F,
                                 0.7F + attacker.field_70170_p.field_73012_v.nextFloat() * 0.6F);
-                            }
                         } else {
                             for (EntityLivingBase near_pl : world.func_72872_a(
                                     EntityLivingBase.class,
@@ -12272,11 +12272,11 @@ mod hotbar_death_save_regression_tests {
                                             / near_pl.func_110138_aP()) / 5.0F);
                                     IMaxAttack.dealMaxHealth(attacker, near_pl, 10,
                                         (float)healthLossMulti);
-                                }}
+                                }
+                            }
                             world.func_184133_a((EntityPlayer)null, attacker.func_180425_c(),
                                 SoundInit.GENERIC_WEAPON_7, SoundCategory.PLAYERS, 0.7F,
                                 0.7F + attacker.field_70170_p.field_73012_v.nextFloat() * 0.6F);
-                            }
                         }
                         return true;
                     }
@@ -12314,7 +12314,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("candidate.setHealth(lowestHealth)"));
         assert!(java.contains("Math.floor(rule.missingHealthBase()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(attacker, candidate, rule.damageDivisor(), multiplier)"));
-        assert!(java.contains("generic_pop") == false);
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_pop\")"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_7\")"));
         assert!(java.contains("rule.purpleSound()"));
         assert!(java.contains("rule.redSound()"));
         assert!(java.contains("rule.soundPitchBase() + player.getRandom().nextFloat()"));
