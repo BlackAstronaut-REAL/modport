@@ -64,6 +64,7 @@ pub mod native_health;
 pub mod native_combat;
 pub mod native_tool_charges;
 pub mod native_multilife;
+pub mod native_pickle_buff;
 pub mod native_life;
 pub mod native_machine_recipes;
 pub mod native_lore;

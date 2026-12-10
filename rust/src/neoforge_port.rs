@@ -1642,6 +1642,14 @@ pub fn port_to_neoforge(
         crate::native_combat::discover_hotbar_death_save_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
+    let pickle_entity_registry_names = graph.entities.values().map(|entity| (
+        entity.class_name.rsplit(|ch| ch == '/' || ch == '.').next().unwrap_or(&entity.class_name).to_owned(),
+        entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name).to_owned(),
+    )).collect::<std::collections::BTreeMap<_, _>>();
+    let pickle_man_buff_items =
+        crate::native_pickle_buff::discover_compiled_pickle_man_buffs(
+            &held_item_reduction_inputs, &graph.class_files, &pickle_entity_registry_names
+        );
     let forbidden_blade_area_items =
         crate::native_combat::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
     let name_selection_items =
@@ -1652,6 +1660,7 @@ pub fn port_to_neoforge(
         && (!melee_potion_effect_items.is_empty()
             || !hotbar_death_save_items.is_empty()
             || !forbidden_blade_area_items.is_empty()
+            || !pickle_man_buff_items.is_empty()
             || !name_selection_items.is_empty())
     {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
@@ -1689,6 +1698,12 @@ pub fn port_to_neoforge(
             warnings.push(format!(
                 "Recovered {} source-backed two-mode area health-exchange / missing-health damage weapon profile(s).",
                 combat.forbidden_blade_area_items.len()
+            ));
+        }
+        if !pickle_man_buff_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} compiled item-to-entity buff rule(s): per-stack true damage, scale, and extra-life rewards.",
+                pickle_man_buff_items.len()
             ));
         }
         combat.name_selection_items = name_selection_items;
@@ -2628,6 +2643,14 @@ pub fn port_to_neoforge(
             "Generated generic combat runtime for '{}' (max-health fractions: {}, fixed true damage: {}, hit-result tracking: {}).",
             combat.source_class, combat.max_health_fraction, combat.fixed_true_damage, combat.result_tracking
         ));
+    }
+
+    if !pickle_man_buff_items.is_empty() {
+        generated_java_files.extend(
+            crate::native_pickle_buff::write_pickle_man_buff_java(
+                output_root, &target_package, &target_mod_id, &pickle_man_buff_items
+            )?
+        );
     }
 
     for charge_plan in &native_tool_charge_systems {

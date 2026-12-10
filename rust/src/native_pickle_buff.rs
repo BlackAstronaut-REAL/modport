@@ -1,0 +1,423 @@
+//! Source-driven recovery for legacy entities that gain per-stack combat buffs.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
+use crate::native_combat::NativeHeldItemReductionInput;
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct NativePickleManBuffRule {
+    pub registry_name: String,
+    pub target_entity_registry_name: String,
+    pub target_class_name: String,
+    pub range: f32,
+    pub cooldown_ticks: u32,
+    pub stacks_tag: String,
+    pub true_damage_per_stack: f32,
+    pub scale_per_stack: f32,
+    pub lives_per_stack: u32,
+}
+
+fn member_reference(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<(String, String, String)> {
+    if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+        || instruction.operands.len() < 2
+    {
+        return None;
+    }
+    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+    class.member_reference(index)
+}
+
+fn integer_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some((instruction.opcode - 0x03) as i32),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Integer(value) => Some(value),
+            _ => None,
+        },
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn float_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
+    match instruction.opcode {
+        0x0b => Some(0.0),
+        0x0c => Some(1.0),
+        0x0d => Some(2.0),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Float(value) => Some(value),
+            _ => None,
+        },
+        0x13 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn loaded_class_name(class: &ClassFile, instructions: &[crate::bytecode::Instruction]) -> Option<String> {
+    instructions.iter().rev().take(8).find_map(|instruction| {
+        let index = match instruction.opcode {
+            0x12 => *instruction.operands.first()? as u16,
+            0x13 if instruction.operands.len() >= 2 =>
+                u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]),
+            _ => return None,
+        };
+        class.class_name(index).map(str::to_owned)
+    })
+}
+
+fn loaded_string(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 if instruction.operands.len() >= 2 =>
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]),
+        _ => return None,
+    };
+    class.string_constant(index).map(str::to_owned)
+}
+
+fn simple_class_name(value: &str) -> &str {
+    value.rsplit(|ch| ch == '/' || ch == '.').next().unwrap_or(value)
+}
+
+/// Recover a compiled item-to-entity buff from its typed ray trace and target mutators.
+pub fn discover_compiled_pickle_man_buffs(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+    entity_registry_names: &BTreeMap<String, String>,
+) -> Vec<NativePickleManBuffRule> {
+    let mut recovered = Vec::new();
+    for item in items {
+        let item_class = simple_class_name(&item.class_name);
+        let Some(item_path) = class_files.get(item_class) else { continue; };
+        let Ok(item_bytes) = fs::read(item_path) else { continue; };
+        let Ok(item_class_file) = ClassFile::parse(&item_bytes) else { continue; };
+        let Some(use_method) = item_class_file.methods.iter()
+            .find(|method| matches!(method.name.as_str(), "func_77659_a" | "use"))
+        else { continue; };
+        let Some(code) = use_method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+
+        let trace_index = instructions.iter().position(|instruction| {
+            member_reference(&item_class_file, instruction).is_some_and(|(_, name, descriptor)| {
+                name == "entityTrace" && descriptor.contains("Ljava/lang/Class;") && descriptor.contains('I')
+            })
+        });
+        let Some(trace_index) = trace_index else { continue; };
+        let Some(target_class) = loaded_class_name(&item_class_file, &instructions[..trace_index]) else {
+            continue;
+        };
+        let target_simple = simple_class_name(&target_class);
+        let Some(target_registry_name) = entity_registry_names.get(target_simple) else { continue; };
+        let Some(target_path) = class_files.get(target_simple) else { continue; };
+        let Ok(target_bytes) = fs::read(target_path) else { continue; };
+        let Ok(target_class_file) = ClassFile::parse(&target_bytes) else { continue; };
+
+        let target_has_mutators = [
+            ("addTrueDamageToAttacks", "(F)V"),
+            ("setMyScale", "(F)V"),
+            ("addExtraLives", "(I)V"),
+        ].iter().all(|(name, descriptor)| target_class_file.methods.iter()
+            .any(|method| method.name == *name && method.descriptor == *descriptor));
+        if !target_has_mutators { continue; }
+
+        let calls = instructions.iter().enumerate().filter_map(|(index, instruction)| {
+            member_reference(&item_class_file, instruction).map(|(_, name, descriptor)| (index, name, descriptor))
+        }).collect::<Vec<_>>();
+
+        let stacks_tag = calls.iter().find_map(|(index, name, descriptor)| {
+            if name.as_str() != "func_74762_e" && name.as_str() != "getInt" { return None; }
+            if !descriptor.contains("Ljava/lang/String;") { return None; }
+            index.checked_sub(1)
+                .and_then(|previous| instructions.get(previous))
+                .and_then(|instruction| loaded_string(&item_class_file, instruction))
+        });
+        let Some(stacks_tag) = stacks_tag else { continue; };
+
+        let range = instructions[..trace_index].iter().rev().take(8)
+            .find_map(|instruction| integer_constant(&item_class_file, instruction))
+            .filter(|value| (1..=200).contains(value));
+        let Some(range) = range else { continue; };
+
+        let call_float = |method_name: &str| -> Option<f32> {
+            let index = calls.iter().find(|(_, name, _)| name.as_str() == method_name)?.0;
+            instructions[..index].iter().rev().take(10)
+                .find_map(|instruction| float_constant(&item_class_file, instruction))
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0)
+        };
+        let Some(true_damage_per_stack) = call_float("addTrueDamageToAttacks") else { continue; };
+        let Some(scale_per_stack) = call_float("setMyScale") else { continue; };
+        if !calls.iter().any(|(_, name, descriptor)| name.as_str() == "addExtraLives" && descriptor.as_str() == "(I)V") {
+            continue;
+        }
+
+        let cooldown_millis = item_class_file.methods.iter()
+            .find(|method| method.name == "getCooldown" && method.descriptor == "()I")
+            .and_then(|method| method.code.as_ref())
+            .and_then(|code| decode_instructions(&code.code).ok())
+            .and_then(|instructions| instructions.iter().rev()
+                .find_map(|instruction| integer_constant(&item_class_file, instruction)))
+            .filter(|value| (50..=3_600_000).contains(value));
+        let Some(cooldown_millis) = cooldown_millis else { continue; };
+
+        recovered.push(NativePickleManBuffRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned(),
+            target_entity_registry_name: target_registry_name.rsplit(':').next()
+                .unwrap_or(target_registry_name).to_owned(),
+            target_class_name: target_simple.to_owned(),
+            range: range as f32,
+            cooldown_ticks: ((cooldown_millis + 49) / 50) as u32,
+            stacks_tag,
+            true_damage_per_stack,
+            scale_per_stack,
+            lives_per_stack: 1,
+        });
+    }
+    recovered.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    recovered.dedup_by(|left, right| left.registry_name == right.registry_name);
+    recovered
+}
+
+fn java_string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")
+        .replace('\n', "\\n").replace('\r', "\\r"))
+}
+
+fn java_float_literal(value: f32) -> String {
+    let mut rendered = format!("{value:.6}");
+    while rendered.contains('.') && rendered.ends_with('0') { rendered.pop(); }
+    if rendered.ends_with('.') { rendered.push('0'); }
+    format!("{rendered}F")
+}
+
+pub fn generate_pickle_man_buff_java(
+    package: &str, mod_id: &str, rules: &[NativePickleManBuffRule]
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {})",
+        java_string_literal(mod_id), java_string_literal(&rule.registry_name),
+        java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
+        rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
+        java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
+        rule.lives_per_stack
+    )).collect::<Vec<_>>().join(",\n");
+
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import java.util.Optional;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Recreates a compiled item-use buff for a traced living entity. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class PickleManBuffAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, ResourceLocation target, double range,
+        int cooldownTicks, String stacksTag, float trueDamagePerStack,
+        float scalePerStack, int livesPerStack) {{}}
+
+    private PickleManBuffAbility() {{}}
+
+    @SubscribeEvent
+    public static void onEntityInteractSpecific(PlayerInteractEvent.EntityInteractSpecific event) {{
+        if (handle(event.getEntity(), event.getItemStack(), event.getTarget())) {{
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {{
+        if (handle(event.getEntity(), event.getItemStack(), event.getTarget())) {{
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
+        if (handle(event.getEntity(), event.getItemStack(), null)) {{
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+        }}
+    }}
+
+    private static Rule matchingRule(ItemStack stack) {{
+        if (stack.isEmpty()) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        for (Rule rule : RULES) if (rule.item().equals(id)) return rule;
+        return null;
+    }}
+
+    private static boolean isTarget(Entity entity, Rule rule) {{
+        return rule.target().equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+    }}
+
+    private static LivingEntity traceTarget(Player player, Rule rule) {{
+        Vec3 start = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(rule.range()));
+        AABB search = player.getBoundingBox().expandTowards(look.scale(rule.range())).inflate(1.0D);
+        BlockHitResult obstruction = player.level().clip(new ClipContext(
+            start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+        ));
+        double nearestDistance = obstruction.getType() == HitResult.Type.MISS
+            ? rule.range() * rule.range() : start.distanceToSqr(obstruction.getLocation());
+        LivingEntity nearest = null;
+        for (LivingEntity candidate : player.level().getEntitiesOfClass(
+            LivingEntity.class, search, entity -> !entity.isRemoved() && isTarget(entity, rule)
+        )) {{
+            Optional<Vec3> intersection = candidate.getBoundingBox().inflate(0.25D).clip(start, end);
+            if (intersection.isEmpty()) continue;
+            double distance = start.distanceToSqr(intersection.get());
+            if (distance < nearestDistance) {{
+                nearestDistance = distance;
+                nearest = candidate;
+            }}
+        }}
+        return nearest;
+    }}
+
+    private static boolean handle(Player player, ItemStack stack, Entity clicked) {{
+        Rule rule = matchingRule(stack);
+        if (rule == null) return false;
+        if (player.level().isClientSide) return true;
+        if (player.getCooldowns().isOnCooldown(stack.getItem())) return true;
+        player.getCooldowns().addCooldown(stack.getItem(), rule.cooldownTicks());
+
+        CompoundTag stackData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        int stacks = Math.max(0, stackData.getInt(rule.stacksTag()));
+        if (stacks <= 0) return true;
+
+        LivingEntity target = clicked instanceof LivingEntity living && isTarget(living, rule)
+            ? living : traceTarget(player, rule);
+        if (target == null) return true;
+
+        CompoundTag targetData = target.getPersistentData();
+        targetData.putFloat("modport_pickle_true_damage_bonus",
+            targetData.getFloat("modport_pickle_true_damage_bonus")
+                + rule.trueDamagePerStack() * stacks);
+        targetData.putInt("modport_extra_lives",
+            targetData.getInt("modport_extra_lives") + rule.livesPerStack() * stacks);
+        AttributeInstance scale = target.getAttribute(Attributes.SCALE);
+        if (scale != null) scale.setBaseValue(scale.getBaseValue() + rule.scalePerStack() * stacks);
+        return true;
+    }}
+
+    @SubscribeEvent
+    public static void onDirectAttack(LivingDamageEvent.Pre event) {{
+        if (event.getEntity().level().isClientSide) return;
+        Entity source = event.getSource().getEntity();
+        if (!(source instanceof LivingEntity attacker) || event.getSource().getDirectEntity() != attacker) return;
+        ResourceLocation attackerType = BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType());
+        for (Rule rule : RULES) {{
+            if (!rule.target().equals(attackerType)) continue;
+            float bonus = attacker.getPersistentData().getFloat("modport_pickle_true_damage_bonus");
+            if (bonus > 0.0F && event.getEntity() != attacker && event.getEntity().getMaxHealth() > 0.0F) {{
+                CombatDamage.dealTrueDamage(null, event.getEntity(),
+                    event.getEntity().getMaxHealth() * bonus);
+            }}
+            return;
+        }}
+    }}
+}}
+"#)
+}
+
+pub fn write_pickle_man_buff_java(
+    output_root: &Path, package: &str, mod_id: &str, rules: &[NativePickleManBuffRule]
+) -> anyhow::Result<Vec<String>> {
+    if rules.is_empty() { return Ok(Vec::new()); }
+    let relative = format!("src/main/java/{}/combat/PickleManBuffAbility.java", package.replace('.', "/"));
+    let path = output_root.join(&relative);
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    fs::write(path, generate_pickle_man_buff_java(package, mod_id, rules))?;
+    Ok(vec![relative])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn recovers_compiled_pickle_sabre_entity_buff_and_emits_runtime() {
+        let directory = tempdir().unwrap();
+        let item_path = directory.path().join("ItemPickleSabre.class");
+        let target_path = directory.path().join("EntityPickleMan.class");
+        fs::write(&item_path, include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemPickleSabre.class")).unwrap();
+        fs::write(&target_path, include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/misc/EntityPickleMan.class")).unwrap();
+        let class_files = BTreeMap::from([
+            ("ItemPickleSabre".to_owned(), item_path),
+            ("EntityPickleMan".to_owned(), target_path),
+        ]);
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:sabre_of_the_pickle_lord".to_owned(),
+            class_name: "ItemPickleSabre".to_owned(),
+            source_text: String::new(),
+        }];
+        let entities = BTreeMap::from([
+            ("EntityPickleMan".to_owned(), "lostinfinity:pickle_man".to_owned())
+        ]);
+        let rules = discover_compiled_pickle_man_buffs(&items, &class_files, &entities);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "sabre_of_the_pickle_lord");
+        assert_eq!(rules[0].target_entity_registry_name, "pickle_man");
+        assert_eq!(rules[0].range, 45.0);
+        assert_eq!(rules[0].cooldown_ticks, 400);
+        assert_eq!(rules[0].stacks_tag, "PickleStacks");
+        assert!((rules[0].true_damage_per_stack - 0.025).abs() < 0.00001);
+        assert!((rules[0].scale_per_stack - 0.2).abs() < 0.00001);
+        assert_eq!(rules[0].lives_per_stack, 1);
+        let java = generate_pickle_man_buff_java("com.example", "lostinfinity", &rules);
+        assert!(java.contains("PlayerInteractEvent.EntityInteractSpecific"));
+        assert!(java.contains("rule.trueDamagePerStack() * stacks"));
+        assert!(java.contains("scale.setBaseValue"));
+        assert!(java.contains("modport_extra_lives"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(null"));
+    }
+}

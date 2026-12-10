@@ -161,6 +161,8 @@ fn looks_like_multiple_life_base(name: &str) -> bool {
         || compact.ends_with("multiplelives")
         || compact == "multilife"
         || compact.ends_with("multilife")
+        || compact == "multilives"
+        || compact.ends_with("multilives")
 }
 
 fn is_compiled_multi_life_base(class: &ClassFile) -> bool {
@@ -298,6 +300,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class MultiLifeEvents {{
     public static final String LIVES_USED_KEY = "modport_lives_used";
+    public static final String EXTRA_LIVES_KEY = "modport_extra_lives";
     private MultiLifeEvents() {{}}
 
     public static void removeLives(LivingEntity entity, int count) {{
@@ -327,7 +330,8 @@ public final class MultiLifeEvents {{
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
             int nextUsed = used + 1;
-            int maxLives = {max_lives_expression};
+            int maxLives = {max_lives_expression}
+                + Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY));
             entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
             if (nextUsed < maxLives) {{
                 entity.setHealth(entity.getMaxHealth());
@@ -536,6 +540,27 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_compiled_multi_lives_tameable_base_and_extra_life_runtime() {
+        let class = ClassFile::parse(include_bytes!(
+            "../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityMultiLivesTameable.class"
+        )).unwrap();
+        assert!(is_compiled_multi_life_base(&class));
+        assert!(looks_like_multiple_life_base("EntityMultiLivesTameable"));
+        let plan = NativeMultiLifePlan {
+            entities: vec![NativeMultiLifeEntityPlan {
+                registry_name: "pickle_man".to_owned(),
+                source_class: "EntityMultiLivesTameable".to_owned(),
+                max_lives: 1,
+                max_lives_expression: "1".to_owned(),
+            }],
+            detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
+        };
+        let java = generate_multi_life_events_java("com.example", &plan);
+        assert!(java.contains("EXTRA_LIVES_KEY"));
+        assert!(java.contains("Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY))"));
+    }
+
+    #[test]
     fn event_handler_binds_detected_entity_types_and_life_caps() {
         let plan = NativeMultiLifePlan {
             entities: vec![NativeMultiLifeEntityPlan {
@@ -548,7 +573,9 @@ mod tests {
         };
         let java = generate_multi_life_events_java("com.example.ported", &plan);
         assert!(java.contains("ModEntities.ENTITY_ANCIENT_GUARDIAN.get()"));
-        assert!(java.contains("int maxLives = entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7;"));
+        assert!(java.contains("int maxLives = entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7"));
+        assert!(java.contains("Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY))"));
+        assert!(java.contains("public static final String EXTRA_LIVES_KEY = \"modport_extra_lives\";"));
         assert!(java.contains("int nextUsed = used + 1;"));
         assert!(java.contains("putInt(LIVES_USED_KEY, nextUsed)"));
         assert!(java.contains("if (nextUsed < maxLives)"));
