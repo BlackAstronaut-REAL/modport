@@ -4126,7 +4126,7 @@ fn source_forbidden_blade_area_rule(
     let source = crate::source::java::strip_java_comments(&variant_source);
     let methods = source_method_bodies(&source);
     let (_, hit_body) = methods.iter().find(|(name, _)| is_legacy_hit_hook(name))?;
-    if !hit_body.contains("setHealth") || !hit_body.contains("lowestHP") {
+    if !(hit_body.contains("setHealth") || hit_body.contains("func_70606_j")) || !hit_body.contains("lowestHP") {
         return None;
     }
     let mode_tag = Regex::new(
