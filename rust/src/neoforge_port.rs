@@ -40,7 +40,7 @@ use crate::native_gui::{discover_block_guis, NativeGuiPlan};
 use crate::native_health::NativeHealthOverlayPlan;
 use crate::native_combat::NativeCombatPlan;
 use crate::native_multilife::NativeMultiLifePlan;
-use crate::native_machine_recipes::{discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
+use crate::native_machine_recipes::{discover_compiled_native_machine_recipes, discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::CreativeTabCatalog;
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
@@ -1472,9 +1472,41 @@ pub fn port_to_neoforge(
 
     let machine_entity_bindings: Vec<(String, Vec<String>)> = native_block_entities.iter()
         .map(|entity| (entity.source_class.clone(), entity.associated_blocks.clone())).collect();
-    let native_machine_recipes = discover_native_machine_recipes(
+    let mut native_machine_recipes = discover_native_machine_recipes(
         roots, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
     )?;
+    match crate::compiled_registry::scan_compiled_registrations(roots) {
+        Ok(compiled_index) => {
+            let compiled_recipes = discover_compiled_native_machine_recipes(
+                &compiled_index, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
+            );
+            let mut seen: std::collections::BTreeSet<(String, String, String)> =
+                native_machine_recipes.iter().map(|recipe| (
+                    recipe.source_recipe_class.clone(), recipe.machine_id.clone(), recipe.recipe_id.clone()
+                )).collect();
+            let mut added = 0usize;
+            for recipe in compiled_recipes {
+                let key = (
+                    recipe.source_recipe_class.clone(), recipe.machine_id.clone(), recipe.recipe_id.clone()
+                );
+                if seen.insert(key) {
+                    native_machine_recipes.push(recipe);
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                warnings.push(format!(
+                    "Recovered {added} compiled-only legacy machine recipe declaration(s) from bytecode."
+                ));
+            }
+        }
+        Err(error) => warnings.push(format!(
+            "Compiled machine recipe discovery could not index class files: {error:#}"
+        )),
+    }
+    native_machine_recipes.sort_by(|left, right| {
+        (&left.machine_id, &left.recipe_id).cmp(&(&right.machine_id, &right.recipe_id))
+    });
     for recipe in &native_machine_recipes {
         warnings.extend(recipe.warnings.iter().cloned());
     }
