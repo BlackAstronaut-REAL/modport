@@ -18,13 +18,18 @@ pub struct NativePickleManBuffRule {
     pub true_damage_per_stack: f32,
     pub scale_per_stack: f32,
     pub lives_per_stack: u32,
+    pub sound_registry_name: Option<String>,
+    pub sound_category: String,
+    pub sound_volume: f32,
+    pub sound_pitch_base: f32,
+    pub sound_pitch_random_range: f32,
 }
 
 fn member_reference(
     class: &ClassFile,
     instruction: &crate::bytecode::Instruction,
 ) -> Option<(String, String, String)> {
-    if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+    if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb6 | 0xb7 | 0xb8 | 0xb9)
         || instruction.operands.len() < 2
     {
         return None;
@@ -99,6 +104,117 @@ fn loaded_string(class: &ClassFile, instruction: &crate::bytecode::Instruction) 
 
 fn simple_class_name(value: &str) -> &str {
     value.rsplit(|ch| ch == '/' || ch == '.').next().unwrap_or(value)
+}
+
+fn sound_registry_name(
+    class_files: &BTreeMap<String, PathBuf>,
+    owner: &str,
+    field: &str,
+) -> Option<String> {
+    let path = class_files.get(simple_class_name(owner))?;
+    let bytes = fs::read(path).ok()?;
+    let class = ClassFile::parse(&bytes).ok()?;
+    let method = class.methods.iter().find(|method| method.name == "<clinit>")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let mut last_string = None;
+    for instruction in &instructions {
+        let value = match instruction.opcode {
+            0x12 => class.string_constant(*instruction.operands.first()? as u16).map(str::to_owned),
+            0x13 if instruction.operands.len() >= 2 => {
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                class.string_constant(index).map(str::to_owned)
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            last_string = Some(value);
+        } else if instruction.opcode == 0xb3 {
+            let Some((field_owner, field_name, descriptor)) = member_reference(&class, instruction) else {
+                continue;
+            };
+            if simple_class_name(&field_owner) == simple_class_name(owner)
+                && field_name == field
+                && descriptor.contains("SoundEvent")
+            {
+                if let Some(value) = last_string.take() {
+                    let value = value.trim().trim_matches('/').to_owned();
+                    if !value.is_empty() { return Some(value); }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Recover the immediate sound played by an item-use hook. This is independent of
+/// any effect or damage rule and follows the static SoundEvent and SoundCategory
+/// references in the compiled method.
+fn sound_profile(
+    class: &ClassFile,
+    method_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> (Option<String>, String, f32, f32, f32) {
+    let Some(method) = class.methods.iter().find(|method| method.name == method_name) else {
+        return (None, "PLAYERS".to_owned(), 1.0, 1.0, 0.0);
+    };
+    let Some(code) = method.code.as_ref() else {
+        return (None, "PLAYERS".to_owned(), 1.0, 1.0, 0.0);
+    };
+    let Ok(instructions) = decode_instructions(&code.code) else {
+        return (None, "PLAYERS".to_owned(), 1.0, 1.0, 0.0);
+    };
+    let Some(call_index) = instructions.iter().position(|instruction| {
+        member_reference(class, instruction).is_some_and(|(_, name, descriptor)| {
+            matches!(name.as_str(), "func_184133_a" | "playSound")
+                && descriptor.contains("SoundEvent")
+        })
+    }) else {
+        return (None, "PLAYERS".to_owned(), 1.0, 1.0, 0.0);
+    };
+    let sound_field = instructions[..call_index].iter().rev().find_map(|instruction| {
+        if instruction.opcode != 0xb2 { return None; }
+        let (owner, field, descriptor) = member_reference(class, instruction)?;
+        descriptor.contains("SoundEvent").then_some((owner, field))
+    });
+    let Some((owner, field)) = sound_field else {
+        return (None, "PLAYERS".to_owned(), 1.0, 1.0, 0.0);
+    };
+    let sound = sound_registry_name(class_files, &owner, &field)
+        .unwrap_or_else(|| field.to_ascii_lowercase());
+    let category = instructions[..call_index].iter().rev().find_map(|instruction| {
+        if instruction.opcode != 0xb2 { return None; }
+        let (owner, field, descriptor) = member_reference(class, instruction)?;
+        (descriptor.contains("SoundCategory") && simple_class_name(&owner) == "SoundCategory")
+            .then_some(field)
+    }).unwrap_or_else(|| "PLAYERS".to_owned());
+
+    let random_index = instructions[..call_index].iter().rposition(|instruction| {
+        member_reference(class, instruction).is_some_and(|(_, name, _)| name == "nextFloat")
+    });
+    let constants = instructions[..call_index].iter().enumerate().filter_map(|(index, instruction)| {
+        float_constant(class, instruction).map(|value| (index, value))
+    }).collect::<Vec<_>>();
+    let (volume, pitch) = if let Some(random_index) = random_index {
+        let pitch = constants.iter().rev().find(|(index, _)| *index < random_index);
+        let volume = pitch.and_then(|(pitch_index, _)| constants.iter().rev()
+            .find(|(index, _)| *index < *pitch_index));
+        (volume.map(|(_, value)| *value).unwrap_or(1.0),
+            pitch.map(|(_, value)| *value).unwrap_or(1.0))
+    } else {
+        (constants.get(constants.len().saturating_sub(2)).map(|(_, value)| *value).unwrap_or(1.0),
+            constants.last().map(|(_, value)| *value).unwrap_or(1.0))
+    };
+    let pitch_range = if let Some(random_index) = random_index {
+        let random_tail = &instructions[random_index + 1..call_index];
+        if let Some(multiply_index) = random_tail.iter().position(|instruction| instruction.opcode == 0x6a) {
+            random_tail[..multiply_index].iter().rev()
+                .find_map(|instruction| float_constant(class, instruction)).unwrap_or(1.0)
+        } else if random_tail.iter().any(|instruction| instruction.opcode == 0x62) {
+            1.0
+        } else { 0.0 }
+    } else { 0.0 };
+    (Some(sound), category, volume, pitch, pitch_range)
 }
 
 /// Recover a compiled item-to-entity buff from its typed ray trace and target mutators.
@@ -181,6 +297,9 @@ pub fn discover_compiled_pickle_man_buffs(
             .filter(|value| (50..=3_600_000).contains(value));
         let Some(cooldown_millis) = cooldown_millis else { continue; };
 
+        let (sound_registry_name, sound_category, sound_volume, sound_pitch_base, sound_pitch_random_range) =
+            sound_profile(&item_class_file, "func_77659_a", class_files);
+
         recovered.push(NativePickleManBuffRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned(),
             target_entity_registry_name: target_registry_name.rsplit(':').next()
@@ -192,6 +311,11 @@ pub fn discover_compiled_pickle_man_buffs(
             true_damage_per_stack,
             scale_per_stack,
             lives_per_stack: 1,
+            sound_registry_name,
+            sound_category,
+            sound_volume,
+            sound_pitch_base,
+            sound_pitch_random_range,
         });
     }
     recovered.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -215,13 +339,24 @@ pub fn generate_pickle_man_buff_java(
     package: &str, mod_id: &str, rules: &[NativePickleManBuffRule]
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {})",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F)",
         java_string_literal(mod_id), java_string_literal(&rule.registry_name),
         java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
         rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
         java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
-        rule.lives_per_stack
-    )).collect::<Vec<_>>().join(",\n");
+        rule.lives_per_stack,
+        rule.sound_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':')
+                .map(|(namespace, path)| (namespace, path))
+                .unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned()),
+        rule.sound_category,
+        rule.sound_volume,
+        rule.sound_pitch_base,
+        rule.sound_pitch_random_range
+    )).collect::<Vec<_>>().join(",\\n");
 
     format!(r#"package {package}.combat;
 
@@ -258,7 +393,9 @@ public final class PickleManBuffAbility {{
     );
     private record Rule(ResourceLocation item, ResourceLocation target, double range,
         int cooldownTicks, String stacksTag, float trueDamagePerStack,
-        float scalePerStack, int livesPerStack) {{}}
+        float scalePerStack, int livesPerStack, ResourceLocation sound,
+        net.minecraft.sounds.SoundSource soundCategory, float soundVolume,
+        float soundPitchBase, float soundPitchRandomRange) {{}}
 
     private PickleManBuffAbility() {{}}
 
@@ -345,6 +482,13 @@ public final class PickleManBuffAbility {{
             targetData.getInt("modport_extra_lives") + rule.livesPerStack() * stacks);
         AttributeInstance scale = target.getAttribute(Attributes.SCALE);
         if (scale != null) scale.setBaseValue(scale.getBaseValue() + rule.scalePerStack() * stacks);
+        if (rule.sound() != null) {{
+            BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
+                player.level().playSound(null, player.blockPosition(), sound, rule.soundCategory(),
+                    rule.soundVolume(), rule.soundPitchBase()
+                        + player.getRandom().nextFloat() * rule.soundPitchRandomRange())
+            );
+        }}
         return true;
     }}
 
@@ -413,11 +557,20 @@ mod tests {
         assert!((rules[0].true_damage_per_stack - 0.025).abs() < 0.00001);
         assert!((rules[0].scale_per_stack - 0.2).abs() < 0.00001);
         assert_eq!(rules[0].lives_per_stack, 1);
+        assert_eq!(rules[0].sound_registry_name.as_deref(), Some("generic_weapon_1"));
+        assert_eq!(rules[0].sound_category, "PLAYERS");
+        assert!((rules[0].sound_volume - 0.7).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_base - 0.7).abs() < 0.0001);
+        assert!((rules[0].sound_pitch_random_range - 0.6).abs() < 0.0001);
         let java = generate_pickle_man_buff_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("PlayerInteractEvent.EntityInteractSpecific"));
         assert!(java.contains("rule.trueDamagePerStack() * stacks"));
         assert!(java.contains("scale.setBaseValue"));
         assert!(java.contains("modport_extra_lives"));
         assert!(java.contains("CombatDamage.dealTrueDamage(null"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_1\")"));
+        assert!(java.contains("SoundSource.PLAYERS"));
+        assert!(java.contains("rule.soundVolume()"));
+        assert!(java.contains("player.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
     }
 }
