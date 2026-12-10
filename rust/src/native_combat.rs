@@ -208,6 +208,14 @@ pub struct NativeHotbarDeathSaveRule {
     pub potion_effect_registry_name: Option<String>,
     #[serde(default)]
     pub potion_duration_ticks: Option<u32>,
+    #[serde(default)]
+    pub sound_registry_name: Option<String>,
+    #[serde(default)]
+    pub sound_category: Option<String>,
+    #[serde(default)]
+    pub sound_volume: f32,
+    #[serde(default)]
+    pub sound_pitch: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4210,6 +4218,17 @@ fn source_hotbar_death_save_rule(
                 let duration = capture.get(2)?.as_str().parse::<u32>().ok()?;
                 Some((Some(effect), Some(duration)))
             }).unwrap_or((None, None));
+    let sound = Regex::new(
+        r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:SoundCategory|SoundSource)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+    ).ok()?.captures(death_body);
+    let sound_registry_name = sound.as_ref().and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let sound_category = sound.as_ref().and_then(|capture| capture.get(2))
+        .map(|value| value.as_str().to_owned());
+    let sound_volume = sound.as_ref().and_then(|capture| capture.get(3))
+        .and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(1.0);
+    let sound_pitch = sound.as_ref().and_then(|capture| capture.get(4))
+        .and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(1.0);
 
     Some(NativeHotbarDeathSaveRule {
         registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
@@ -4222,6 +4241,10 @@ fn source_hotbar_death_save_rule(
         damage_stack_maximum,
         potion_effect_registry_name,
         potion_duration_ticks,
+        sound_registry_name,
+        sound_category,
+        sound_volume,
+        sound_pitch,
     })
 }
 
@@ -7154,6 +7177,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -8688,8 +8712,13 @@ pub fn generate_hotbar_death_save_java(
             format!("ResourceLocation.fromNamespaceAndPath({}, {})",
                 java_string_literal(namespace), java_string_literal(path))
         }).unwrap_or_else(|| "null".to_owned());
+        let sound = rule.sound_registry_name.as_deref().map(|value| {
+            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path))
+        }).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}L, {}, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}L, {}, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.last_use_tag.replace('"', "").replace('\\', "")),
@@ -8699,7 +8728,11 @@ pub fn generate_hotbar_death_save_java(
             rule.damage_stack_divisor.unwrap_or(0),
             rule.damage_stack_maximum.unwrap_or(0),
             rule.potion_duration_ticks.unwrap_or(0),
-            effect
+            effect,
+            sound,
+            rule.sound_category.as_deref().unwrap_or("MASTER"),
+            java_float_literal(rule.sound_volume),
+            java_float_literal(rule.sound_pitch)
         )
     }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
@@ -8727,7 +8760,9 @@ public final class HotbarDeathSave {{
     );
     private record Rule(ResourceLocation item, String lastUseTag, long cooldownMillis,
         boolean healToFull, String damageStackTag, int damageStackDivisor,
-        int damageStackMaximum, int potionDurationTicks, ResourceLocation potionEffect) {{}}
+        int damageStackMaximum, int potionDurationTicks, ResourceLocation potionEffect,
+        ResourceLocation sound, SoundSource soundCategory, float soundVolume,
+        float soundPitch) {{}}
 
     private HotbarDeathSave() {{}}
 
@@ -8760,6 +8795,12 @@ public final class HotbarDeathSave {{
                 if (rule.potionEffect() != null) {{
                     Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.potionEffect()).orElse(null);
                     if (effect != null) player.addEffect(new MobEffectInstance(effect, rule.potionDurationTicks()));
+                }}
+                if (rule.sound() != null) {{
+                    BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
+                        player.level().playSound(null, player.blockPosition(), sound,
+                            rule.soundCategory(), rule.soundVolume(), rule.soundPitch())
+                    );
                 }}
                 return true;
             }}
@@ -12097,6 +12138,10 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(sabre.damage_stack_tag.as_deref(), Some("PickleStacks"));
         assert_eq!(sabre.damage_stack_divisor, Some(20));
         assert_eq!(sabre.damage_stack_maximum, Some(20));
+        assert_eq!(sabre.sound_registry_name.as_deref(), Some("magic_weapon_14"));
+        assert_eq!(sabre.sound_category.as_deref(), Some("MASTER"));
+        assert!((sabre.sound_volume - 1.0).abs() < 0.0001);
+        assert!((sabre.sound_pitch - 1.0).abs() < 0.0001);
 
         let rapier = rules.iter().find(|rule| rule.registry_name == "rapier_of_revenge").unwrap();
         assert_eq!(rapier.cooldown_millis, 33_000);
@@ -12104,11 +12149,15 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rapier.potion_effect_registry_name.as_deref(),
             Some("lostinfinity:racing_heart"));
         assert_eq!(rapier.potion_duration_ticks, Some(400));
+        assert_eq!(rapier.sound_registry_name.as_deref(), Some("magic_weapon_14"));
 
         let java = generate_hotbar_death_save_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("PickleStacks"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
         assert!(java.contains("rule.potionDurationTicks()"));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"magic_weapon_14\")"));
+        assert!(java.contains("SoundSource.MASTER"));
+        assert!(java.contains("player.level().playSound(null, player.blockPosition()"));
         assert!(java.contains("33000L"));
         assert!(generate_combat_damage_java("com.example", "lostinfinity")
             .contains("HotbarDeathSave.trySave(player, attacker, amount)"));
