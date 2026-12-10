@@ -4313,7 +4313,7 @@ fn compiled_name_selection_rule(
     class_files: &BTreeMap<String, PathBuf>,
 ) -> Option<NativeNameSelectionRule> {
     let class_key = simple_java_class_name(&item.class_name);
-    let path = class_files.get(&class_key)?;
+    let path = class_files.get(class_key)?;
     let bytes = fs::read(path).ok()?;
     let class = ClassFile::parse(&bytes).ok()?;
 
