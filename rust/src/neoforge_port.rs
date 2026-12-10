@@ -401,6 +401,7 @@ struct ProjectileImpactProfile {
     return_behavior: Option<ProjectileReturnProfile>,
     block_impact_only: bool,
     accumulate_pierced_targets: bool,
+    excluded_entity_class: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -7392,6 +7393,7 @@ fn compiled_projectile_launch_profile(
         inaccuracy: 1.0,
         cooldown_ticks: 0,
         weapon_form: None,
+        random_weapon_form_bound: None,
         upgraded: false,
         ammo_tag: None,
         maximum_ammo: None,
@@ -16133,7 +16135,7 @@ mod projectile_impact_tests {
         assert!(java.contains("rule.form() != this.getWeaponForm()"));
         assert!(java.contains("attackerRatio < rule.attackerMin()"));
         assert!(java.contains("targetRatio > rule.targetMax()"));
-        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
     }
 }
 
