@@ -848,6 +848,11 @@ fn projectile_impact_profile_with_effects(
     let accumulate_pierced_targets = block_impact_only
         && source.contains("hitCreatures")
         && source.contains("func_72872_a");
+    let excluded_entity_class = crate::regex_cache::cached_regex(
+        r"(?is)instanceof\\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
+    ).ok().and_then(|pattern| pattern.captures(&source))
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned());
     Some(ProjectileImpactProfile {
         area_radius,
         rules,
@@ -857,7 +862,9 @@ fn projectile_impact_profile_with_effects(
         accumulate_pierced_targets,
     
         block_impact_only: false,
-accumulate_pierced_targets: false,})
+accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+        excluded_entity_class: Option<String>,})
 }
 
 #[derive(Debug, Clone)]
@@ -7962,7 +7969,8 @@ fn compiled_projectile_impact_profile(
             area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
         
             block_impact_only: false,
-accumulate_pierced_targets: false,});
+accumulate_pierced_targets: false,
+            excluded_entity_class: Option<String>,});
     }
 
     let attacker_local = compiled_projectile_attacker_local(class, &instructions);
@@ -7991,7 +7999,8 @@ accumulate_pierced_targets: false,});
         area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
     
         block_impact_only: false,
-accumulate_pierced_targets: false,})
+accumulate_pierced_targets: false,
+        excluded_entity_class: Option<String>,})
 }
 
 fn collect_native_projectiles(
@@ -8145,7 +8154,8 @@ fn collect_native_projectiles(
                 return_behavior: None,
             
                 block_impact_only: false,
-accumulate_pierced_targets: false,});
+accumulate_pierced_targets: false,
+                excluded_entity_class: Option<String>,});
         }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
@@ -8155,7 +8165,8 @@ accumulate_pierced_targets: false,});
                 return_behavior: None,
             
                 block_impact_only: false,
-accumulate_pierced_targets: false,});
+accumulate_pierced_targets: false,
+                excluded_entity_class: Option<String>,});
             profile.return_behavior = Some(return_profile);
         }
 
@@ -8672,6 +8683,10 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
 "#.to_owned()
     } else { String::new() };
 
+    let target_filter = profile.excluded_entity_class.as_ref().map(|class_name| {
+        format!("candidate -> candidate != attacker && !(candidate instanceof Converted{})",
+            java_type_identifier(class_name))
+    }).unwrap_or_else(|| "candidate -> candidate != attacker".to_owned());
     let on_hit = if profile.block_impact_only && profile.accumulate_pierced_targets {
         r#"    private final java.util.Map<java.util.UUID, LivingEntity> modportPiercedTargets =
         new java.util.LinkedHashMap<>();
@@ -8718,7 +8733,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         }}
         AABB area = this.getBoundingBox().inflate({radius}D);
         java.util.List<LivingEntity> targets = this.level().getEntitiesOfClass(
-            LivingEntity.class, area, candidate -> candidate != attacker
+            LivingEntity.class, area, {target_filter}
         );
         int additionalTargets = Math.max(0, targets.size() - 1);
         for (LivingEntity target : targets) {{
@@ -8727,7 +8742,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         }}
         {finish}
     }}
-"#, finish=finish, essence_increment=essence_increment)
+"#, finish=finish, essence_increment=essence_increment, target_filter=target_filter)
     } else {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
@@ -8739,7 +8754,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         }}
         if (result instanceof EntityHitResult entityHit
             && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
-            applyImpactRules(attacker, target);
+            applyImpactRules(attacker, target, 0);
             {essence_increment}
         }}
         {finish}
@@ -16011,7 +16026,7 @@ mod projectile_impact_tests {
         };
         let generated = generate_projectile_java("com.example", &projectile);
         assert!(generated.contains("rule.damageClasses()"));
-        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier(), rule.damageClasses())"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses())"));
     }
 
     #[test]
@@ -16061,14 +16076,15 @@ mod projectile_impact_tests {
                 }],
             
                 block_impact_only: false,
-accumulate_pierced_targets: false,}),
+accumulate_pierced_targets: false,
+                excluded_entity_class: Option<String>,}),
         };
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("protected void onHit(HitResult result)"));
         assert!(java.contains("this.getBoundingBox().inflate(4D)"));
         assert!(java.contains("getEntitiesOfClass("));
         assert!(java.contains("candidate != attacker"));
-        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), rule.multiplier())"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
     }
 
     #[test]
@@ -16103,7 +16119,8 @@ accumulate_pierced_targets: false,}),
             ],
         
             block_impact_only: false,
-accumulate_pierced_targets: false,};
+accumulate_pierced_targets: false,
+            excluded_entity_class: Option<String>,};
         let projectile = ProjectileRecord {
             id: "galaxy_knife".into(),
             class_name: "EntityGalaxyKnife".into(),
