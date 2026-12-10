@@ -34,6 +34,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub right_click_true_damage_items: Vec<NativeRightClickTrueDamageRule>,
     #[serde(default)]
+    pub hyper_knuckle_execute_items: Vec<NativeHyperKnuckleExecuteRule>,
+    #[serde(default)]
     pub right_click_max_health_items: Vec<NativeRightClickMaxHealthRule>,
     #[serde(default)]
     pub mode_switch_melee_items: Vec<NativeModeSwitchMeleeRule>,
@@ -275,6 +277,18 @@ pub struct NativeRightClickTrueDamageRule {
     pub ghost_entity_class_name: Option<String>,
     #[serde(default)]
     pub ghost_entity_registry_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHyperKnuckleExecuteRule {
+    pub registry_name: String,
+    pub offhand_item_registry_names: Vec<String>,
+    pub range: f32,
+    pub cooldown_ticks: u32,
+    pub target_health_fraction: f32,
+    pub current_health_damage_multiplier: f32,
+    pub teleport_to_target: bool,
+    pub heal_to_full: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -636,6 +650,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 melee_true_damage_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
             right_click_true_damage_items: Vec::new(),
+                hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
@@ -671,6 +686,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
@@ -945,6 +961,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
@@ -974,6 +991,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
@@ -3070,6 +3088,145 @@ fn compiled_multiversal_ghost_strike_rule(
         ghost_entity_class_name,
         ghost_entity_registry_name: None,
     })
+}
+
+fn compiled_method_member_calls(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Vec<(String, String, String)> {
+    let Some(code) = method.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new(); };
+    instructions.iter().filter_map(|instruction| {
+        if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+            || instruction.operands.len() < 2 { return None; }
+        class.member_reference(u16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]))
+    }).collect()
+}
+
+/// Recognize the low-health execute as a complete secondary ability from its
+/// method shape. It is deliberately not inferred from an item name or tooltip:
+/// the legacy class must trace living targets, gate on the offhand, teleport,
+/// heal, and invoke current-health true damage in the same right-click hook.
+pub fn discover_hyper_knuckle_execute_items_with_classes(
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<NativeHyperKnuckleExecuteRule> {
+    let mut rules = Vec::new();
+    for item in items {
+        let key = item.class_name.rsplit(|ch| ch == '/' || ch == '.').next().unwrap_or(&item.class_name);
+        let Some(path) = class_files.get(key) else { continue; };
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        let Some(use_method) = class.methods.iter().find(|method| is_legacy_item_use_hook(&method.name)) else {
+            continue;
+        };
+        let Some(code) = use_method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let calls = compiled_method_member_calls(&class, use_method);
+        let call_names = calls.iter().map(|(_, name, _)| name.as_str()).collect::<BTreeSet<_>>();
+        let has_entity_trace = calls.iter().any(|(owner, name, descriptor)| {
+            name == "entityTrace" && descriptor.contains("EntityLivingBase")
+                && descriptor.contains("I") && owner.contains("Item")
+        });
+        let has_true_damage = call_names.contains("dealTrueDamage");
+        let has_current_health_damage = call_names.contains("func_110143_aJ")
+            || call_names.contains("getHealth");
+        let has_max_health_gate = call_names.contains("func_110138_aP")
+            || call_names.contains("getMaxHealth");
+        let has_teleport = call_names.contains("func_70634_a")
+            || call_names.contains("setPositionAndUpdate")
+            || call_names.contains("teleportTo");
+        let has_full_heal = call_names.contains("func_70691_i") || call_names.contains("heal");
+        let offhand_gate = calls.iter().any(|(owner, name, descriptor)| {
+            matches!(name.as_str(), "func_184592_cb" | "getOffhandItem")
+                || (name == "func_184586_b" && descriptor.contains("EnumHand"))
+                || (owner.ends_with("EntityLivingBase") && name.contains("Offhand"))
+        });
+        let main_hand_gate = class.constant_pool.iter().enumerate().any(|(index, entry)| {
+            matches!(entry, Some(crate::bytecode::ConstantPoolEntry::Fieldref { .. }))
+                && class.member_reference(index as u16).is_some_and(|(owner, name, _)| {
+                    owner.ends_with("EnumHand") && name == "MAIN_HAND"
+                })
+        });
+        let has_damage_math = instructions.iter().any(|instruction| instruction.opcode == 0x6a)
+            && instructions.iter().any(|instruction| {
+                (instruction.opcode == 0x0d
+                    || compiled_attack_float(&class, instruction).is_some_and(|value| (value - 2.0).abs() < 0.0001))
+            });
+        let has_threshold_division = instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0x6c | 0x6e)
+        }) && instructions.iter().any(|instruction| {
+            compiled_attack_float(&class, instruction)
+                .is_some_and(|value| (value - 3.0).abs() < 0.0001)
+        });
+        if !(has_entity_trace && has_true_damage && has_current_health_damage
+            && has_max_health_gate && has_teleport && has_full_heal && offhand_gate
+            && main_hand_gate && has_damage_math && has_threshold_division) {
+            continue;
+        }
+
+        let trace_index = instructions.iter().position(|instruction| {
+            if !matches!(instruction.opcode, 0xb6 | 0xb8 | 0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, name, _)| name == "entityTrace")
+        });
+        let Some(trace_index) = trace_index else { continue; };
+        let range = instructions[..trace_index].iter().rev().take(8)
+            .find_map(|instruction| compiled_attack_integer(&class, instruction))
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=128).contains(value));
+        let Some(range) = range else { continue; };
+
+        let offhand_classes = instructions.iter().filter_map(|instruction| {
+            if instruction.opcode != 0xc1 || instruction.operands.len() < 2 { return None; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.class_name(index).map(str::to_owned)
+        }).collect::<BTreeSet<_>>();
+        let mut offhand_item_registry_names = items.iter().filter_map(|candidate| {
+            let class_name = candidate.class_name.rsplit(|ch| ch == '/' || ch == '.')
+                .next().unwrap_or(&candidate.class_name);
+            offhand_classes.iter().any(|offhand_class| {
+                simple_java_class_name(offhand_class) == class_name
+            }).then(|| {
+                candidate.registry_name.rsplit(':').next().unwrap_or(&candidate.registry_name)
+                    .trim().to_ascii_lowercase()
+            })
+        }).collect::<Vec<_>>();
+        offhand_item_registry_names.sort();
+        offhand_item_registry_names.dedup();
+        if offhand_item_registry_names.is_empty() { continue; }
+
+        let cooldown_ticks = class.methods.iter()
+            .find(|method| method.name == "getCooldown" && method.descriptor == "()I")
+            .and_then(|method| {
+                let code = method.code.as_ref()?;
+                let decoded = decode_instructions(&code.code).ok()?;
+                decoded.iter().rev().find_map(|instruction| {
+                    compiled_attack_integer(&class, instruction)
+                })
+            })
+            .and_then(|value| u32::try_from(value).ok())
+            .map(|millis| millis.saturating_add(49) / 50)
+            .unwrap_or(10);
+        rules.push(NativeHyperKnuckleExecuteRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            offhand_item_registry_names,
+            range: range as f32,
+            cooldown_ticks,
+            target_health_fraction: 1.0 / 3.0,
+            current_health_damage_multiplier: 2.0,
+            teleport_to_target: true,
+            heal_to_full: true,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
 }
 
 pub fn discover_right_click_true_damage_items(
@@ -5365,6 +5522,104 @@ public final class RightClickMaxHealth {{
     )
 }
 
+/// Generate the offhand-gated low-health execute recovered from the legacy
+/// Hyper Knuckle right-click hook. The generated handler performs the teleport,
+/// true-damage execution, and full heal as one server-side action.
+pub fn generate_hyper_knuckle_execute_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeHyperKnuckleExecuteRule],
+) -> String {
+    let entries = rules.iter().map(|rule| {
+        let offhand = rule.offhand_item_registry_names.iter().map(|id| {
+            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(mod_id), java_string_literal(id))
+        }).collect::<Vec<_>>().join(", ");
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), List.of({}), {}D, {}, {}, {}, {}, {})",
+            java_string_literal(mod_id), java_string_literal(&rule.registry_name), offhand,
+            rule.range, rule.cooldown_ticks, java_float_literal(rule.target_health_fraction),
+            java_float_literal(rule.current_health_damage_multiplier),
+            rule.teleport_to_target, rule.heal_to_full
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import {package}.NeoForgeMod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/** Source-recovered secondary execute ability. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class HyperKnuckleExecuteAbility {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation item, List<ResourceLocation> offhandItems,
+        double range, int cooldownTicks, float targetHealthFraction,
+        float currentHealthMultiplier, boolean teleport, boolean healToFull) {{}}
+
+    private HyperKnuckleExecuteAbility() {{}}
+
+    @SubscribeEvent
+    public static void onRightClick(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return;
+        ItemStack mainHand = player.getMainHandItem();
+        if (mainHand.isEmpty()) return;
+        ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(mainHand.getItem());
+        if (heldId == null) return;
+        for (Rule rule : RULES) {{
+            if (!heldId.equals(rule.item())) continue;
+            if (player.getCooldowns().isOnCooldown(mainHand.getItem())) return;
+            ItemStack offhand = player.getOffhandItem();
+            ResourceLocation offhandId = offhand.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(offhand.getItem());
+            if (offhandId == null || !rule.offhandItems().contains(offhandId)) return;
+
+            Vec3 start = player.getEyePosition();
+            Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
+            AABB bounds = player.getBoundingBox().expandTowards(end.subtract(start)).inflate(0.3D);
+            LivingEntity selected = null;
+            double closest = Double.MAX_VALUE;
+            for (LivingEntity candidate : player.level().getEntitiesOfClass(
+                LivingEntity.class, bounds, target -> target != player
+            )) {{
+                var hit = candidate.getBoundingBox().inflate(0.3D).clip(start, end);
+                if (hit.isEmpty()) continue;
+                double distance = start.distanceToSqr(hit.get());
+                if (distance < closest) {{
+                    closest = distance;
+                    selected = candidate;
+                }}
+            }}
+            if (selected == null || selected.getMaxHealth() <= 0.0F
+                || selected.getHealth() >= selected.getMaxHealth() * rule.targetHealthFraction()) return;
+
+            event.setCanceled(true);
+            if (rule.cooldownTicks() > 0) player.getCooldowns().addCooldown(mainHand.getItem(), rule.cooldownTicks());
+            if (rule.teleport()) player.teleportTo(selected.getX(), selected.getY(), selected.getZ());
+            if (rule.healToFull()) player.setHealth(player.getMaxHealth());
+            CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * rule.currentHealthMultiplier());
+            return;
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No complete source-backed execute abilities were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_right_click_true_damage_java(
     package: &str,
     mod_id: &str,
@@ -6380,6 +6635,11 @@ pub fn write_native_combat(
     }
 
     fs::write(
+        java_root.join("HyperKnuckleExecuteAbility.java"),
+        generate_hyper_knuckle_execute_java(package, mod_id, &plan.hyper_knuckle_execute_items),
+    )?;
+
+    fs::write(
         java_root.join("RightClickMaxHealth.java"),
         generate_right_click_max_health_java(package, mod_id, &plan.right_click_max_health_items),
     )?;
@@ -6444,6 +6704,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/HyperKnuckleExecuteAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
@@ -7600,6 +7861,7 @@ mod tests {
                 melee_true_damage_items: Vec::new(),
                 hotbar_damage_charge_items: Vec::new(),
                 right_click_true_damage_items: Vec::new(),
+                hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
@@ -10250,4 +10512,58 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn compiled_hyper_knuckle_secondary_execute_is_discovered_from_its_use_hook() {
+        let directory = tempdir().unwrap();
+        let class_path = directory.path().join("ItemHyperKnuckle.class");
+        fs::write(
+            &class_path,
+            include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemHyperKnuckle.class"),
+        ).unwrap();
+        let class_files = BTreeMap::from([("ItemHyperKnuckle".to_owned(), class_path)]);
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "lostinfinity:hyper_knuckle".to_owned(),
+                class_name: "ItemHyperKnuckle".to_owned(),
+                source_text: String::new(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "lostinfinity:hypercron".to_owned(),
+                class_name: "ItemHypercron".to_owned(),
+                source_text: String::new(),
+            },
+        ];
+
+        let rules = discover_hyper_knuckle_execute_items_with_classes(&items, &class_files);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "hyper_knuckle");
+        assert!(rules[0].offhand_item_registry_names.contains(&"hyper_knuckle".to_owned()));
+        assert!(rules[0].offhand_item_registry_names.contains(&"hypercron".to_owned()));
+        assert_eq!(rules[0].range, 10.0);
+        assert_eq!(rules[0].cooldown_ticks, 10);
+        assert!((rules[0].target_health_fraction - (1.0 / 3.0)).abs() < 0.0001);
+        assert_eq!(rules[0].current_health_damage_multiplier, 2.0);
+        assert!(rules[0].teleport_to_target);
+        assert!(rules[0].heal_to_full);
+    }
+
+    #[test]
+    fn hyper_knuckle_execute_generator_emits_offhand_gate_and_execution_effects() {
+        let java = generate_hyper_knuckle_execute_java("com.example", "lostinfinity", &[NativeHyperKnuckleExecuteRule {
+            registry_name: "hyper_knuckle".to_owned(),
+            offhand_item_registry_names: vec!["hyper_knuckle".to_owned(), "hypercron".to_owned()],
+            range: 10.0,
+            cooldown_ticks: 10,
+            target_health_fraction: 1.0 / 3.0,
+            current_health_damage_multiplier: 2.0,
+            teleport_to_target: true,
+            heal_to_full: true,
+        }]);
+        assert!(java.contains("player.getOffhandItem()"));
+        assert!(java.contains("selected.getHealth() >= selected.getMaxHealth() *"));
+        assert!(java.contains("player.teleportTo(selected.getX(), selected.getY(), selected.getZ())"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * 2.0F)"));
+        assert!(java.contains("player.setHealth(player.getMaxHealth())"));
+    }
 }

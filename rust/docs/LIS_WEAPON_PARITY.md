@@ -26,28 +26,30 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 | Cluster Knives | Six-knife volley, randomized four-form selection, and double-damage state | Implemented; source discovery/generation regression tests |
 | The Apex | Accumulates pierced targets and applies target-count-scaled max-health damage on block impact | Implemented; focused regression test; in-game verification pending |
 | Solar Spear | Consumes the target's Shocked effect and scales true damage by effect level and target max health | Implemented; focused regression test; in-game verification pending |
-| Hyper Knuckle | Max-health melee damage with damage-based lifesteal | Core melee path implemented; secondary right-click ability remains partial |
-| Fury of the Feared | Radius-four area damage, target-count scaling, and Particle Trojan exclusion | Core impact path implemented; delayed splitting mode remains partial |
+| Hyper Knuckle | Max-health melee damage with damage-based lifesteal; offhand-gated low-health execute with target teleport, full heal, and double-current-health true damage | Implemented; compiled-class discovery and generator regression tests; in-game verification pending |
+| Fury of the Feared | Radius-four area damage, target-count scaling, and Particle Trojan exclusion | Core impact path implemented; delayed split flag and 12-child / 15-tick behavior recovered, but its activation path remains unresolved |
 
 ## Partial / needs in-game verification
 
-- **Hyper Knuckle:** max-health melee damage and lifesteal are covered; the low-health right-click execute/teleport, offhand gate, and associated movement effects are not yet ported.
-- **Fury of the Feared:** the radius-four explosion, target-count scaling, and Particle Trojan exclusion are covered; the optional delayed split into child bombs is not yet ported.
+- **Hyper Knuckle:** the compiled right-click hook is now recovered as a separate ability. It requires a Hyper Knuckle or Hypercron offhand, traces living targets within 10 blocks, requires the target below one-third health, applies a 10-tick cooldown, teleports to the target, heals to full, and deals twice the target's current health as true damage. Sound/particle parity and in-game timing still need verification.
+- **Fury of the Feared:** the compiled bomb entity has a delayed split state: while enabled, every 15 ticks it spawns 12 child bombs using the original thrower and motion, then removes the parent. The base Fury right-click hook only creates and throws the bomb; it does not enable that state. The caller/activation condition for `setSplitting()` is not yet identified, so this mode remains partial rather than being guessed or automatically enabled.
 - **Infinity Trident / Infinity Trident MKII:** ranged/projectile infrastructure exists, but MKI throwing has been reported broken while MKII can throw. Do not mark the family complete until both variants, return/impact behavior, and item-state visuals are checked.
 - **Astral Bow and other recovered bows/guns:** launcher classification and projectile binding have regression coverage, but individual charge timing, ammo, projectile models, impact effects, and sounds still need in-game checks.
 - **All entries above:** regression tests establish discovery/generation behavior, not complete gameplay parity. Check activation gates, cooldowns, target selection, damage, potion effects, animations, and multiplayer behavior.
 
 ## Not yet individually verified / next candidates
 
-These names are present in the Lost Infinity language fixture, but the current audit did not find enough weapon-specific source-backed evidence to claim their abilities are implemented. They are candidates for the next source/bytecode investigation, not assertions that their base item registrations are absent:
+The compiled reference classes have now been located and inspected. Their behaviors are source-backed findings, but they are not yet wired into the NeoForge port or covered by regression tests:
 
-- Sabre of the Pickle Lord
-- World Splitter
-- Sniper of Selection
-- Ray of Selection
-- Blade of the Forbidden
-- Incarnation of the Knife
-- Rapier of Revenge
+- **Sabre of the Pickle Lord** (`ItemPickleSabre`): max-health melee damage; tracks saved lethal-hit stacks; right-click buffs a nearby `EntityPickleMan` with true-damage attacks, scale, and extra lives.
+- **World Splitter** (`ItemWorldSplitter`): 40-block block trace that spawns an owned `EntityTotemSplitter` at the hit block; the spawned entity owns the Phased / Intangible / Ultraheavy effects.
+- **Sniper of Selection** (`ItemSniperOfSelection`): 100-block living-entity trace; four selectable name-prefix groups; matching targets receive 150% max-health damage and MultiLife targets lose four lives.
+- **Ray of Selection** (`ItemRayOfSelection` / `EntitySelectionLaser`): throws a selection laser with the selected prefix group; matching impact targets receive 150% max-health damage.
+- **Blade of the Forbidden** (`ItemBladeOfTheForbidden`): two modes; Purple equalizes nearby living entities to the lowest health found, while Red damages nearby entities according to missing health, capped at 200%.
+- **Incarnation of the Knife**: the language entry describes a Nonexistence boss-room unlock / knife icon, and no matching weapon class exists in the weapon package. Treat this as progression content unless a separate source class proves otherwise; it is not currently counted as a missing combat weapon.
+- **Rapier of Revenge** (`ItemRapierOfRevenge`): chooses between 80% max-health damage and 80% max-health true damage based on its cooldown state; a kill while its bar is hidden resets the timer, fully heals, and applies Racing Heart.
+
+These are investigated candidates, not implemented claims. The next porting pass should add behavior adapters and compiled fixtures per class before changing their status.
 
 ## Recent parity commits
 

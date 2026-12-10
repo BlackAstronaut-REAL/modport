@@ -1579,6 +1579,16 @@ pub fn port_to_neoforge(
             ..Default::default()
         });
     }
+    let hyper_knuckle_execute_items =
+        crate::native_combat::discover_hyper_knuckle_execute_items_with_classes(
+            &held_item_reduction_inputs, &graph.class_files
+        );
+    if native_combat.is_none() && !hyper_knuckle_execute_items.is_empty() {
+        native_combat = Some(crate::native_combat::NativeCombatPlan {
+            source_class: "CompiledWeaponAbilityAdapter".to_owned(),
+            ..Default::default()
+        });
+    }
     if let Some(combat) = native_combat.as_mut() {
         combat.melee_potion_effect_items = melee_potion_effect_items;
         if !combat.melee_potion_effect_items.is_empty() {
@@ -1622,6 +1632,13 @@ pub fn port_to_neoforge(
             ));
         }
         combat.right_click_true_damage_items = right_click_attacks;
+        if !hyper_knuckle_execute_items.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-backed low-health offhand execute ability/abilities with target teleport, current-health true damage, and full healing.",
+                hyper_knuckle_execute_items.len()
+            ));
+        }
+        combat.hyper_knuckle_execute_items = hyper_knuckle_execute_items;
         let right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
