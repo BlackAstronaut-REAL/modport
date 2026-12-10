@@ -6144,15 +6144,21 @@ pub fn generate_name_selection_ability_java(
     let entries = rules.iter().map(|rule| {
         let patterns = rule.group_patterns.iter().map(|pattern| java_string_literal(pattern))
             .collect::<Vec<_>>().join(", ");
+        let cycle_sound = rule.cycle_sound.as_ref().map(|cue| format!(
+            "new SoundCue(ResourceLocation.fromNamespaceAndPath({}, {}), SoundSource.{}, {}, {}, {})",
+            java_string_literal(mod_id), java_string_literal(&cue.registry_name),
+            cue.category, java_float_literal(cue.volume),
+            java_float_literal(cue.pitch_base), java_float_literal(cue.pitch_random_range)
+        )).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, List.of({}))",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, List.of({}), {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.group_tag.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.cycling_tag.replace('"', "").replace('\\', "")),
-            rule.cycle_interval_ticks, patterns
+            rule.cycle_interval_ticks, patterns, cycle_sound
         )
-    }).collect::<Vec<_>>().join(",\n");
+    }).collect::<Vec<_>>().join(",\\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
@@ -6161,6 +6167,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -6177,8 +6184,10 @@ public final class NameSelectionAbility {{
     private static final List<Rule> RULES = List.of(
 {entries}
     );
+    private record SoundCue(ResourceLocation id, SoundSource category, float volume,
+        float pitchBase, float pitchRandomRange) {{}}
     private record Rule(ResourceLocation item, String groupTag, String cyclingTag,
-        int interval, List<String> patterns) {{}}
+        int interval, List<String> patterns, SoundCue cycleSound) {{}}
 
     private NameSelectionAbility() {{}}
 
@@ -6229,6 +6238,13 @@ public final class NameSelectionAbility {{
         data.putInt(rule.groupTag(), selected);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+        if (rule.cycleSound() != null) {{
+            SoundCue cue = rule.cycleSound();
+            BuiltInRegistries.SOUND_EVENT.getOptional(cue.id()).ifPresent(sound ->
+                player.level().playSound(null, player.blockPosition(), sound, cue.category(),
+                    cue.volume(), cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange())
+            );
+        }}
     }}
 }}
 "#,
@@ -12606,6 +12622,12 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rule.damage_divisor, 2);
         assert!((rule.damage_multiplier - 3.0).abs() < 0.001);
         assert_eq!(rule.group_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
+        let cycle_sound = rule.cycle_sound.as_ref().expect("selection cycle sound");
+        assert_eq!(cycle_sound.registry_name, "generic_weapon_3");
+        assert_eq!(cycle_sound.category, "MASTER");
+        assert!((cycle_sound.volume - 1.5).abs() < 0.0001);
+        assert!((cycle_sound.pitch_base - 0.9).abs() < 0.0001);
+        assert!((cycle_sound.pitch_random_range - 0.2).abs() < 0.0001);
     }
 
     #[test]
@@ -12620,6 +12642,13 @@ mod hotbar_death_save_regression_tests {
             group_patterns: vec![
                 "[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()
             ],
+            cycle_sound: Some(NativeSelectionSoundCue {
+                registry_name: "generic_weapon_3".into(),
+                category: "MASTER".into(),
+                volume: 1.5,
+                pitch_base: 0.9,
+                pitch_random_range: 0.2,
+            }),
         };
         let java = generate_name_selection_ability_java("com.example", "lostinfinity", &[rule]);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
