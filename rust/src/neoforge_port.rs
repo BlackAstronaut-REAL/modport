@@ -402,6 +402,8 @@ struct ProjectileImpactProfile {
     block_impact_only: bool,
     accumulate_pierced_targets: bool,
     excluded_entity_class: Option<String>,
+    selection_patterns: Vec<String>,
+    zero_gravity: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -478,6 +480,62 @@ fn projectile_return_profile(source_text: &str) -> Option<ProjectileReturnProfil
         item_lock_tag: lock_tag, return_distance, initial_speed, maximum_speed,
         speed_increment, flight_timeout_ticks, essence_tag,
     })
+}
+
+fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let Some(patterns) = crate::regex_cache::cached_regex(
+        r#"(?is)\bPattern\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*Pattern\s*\.\s*compile\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok() else { return Vec::new(); };
+    let patterns = patterns.captures_iter(&source).filter_map(|capture| Some((
+        capture.get(1)?.as_str().to_owned(), capture.get(2)?.as_str().to_owned()
+    ))).collect::<BTreeMap<_, _>>();
+    let Some(method) = crate::regex_cache::cached_regex(r"(?is)\bregexMatch\s*\(")
+        .ok().and_then(|regex| regex.find(&source)) else { return Vec::new(); };
+    let Some(open) = method.end().checked_sub(1) else { return Vec::new(); };
+    let Ok((_, signature_end)) = crate::source::java::extract_balanced(&source, open, '(', ')')
+        else { return Vec::new(); };
+    let Some(body_open) = source[signature_end..].find('{').map(|offset| signature_end + offset)
+        else { return Vec::new(); };
+    let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}')
+        else { return Vec::new(); };
+    let Some(cases) = crate::regex_cache::cached_regex(
+        r"(?is)\bcase\s+(\d+)\s*:\s*return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*matcher\s*\("
+    ).ok() else { return Vec::new(); };
+    let mut groups = BTreeMap::<usize, String>::new();
+    for capture in cases.captures_iter(&body) {
+        let Some(index) = capture.get(1).and_then(|value| value.as_str().parse::<usize>().ok()) else { continue; };
+        let Some(pattern_name) = capture.get(2).map(|value| value.as_str()) else { continue; };
+        let Some(pattern) = patterns.get(pattern_name) else { continue; };
+        groups.insert(index, pattern.clone());
+    }
+    if groups.len() < 4 || !(0..4).all(|index| groups.contains_key(&index)) { return Vec::new(); }
+    (0..4).filter_map(|index| groups.get(&index).cloned()).collect()
+}
+
+fn projectile_zero_gravity(source_text: &str) -> bool {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let Some(method) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70185_h|getGravityVelocity|getDefaultGravity)\s*\(\s*\)"
+    ).ok().and_then(|regex| regex.find(&source)) else { return false; };
+    let Some(open) = method.end().checked_sub(1) else { return false; };
+    let Ok((_, signature_end)) = crate::source::java::extract_balanced(&source, open, '(', ')')
+        else { return false; };
+    let Some(body_open) = source[signature_end..].find('{').map(|offset| signature_end + offset)
+        else { return false; };
+    let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}')
+        else { return false; };
+    crate::regex_cache::cached_regex(r"(?is)\breturn\s+0(?:\.0+)?[fFdD]?\s*;")
+        .ok().is_some_and(|regex| regex.is_match(&body))
+}
+
+fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    crate::regex_cache::cached_regex(
+        r#"(?is)\bsetSelectionType\s*\([^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())
 }
 
 fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
@@ -854,6 +912,8 @@ fn projectile_impact_profile_with_effects(
     ).ok().and_then(|pattern| pattern.captures(&source))
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned());
+    let selection_patterns = projectile_selection_patterns(&source);
+    let zero_gravity = projectile_zero_gravity(&source);
     Some(ProjectileImpactProfile {
         area_radius,
         rules,
@@ -862,6 +922,8 @@ fn projectile_impact_profile_with_effects(
         block_impact_only,
         accumulate_pierced_targets,
         excluded_entity_class,
+        selection_patterns,
+        zero_gravity,
     })
 }
 
@@ -6369,9 +6431,11 @@ fn generate_projectile_launcher_java_with_profile(
         .flat_map(|line| lore_component_expressions(line))
         .collect();
     let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
+    let selection_type_tag = projectile_selection_type_tag(&item.source_text);
+    let has_selection_type = selection_type_tag.is_some();
     let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
     let has_return_state = return_behavior.is_some();
-    let ammo_import = if has_ammo || has_return_state {
+    let ammo_import = if has_ammo || has_return_state || has_selection_type {
         let mut imports = "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned();
         if has_return_state {
             imports.push_str("import net.minecraft.world.item.component.CustomModelData;\n");
@@ -6447,6 +6511,14 @@ public class {class_name} extends Item {{
         }
         source.push_str("    );\n");
     }
+    let form_setup = profile.random_weapon_form_bound
+        .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
+        .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
+        .or_else(|| selection_type_tag.as_deref().map(|tag| format!(
+            "projectile.setWeaponForm(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));",
+            java_string_literal(tag)
+        )))
+        .unwrap_or_default();
     source.push_str(&format!(r#"
     public {class_name}(Item.Properties properties) {{
         super(properties);
@@ -6487,9 +6559,7 @@ public class {class_name} extends Item {{
         ammo_setup=ammo_setup,
         essence_setup=essence_setup,
         ammo_consume=ammo_consume,
-        form_setup=profile.random_weapon_form_bound.map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
-            .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
-            .unwrap_or_default(),
+        form_setup=form_setup,
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
     if !components.is_empty() || has_ammo {
@@ -8041,6 +8111,8 @@ fn compiled_projectile_impact_profile(
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     });
     }
 
@@ -8071,6 +8143,8 @@ fn compiled_projectile_impact_profile(
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     })
 }
 
@@ -8226,6 +8300,8 @@ fn collect_native_projectiles(
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     });
         }
         if let Some(return_profile) = return_behavior {
@@ -8237,6 +8313,8 @@ fn collect_native_projectiles(
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     });
             profile.return_behavior = Some(return_profile);
         }
@@ -8669,6 +8747,9 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     let essence_increment = if profile.return_behavior.as_ref().is_some_and(|ret| ret.essence_tag.is_some()) {
         "this.setEssence(this.getEssence() + 1);"
     } else { "" };
+    let selection_patterns = profile.selection_patterns.iter()
+        .map(|pattern| java_string_literal(pattern))
+        .collect::<Vec<_>>().join(", ");
     let rules = profile.rules.iter().map(|rule| {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
             .unwrap_or_else(|| "null".to_owned());
@@ -8838,6 +8919,7 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         String targetEffect, Boolean targetEffectRequired, boolean consumeTargetEffect,
         int applyTargetEffectDuration) {{}}
 
+    private static final java.util.List<String> SELECTION_PATTERNS = java.util.List.of({selection_patterns});
     private static final java.util.List<ImpactRule> IMPACT_RULES = java.util.List.of(
 {rules}
     );
@@ -8848,6 +8930,13 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
         float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F
             : target.getHealth() / target.getMaxHealth();
         for (ImpactRule rule : IMPACT_RULES) {{
+            if (!SELECTION_PATTERNS.isEmpty()) {{
+                int selectedGroup = this.getWeaponForm();
+                String targetName = target.getName().getString().toLowerCase(java.util.Locale.ROOT);
+                if (selectedGroup < 0 || selectedGroup >= SELECTION_PATTERNS.size()
+                    || targetName.isEmpty()
+                    || !targetName.substring(0, 1).matches(SELECTION_PATTERNS.get(selectedGroup))) continue;
+            }}
             if (rule.form() != this.getWeaponForm()) continue;
             if (rule.attackerMin() != null && attackerRatio < rule.attackerMin()) continue;
             if (rule.attackerMax() != null && attackerRatio > rule.attackerMax()) continue;
@@ -8944,6 +9033,12 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     }}
 "#)
     };
+    let gravity_override = if projectile.impact.as_ref().is_some_and(|profile| profile.zero_gravity)
+        && !projectile.is_arrow {
+        "    @Override\n    protected double getDefaultGravity() { return 0.0D; }\n".to_owned()
+    } else {
+        String::new()
+    };
     let impact_import = if projectile.impact.is_some() {
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
         if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
@@ -8971,7 +9066,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 
 {projectile_base}
-    public void setWeaponForm(int form) {{
+{gravity_override}    public void setWeaponForm(int form) {{
         this.getPersistentData().putInt("modport_weapon_form", form);
     }}
 
@@ -8992,7 +9087,8 @@ import net.minecraft.world.level.Level;
 "#,
         impact_methods=generate_projectile_impact_methods(projectile),
         projectile_base_imports=projectile_base_imports,
-        projectile_base=projectile_base
+        projectile_base=projectile_base,
+        gravity_override=gravity_override
     )
 }
 
@@ -16102,6 +16198,71 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn recovers_ray_of_selection_groups_and_zero_gravity_projectile_behavior() {
+        let source = r#"
+            import java.util.regex.Pattern;
+            class EntitySelectionLaser extends EntityBaseThrowable {
+                static Pattern pattern_ah = Pattern.compile("[a-h]");
+                static Pattern pattern_io = Pattern.compile("[i-o]");
+                static Pattern pattern_pz = Pattern.compile("[p-z]");
+                static Pattern pattern_09 = Pattern.compile("[0-9]");
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null && result.entityHit instanceof EntityLivingBase) {
+                        EntityLivingBase target = (EntityLivingBase) result.entityHit;
+                        String hit_name = target.getName().toLowerCase();
+                        if (!hit_name.isEmpty() && this.regexMatch(this.selectionType, hit_name.substring(0, 1))) {
+                            IMaxAttack.dealMaxHealth(this, target, 2, 3.0F);
+                        }
+                    }
+                }
+                private boolean regexMatch(int selection, String ch) {
+                    switch (selection) {
+                        case 0: return pattern_ah.matcher(ch).matches();
+                        case 1: return pattern_io.matcher(ch).matches();
+                        case 2: return pattern_pz.matcher(ch).matches();
+                        case 3: return pattern_09.matcher(ch).matches();
+                        default: return false;
+                    }
+                }
+                protected float func_70185_h() { return 0.0F; }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.selection_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
+        assert!(profile.zero_gravity);
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 2);
+        assert!((profile.rules[0].multiplier - 3.0).abs() < 0.0001);
+
+        let projectile = ProjectileRecord {
+            id: "selection_laser".into(),
+            class_name: "EntitySelectionLaser".into(),
+            source_path: "EntitySelectionLaser.java".into(),
+            bound_item: Some("ray_of_selection".into()),
+            bound_items: vec!["ray_of_selection".into()],
+            primary_bound_items: vec!["ray_of_selection".into()],
+            is_arrow: false,
+            impact: Some(profile),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
+        assert!(generated.contains("java.util.List.of(\\"[a-h]\\", \\"[i-o]\\", \\"[p-z]\\", \\"[0-9]\\")"));
+        assert!(generated.contains("targetName.substring(0, 1).matches(SELECTION_PATTERNS.get(selectedGroup))"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+
+    #[test]
+    fn extracts_projectile_selection_type_tag_from_launcher_source() {
+        let source = r#"
+            void use() {
+                EntitySelectionLaser shot = new EntitySelectionLaser(world, player);
+                shot.setSelectionType(stack.func_77978_p().func_74762_e("characters_data"));
+            }
+        "#;
+        assert_eq!(projectile_selection_type_tag(source).as_deref(), Some("characters_data"));
+    }
+
+    #[test]
     fn recovers_energy_burst_health_threshold_for_local_hit_variable() {
         let source = r#"
             protected void func_70184_a(RayTraceResult result) {
@@ -16149,6 +16310,8 @@ mod projectile_impact_tests {
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     }),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -16192,6 +16355,8 @@ mod projectile_impact_tests {
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
     };
         let projectile = ProjectileRecord {
             id: "galaxy_knife".into(),
