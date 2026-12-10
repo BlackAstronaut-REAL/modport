@@ -234,6 +234,18 @@ pub struct NativeMiningBonusDropRule {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeModeSwitchMeleeRule {
+    pub registry_name: String,
+    pub mode_tag: String,
+    pub max_health_divisor: u32,
+    #[serde(default)]
+    pub target_y_min: Option<f64>,
+    #[serde(default)]
+    pub area_radius: Option<f32>,
+    pub launch_velocity_y: f32,
+    pub launch_area_radius: Option<f32>,
+    pub launch_attacker: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct NativeForbiddenBladeAreaRule {
     pub registry_name: String,
@@ -245,19 +257,6 @@ pub struct NativeForbiddenBladeAreaRule {
     pub missing_health_base: f32,
     pub missing_health_coefficient: f32,
     pub missing_health_divisor: f32,
-}
-
-
-    pub registry_name: String,
-    pub mode_tag: String,
-    pub max_health_divisor: u32,
-    #[serde(default)]
-    pub target_y_min: Option<f64>,
-    #[serde(default)]
-    pub area_radius: Option<f32>,
-    pub launch_velocity_y: f32,
-    pub launch_area_radius: Option<f32>,
-    pub launch_attacker: bool,
 }
 
 fn one_f32() -> f32 { 1.0 }
@@ -688,6 +687,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 effect_damage_rules: Vec::new(),
                 max_health_attack_items: Vec::new(),
                 melee_true_damage_items: Vec::new(),
+                hotbar_death_save_items: Vec::new(),
+                forbidden_blade_area_items: Vec::new(),
             hotbar_damage_charge_items: Vec::new(),
             right_click_true_damage_items: Vec::new(),
                 hyper_knuckle_execute_items: Vec::new(),
