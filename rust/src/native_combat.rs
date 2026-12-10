@@ -6679,7 +6679,7 @@ pub fn generate_hyper_knuckle_execute_java(
                 java_string_literal(namespace), java_string_literal(path))
         }).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), List.of({}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}F, {}F, {}F, {}, {}D, {}D, {}D, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), List.of({}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {}, {}D, {}D, {}D, {}, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name), offhand,
             rule.range, rule.cooldown_ticks, java_float_literal(rule.target_health_fraction),
             java_float_literal(rule.current_health_damage_multiplier),
