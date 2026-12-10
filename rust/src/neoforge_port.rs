@@ -2289,6 +2289,10 @@ pub fn port_to_neoforge(
                     Ok((written, skipped)) => warnings.push(format!("Code-defined crafting recipes: {written} converted from GameRegistry calls, {skipped} skipped (unresolved items, spawn eggs or stack variables).")),
                     Err(error) => warnings.push(format!("Could not convert code-defined recipes: {error:#}")),
                 }
+                {
+                    let removed = crate::legacy_recipes::clean_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id);
+                    if removed > 0 { warnings.push(format!("Recipe cleanup: removed {removed} duplicate or unresolved recipe files.")); }
+                }
                 match crate::legacy_spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),

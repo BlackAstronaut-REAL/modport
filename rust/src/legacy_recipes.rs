@@ -306,3 +306,76 @@ pub fn write_recipes(
     }
     Ok((written, skipped))
 }
+
+/// Drop recipes that mention unresolved SRG names or unregistered mod items, and
+/// delete byte-identical duplicates so each recipe shows once in recipe viewers.
+pub fn clean_recipes(output_root: &Path, resources_root: &Path, mod_id: &str) -> usize {
+    let dir = resources_root.join("data").join(mod_id).join("recipe");
+    let Ok(entries) = fs::read_dir(&dir) else { return 0; };
+    let mut registered = std::collections::BTreeSet::<String>::new();
+    let id_regex = regex::Regex::new(r#"\.register(?:Simple\w*)?\(\s*"([a-z0-9_./-]+)""#).expect("register id regex");
+    let mut stack = vec![output_root.join("src/main/java")];
+    while let Some(folder) = stack.pop() {
+        let Ok(read) = fs::read_dir(&folder) else { continue; };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.is_dir() { stack.push(path); }
+            else if path.extension().is_some_and(|e| e == "java") {
+                if let Ok(text) = fs::read_to_string(&path) {
+                    for cap in id_regex.captures_iter(&text) { registered.insert(cap[1].to_owned()); }
+                }
+            }
+        }
+    }
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    fn collect_ids(value: &serde_json::Value, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, inner) in map {
+                    if matches!(key.as_str(), "item" | "id") {
+                        if let Some(text) = inner.as_str() { out.push(text.to_owned()); }
+                    }
+                    collect_ids(inner, out);
+                }
+            }
+            serde_json::Value::Array(list) => for inner in list { collect_ids(inner, out); },
+            _ => {}
+        }
+    }
+    let prefix = format!("{mod_id}:");
+    if std::env::var_os("MODPORT_RECIPE_DEBUG").is_some() { eprintln!("recipe cleanup scanning {} files, ruby shovel {}", files.len(), files.iter().filter(|f| f.to_string_lossy().contains("rubyshovel")).count()); }
+    let mut seen = std::collections::BTreeSet::<String>::new();
+    let mut removed = 0usize;
+    for path in files {
+        let Ok(text) = fs::read_to_string(&path) else { continue; };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { continue; };
+        let mut ids = Vec::new();
+        collect_ids(&value, &mut ids);
+        let broken = ids.iter().any(|id| {
+            let leaf = id.rsplit(':').next().unwrap_or(id);
+            leaf.starts_with("field_") || leaf.starts_with("func_")
+                || id.strip_prefix(&prefix).is_some_and(|name| !registered.contains(name))
+        });
+        let mut normalized = value.clone();
+        if let Some(rows) = normalized.get("pattern").and_then(|p| p.as_array()).map(|rows| rows.iter().filter_map(|r| r.as_str().map(str::to_owned)).collect::<Vec<_>>()) {
+            let mut grid: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+            let width = grid.iter().map(Vec::len).max().unwrap_or(0);
+            for row in grid.iter_mut() { row.resize(width, ' '); }
+            grid.retain(|row| row.iter().any(|c| *c != ' '));
+            let used: Vec<usize> = (0..width).filter(|c| grid.iter().any(|row| row[*c] != ' ')).collect();
+            if let (Some(first), Some(last)) = (used.first(), used.last()) {
+                let trimmed: Vec<serde_json::Value> = grid.iter().map(|row| serde_json::Value::String(row[*first..=*last].iter().collect())).collect();
+                normalized["pattern"] = serde_json::Value::Array(trimmed);
+            }
+        }
+        let canonical = serde_json::to_string(&normalized).unwrap_or_default();
+        if broken || !seen.insert(canonical) {
+            if std::env::var_os("MODPORT_RECIPE_DEBUG").is_some() { eprintln!("recipe cleanup removed {} broken={} ids={:?}", path.display(), broken, ids); }
+            let _ = fs::remove_file(&path);
+            removed += 1;
+        }
+    }
+    removed
+}
