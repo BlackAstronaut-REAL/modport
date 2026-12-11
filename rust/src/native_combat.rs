@@ -6276,8 +6276,7 @@ public final class EquipmentDamageReduction {{
 
     public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
-            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.stream()
-                .noneMatch(rule -> rule.trueDamageRadius() > 0.0F))) return damage;
+            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) return damage;
         float multiplier = 1.0F;
         for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
             if (held.isEmpty()) continue;
