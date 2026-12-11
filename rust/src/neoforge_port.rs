@@ -17635,8 +17635,12 @@ mod projectile_trail_tests {
                     if (this.field_70170_p.field_72995_K) {
                         for (int k = 0; k < 4; ++k) {
                             this.field_70170_p.func_175688_a(ParticleInit.LASER_FIZZLE,
-                                this.field_70165_t, this.field_70163_u, this.field_70161_v,
-                                0.0D, -0.1D, 0.0D, new int[0]);
+                                this.field_70165_t + (this.field_70146_Z.nextDouble() - 0.5D) * this.field_70130_N,
+                                this.field_70163_u + this.field_70146_Z.nextDouble() * this.field_70131_O - 0.25D,
+                                this.field_70161_v + (this.field_70146_Z.nextDouble() - 0.5D) * this.field_70130_N,
+                                (this.field_70146_Z.nextDouble() - 0.5D) * 2.0D,
+                                -this.field_70146_Z.nextDouble(),
+                                (this.field_70146_Z.nextDouble() - 0.5D) * 2.0D, new int[0]);
                         }
                     }
                 }

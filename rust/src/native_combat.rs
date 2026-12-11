@@ -6818,7 +6818,11 @@ public final class RightClickMaxHealth {{
 /// Hyper Knuckle right-click hook. The generated handler performs the teleport,
 /// true-damage execution, and full heal as one server-side action.
 
-pub fn generate_legacy_particle_registry_java(
+pub fn generate_legacy_particle_registry_java(package: &str, mod_id: &str) -> String {
+    generate_legacy_particle_registry_java_with_laser_fizzle(package, mod_id, false)
+}
+
+pub fn generate_legacy_particle_registry_java_with_laser_fizzle(
     package: &str, mod_id: &str, include_laser_fizzle: bool
 ) -> String {
     let laser_fizzle = if include_laser_fizzle {
@@ -8196,7 +8200,7 @@ pub fn write_native_combat(
     )?;
     fs::write(
         java_root.join("LegacyParticleRegistry.java"),
-        generate_legacy_particle_registry_java(
+        generate_legacy_particle_registry_java_with_laser_fizzle(
             package, mod_id,
             plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle")
         ),
@@ -12765,7 +12769,7 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("for (int i = 0; i < rule.particlesPerTick(); i++)"));
         assert!(java.contains("entity.getBbWidth()"));
         assert!(java.contains("random.nextDouble() * entity.getBbHeight() - 0.25D"));
-        let registry = generate_legacy_particle_registry_java("com.example", "lostinfinity", true);
+        let registry = generate_legacy_particle_registry_java_with_laser_fizzle("com.example", "lostinfinity", true);
         assert!(registry.contains("PARTICLES.register(\"laser_fizzle\""));
         let provider = generate_legacy_laser_fizzle_particle_java("com.example");
         assert!(provider.contains("LegacyParticleRegistry.LASER_FIZZLE.get()"));
