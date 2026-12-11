@@ -328,7 +328,66 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 
 ---
 
-## 10. OreSpawn (1.7.10) port follow-ups
+
+## 10. Future target: Advent of Ascension (AoA 1.12.2) — after LIS
+
+**Status: queued, not active.** Do not begin the dedicated AoA port until the LIS follow-up milestone is complete: known LIS gameplay gaps have been verified or explicitly documented, Infinite Murk performance has been profiled, the remaining block/rendering outliers have been addressed, and the LIS gameplay regression pass has been recorded.
+
+**Approach:** use the official Advent of Ascension 1.12.2 source branch as a read-only analysis/reference target. Treat AoA as a large-mod stress test for Modport's generic 1.12.2 support. Prefer reusable source/bytecode recognizers and runtime adapters over AoA-name-specific exceptions. Preserve provenance and mark behavior partial whenever the original behavior cannot be established.
+
+### AoA port stages
+
+1. **Static content and resource baseline**
+   - [ ] Inventory the source version, registries, content counts, dependencies, and resource layout; save a baseline port-analysis report.
+   - [ ] Import ordinary items, blocks, armor, tools, food, materials, localization, sounds, textures, models, and animation metadata.
+   - [ ] Import standard recipes, loot tables, tags, and other data resources.
+   - [ ] Verify raw JAR/archive and source-folder input paths produce equivalent resource discovery.
+
+2. **Entity and mob recovery**
+   - [ ] Discover entity registrations and map each entity to its renderer, model, textures, and animation clips.
+   - [ ] Recover attributes, dimensions, spawn eggs, biome/dimension spawn rules, drops, and ordinary AI goals.
+   - [ ] Identify custom movement, flight/swimming, targeting, attacks, minions, boss phases, and death behavior; implement generic adapters where practical.
+   - [ ] Keep model/registration success separate from behavior parity in the report.
+
+3. **Weapons, projectiles, skills, and equipment behavior**
+   - [ ] Recover weapon families (including bows, archerguns, blasters, cannons, greatblades, and other specialized equipment) through generic item-use and launcher patterns.
+   - [ ] Port ammunition/energy requirements, charge/cooldown rules, projectile bindings, collision/impact behavior, damage, effects, sounds, and particles.
+   - [ ] Recover armor set bonuses, tool-specific harvesting, skill interactions, and other equipment effects.
+   - [ ] Verify projectile models, held-item rendering, and multiplayer behavior in-game.
+
+4. **Functional blocks, machines, and GUIs**
+   - [ ] Recover block states, placement, activation, neighbor behavior, harvesting, custom drops, and tile/block-entity persistence.
+   - [ ] Inventory functional blocks, altars, crafting stations, processing machines, and their recipe/input/output rules.
+   - [ ] Recreate supported inventories, fuel/progress processing, catalysts, GUI controls, and synchronization.
+   - [ ] Report unsupported custom menu logic rather than substituting ordinary crafting behavior.
+
+5. **Dimensions, biomes, terrain, and structures**
+   - [ ] Inventory every registered dimension, provider, biome, chunk generator, decorator, cave generator, and structure system.
+   - [ ] Recover dimension settings, biome effects/spawns, noise settings, terrain blocks, caves, ores, vegetation, and dimension-specific generation rules.
+   - [ ] Port structure placement, custom structure builders, and dimension-specific features with deterministic fixtures where possible.
+   - [ ] Validate each dimension's terrain and features across multiple seeds and chunk boundaries.
+
+6. **Realmstones, portals, travel, and progression**
+   - [ ] Recover Realmstone-to-destination mappings and any item, quest, environment, or progression requirements.
+   - [ ] Reconstruct portal-frame validation, activation/deactivation, portal block behavior, and destination-specific portal variants.
+   - [ ] Port teleporter destination search, safe landing/portal placement, coordinate scaling, return-location storage, and return travel.
+   - [ ] Test every dimension entrance and return path, including invalid frames, unavailable destinations, and multiplayer transfers.
+
+7. **Full generated-world validation and parity audit**
+   - [ ] Build the generated NeoForge workspace and resolve compile, registration, resource, and data-validation failures.
+   - [ ] Test representative content from every stage in a clean world; test all dimensions, portals, machines, bosses, weapons, and progression-critical interactions.
+   - [ ] Record pass/partial/fail results with reproduction steps and logs; do not equate successful export or compilation with gameplay parity.
+   - [ ] Add representative AoA fixtures and regression tests for newly generalized patterns so later mods benefit from the work.
+   - [ ] Publish a final coverage report separating imported content, recovered behavior, unsupported behavior, and in-game verified behavior.
+
+### AoA licensing and distribution gate
+
+The official 1.12.2 source repository states that its source is provided for viewing and private-use modification, and warns that redistributing the source code violates its terms. Before distributing any AoA-derived port, review the current license and asset terms and obtain any required permission. Do not assume generated source, converted assets, or a packaged mod are automatically redistributable.
+
+**Completion rule:** AoA is considered ported only when its content inventory is accounted for, unsupported behavior is explicit, generated workspaces build cleanly, and the critical gameplay systems—including dimensions and Realmstone portal travel—pass recorded in-game tests.
+
+
+## 11. OreSpawn (1.7.10) port follow-ups
 - [ ] Many broken textures.
 - [ ] No animation logic; premade head/part logic is also broken.
 - [ ] Armor issues.
