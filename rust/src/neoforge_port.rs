@@ -17967,13 +17967,21 @@ mod legacy_mob_attack_event_regression_tests {
             divisor_per_mutation: 0.2,
             deals_true_damage: true,
         };
+        let hooks = crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks {
+            entity_class: "EntityDeviantHusk".into(),
+            hit_effect_multiplier: Some(0.65),
+            knockback_resistance: Some(0.4),
+        };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, false, false, None, Some(&attack), None, None
+            "com.example", &entity, None, None, true, false, true, Some(&hooks), Some(&attack), None, None
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
         ));
         assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
+        assert!(java.contains("putBoolean(\\\"modport_legacy_conditional_damage_immune\\\", true)"));
+        assert!(java.contains("putFloat(\\\"modport_legacy_hit_effect_multiplier\\\", 0.650000F)"));
+        assert!(java.contains("putFloat(\\\"modport_legacy_knockback_resistance\\\", 0.400000F)"));
     }
 
     #[test]
@@ -18007,7 +18015,7 @@ mod legacy_mob_attack_event_regression_tests {
                 "z".into(), "8".into(), "4.0F".into()
             ],
             ranged_attack_sound: Some("SoundEvents.field_187606_E".into()),
-            ranged_before_shoot_sound: None,
+            ranged_before_shoot_sound: Some("SoundEvents.field_187559_bL".into()),
         };
 
         let projectile = ProjectileRecord {
@@ -18035,6 +18043,8 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("this::playLegacyRangedBeforeShootSound"));
         assert!(java.contains("delay - 10) this.beforeShoot.run()"));
         assert!(java.contains("ENTITY_GHAST_WARN"));
+        assert!(java.contains("beforePitch"));
+        assert!(java.contains("this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch)"));
         assert!(!java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
         assert!(projectile_java.contains("extends LargeFireball"));
         assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
