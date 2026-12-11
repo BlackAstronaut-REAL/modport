@@ -2123,6 +2123,17 @@ pub fn port_to_neoforge(
         combat.equipment_reduction = crate::native_combat::merge_held_item_reactions(
             combat.equipment_reduction.take(), held_item_reactions
         );
+        let bound_target_restrictions =
+            crate::native_combat::discover_bound_target_damage_restrictions(&held_item_reduction_inputs);
+        if !bound_target_restrictions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} expiring entity-binding damage restriction rule(s) from held items.",
+                bound_target_restrictions.len()
+            ));
+        }
+        combat.equipment_reduction = crate::native_combat::merge_bound_target_damage_restrictions(
+            combat.equipment_reduction.take(), bound_target_restrictions
+        );
         let armor_auras = crate::native_combat::discover_armor_set_auras(&armor_aura_inputs);
         if !armor_auras.is_empty() {
             warnings.push(format!(

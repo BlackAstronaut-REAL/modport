@@ -439,6 +439,8 @@ pub struct NativeEquipmentReductionPlan {
     #[serde(default)]
     pub held_item_reactions: Vec<NativeHeldItemReactionRule>,
     #[serde(default)]
+    pub bound_target_restrictions: Vec<NativeBoundTargetDamageRestrictionRule>,
+    #[serde(default)]
     pub armor_set_auras: Vec<NativeArmorSetAuraRule>,
 }
 
@@ -473,6 +475,14 @@ pub struct NativeHeldItemReactionRule {
     /// Radius used by IMaxNullable.trueNullableReaction on true damage.
     #[serde(default)]
     pub true_damage_reflected_damage_radius: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeBoundTargetDamageRestrictionRule {
+    pub registry_name: String,
+    pub entity_id_tags: Vec<String>,
+    pub timestamp_tags: Vec<String>,
+    pub expiry_millis: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5473,6 +5483,86 @@ pub fn merge_held_item_reactions(
     Some(plan)
 }
 
+/// Recover expiring entity bindings stored on held items and used by custom
+/// max-health damage to reject attacks from a bound attacker. The source must
+/// show entity-id capture, timestamp capture, and a matching expiry comparison.
+pub fn discover_bound_target_damage_restrictions(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeBoundTargetDamageRestrictionRule> {
+    let entity_id_local = Regex::new(
+        r"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_145782_y|getId)\s*\(\s*\)\s*;"
+    ).unwrap();
+    let id_write = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt)\s*\(\s*["']([^"']+)["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"#
+    ).unwrap();
+    let time_write = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong)\s*\(\s*["']([^"']+)["']\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#
+    ).unwrap();
+    let expiry_check = Regex::new(
+        r#"(?is)System\.currentTimeMillis\s*\(\s*\)\s*<\s*[A-Za-z_$][A-Za-z0-9_$]*\.(?:func_74763_f|getLong)\s*\(\s*["']([^"']+)["']\s*\)\s*\+\s*(\d+)(?:L|l)?"#
+    ).unwrap();
+
+    let mut rules = Vec::new();
+    for item in items {
+        let source = item.source_text.as_str();
+        if source.trim().is_empty() { continue; }
+        let Some(id_local) = entity_id_local.captures(source)
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str())
+        else { continue; };
+        let id_tags = id_write.captures_iter(source)
+            .filter(|capture| capture.get(2).is_some_and(|value| value.as_str() == id_local))
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        let time_tags = time_write.captures_iter(source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        let expiries = expiry_check.captures_iter(source)
+            .filter_map(|capture| Some((
+                capture.get(1)?.as_str().to_owned(),
+                capture.get(2)?.as_str().parse::<u64>().ok()?,
+            )))
+            .collect::<BTreeMap<_, _>>();
+        let mut paired_ids = Vec::new();
+        let mut paired_times = Vec::new();
+        let mut windows = BTreeSet::new();
+        for id_tag in id_tags {
+            let Some(suffix) = id_tag.strip_prefix("id") else { continue; };
+            let time_tag = format!("time{suffix}");
+            if time_tags.contains(&time_tag) {
+                if let Some(window) = expiries.get(&time_tag) {
+                    paired_ids.push(id_tag);
+                    paired_times.push(time_tag);
+                    windows.insert(*window);
+                }
+            }
+        }
+        if paired_ids.is_empty() || windows.len() != 1 { continue; }
+        let Some(expiry_millis) = windows.first().copied().filter(|value| *value > 0) else { continue; };
+        rules.push(NativeBoundTargetDamageRestrictionRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_id_tags: paired_ids,
+            timestamp_tags: paired_times,
+            expiry_millis,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
+pub fn merge_bound_target_damage_restrictions(
+    plan: Option<NativeEquipmentReductionPlan>,
+    mut rules: Vec<NativeBoundTargetDamageRestrictionRule>,
+) -> Option<NativeEquipmentReductionPlan> {
+    if rules.is_empty() { return plan; }
+    let mut plan = plan.unwrap_or_default();
+    plan.bound_target_restrictions.append(&mut rules);
+    plan.bound_target_restrictions.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    plan.bound_target_restrictions.dedup_by(|left, right| left.registry_name == right.registry_name);
+    Some(plan)
+}
+
 pub fn merge_held_item_reductions(
     plan: Option<NativeEquipmentReductionPlan>,
     mut rules: Vec<NativeHeldItemReductionRule>,
@@ -5919,6 +6009,16 @@ pub fn generate_equipment_damage_reduction_java(
             true_radius
         )
     }).collect::<Vec<_>>().join(",\n");
+    let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
+        let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        let timestamp_tags = rule.timestamp_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new BoundTargetRule({}, List.of({}), List.of({}), {}L)",
+            item_location(&rule.registry_name), id_tags, timestamp_tags, rule.expiry_millis
+        )
+    }).collect::<Vec<_>>().join(",\n");
     let held_rules = plan.held_item_reductions.iter().map(|rule| {
         let threshold = rule.health_threshold_fraction
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
@@ -6021,6 +6121,9 @@ public final class EquipmentDamageReduction {{
     private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
 {reaction_rules}
     );
+    private static final List<BoundTargetRule> BOUND_TARGET_RESTRICTIONS = List.of(
+{bound_target_rules}
+    );
     private static final List<AuraRule> ARMOR_AURAS = List.of(
 {aura_rules}
     );
@@ -6031,6 +6134,8 @@ public final class EquipmentDamageReduction {{
         int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
         float trueDamageReduction) {{}}
     private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
+    private record BoundTargetRule(ResourceLocation item, List<String> idTags,
+        List<String> timestampTags, long windowMillis) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
         float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
@@ -6096,10 +6201,30 @@ public final class EquipmentDamageReduction {{
         }}
     }}
 
-    public static float apply(LivingEntity target, float damage, DamageResult result) {{
+    public static float apply(LivingEntity target, Entity attacker, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
-            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) {{
+            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
+                && HELD_ITEM_REACTIONS.isEmpty() && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
             return damage;
+        }}
+        if (attacker != null && !BOUND_TARGET_RESTRICTIONS.isEmpty()) {{
+            long now = System.currentTimeMillis();
+            for (BoundTargetRule rule : BOUND_TARGET_RESTRICTIONS) {{
+                for (ItemStack stack : player.getInventory().items) {{
+                    if (stack.isEmpty()) continue;
+                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    if (!rule.item().equals(id)) continue;
+                    CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    int pairCount = Math.min(rule.idTags().size(), rule.timestampTags().size());
+                    for (int pair = 0; pair < pairCount; pair++) {{
+                        if (data.getInt(rule.idTags().get(pair)) == attacker.getId()
+                            && now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()) {{
+                            result.markInvalid();
+                            return 0.0F;
+                        }}
+                    }}
+                }}
+            }}
         }}
         float multiplier = 1.0F;
         Set<ResourceLocation> worn = new HashSet<>();
@@ -9403,7 +9528,7 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        amount = EquipmentDamageReduction.apply(target, amount, result);
+        amount = EquipmentDamageReduction.apply(target, attacker, amount, result);
         amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
         float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
         if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
@@ -10246,6 +10371,48 @@ mod tests {
         assert!(java.contains("new ReactionRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"true_reflector\"), 0.0F, 12.0F)"));
         assert!(java.contains("rule.trueDamageRadius()"));
         assert!(java.contains("applyHeldItemReactions(player, damage, adjusted, true)"));
+    }
+
+    #[test]
+    fn discovers_expiring_bound_attacker_restrictions_from_item_storage() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:bound_seal".to_owned(),
+            class_name: "ItemBoundSeal".to_owned(),
+            source_text: r#"
+                class ItemBoundSeal extends Item {
+                    void bind(Entity entity, ItemStack stack) {
+                        int id = entity.func_145782_y();
+                        NBTTagCompound compound = stack.getTag();
+                        compound.func_74768_a("id1", id);
+                        compound.func_74772_a("time1", System.currentTimeMillis());
+                        compound.func_74768_a("id2", id);
+                        compound.func_74772_a("time2", System.currentTimeMillis());
+                        compound.func_74768_a("id3", id);
+                        compound.func_74772_a("time3", System.currentTimeMillis());
+                    }
+                    boolean blocks(Entity attacker, NBTTagCompound compound) {
+                        int attackerId = attacker.func_145782_y();
+                        return attackerId == compound.func_74762_e("id1")
+                            && System.currentTimeMillis() < compound.func_74763_f("time1") + 30000L;
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let rules = discover_bound_target_damage_restrictions(&items);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "bound_seal");
+        assert_eq!(rules[0].entity_id_tags, vec!["id1", "id2", "id3"]);
+        assert_eq!(rules[0].timestamp_tags, vec!["time1", "time2", "time3"]);
+        assert_eq!(rules[0].expiry_millis, 30_000);
+
+        let plan = merge_bound_target_damage_restrictions(None, rules).unwrap();
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("BOUND_TARGET_RESTRICTIONS = List.of("));
+        assert!(java.contains("attacker.getId()"));
+        assert!(java.contains("now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()"));
+        assert!(java.contains("result.markInvalid()"));
     }
 
     #[test]
@@ -11923,7 +12090,7 @@ mod tests {
         assert!(java.contains("dealMaxHealthDamage"));
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
-        assert!(java.contains("EquipmentDamageReduction.apply(target, amount, result)"));
+        assert!(java.contains("EquipmentDamageReduction.apply(target, attacker, amount, result)"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
         let result = generate_damage_result_java("com.example.ported");
