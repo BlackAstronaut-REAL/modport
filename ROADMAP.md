@@ -287,11 +287,19 @@ The original `xol.lostinfinity.init.DimensionInit` registers these eight dimensi
 | Cartographer Realm — Bot | `lostinfinity:cartographerrealmbot` | [x] Working |
 | Celestial Void (user calls it Empty Void) | `lostinfinity:celestialvoid` | [x] Working |
 | Shadow Sea | `lostinfinity:shadowsea` | [x] Appears to work; verify in gameplay pass |
-| Infinite Murk | `lostinfinity:infinitemurk` | [ ] Likely the unnamed broken dimension; confirm in-game |
+| Infinite Murk | `lostinfinity:infinitemurk` | [x] Terrain generation works; major client/server performance cost remains. Profile and optimize generation rather than treating it as a broken dimension. |
 
 Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate dimension.
 
 - [?] **`holodeckpiece` template:** the earlier note that this template is missing and relates to 49 Grandmaster placements is unconfirmed. Identify what the template represents and whether it is still needed before treating it as an active defect.
+
+### Special machine recipes and processing
+
+- [x] Native machine recipe extraction is connected to the NeoForge export path for source and compiled inputs; recovered recipes are linked to machine GUIs and emitted to the generated server-side inventory processor when their slot/processing rules are supported.
+- [x] Standard ordered/unordered recipes, hybrid layouts, catalyst slots, fuel-driven processing, and GUI-selected sequence recipes have dedicated runtime paths.
+- [x] Compiled-only nine-step sequence recognition now identifies the nine-input/last-entry bytecode pattern, requires the matching three-input selection GUI, consumes all nine selections, and permits compatible output stacking.
+- [ ] Audit every recovered LIS machine recipe in port-analysis.json; add dedicated adapters for declarations still marked runtime_supported: false rather than silently treating them as ordinary crafting recipes.
+- [ ] Verify each machine in a generated NeoForge world: recipe matching, ingredient consumption, fuel/progress, output stacking, GUI buttons, save/reload, and multiplayer synchronization.
 
 ### Blocks, fluids, and rendering
 
