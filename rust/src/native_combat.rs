@@ -9395,6 +9395,11 @@ public final class CombatDamage {{
             return result;
         }}
         amount = effects.amount();
+        if (attacker != null) {{
+            attacker.level().playSound(null, attacker.blockPosition(),
+                {package}.registry.LegacySounds.vanilla("ENTITY_PLAYER_ATTACK_CRIT"),
+                net.minecraft.sounds.SoundSource.PLAYERS, 2.0F, 3.0F);
+        }}
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
             return result;
@@ -9429,6 +9434,7 @@ public final class CombatDamage {{
     ) {{
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
+            || target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune")
             || target.level().isClientSide || amount <= 0.0F
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
@@ -9473,7 +9479,7 @@ public final class CombatDamage {{
             double x = Math.max(-0.1D, Math.min(0.1D, attackerMovement.x * 0.5D)) * (1.0D - resistance);
             double y = 0.1D * (1.0D - resistance);
             double z = Math.max(-0.1D, Math.min(0.1D, attackerMovement.z * 0.5D)) * (1.0D - resistance);
-            target.setDeltaMovement(movementBefore.add(x, y, z));
+            target.setDeltaMovement(x, y, z);
             target.hasImpulse = true;
         }}
         return result;

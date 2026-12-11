@@ -146,6 +146,7 @@ pub struct LegacyMobInteractionReport {
     /// Generated entities that IMaxAttack must reject (EntityImmaterial or a
     /// source-backed IConditionalDamage implementation that always denies hits).
     pub imax_attack_immune_entity_classes: Vec<String>,
+    pub conditional_damage_immune_entity_classes: Vec<String>,
     pub max_attack_entity_hooks: Vec<LegacyMaxAttackEntityHooks>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
@@ -163,6 +164,7 @@ impl LegacyMobInteractionReport {
             && self.block_interactions.is_empty()
             && self.special_harvests.is_empty()
             && self.imax_attack_immune_entity_classes.is_empty()
+            && self.conditional_damage_immune_entity_classes.is_empty()
             && self.max_attack_entity_hooks.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
@@ -1119,8 +1121,11 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
         let conditionally_immune = conditional_implements
             && conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body));
-        if immaterial || conditionally_immune {
+        if immaterial {
             report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
+        }
+        if conditionally_immune {
+            report.conditional_damage_immune_entity_classes.push(entity.class_name.clone());
         } else if conditional_implements
             && !conditional_body.as_ref().is_some_and(|body| unconditional_allow.is_match(body))
         {
@@ -1208,6 +1213,8 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.imax_attack_immune_entity_classes.sort();
     report.imax_attack_immune_entity_classes.dedup();
+    report.conditional_damage_immune_entity_classes.sort();
+    report.conditional_damage_immune_entity_classes.dedup();
     report.max_attack_entity_hooks.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
     let prime_classes: BTreeSet<String> = report.prime_entity_classes.iter().cloned().collect();
     report.deviant_entity_classes.retain(|class| !prime_classes.contains(class));
