@@ -773,6 +773,8 @@ mod tests {
         assert!(source.contains("Map<BlockState, BlockState> baseConversions = new HashMap<>()"));
         assert!(source.contains("baseConversions.computeIfAbsent"));
         assert!(source.contains("boolean genericSolid"));
+        assert!(source.contains("&& !rule.bedrock()"));
+        assert!(!source.contains("!rule.leaves()"));
         assert!(source.contains("if (original.isAir()) continue"));
         assert!(source.contains("section.hasOnlyAir()"));
         assert!(source.contains("chunk.getMinBuildHeight() >> 4"));
