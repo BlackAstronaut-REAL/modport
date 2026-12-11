@@ -9441,7 +9441,8 @@ fn generate_projectile_split_methods(
     @Override
     public void tick() {{
         super.tick();
-        if (this.level().isClientSide() || !this.getPersistentData().getBoolean("modport_splitting")
+        if (this.level().isClientSide() || this.isRemoved()
+                || !this.getPersistentData().getBoolean("modport_splitting")
                 || this.tickCount < {delay} || this.getOwner() == null) return;
         net.minecraft.world.phys.Vec3 motion = this.getDeltaMovement();
         for (int childIndex = 0; childIndex < {children}; childIndex++) {{
@@ -14114,6 +14115,7 @@ mod tests {
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("public void setSplitting()"));
         assert!(java.contains("this.tickCount < 15"));
+        assert!(java.contains("this.isRemoved()"));
         assert!(java.contains("childIndex < 12"));
         assert!(java.contains("child.setOwner(this.getOwner())"));
         assert!(java.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
