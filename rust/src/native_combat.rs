@@ -57,6 +57,10 @@ pub struct NativeCombatPlan {
     pub projectile_ward_hit_reactions: Vec<NativeProjectileWardHitReactionRule>,
     #[serde(default)]
     pub cooldown_acceleration_hit_reactions: Vec<NativeCooldownAccelerationHitReactionRule>,
+    #[serde(default)]
+    pub owner_reactive_minions: Vec<NativeOwnerReactiveMinionRule>,
+    #[serde(default)]
+    pub minion_summon_rules: Vec<NativeMinionSummonRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -286,6 +290,25 @@ pub struct NativeCooldownAccelerationHitReactionRule {
     pub registry_name: String,
     pub acceleration_fraction: f32,
     pub cooldown_items: Vec<NativeCooldownItemRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeOwnerReactiveMinionRule {
+    pub registry_name: String,
+    pub maximum_lives: u32,
+    pub initial_lives: u32,
+    pub follows_owner: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMinionSummonRule {
+    pub item_registry_name: String,
+    pub entity_registry_name: String,
+    pub maximum_lives: u32,
+    pub initial_lives: u32,
+    pub added_lives: u32,
+    pub cooldown_millis: u64,
+    pub despawn_previous: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2504,6 +2527,203 @@ fn source_right_click_true_damage_rule(
 }
 
 
+
+/// Recover owner-registered minion callbacks and ISummon right-click handlers.
+/// The runtime uses persistent owner UUIDs and life counters rather than depending
+/// on the legacy CommonMinionHandler singleton or entity data-parameter IDs.
+pub fn discover_owner_reactive_minions(
+    entities: &[NativeHeldItemReductionInput],
+    items: &[NativeHeldItemReductionInput],
+) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
+    let owner_reactive = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
+    ).unwrap();
+    let summon_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bISummon\b"
+    ).unwrap();
+    let parent_pattern = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let maximum_lives_pattern = Regex::new(
+        r"(?is)\bMAX_LIVES\s*=\s*(\d+)"
+    ).unwrap();
+    let initial_lives_pattern = Regex::new(
+        r"(?is)(?:func_187214_a|define)\s*\(\s*LIVES\s*,\s*(\d+)\s*\)"
+    ).unwrap();
+    let remove_one_life = Regex::new(
+        r"(?is)\bremoveLives\s*\(\s*1\s*\)"
+    ).unwrap();
+    let life_depleted = Regex::new(
+        r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0"
+    ).unwrap();
+    let set_hit_missed = Regex::new(
+        r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)"
+    ).unwrap();
+    let discard = Regex::new(
+        r"(?is)(?:func_70106_y|discard)\s*\(\s*\)"
+    ).unwrap();
+    let new_entity = Regex::new(
+        r"(?is)\bnew\s+(Entity[A-Za-z0-9_$]*)\s*\("
+    ).unwrap();
+    let spawn_entity = Regex::new(
+        r"(?is)(?:func_72838_d|addFreshEntity|spawnEntity)\s*\("
+    ).unwrap();
+    let set_lives_pattern = Regex::new(
+        r"(?is)\.setLives\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
+    let add_lives_pattern = Regex::new(
+        r"(?is)\.addLives\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
+    let cooldown_pattern = Regex::new(
+        r"(?is)\breturn\s+(\d+)\s*;"
+    ).unwrap();
+
+    let mut minion_rules = Vec::new();
+    let mut warnings = Vec::new();
+    let mut entity_names = BTreeMap::<String, String>::new();
+    for entity in entities {
+        let simple = entity.class_name.rsplit(['.', '/', '$']).next()
+            .unwrap_or(&entity.class_name).to_owned();
+        entity_names.insert(simple, entity.registry_name.rsplit(':').next()
+            .unwrap_or(&entity.registry_name).trim().to_ascii_lowercase());
+        let source = crate::source::java::strip_java_comments(&entity.source_text);
+        if !owner_reactive.is_match(&source) { continue; }
+        let methods = source_method_bodies(&source);
+        let true_body = methods.iter().find(|(name, _)| name == "trueDamageEffect")
+            .map(|(_, body)| body.as_str());
+        let Some(body) = true_body else {
+            warnings.push(format!(
+                "{} implements IOwnerReactive without a recoverable trueDamageEffect callback.",
+                entity.class_name
+            ));
+            continue;
+        };
+        let consumes_life = set_hit_missed.is_match(body)
+            && remove_one_life.is_match(body)
+            && life_depleted.is_match(body)
+            && discard.is_match(body);
+        if !consumes_life {
+            warnings.push(format!(
+                "{} implements IOwnerReactive; its trueDamageEffect is stateful but does not match the generic life-consuming cancellation pattern.",
+                entity.class_name
+            ));
+            continue;
+        }
+        let maximum_lives = maximum_lives_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0 && *value <= 128);
+        let Some(maximum_lives) = maximum_lives else {
+            warnings.push(format!(
+                "{} implements a life-consuming IOwnerReactive callback, but its maximum-life cap could not be recovered.",
+                entity.class_name
+            ));
+            continue;
+        };
+        let initial_lives = initial_lives_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1)
+            .min(maximum_lives);
+        let living_update = methods.iter().find(|(name, _)| name == "livingUpdate")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let position_update = methods.iter().find(|(name, _)| name == "updatePosition")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let follows_owner = living_update.contains("updatePosition")
+            && position_update.contains("owner")
+            && position_update.contains("field_70165_t")
+            && position_update.contains("field_70163_u")
+            && position_update.contains("field_70161_v");
+        minion_rules.push(NativeOwnerReactiveMinionRule {
+            registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+                .trim().to_ascii_lowercase(),
+            maximum_lives,
+            initial_lives,
+            follows_owner,
+        });
+        if methods.iter().any(|(name, body)| name == "maxHealthDamageEffect" && !body.trim().is_empty()) {
+            warnings.push(format!(
+                "{} also overrides maxHealthDamageEffect; only its trueDamageEffect is currently recovered.",
+                entity.class_name
+            ));
+        }
+    }
+    minion_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    minion_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+
+    let mut summon_rules = Vec::new();
+    for item in items {
+        let source = crate::source::java::strip_java_comments(
+            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+                .unwrap_or_else(|| item.source_text.clone())
+        );
+        if !summon_interface.is_match(&source) { continue; }
+        let methods = source_method_bodies(&source);
+        let use_body = methods.iter()
+            .find(|(name, _)| matches!(name.as_str(), "func_77659_a" | "onItemRightClick" | "use" | "useItem"))
+            .map(|(_, body)| body.as_str());
+        let Some(body) = use_body else {
+            warnings.push(format!(
+                "{} implements ISummon but has no recoverable right-click summon method.",
+                item.class_name
+            ));
+            continue;
+        };
+        if !body.contains("setOwner") || !spawn_entity.is_match(body) {
+            continue;
+        }
+        let Some(entity_class) = new_entity.captures(body)
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned())
+        else { continue; };
+        let Some(minion) = entities.iter().find(|entity| {
+            entity.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&entity.class_name) == entity_class
+                && minion_rules.iter().any(|rule| {
+                    rule.registry_name == entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+                })
+        }) else { continue; };
+        let rule = minion_rules.iter()
+            .find(|rule| rule.registry_name == minion.registry_name.rsplit(':').next().unwrap_or(&minion.registry_name))
+            .unwrap();
+        let initial_lives = set_lives_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(rule.initial_lives)
+            .min(rule.maximum_lives);
+        let added_lives = add_lives_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(rule.maximum_lives);
+        let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
+            .and_then(|(_, method)| cooldown_pattern.captures(method))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u64>().ok())
+            .unwrap_or(5_000);
+        summon_rules.push(NativeMinionSummonRule {
+            item_registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_registry_name: rule.registry_name.clone(),
+            maximum_lives: rule.maximum_lives,
+            initial_lives,
+            added_lives,
+            cooldown_millis,
+            despawn_previous: body.contains("despawnPrevious"),
+        });
+    }
+    summon_rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
+    summon_rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
+    for rule in &minion_rules {
+        if !summon_rules.iter().any(|summon| summon.entity_registry_name == rule.registry_name) {
+            warnings.push(format!(
+                "Owner-reactive minion '{}' was recovered, but no registered ISummon item creates it; owner UUID binding remains unavailable.",
+                rule.registry_name
+            ));
+        }
+    }
+    warnings.sort();
+    warnings.dedup();
+    (minion_rules, summon_rules, warnings)
+}
 
 /// Recover source-backed IHitReactive handlers whose effects can be represented
 /// generically by the NeoForge runtime. Unsupported callback bodies are surfaced
@@ -8535,6 +8755,181 @@ public final class LegacyMaxAttackCallbacks {{
     )
 }
 
+pub fn generate_owner_reactive_minion_hooks_java(
+    package: &str,
+    mod_id: &str,
+    minion_rules: &[NativeOwnerReactiveMinionRule],
+    summon_rules: &[NativeMinionSummonRule],
+) -> String {
+    let item_location = |id: &str| format!(
+        "ResourceLocation.fromNamespaceAndPath({}, {})",
+        java_string_literal(mod_id), java_string_literal(id)
+    );
+    let entity_field = |id: &str| {
+        let mut field = String::from("ENTITY_");
+        let mut separator = false;
+        for ch in id.rsplit(':').next().unwrap_or(id).chars() {
+            if ch.is_ascii_alphanumeric() {
+                if separator && !field.ends_with('_') { field.push('_'); }
+                field.push(ch.to_ascii_uppercase());
+                separator = false;
+            } else {
+                separator = true;
+            }
+        }
+        field.trim_end_matches('_').to_owned()
+    };
+    let owner_entries = minion_rules.iter().map(|rule| format!(
+        "        new OwnerRule({}, {}, {}, {})",
+        item_location(&rule.registry_name), rule.maximum_lives, rule.initial_lives, rule.follows_owner
+    )).collect::<Vec<_>>().join(",\n");
+    let summon_entries = summon_rules.iter().map(|rule| format!(
+        "        new SummonRule({}, ModEntities.{}.get(), {}, {}, {}, {}L, {})",
+        item_location(&rule.item_registry_name),
+        entity_field(&rule.entity_registry_name),
+        rule.maximum_lives,
+        rule.initial_lives,
+        rule.added_lives,
+        rule.cooldown_millis,
+        rule.despawn_previous
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+import {package}.registry.ModEntities;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+/** Owner-linked minion callback support recovered from legacy ISummon and IOwnerReactive contracts. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class LegacyMinionHooks {{
+    private static final String OWNER_TAG = "modport_legacy_minion_owner";
+    private static final String LIVES_TAG = "modport_legacy_minion_lives";
+    private static final List<OwnerRule> OWNER_RULES = List.of(
+{owner_entries}
+    );
+    private static final List<SummonRule> SUMMON_RULES = List.of(
+{summon_entries}
+    );
+
+    private record OwnerRule(ResourceLocation entity, int maximumLives, int initialLives, boolean followsOwner) {{}}
+    private record SummonRule(ResourceLocation item, EntityType<? extends Entity> entityType,
+        int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious) {{}}
+
+    private LegacyMinionHooks() {{}}
+
+    @SubscribeEvent
+    public static void onSummonItemUse(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (SummonRule rule : SUMMON_RULES) {{
+            if (!rule.item().equals(itemId)) continue;
+            event.setCanceled(true);
+            long now = System.currentTimeMillis();
+            CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) return;
+
+            List<Entity> owned = ownedMinions(player);
+            Entity existing = null;
+            for (Entity minion : owned) {{
+                if (minion.getType() == rule.entityType()) {{
+                    existing = minion;
+                    break;
+                }}
+            }}
+            if (existing != null) {{
+                CompoundTag minionData = existing.getPersistentData();
+                int lives = minionData.contains(LIVES_TAG) ? minionData.getInt(LIVES_TAG) : rule.initialLives();
+                minionData.putInt(LIVES_TAG, Math.min(rule.maximumLives(), lives + rule.addedLives()));
+            }} else {{
+                if (rule.despawnPrevious()) {{
+                    for (Entity previous : owned) previous.discard();
+                }}
+                Entity minion = rule.entityType().create(player.level());
+                if (minion == null) return;
+                minion.setPos(player.getX(), player.getY(), player.getZ());
+                CompoundTag minionData = minion.getPersistentData();
+                minionData.putUUID(OWNER_TAG, player.getUUID());
+                minionData.putInt(LIVES_TAG, rule.initialLives());
+                player.level().addFreshEntity(minion);
+            }}
+            itemData.putLong("lastUse", now);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(itemData));
+            return;
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onOwnerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            if (!rule.followsOwner()) continue;
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                minion.setPos(player.getX(), player.getY() + 1.0D, player.getZ());
+                minion.setYRot(0.0F);
+                minion.setXRot(0.0F);
+            }}
+        }}
+    }}
+
+    public static void applyTrueDamageOwnerReactions(LivingEntity target, DamageResult result) {{
+        if (!(target instanceof Player player) || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                CompoundTag data = minion.getPersistentData();
+                int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
+                int remainingLives = Math.max(0, currentLives - 1);
+                data.putInt(LIVES_TAG, remainingLives);
+                result.markMissed();
+                if (remainingLives <= 0) minion.discard();
+            }}
+        }}
+    }}
+
+    private static List<Entity> ownedMinions(Player player) {{
+        List<Entity> owned = new ArrayList<>();
+        for (Entity candidate : player.level().getEntitiesOfClass(
+            Entity.class, player.getBoundingBox().inflate(128.0D)
+        )) {{
+            CompoundTag data = candidate.getPersistentData();
+            if (data.hasUUID(OWNER_TAG) && player.getUUID().equals(data.getUUID(OWNER_TAG))) {{
+                owned.add(candidate);
+            }}
+        }}
+        return owned;
+    }}
+}}
+"#,
+        owner_entries=if owner_entries.is_empty() {
+            "        // No source-backed IOwnerReactive minions were identified.".to_owned()
+        } else { owner_entries },
+        summon_entries=if summon_entries.is_empty() {
+            "        // No source-backed ISummon item creates an IOwnerReactive minion.".to_owned()
+        } else { summon_entries },
+    )
+}
+
 pub fn generate_melee_potion_effects_java(
     package: &str,
     mod_id: &str,
@@ -8908,6 +9303,14 @@ pub fn write_native_combat(
         java_root.join("HotbarDeathSave.java"),
         generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
     )?;
+    if !plan.owner_reactive_minions.is_empty() || !plan.minion_summon_rules.is_empty() {
+        fs::write(
+            java_root.join("LegacyMinionHooks.java"),
+            generate_owner_reactive_minion_hooks_java(
+                package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules
+            ),
+        )?;
+    }
     fs::write(
         java_root.join("LegacyMaxAttackCallbacks.java"),
         generate_max_attack_item_hit_reactions_java(
@@ -9005,6 +9408,9 @@ pub fn write_native_combat(
     }
     if !plan.melee_potion_effect_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
+    }
+    if !plan.owner_reactive_minions.is_empty() || !plan.minion_summon_rules.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/LegacyMinionHooks.java", package.replace('.', "/")));
     }
     if !plan.melee_true_damage_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
@@ -10000,7 +10406,8 @@ public final class CombatDamage {{
             else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
         }}
         amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
-        if (amount <= 0.0F) {{
+        LegacyMinionHooks.applyTrueDamageOwnerReactions(target, result);
+        if (result.wasHitMissed() || amount <= 0.0F) {{
             result.markMissed();
             return result;
         }}
@@ -10106,6 +10513,7 @@ public final class DamageResult {{
     private float postTargetHealth;
     private float damageDealt;
     private boolean validHit = true;
+    private boolean missedHit;
     private boolean successfulHit;
     private boolean targetLifeTaken;
     private boolean targetKilled;
@@ -10124,7 +10532,7 @@ public final class DamageResult {{
     }}
 
     public void markInvalid() {{ this.validHit = false; }}
-    public void markMissed() {{ this.successfulHit = false; }}
+    public void markMissed() {{ this.missedHit = true; this.successfulHit = false; }}
     public void addReduction(float amount) {{ this.damageReductions.add(amount); }}
     public void addAmplification(float amount) {{ this.damageAmplifications.add(amount); }}
 
@@ -10135,7 +10543,8 @@ public final class DamageResult {{
         this.damageDealt = !accepted ? 0.0F : consumedLife
             ? Math.max(0.0F, Math.min(appliedAmount, before))
             : Math.max(0.0F, before - after);
-        this.successfulHit = this.validHit && accepted && (this.damageDealt > 0.0F || consumedLife);
+        this.successfulHit = this.validHit && !this.missedHit && accepted
+            && (this.damageDealt > 0.0F || consumedLife);
         this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
         // A final multi-life death also advances the counter; the zero-health
         // state, not the counter delta, distinguishes it from a revived life.
@@ -10146,6 +10555,7 @@ public final class DamageResult {{
     public Entity getAttacker() {{ return this.attacker; }}
     public boolean didSuccessfulHit() {{ return this.successfulHit && this.validHit; }}
     public boolean wasHitValid() {{ return this.validHit; }}
+    public boolean wasHitMissed() {{ return this.missedHit; }}
     public boolean hitBlockedOrDodged() {{ return this.validHit && !this.didSuccessfulHit(); }}
     public boolean didTargetLoseLife() {{ return this.targetLifeTaken; }}
     public boolean wasTargetKilled() {{ return this.targetKilled; }}
@@ -10926,6 +11336,82 @@ mod tests {
         assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"cool_blade\\"), 4000L, false)"));
         assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn owner_reactive_minion_loses_a_life_and_cancels_true_damage() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "aura_of_allegiance".to_owned(),
+            class_name: "EntityAuraOfAllegiance".to_owned(),
+            source_text: r#"
+                class EntityAuraOfAllegiance extends EntityMinion implements IOwnerReactive {
+                    private static final int MAX_LIVES = 6;
+                    protected void livingUpdate() {
+                        EntityPlayer owner = this.getOwner();
+                        if (owner != null) this.updatePosition();
+                    }
+                    protected void updatePosition() {
+                        this.setLocationAndAngles(this.owner.posX, this.owner.posY + 1.0F, this.owner.posZ, 0.0F, 0.0F);
+                    }
+                    public void setLives(int lives) { this.data.set(LIVES, MathHelper.clamp(lives, 0, 6)); }
+                    public int getLives() { return this.data.get(LIVES); }
+                    public void removeLives(int lives) { this.setLives(this.getLives() - lives); }
+                    public void trueDamageEffect(Entity attacker, CustomDamageResult result) {
+                        result.setHitMissed();
+                        this.removeLives(1);
+                        if (this.getLives() <= 0) this.setDead();
+                    }
+                    protected void entityInit() { this.data.set(LIVES, 1); }
+                }
+            "#.to_owned(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "aura_of_allegiance".to_owned(),
+            class_name: "ItemAuraOfAllegiance".to_owned(),
+            source_text: r#"
+                class ItemAuraOfAllegiance extends ItemCooldown implements ISummon {
+                    public ActionResult<ItemStack> onItemRightClick(World worldIn, EntityPlayer playerIn,
+                        EnumHand handIn) {
+                        ItemStack stack = playerIn.getHeldItem(handIn);
+                        if (!worldIn.isRemote) {
+                            EntityAuraOfAllegiance aura = new EntityAuraOfAllegiance(worldIn);
+                            aura.setOwner(playerIn);
+                            aura.setLives(2);
+                            worldIn.spawnEntity(aura);
+                        }
+                        this.startCooldown(stack);
+                        return super.onItemRightClick(worldIn, playerIn, handIn);
+                    }
+                    protected int getCooldown() { return 4000; }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &items);
+        assert_eq!(minions.len(), 1);
+        assert_eq!(minions[0].maximum_lives, 6);
+        assert_eq!(minions[0].initial_lives, 1);
+        assert!(minions[0].follows_owner);
+        assert_eq!(summons.len(), 1);
+        assert_eq!(summons[0].entity_registry_name, "aura_of_allegiance");
+        assert_eq!(summons[0].initial_lives, 2);
+        assert_eq!(summons[0].cooldown_millis, 4000);
+        assert!(warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java("com.example", "ported", &minions, &summons);
+        assert!(java.contains("modport_legacy_minion_owner"));
+        assert!(java.contains("result.markMissed()"));
+        assert!(java.contains("Math.max(0, currentLives - 1)"));
+        assert!(java.contains("ModEntities.ENTITY_AURA_OF_ALLEGIANCE.get()"));
+        assert!(java.contains("itemData.putLong(\\"lastUse\\", now)"));
+    }
+
+    #[test]
+    fn missed_damage_callback_remains_missed_after_damage_finalization() {
+        let java = generate_damage_result_java("com.example");
+        assert!(java.contains("private boolean missedHit;"));
+        assert!(java.contains("this.missedHit = true;"));
+        assert!(java.contains("this.validHit && !this.missedHit && accepted"));
+        assert!(java.contains("public boolean wasHitMissed()"));
     }
 
     #[test]
