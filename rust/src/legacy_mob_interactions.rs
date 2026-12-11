@@ -344,6 +344,7 @@ fn supermutation_ai_behavior(
     if movement_speed.is_none() && attack_delay.is_none() {
         return None;
     }
+    let ranged_projectile_factory = legacy_float_attack_factory(source);
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
@@ -351,8 +352,8 @@ fn supermutation_ai_behavior(
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
         ranged_attack_delay_default: attack_delay.and_then(|_| legacy_float_attack_delay_default(source)),
-        ranged_projectile_class: legacy_float_attack_factory(source).map(|factory| factory.0),
-        ranged_projectile_explosion_power: legacy_float_attack_factory(source).and_then(|factory| factory.1),
+        ranged_projectile_class: ranged_projectile_factory.as_ref().map(|factory| factory.0.clone()),
+        ranged_projectile_explosion_power: ranged_projectile_factory.and_then(|factory| factory.1),
     })
 }
 
