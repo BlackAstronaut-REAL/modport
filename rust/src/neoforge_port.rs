@@ -17979,9 +17979,9 @@ mod legacy_mob_attack_event_regression_tests {
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
         ));
         assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
-        assert!(java.contains("putBoolean(\\\"modport_legacy_conditional_damage_immune\\\", true)"));
-        assert!(java.contains("putFloat(\\\"modport_legacy_hit_effect_multiplier\\\", 0.650000F)"));
-        assert!(java.contains("putFloat(\\\"modport_legacy_knockback_resistance\\\", 0.400000F)"));
+        assert!(java.contains("putBoolean(\"modport_legacy_conditional_damage_immune\", true)"));
+        assert!(java.contains("putFloat(\"modport_legacy_hit_effect_multiplier\", 0.650000F)"));
+        assert!(java.contains("putFloat(\"modport_legacy_knockback_resistance\", 0.400000F)"));
     }
 
     #[test]
