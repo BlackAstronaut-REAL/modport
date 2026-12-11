@@ -309,7 +309,7 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [x] Active-state block textures (mushweed, champion heat trap) are working.
 - [x] Block properties (light, hardness, sounds) are recovered from bytecode.
 - [ ] Three block/fluid outliers remain. **Empty Hivenite** is one confirmed example; identify the other two and track each separately.
-- [ ] Transparent full blocks: transparency itself works, but face visibility/mipmap behavior still needs to match the original mod. In particular, determine when the other faces/sides should be hidden based on the source block's original texture/render settings.
+- [ ] Transparent full blocks: source/compiled `BlockRenderLayer` overrides now preserve `CUTOUT_MIPPED`, `CUTOUT`, and `TRANSLUCENT` as the matching NeoForge chunk render types. In-game face visibility/culling still needs comparison against the original mod.
 - [x] Concentrated acid fluid works; removed from the outstanding fluid issues.
 
 ### Items, lore, and equipment
@@ -321,6 +321,8 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 ### Combat, interactions, and gameplay verification
 
 - [ ] **Weapon-specific abilities — in-game testing required.** Several abilities have been recovered and generated, and are believed to be partially ported, but they should not be marked complete until tested in-game. Check activation conditions, damage, cooldowns, effects, targets, and edge cases against the original behavior.
+- [x] **Supermutation movement scaling:** the recovered mutation-based movement speed now returns to its source baseline when mutation is cleared; the previous runtime left the accelerated speed in place at mutation level zero.
+- [ ] **Supermutation ranged attack delay:** source/compiled delay expressions are recovered, but the legacy floating-projectile attack goal still needs a behaviorally equivalent NeoForge runtime adapter.
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 
