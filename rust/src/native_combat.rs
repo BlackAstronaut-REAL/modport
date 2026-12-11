@@ -9227,11 +9227,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
-import {package}.NeoForgeMod;
-import net.neoforged.fml.common.EventBusSubscriber;
 
 /** Recreates legacy IHotbarDeath saves before max-health damage is committed. */
-@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class HotbarDeathSave {{
     private static final List<Rule> RULES = List.of(
 {entries}
@@ -12636,6 +12633,9 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rapier.sound_registry_name.as_deref(), Some("magic_weapon_14"));
 
         let java = generate_hotbar_death_save_java("com.example", "lostinfinity", &rules);
+        // This is a directly invoked utility, not an event-bus listener.
+        assert!(!java.contains("EventBusSubscriber"));
+        assert!(!java.contains("NeoForgeMod"));
         assert!(java.contains("PickleStacks"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
         assert!(java.contains("rule.potionDurationTicks()"));
