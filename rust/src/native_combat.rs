@@ -12110,6 +12110,7 @@ mod tests {
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
         assert!(java.contains("EquipmentDamageReduction.apply(target, attacker, amount, result)"));
+        assert!(java.contains("if (!result.wasHitValid()) return result;"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
         let result = generate_damage_result_java("com.example.ported");
