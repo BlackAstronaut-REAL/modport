@@ -136,6 +136,9 @@ pub struct LegacyMobInteractionReport {
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
     pub special_harvests: Vec<LegacySpecialHarvest>,
+    /// Generated entities that IMaxAttack must reject (EntityImmaterial or a
+    /// source-backed IConditionalDamage implementation that always denies hits).
+    pub imax_attack_immune_entity_classes: Vec<String>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
@@ -151,6 +154,7 @@ impl LegacyMobInteractionReport {
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
             && self.special_harvests.is_empty()
+            && self.imax_attack_immune_entity_classes.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
     }
@@ -1077,6 +1081,33 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
+
+    let conditional_damage_interface = Regex::new(
+        r"(?is)\\bimplements\\b[^;{]*\\bIConditionalDamage\\b"
+    ).unwrap();
+    let unconditional_deny = Regex::new(r"(?is)^\\s*return\\s+false\\s*;\\s*$").unwrap();
+    for entity in entities {
+        let immaterial = class_is_a(&entity.class_name, "EntityImmaterial", &parents)
+            || compiled_class_is_a(&entity.class_name, "EntityImmaterial", &compiled)
+            || entity.superclass == "EntityImmaterial"
+            || entity.superclass.ends_with("/EntityImmaterial");
+        let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
+        let conditionally_immune = source.is_some_and(|source| {
+            conditional_damage_interface.is_match(source)
+                && first_method_body(source, &["canBeDamaged"])
+                    .is_some_and(|body| unconditional_deny.is_match(&body))
+        });
+        if immaterial || conditionally_immune {
+            report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
+        } else if source.is_some_and(|source| conditional_damage_interface.is_match(source)) {
+            report.warnings.push(format!(
+                "{} implements IConditionalDamage, but its canBeDamaged predicate is not an unconditional constant; it remains in the unsupported combat-hook report.",
+                entity.class_name
+            ));
+        }
+    }
+    report.imax_attack_immune_entity_classes.sort();
+    report.imax_attack_immune_entity_classes.dedup();
     let prime_classes: BTreeSet<String> = report.prime_entity_classes.iter().cloned().collect();
     report.deviant_entity_classes.retain(|class| !prime_classes.contains(class));
 

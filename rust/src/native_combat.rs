@@ -9368,6 +9368,7 @@ public final class CombatDamage {{
     ) {{
         if (divisor <= 0) throw new IllegalArgumentException("divisor must be positive");
         if (target == null || target.isRemoved() || !target.isAlive()
+            || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             DamageResult invalid = new DamageResult(attacker, target, 0.0F, damageClasses);
             invalid.markInvalid();
@@ -9427,6 +9428,7 @@ public final class CombatDamage {{
         DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
         if (target == null || target.isRemoved() || !target.isAlive()
+            || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
             || target.level().isClientSide || amount <= 0.0F
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
