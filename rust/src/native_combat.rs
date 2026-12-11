@@ -492,6 +492,9 @@ pub struct NativeHeldItemReductionRule {
     pub charge_other_target_divisor: u32,
     #[serde(default)]
     pub charge_multiplier_divisor: u32,
+    /// Additional reduction applied only on the IMaxAttack true-damage pass.
+    #[serde(default)]
+    pub true_damage_reduction: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -5365,6 +5368,20 @@ pub fn discover_held_item_reductions(
             charge_player_target_divisor: charge.as_ref().map(|profile| profile.player_target_divisor).unwrap_or(0),
             charge_other_target_divisor: charge.as_ref().map(|profile| profile.other_target_divisor).unwrap_or(0),
             charge_multiplier_divisor: charge.as_ref().map(|profile| profile.multiplier_divisor).unwrap_or(0),
+            true_damage_reduction: bodies.iter()
+                .find(|(name, _)| name == "trueReduceMaxDamage")
+                .and_then(|(_, body)| {
+                    let values = reduction.captures_iter(body)
+                        .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+                        .collect::<Vec<_>>();
+                    (values.len() == 1
+                        && body.matches("return").count() == 1
+                        && !body.contains("if")
+                        && !body.contains("getTagCompound")
+                        && !body.contains("lastUse"))
+                        .then_some(values[0])
+                }),
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -5894,8 +5911,10 @@ pub fn generate_equipment_damage_reduction_java(
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         let charge_tag = rule.charge_tag.as_deref()
             .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
+        let true_damage_reduction = rule.true_damage_reduction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         format!(
-            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {})",
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {})",
             item_location(&rule.registry_name),
             threshold,
             java_float_literal(rule.above_threshold_reduction),
@@ -5906,7 +5925,8 @@ pub fn generate_equipment_damage_reduction_java(
             rule.charge_attack_threshold,
             rule.charge_player_target_divisor,
             rule.charge_other_target_divisor,
-            rule.charge_multiplier_divisor
+            rule.charge_multiplier_divisor,
+            true_damage_reduction
         )
     }).collect::<Vec<_>>().join(",\n");
     let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
@@ -5983,6 +6003,8 @@ public final class EquipmentDamageReduction {{
     private static final List<HeldRule> HELD_ITEM_RULES = List.of(
 {held_rules}
     );
+    private static final List<HeldRule> TRUE_HELD_ITEM_RULES = HELD_ITEM_RULES.stream()
+        .filter(rule -> rule.trueDamageReduction() >= 0.0F).toList();
     private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
 {reaction_rules}
     );
@@ -5993,7 +6015,8 @@ public final class EquipmentDamageReduction {{
     private record SetRule(Set<ResourceLocation> pieces) {{}}
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
         String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
-        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor) {{}}
+        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
+        float trueDamageReduction) {{}}
     private record ReactionRule(ResourceLocation item, float radius) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
@@ -6108,6 +6131,22 @@ public final class EquipmentDamageReduction {{
         float reduced = damage - adjusted;
         if (reduced > 0.0F) result.addReduction(reduced);
         applyHeldItemReactions(player, damage, adjusted);
+        return adjusted;
+    }}
+
+    public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
+        if (!(target instanceof Player player) || damage <= 0.0F || TRUE_HELD_ITEM_RULES.isEmpty()) return damage;
+        float multiplier = 1.0F;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : TRUE_HELD_ITEM_RULES) {{
+                if (heldId.equals(rule.item())) multiplier -= rule.trueDamageReduction();
+            }}
+        }}
+        multiplier = Math.max(MINIMUM_MULTIPLIER, multiplier);
+        float adjusted = damage * multiplier;
+        if (damage > adjusted) result.addReduction(damage - adjusted);
         return adjusted;
     }}
 
@@ -11015,6 +11054,7 @@ mod tests {
             charge_player_target_divisor: 0,
             charge_other_target_divisor: 0,
             charge_multiplier_divisor: 0,
+            true_damage_reduction: Some(0.15),
         };
         let plan = merge_held_item_reductions(None, vec![rule])
             .expect("held-item mitigation must create an equipment adapter by itself");
@@ -11028,6 +11068,8 @@ mod tests {
         assert!(java.contains("HELD_ITEM_RULES = List.of("));
         assert!(java.contains("fractional_guard"));
         assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
+        assert!(java.contains("applyTrueDamage"));
+        assert!(java.contains("TRUE_HELD_ITEM_RULES"));
     }
 
 

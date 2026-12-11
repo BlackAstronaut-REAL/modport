@@ -2100,6 +2100,15 @@ pub fn port_to_neoforge(
         );
         let held_item_reductions =
             crate::native_combat::discover_held_item_reductions(&held_item_reduction_inputs);
+        let true_damage_reductions = held_item_reductions.iter()
+            .filter(|rule| rule.true_damage_reduction.is_some())
+            .collect::<Vec<_>>();
+        if !true_damage_reductions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} separate IMaxReducible.trueReduceMaxDamage hook(s) for true-damage hits.",
+                true_damage_reductions.len()
+            ));
+        }
         combat.equipment_reduction = crate::native_combat::merge_held_item_reductions(
             armor_reduction, held_item_reductions
         );
