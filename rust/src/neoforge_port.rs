@@ -2288,15 +2288,21 @@ pub fn port_to_neoforge(
         scan_legacy_specific_block_interactions(&block_sources, &native_registry_fields);
     legacy_mob_interactions.block_interactions = block_interactions;
     legacy_mob_interactions.warnings.extend(block_interaction_warnings);
+    let (special_harvests, special_harvest_warnings) =
+        crate::legacy_mob_interactions::scan_legacy_special_harvests(&block_sources, &native_registry_fields);
+    legacy_mob_interactions.special_harvests = special_harvests;
+    legacy_mob_interactions.warnings.extend(special_harvest_warnings);
     legacy_mob_interactions.warnings.sort();
     legacy_mob_interactions.warnings.dedup();
     if !legacy_mob_interactions.is_empty() {
         warnings.push(format!(
-            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), and {} simple block-use interaction(s).",
+            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} simple block-use interaction(s), and {} ISpecialHarvest block contract(s) ({} executable).",
             legacy_mob_interactions.deviator_items.len(),
             legacy_mob_interactions.analyzers.len(),
             legacy_mob_interactions.deviant_entity_inputs.len(),
-            legacy_mob_interactions.block_interactions.len()
+            legacy_mob_interactions.block_interactions.len(),
+            legacy_mob_interactions.special_harvests.len(),
+            legacy_mob_interactions.special_harvests.iter().filter(|harvest| harvest.runtime_supported).count()
         ));
         warnings.extend(legacy_mob_interactions.warnings.iter().cloned());
         if legacy_mob_interactions.deviator_items.iter().any(|item| item.supermutates) {
@@ -6405,6 +6411,9 @@ public final class LegacyItemEvents {{
     if !mob_interactions.block_interactions.is_empty() {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);\n");
     }
+    if mob_interactions.special_harvests.iter().any(|harvest| harvest.runtime_supported) {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecialHarvest);\n");
+    }
     body.push_str("    }\n\n");
     for (index, (action, rule)) in break_actions.iter().enumerate() {
         body.push_str(&format!(
@@ -6550,6 +6559,32 @@ public final class LegacyItemEvents {{
             body.push_str(&format!("        if ({trigger}) {{\\n"));
             body.push_str(&legacy_jump_route_body(&route.route));
             body.push_str("        }\\n");
+        }
+        body.push_str("    }\n\n");
+    }
+    let harvest_rules = mob_interactions.special_harvests.iter()
+        .filter(|harvest| harvest.runtime_supported)
+        .collect::<Vec<_>>();
+    if !harvest_rules.is_empty() {
+        body.push_str("    private static void onSpecialHarvest(BlockEvent.BreakEvent event) {\n        if (!(event.getPlayer() instanceof ServerPlayer player) || event.getLevel().isClientSide()) return;\n        Level level = player.level();\n        BlockPos pos = event.getPos();\n        var state = level.getBlockState(pos);\n");
+        for harvest in harvest_rules {
+            let block_field = java_field_name(&harvest.registry_name, "BLOCK");
+            let tool_field = java_field_name(harvest.required_item.as_deref().unwrap(), "ITEM");
+            let drop_field = java_field_name(harvest.output_item.as_deref().unwrap(), "ITEM");
+            body.push_str(&format!(
+                "        if (state.is(ModBlocks.{block_field}.get())) {{\n            if (!player.getMainHandItem().is(ModItems.{tool_field}.get())) {{ event.setCanceled(true); return; }}\n            event.setCanceled(true);\n            if (!player.getAbilities().instabuild) player.getMainHandItem().hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.MAINHAND);\n"
+            ));
+            if let Some(replacement) = harvest.replacement_block.as_deref() {
+                let replacement_field = java_field_name(replacement, "BLOCK");
+                body.push_str(&format!(
+                    "            level.setBlock(pos, ModBlocks.{replacement_field}.get().defaultBlockState(), 3);\n"
+                ));
+            } else {
+                body.push_str("            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);\n");
+            }
+            body.push_str(&format!(
+                "            net.minecraft.world.level.block.Block.popResource(level, pos, new ItemStack(ModItems.{drop_field}.get()));\n            return;\n        }}\n"
+            ));
         }
         body.push_str("    }\n\n");
     }
@@ -10242,6 +10277,14 @@ fn generate_entity_java_with_mutation(
         String::new()
     };
     let ranged_attack_projectile_method = if ranged_delay.is_some() {
+        let shot_sound = supermutation_ai
+            .and_then(|behavior| behavior.ranged_attack_sound.as_deref())
+            .and_then(crate::legacy_sounds::vanilla_sound_constant)
+            .map(|constant| format!(
+                "        net.minecraft.sounds.SoundEvent shotSound = {package}.registry.LegacySounds.vanilla({});\n        if (shotSound != null) {{\n            float shotPitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), shotSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, shotPitch);\n        }}\n",
+                java_string_literal(&constant)
+            ))
+            .unwrap_or_default();
         let spawn_expression = ranged_projectile
             .filter(|projectile| projectile.is_fireball)
             .map(|projectile| {
@@ -10273,11 +10316,12 @@ fn generate_entity_java_with_mutation(
             target.getY() + target.getBbHeight() / 2.0D - spawnY,
             target.getZ() - spawnZ
         );
-{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
+{shot_sound}{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
         this.level().addFreshEntity(projectile);
     }}
 "#,
-            spawn_expression = spawn_expression
+            spawn_expression = spawn_expression,
+            shot_sound = shot_sound
         )
     } else {
         String::new()
@@ -10285,13 +10329,13 @@ fn generate_entity_java_with_mutation(
     let mutation_attack_code = mutation_attack.map(|attack| {
         if attack.deals_true_damage {
             format!(
-                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * this.getLegacyMutation())));\n            hit = true;\n        }}\n",
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * this.getLegacyMutation())));\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
                 base = attack.divisor_base,
                 per = attack.divisor_per_mutation,
             )
         } else {
             format!(
-                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = true;\n        }}\n",
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
                 base = attack.divisor_base,
                 per = attack.divisor_per_mutation,
             )
@@ -17782,6 +17826,9 @@ mod legacy_mob_attack_event_regression_tests {
                 ranged_projectile_class: None,
                 ranged_projectile_explosion_power: None,
                 ranged_projectile_damage_divisor: None,
+                ranged_projectile_factory_arguments: Vec::new(),
+                ranged_attack_sound: None,
+                ranged_before_shoot_sound: None,
             }],
             ..Default::default()
         };
@@ -17871,6 +17918,12 @@ mod legacy_mob_attack_event_regression_tests {
             ranged_projectile_class: Some("EntityDeviantFireball".into()),
             ranged_projectile_explosion_power: Some(4),
             ranged_projectile_damage_divisor: Some(8),
+            ranged_projectile_factory_arguments: vec![
+                "this.field_70170_p".into(), "parent".into(), "x".into(), "y".into(),
+                "z".into(), "8".into(), "4.0F".into()
+            ],
+            ranged_attack_sound: Some("SoundEvents.field_187606_E".into()),
+            ranged_before_shoot_sound: None,
         };
 
         let projectile = ProjectileRecord {

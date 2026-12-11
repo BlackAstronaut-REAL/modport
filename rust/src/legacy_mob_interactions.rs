@@ -82,6 +82,30 @@ pub struct LegacySupermutationAiBehavior {
     pub ranged_projectile_explosion_power: Option<i32>,
     #[serde(default)]
     pub ranged_projectile_damage_divisor: Option<i32>,
+    /// Exact Java argument expressions captured from the source projectile factory.
+    #[serde(default)]
+    pub ranged_projectile_factory_arguments: Vec<String>,
+    /// SoundEvents/SoundInit expression played when the ranged goal fires.
+    #[serde(default)]
+    pub ranged_attack_sound: Option<String>,
+    /// Optional pre-shot warning cue from EntityAIFloatAttack.
+    #[serde(default)]
+    pub ranged_before_shoot_sound: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacySpecialHarvest {
+    pub registry_name: String,
+    pub block_class: String,
+    pub source_path: String,
+    pub required_item: Option<String>,
+    pub output_item: Option<String>,
+    pub replacement_block: Option<String>,
+    pub always_harvestable: bool,
+    /// The legacy metadata value required by isHarvestable, when detected.
+    pub required_metadata: Option<i32>,
+    /// True only when all source hooks can be represented by the generated event adapter.
+    pub runtime_supported: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -111,6 +135,7 @@ pub struct LegacyMobInteractionReport {
     pub analyzers: Vec<LegacyMobAnalyzerAction>,
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
+    pub special_harvests: Vec<LegacySpecialHarvest>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
@@ -125,6 +150,7 @@ impl LegacyMobInteractionReport {
             && self.analyzers.is_empty()
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
+            && self.special_harvests.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
     }
@@ -136,7 +162,9 @@ impl LegacyMobInteractionReport {
     }
 
     pub fn needs_event_handlers(&self) -> bool {
-        self.needs_mob_event_handlers() || !self.block_interactions.is_empty()
+        self.needs_mob_event_handlers()
+            || !self.block_interactions.is_empty()
+            || self.special_harvests.iter().any(|harvest| harvest.runtime_supported)
     }
 }
 
@@ -282,7 +310,15 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     (base.is_finite() && scale.is_finite()).then_some((base, scale))
 }
 
-fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>, Option<i32>)> {
+#[derive(Debug, Clone)]
+struct LegacyRangedProjectileFactory {
+    class_name: String,
+    explosion_power: Option<i32>,
+    damage_divisor: Option<i32>,
+    arguments: Vec<String>,
+}
+
+fn legacy_float_attack_factory(source: &str) -> Option<LegacyRangedProjectileFactory> {
     let constructor = Regex::new(
         r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).ok()?;
@@ -295,7 +331,8 @@ fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>, Opt
             let call = capture.get(0)?;
             let open = call.end().checked_sub(1)?;
             let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
-            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let arguments = crate::source::java::split_top_level(&arguments, ',')
+                .into_iter().map(|argument| argument.trim().to_owned()).collect::<Vec<_>>();
             let numeric_tail = arguments.iter().skip(5).filter_map(|argument| {
                 let value = argument.trim()
                     .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
@@ -308,12 +345,40 @@ fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>, Opt
                 .filter(|value| *value > 0);
             let explosion_power = numeric_tail.last().copied()
                 .filter(|value| (0..=16).contains(value));
-            return Some((class_name, explosion_power, damage_divisor));
+            return Some(LegacyRangedProjectileFactory {
+                class_name, explosion_power, damage_divisor, arguments,
+            });
         }
     }
     None
 }
 
+fn legacy_float_attack_sound_profile(source: &str) -> (Option<String>, Option<String>) {
+    let constructor = Regex::new(
+        r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
+    ).ok();
+    let Some(constructor) = constructor else { return (None, None); };
+    for body in method_bodies(source, "createShootAI") {
+        let Some(call) = constructor.find(&body) else { continue; };
+        let Some(open) = call.end().checked_sub(1) else { continue; };
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let sound = |index: usize| -> Option<String> {
+            let value = arguments.get(index)?.trim();
+            (value.contains("SoundEvents.") || value.contains("SoundInit."))
+                .then(|| value.to_owned())
+        };
+        // The six-argument overload is (mob, factory, delay, distance, pre-shot, shot).
+        // The common four-argument overload is (mob, factory, shot, delay).
+        return match arguments.len() {
+            6.. => (sound(4), sound(5)),
+            5 => (None, sound(4)),
+            4 | 3 => (None, sound(2)),
+            _ => (None, None),
+        };
+    }
+    (None, None)
+}
 fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
     let constructor = Regex::new(
         r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
@@ -356,6 +421,8 @@ fn supermutation_ai_behavior(
         return None;
     }
     let ranged_projectile_factory = legacy_float_attack_factory(source);
+    let (ranged_before_shoot_sound, ranged_attack_sound) =
+        legacy_float_attack_sound_profile(source);
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
@@ -363,9 +430,12 @@ fn supermutation_ai_behavior(
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
         ranged_attack_delay_default: attack_delay.and_then(|_| legacy_float_attack_delay_default(source)),
-        ranged_projectile_class: ranged_projectile_factory.as_ref().map(|factory| factory.0.clone()),
-        ranged_projectile_explosion_power: ranged_projectile_factory.as_ref().and_then(|factory| factory.1),
-        ranged_projectile_damage_divisor: ranged_projectile_factory.and_then(|factory| factory.2),
+        ranged_projectile_class: ranged_projectile_factory.as_ref().map(|factory| factory.class_name.clone()),
+        ranged_projectile_explosion_power: ranged_projectile_factory.as_ref().and_then(|factory| factory.explosion_power),
+        ranged_projectile_damage_divisor: ranged_projectile_factory.as_ref().and_then(|factory| factory.damage_divisor),
+        ranged_projectile_factory_arguments: ranged_projectile_factory.map(|factory| factory.arguments).unwrap_or_default(),
+        ranged_attack_sound,
+        ranged_before_shoot_sound,
     })
 }
 
@@ -656,6 +726,9 @@ fn compiled_supermutation_ai_behavior(
         ranged_projectile_class: None,
         ranged_projectile_explosion_power: None,
         ranged_projectile_damage_divisor: None,
+        ranged_projectile_factory_arguments: Vec::new(),
+        ranged_attack_sound: None,
+        ranged_before_shoot_sound: None,
     })
 }
 
@@ -857,6 +930,101 @@ pub fn scan_legacy_specific_block_interactions(
     warnings.sort();
     warnings.dedup();
     (interactions, warnings)
+}
+
+
+/// Recover the ISpecialHarvest contract used by tool-gated legacy blocks.
+/// Only unconditional harvest predicates and empty/simple replacement hooks are
+/// emitted as executable behavior; metadata predicates and opaque side effects
+/// remain visible in the report rather than being silently widened.
+pub fn scan_legacy_special_harvests(
+    blocks: &[BlockSource],
+    source_fields: &RegistryFields,
+) -> (Vec<LegacySpecialHarvest>, Vec<String>) {
+    let implements_contract = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bISpecialHarvest\b"
+    ).unwrap();
+    let returns_field = |source: &str, method: &str, registry: &str| -> Option<String> {
+        let body = first_method_body(source, &[method])?;
+        let pattern = Regex::new(&format!(
+            r"(?is)\breturn\s+{}\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
+            regex::escape(registry)
+        )).ok()?;
+        let field = pattern.captures(&body)?.get(1)?.as_str();
+        registry_id(source_fields, field)
+    };
+    let metadata_pattern = Regex::new(
+        r"(?is)(?:func_176201_c|getMetaFromState)\s*\([^)]*\)\s*==\s*(\d+)"
+    ).unwrap();
+    let replacement_call = Regex::new(
+        r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
+    ).unwrap();
+    let mut results = Vec::new();
+    let mut warnings = Vec::new();
+    for block in blocks {
+        let source = crate::source::java::strip_java_comments(&block.source_text);
+        if !implements_contract.is_match(&source) { continue; }
+
+        let required_item = returns_field(&source, "getToolNeeded", "ItemInit");
+        let output_item = returns_field(&source, "getHarvestResult", "ItemInit");
+        let harvest_body = first_method_body(&source, &["isHarvestable"]).unwrap_or_default();
+        let always_harvestable = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$")
+            .unwrap().is_match(&harvest_body);
+        let required_metadata = metadata_pattern.captures(&harvest_body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<i32>().ok());
+
+        let success_body = first_method_body(&source, &["worldHarvestEffect"]).unwrap_or_default();
+        let failure_body = first_method_body(&source, &["failedHarvest"]).unwrap_or_default();
+        let mut replacement_block = None;
+        let mut success_effect_supported = success_body.trim().is_empty();
+        if let Some(capture) = replacement_call.captures(&success_body) {
+            if let Some(field) = capture.get(1) {
+                let remaining = replacement_call.replace(&success_body, "").trim().to_owned();
+                if remaining.is_empty() {
+                    replacement_block = registry_id(source_fields, field.as_str());
+                    success_effect_supported = replacement_block.is_some();
+                }
+            }
+        }
+        let failure_effect_supported = failure_body.trim().is_empty();
+        let runtime_supported = required_item.is_some()
+            && output_item.is_some()
+            && always_harvestable
+            && success_effect_supported
+            && failure_effect_supported;
+
+        if !runtime_supported {
+            let mut gaps = Vec::new();
+            if required_item.is_none() { gaps.push("required tool"); }
+            if output_item.is_none() { gaps.push("harvest result"); }
+            if !always_harvestable {
+                gaps.push(if required_metadata.is_some() { "metadata-gated harvest predicate" } else { "harvest predicate" });
+            }
+            if !success_effect_supported { gaps.push("successful-harvest callback"); }
+            if !failure_effect_supported { gaps.push("failed-harvest callback"); }
+            warnings.push(format!(
+                "{} implements ISpecialHarvest, but {} could not yet be translated into the native harvest event.",
+                block.registry_name, gaps.join(", ")
+            ));
+        }
+        results.push(LegacySpecialHarvest {
+            registry_name: block.registry_name.clone(),
+            block_class: block.class_name.clone(),
+            source_path: block.source_path.clone(),
+            required_item,
+            output_item,
+            replacement_block,
+            always_harvestable,
+            required_metadata,
+            runtime_supported,
+        });
+    }
+    results.sort_by(|a, b| a.registry_name.cmp(&b.registry_name));
+    results.dedup_by(|a, b| a.registry_name == b.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (results, warnings)
 }
 
 /// Recover deviator rods, multi-mob analyzers, and input/output trades on
