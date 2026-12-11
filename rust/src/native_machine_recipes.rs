@@ -582,22 +582,156 @@ fn compiled_sequence_recipe_shape(instructions: &[crate::bytecode::Instruction])
     checks_nine_inputs && reads_ninth_input
 }
 
+fn compiled_recipe_reads_array_slot(
+    instructions: &[crate::bytecode::Instruction],
+    slot: i32,
+) -> bool {
+    instructions.windows(2).any(|window| {
+        compiled_recipe_integer_constant(&window[0]) == Some(slot)
+            && window[1].opcode == 0x32
+    })
+}
+
+fn compiled_recipe_has_array_length(
+    instructions: &[crate::bytecode::Instruction],
+    length: i32,
+) -> bool {
+    instructions.windows(3).any(|window| {
+        window[0].opcode == 0xbe
+            && compiled_recipe_integer_constant(&window[1]) == Some(length)
+            && (0x9f..=0xa4).contains(&window[2].opcode)
+    })
+}
+
+fn compiled_recipe_invokes(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    method_names: &[&str],
+) -> bool {
+    instructions.iter()
+        .filter(|instruction| (0xb6..=0xb9).contains(&instruction.opcode))
+        .filter_map(|instruction| instruction.operands.get(0..2))
+        .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+        .filter_map(|index| class.member_reference(index))
+        .any(|(_, name, _)| method_names.contains(&name.as_str()))
+}
+
+fn compiled_recipe_mode_from_evidence(
+    sequence: bool,
+    hybrid: bool,
+    ordered_with_empty_slots: bool,
+    contains_all: bool,
+) -> &'static str {
+    if sequence { "sequence" }
+    else if hybrid { "hybrid" }
+    else if ordered_with_empty_slots { "ordered" }
+    else if contains_all { "unordered" }
+    else { "ordered" }
+}
+
 fn compiled_recipe_matching_mode(class: &ClassFile) -> String {
-    let mut unordered = false;
+    let mut sequence = false;
+    let mut has_six_inputs = false;
+    let mut has_fifteen_inputs = false;
+    let mut reads_first_and_second_slots = false;
+    let mut contains_all = false;
+    let mut checks_empty_stacks = false;
+
     for method in &class.methods {
         let Some(code) = &method.code else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
-        if compiled_sequence_recipe_shape(&instructions) {
-            return "sequence".to_owned();
-        }
-        for instruction in instructions.iter().filter(|item| (0xb6..=0xb9).contains(&item.opcode)) {
-            let Some(bytes) = instruction.operands.get(0..2) else { continue };
-            let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
-            unordered |= class.member_reference(constant_index)
-                .is_some_and(|(_, name, _)| name == "containsAll");
+        sequence |= compiled_sequence_recipe_shape(&instructions);
+        has_six_inputs |= compiled_recipe_has_array_length(&instructions, 6);
+        has_fifteen_inputs |= compiled_recipe_has_array_length(&instructions, 15);
+        reads_first_and_second_slots |= compiled_recipe_reads_array_slot(&instructions, 0)
+            && compiled_recipe_reads_array_slot(&instructions, 1);
+        contains_all |= compiled_recipe_invokes(class, &instructions, &["containsAll"]);
+        checks_empty_stacks |= compiled_recipe_invokes(
+            class, &instructions, &["func_190926_b", "isEmpty"]
+        );
+    }
+
+    compiled_recipe_mode_from_evidence(
+        sequence,
+        has_six_inputs && reads_first_and_second_slots && contains_all,
+        has_fifteen_inputs && checks_empty_stacks && contains_all,
+        contains_all,
+    ).to_owned()
+}
+
+/// Read a positive integer returned directly from a compiled helper method.
+/// Legacy fuel/cook helpers use a constant followed by IRETURN.
+fn compiled_positive_integer_return(class: &ClassFile, method_name: &str) -> Option<u32> {
+    let mut values = Vec::new();
+    for method in class.methods.iter().filter(|method| method.name == method_name) {
+        let Some(code) = &method.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for window in instructions.windows(2) {
+            if window[1].opcode == 0xac {
+                if let Some(value) = compiled_recipe_integer_constant(&window[0])
+                    .filter(|value| *value > 0)
+                {
+                    values.push(value as u32);
+                }
+            }
         }
     }
-    if unordered { "unordered".to_owned() } else { "ordered".to_owned() }
+    values.into_iter().max()
+}
+
+fn compiled_machine_fuel_settings(
+    class: &ClassFile,
+    index: &CompiledRegistryIndex,
+    target_modid: &str,
+) -> Option<(String, u32, u32)> {
+    let mut fuel_items = BTreeSet::new();
+    for method in class.methods.iter().filter(|method| method.name == "getItemBurnTime") {
+        let Some(code) = &method.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in instructions.iter().filter(|instruction| instruction.opcode == 0xb2) {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+            let Some((owner, field, descriptor)) = class.member_reference(constant_index) else { continue };
+            if compiled_simple_name(&owner) != "ItemInit"
+                || !(descriptor.contains("/item/Item;") || descriptor.ends_with("/Item;"))
+            {
+                continue;
+            }
+            if let Some(Some(item)) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
+                fuel_items.insert(item);
+            }
+        }
+    }
+    if fuel_items.len() != 1 { return None; }
+    let burn_ticks = compiled_positive_integer_return(class, "getItemBurnTime")?;
+    let cook_ticks = compiled_positive_integer_return(class, "getCookTime")?;
+    Some((fuel_items.into_iter().next()?, burn_ticks, cook_ticks))
+}
+
+fn compiled_menu_catalyst_item(
+    class: &ClassFile,
+    index: &CompiledRegistryIndex,
+    target_modid: &str,
+) -> Option<String> {
+    let mut candidates = BTreeSet::new();
+    for method in &class.methods {
+        let Some(code) = &method.code else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in instructions.iter().filter(|instruction| instruction.opcode == 0xb2) {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+            let Some((owner, field, descriptor)) = class.member_reference(constant_index) else { continue };
+            if compiled_simple_name(&owner) != "ItemInit"
+                || !(descriptor.contains("/item/Item;") || descriptor.ends_with("/Item;"))
+            {
+                continue;
+            }
+            if let Some(Some(item)) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
+                candidates.insert(item);
+            }
+        }
+    }
+    (candidates.len() == 1).then(|| candidates.into_iter().next()).flatten()
 }
 
 fn compiled_class_references_owner(class: &ClassFile, target_owner: &str) -> bool {
@@ -638,6 +772,7 @@ pub fn discover_compiled_native_machine_recipes(
         let mode = compiled_recipe_matching_mode(class);
         let mut caller_names = BTreeSet::new();
         let mut caller_blocks = BTreeSet::new();
+        let mut callers = Vec::<&ClassFile>::new();
 
         for caller in index.parsed_classes.values() {
             let Some(caller_name) = caller.this_name() else { continue };
@@ -646,6 +781,7 @@ pub fn discover_compiled_native_machine_recipes(
             }
             let caller_simple = compiled_simple_name(caller_name).to_owned();
             caller_names.insert(caller_simple.clone());
+            callers.push(caller.as_ref());
             if let Some((_, blocks)) = block_entity_bindings.iter().find(|(source_class, _)| {
                 compiled_simple_name(source_class) == caller_simple
             }) {
@@ -712,23 +848,80 @@ pub fn discover_compiled_native_machine_recipes(
                     .max()
                     .unwrap_or(0);
                 let input_slots = gui_slot_count.saturating_sub(1);
-                let sequence_supported = mode == "sequence"
+                let menu_name = gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class);
+                let menu_class = callers.iter().copied()
+                    .find(|caller| caller.this_name().is_some_and(|name| compiled_simple_name(name) == menu_name));
+                let catalyst_item = if mode == "unordered" && ingredients.len() + 1 == input_slots {
+                    menu_class.and_then(|menu| compiled_menu_catalyst_item(menu, index, target_modid))
+                } else {
+                    None
+                };
+                let mut linked_mode = mode.clone();
+                if catalyst_item.is_some() {
+                    linked_mode = "unordered_catalyst".to_owned();
+                }
+
+                let fuel_settings = if ingredients.len() == 1 && gui_slot_count == 3 {
+                    callers.iter().copied()
+                        .filter(|caller| caller.this_name().is_some_and(|name| {
+                            let simple = compiled_simple_name(name);
+                            simple.starts_with("TileEntity")
+                                && block_entity_bindings.iter()
+                                    .find(|(source_class, _)| compiled_simple_name(source_class) == simple)
+                                    .is_some_and(|(_, blocks)| blocks.iter().any(|block| gui.associated_blocks.contains(block)))
+                        }))
+                        .find_map(|tile| compiled_machine_fuel_settings(tile, index, target_modid))
+                } else {
+                    None
+                };
+                let (fuel_item, fuel_burn_ticks, cook_ticks) = if let Some((fuel, burn, cook)) = fuel_settings {
+                    linked_mode = "fuel_smelting".to_owned();
+                    (Some(fuel), burn, cook)
+                } else {
+                    (None, 0, 0)
+                };
+
+                let sequence_supported = linked_mode == "sequence"
                     && ingredients.len() == 9
                     && input_slots == 3
                     && has_selection_sequence_buttons(gui);
-                let runtime_supported = sequence_supported || (
-                    input_slots > 0
-                        && ingredients.len() == input_slots
-                        && matches!(mode.as_str(), "ordered" | "unordered")
-                );
+                let hybrid_supported = linked_mode == "hybrid"
+                    && ingredients.len() == 6
+                    && input_slots == 6;
+                let catalyst_supported = linked_mode == "unordered_catalyst"
+                    && catalyst_item.is_some()
+                    && ingredients.len() + 1 == input_slots;
+                let fuel_supported = linked_mode == "fuel_smelting"
+                    && ingredients.len() == 1
+                    && input_slots == 2
+                    && fuel_item.is_some()
+                    && fuel_burn_ticks > 0
+                    && cook_ticks > 0;
+                let basic_supported = input_slots > 0
+                    && ingredients.len() == input_slots
+                    && matches!(linked_mode.as_str(), "ordered" | "unordered");
+                let runtime_supported = sequence_supported || hybrid_supported
+                    || catalyst_supported || fuel_supported || basic_supported;
                 let mut warnings = vec!["Compiled recipe recovery does not yet cover non-unit stack counts or all custom processing effects.".to_owned()];
                 if sequence_supported {
                     warnings.push("Recovered a compiled nine-step recipe sequence and linked it to the GUI's three selection buttons; every selection consumes one matching input.".to_owned());
                 }
+                if hybrid_supported {
+                    warnings.push("Recovered the compiled modulator layout: the first two module inputs may swap, armor remains fixed, and the final three ingots match as an unordered group.".to_owned());
+                }
+                if catalyst_supported {
+                    warnings.push("Recovered the compiled machine's extra ItemInit catalyst slot and wired its consumption into the recipe.".to_owned());
+                }
+                if fuel_supported {
+                    warnings.push(format!(
+                        "Recovered compiled fuel processing: {} fuel ticks and {} cook ticks.",
+                        fuel_burn_ticks, cook_ticks
+                    ));
+                }
                 if !runtime_supported {
                     warnings.push(format!(
                         "Compiled recipe has {} ingredient position(s) in '{}' mode, but the recovered GUI exposes {} input slot(s); a machine-specific adapter is required.",
-                        ingredients.len(), mode, input_slots
+                        ingredients.len(), linked_mode, input_slots
                     ));
                 }
                 output.push(NativeMachineRecipePlan {
@@ -739,11 +932,11 @@ pub fn discover_compiled_native_machine_recipes(
                     ingredients: ingredients.clone(),
                     result_item: result_item.clone(),
                     result_count: 1,
-                    matching_mode: mode.clone(),
-                    catalyst_item: None,
-                    fuel_item: None,
-                    fuel_burn_ticks: 0,
-                    cook_ticks: 0,
+                    matching_mode: linked_mode,
+                    catalyst_item,
+                    fuel_item,
+                    fuel_burn_ticks,
+                    cook_ticks,
                     associated_blocks: gui.associated_blocks.clone(),
                     gui_slot_count,
                     runtime_supported,
@@ -1345,6 +1538,82 @@ mod tests {
             instruction(8, 0x32, "aaload", vec![]),
         ];
         assert!(!compiled_sequence_recipe_shape(&missing_last_read));
+    }
+
+    #[test]
+    fn compiled_machine_recipe_modes_separate_lis_layouts() {
+        assert_eq!(compiled_recipe_mode_from_evidence(true, true, true, true), "sequence");
+        assert_eq!(compiled_recipe_mode_from_evidence(false, true, true, true), "hybrid");
+        assert_eq!(compiled_recipe_mode_from_evidence(false, false, true, true), "ordered");
+        assert_eq!(compiled_recipe_mode_from_evidence(false, false, false, true), "unordered");
+        assert_eq!(compiled_recipe_mode_from_evidence(false, false, false, false), "ordered");
+    }
+
+    #[test]
+    fn compiled_recipe_bytecode_recognizes_fixed_array_slots_and_lengths() {
+        use crate::bytecode::Instruction;
+        let instruction = |offset, opcode, mnemonic, operands: Vec<u8>| Instruction {
+            offset, opcode, mnemonic, operands,
+        };
+        let hybrid = vec![
+            instruction(0, 0xbe, "arraylength", vec![]),
+            instruction(1, 0x10, "bipush", vec![6]),
+            instruction(3, 0xa0, "if_icmpne", vec![0, 20]),
+            instruction(6, 0x03, "iconst_0", vec![]),
+            instruction(7, 0x32, "aaload", vec![]),
+            instruction(8, 0x04, "iconst_1", vec![]),
+            instruction(9, 0x32, "aaload", vec![]),
+        ];
+        assert!(compiled_recipe_has_array_length(&hybrid, 6));
+        assert!(compiled_recipe_reads_array_slot(&hybrid, 0));
+        assert!(compiled_recipe_reads_array_slot(&hybrid, 1));
+
+        let fossil = vec![
+            instruction(0, 0xbe, "arraylength", vec![]),
+            instruction(1, 0x10, "bipush", vec![15]),
+            instruction(3, 0xa0, "if_icmpne", vec![0, 20]),
+        ];
+        assert!(compiled_recipe_has_array_length(&fossil, 15));
+        assert!(!compiled_recipe_has_array_length(&fossil, 6));
+    }
+
+    #[test]
+    fn compiled_fuel_and_cook_helpers_read_positive_return_constants() {
+        use crate::bytecode::Instruction;
+        let instructions = vec![
+            Instruction { offset: 0, opcode: 0x10, mnemonic: "bipush", operands: vec![0] },
+            Instruction { offset: 2, opcode: 0xac, mnemonic: "ireturn", operands: vec![] },
+            Instruction { offset: 3, opcode: 0x11, mnemonic: "sipush", operands: vec![0x01, 0xf4] },
+            Instruction { offset: 6, opcode: 0xac, mnemonic: "ireturn", operands: vec![] },
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![None],
+            fields: Vec::new(),
+            methods: vec![crate::bytecode::MemberInfo {
+                access_flags: 0x0008,
+                name: "getItemBurnTime".into(),
+                descriptor: "(Lnet/minecraft/item/ItemStack;)I".into(),
+                attributes: Vec::new(),
+                code: Some(crate::bytecode::CodeAttribute {
+                    max_stack: 1,
+                    max_locals: 1,
+                    code: vec![0x10, 0x00, 0xac, 0x11, 0x01, 0xf4, 0xac],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert_eq!(compiled_positive_integer_return(&class, "getItemBurnTime"), Some(500));
+        assert_eq!(compiled_recipe_integer_constant(&instructions[2]), Some(500));
     }
 
     #[test]
