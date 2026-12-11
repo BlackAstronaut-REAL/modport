@@ -9376,8 +9376,8 @@ public final class CombatDamage {{
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
-        if (!DamagePolicyRegistry.isBiomeDamageAllowed(
-            target.level(), target.blockPosition(), damageClasses
+        if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
+            attacker.level(), attacker.blockPosition(), damageClasses
         )) {{
             result.markMissed();
             return result;
