@@ -504,6 +504,9 @@ public final class LegacyDimensionMirrorHandler {{
                     sourcePos.set(worldX, y, worldZ);
                     targetPos.set(worldX, y, worldZ);
                     BlockState original = source.getBlockState(sourcePos);
+                    // Air always maps to air in the legacy mirror. Skip conversion entirely
+                    // for the large empty volume above and between terrain features.
+                    if (original.isAir()) continue;
                     BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules);
                     // Mirrored chunks are new or were proven entirely air above.
                     // Avoid 65,536 redundant setBlockState calls for air results.
@@ -732,6 +735,7 @@ mod tests {
         assert!(source.contains("level.getServer().execute(() ->"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
+        assert!(source.contains("if (original.isAir()) continue"));
         assert!(source.contains("if (!converted.isAir()) target.setBlockState"));
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
