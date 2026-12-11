@@ -24,6 +24,7 @@ This inventory records source-backed machine recipes recovered from the read-onl
 - Compiled-only discovery recognizes the nine-entry sequence pattern, the six-entry hybrid Modulator pattern, and the fifteen-slot empty-aware Fossil Combiner pattern.
 - Armor outputs/inputs expressed as `ArmorInit.someSet.helmet` (or another armor piece) are recovered from the compiled `GETSTATIC` + `GETFIELD` chain and mapped to the corresponding piece registry identifier.
 - The compiled fuel adapter reads the machine's `getItemBurnTime` and `getCookTime` helpers and resolves the referenced registered fuel item. It does not assume every one-input/three-slot machine is a furnace.
+- Fuel-driven runtime matching now honors the declared input stack count and consumes that count per completed operation instead of always shrinking exactly one item.
 
 The audited LIS classes use unit ingredient stacks. Other compiled machine recipe patterns involving non-unit ingredient counts, NBT-sensitive matching, dynamic outputs, side effects, or custom processing rules must remain explicitly unsupported until their behavior is recovered and tested.
 
