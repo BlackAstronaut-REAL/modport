@@ -9541,6 +9541,7 @@ public final class CombatDamage {{
             return result;
         }}
         amount = EquipmentDamageReduction.apply(target, attacker, amount, result);
+        if (!result.wasHitValid()) return result;
         amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
         float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
         if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
