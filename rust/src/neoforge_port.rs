@@ -2738,6 +2738,11 @@ pub fn port_to_neoforge(
                         }
                     }
                 }
+                match crate::legacy_chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Chaos dimension: terrain now uses a port of the original Nether-style noise generator.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not port the Chaos terrain: {error:#}")),
+                }
                 match crate::legacy_ore_gen::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((written, _)) => warnings.push(format!("Ore generation: {written} OreSpawn ore veins rebuilt as overworld, nether and custom-dimension features.")),

@@ -77,6 +77,16 @@ pub fn write_flat_dimensions(resources_root: &Path, mod_id: &str, flats: &[FlatD
         });
         fs::write(&full, serde_json::to_string_pretty(&value)?)?;
         written.push(path);
+        // Flat layers start at the dimension's minimum y; the original world starts at 0.
+        let type_path = resources_root.join(format!("data/{mod_id}/dimension_type/{}.json", flat.slug));
+        if let Ok(text) = fs::read_to_string(&type_path) {
+            if let Ok(mut ty) = serde_json::from_str::<serde_json::Value>(&text) {
+                ty["min_y"] = json!(0);
+                ty["height"] = json!(256);
+                ty["logical_height"] = json!(256);
+                fs::write(&type_path, serde_json::to_string_pretty(&ty)?)?;
+            }
+        }
     }
     Ok(written)
 }

@@ -27,6 +27,7 @@ pub mod legacy_block_drops;
 pub mod legacy_mob_drops;
 pub mod legacy_spawn_rules;
 pub mod legacy_ultimate_bow;
+pub mod legacy_chaos_dimension;
 pub mod legacy_ore_gen;
 pub mod legacy_mob_stats;
 pub mod legacy_spawn_eggs;
