@@ -190,6 +190,7 @@ fn is_projectile_super(superclass: &str, parents: &BTreeMap<String,String>, dept
     let lower = simple_name(superclass).to_ascii_lowercase();
     if [
         "entityarrow","entitythrowable","entityprojectile","abstractarrow",
+        "entityfireball","entitylargefireball","largefireball","fireball",
         "throwableitemprojectile","abstracthurtingprojectile","projectile",
         "arrow","throwableprojectile",
     ].iter().any(|token| lower == *token || lower.contains(token)) {
