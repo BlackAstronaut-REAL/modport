@@ -6144,7 +6144,7 @@ public final class EquipmentDamageReduction {{
                 if (heldId.equals(rule.item())) multiplier -= rule.trueDamageReduction();
             }}
         }}
-        multiplier = Math.max(MINIMUM_MULTIPLIER, multiplier);
+        multiplier = Math.max(Math.max(0.2F, MINIMUM_MULTIPLIER), multiplier);
         float adjusted = damage * multiplier;
         if (damage > adjusted) result.addReduction(damage - adjusted);
         return adjusted;
@@ -9367,15 +9367,16 @@ public final class CombatDamage {{
         Entity attacker, LivingEntity target, int divisor, float multiplier, Collection<String> damageClasses
     ) {{
         if (divisor <= 0) throw new IllegalArgumentException("divisor must be positive");
-        if (target == null || target.isRemoved()) {{
+        if (target == null || target.isRemoved() || !target.isAlive()
+            || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             DamageResult invalid = new DamageResult(attacker, target, 0.0F, damageClasses);
             invalid.markInvalid();
             return invalid;
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
-        if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
-            attacker.level(), attacker.blockPosition(), damageClasses
+        if (!DamagePolicyRegistry.isBiomeDamageAllowed(
+            target.level(), target.blockPosition(), damageClasses
         )) {{
             result.markMissed();
             return result;
@@ -9425,7 +9426,9 @@ public final class CombatDamage {{
     private static DamageResult dealTrueDamage(
         DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
-        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {{
+        if (target == null || target.isRemoved() || !target.isAlive()
+            || target.level().isClientSide || amount <= 0.0F
+            || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
             return result;
         }}
@@ -9439,7 +9442,11 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        amount = decision.amount();
+        amount = EquipmentDamageReduction.applyTrueDamage(target, decision.amount(), result);
+        if (amount <= 0.0F) {{
+            result.markMissed();
+            return result;
+        }}
 
         Holder<DamageType> type = target.level().registryAccess()
             .registryOrThrow(Registries.DAMAGE_TYPE)
