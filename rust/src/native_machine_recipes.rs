@@ -474,6 +474,26 @@ fn compiled_simple_name(value: &str) -> &str {
     class.split(char::from(36)).next().unwrap_or(class)
 }
 
+fn compiled_armor_set_piece_item(
+    armor_set_field: &str,
+    part_field: &str,
+    target_modid: &str,
+) -> Option<String> {
+    let part = match part_field {
+        "helmet" => "helmet",
+        "chestplate" => "chestplate",
+        "leggings" => "leggings",
+        "boots" => "boots",
+        _ => return None,
+    };
+    let base = armor_set_field
+        .strip_suffix("ArmorSet")
+        .or_else(|| armor_set_field.strip_suffix("Set"))
+        .unwrap_or(armor_set_field);
+    let base = snake_id(base);
+    (!base.is_empty()).then(|| format!("{target_modid}:{base}_{part}"))
+}
+
 fn compiled_recipe_item_field(
     index: &CompiledRegistryIndex,
     owner: &str,
@@ -513,12 +533,20 @@ fn compiled_recipe_entries(
             if compiled_simple_name(allocated_class) != "Recipe" { continue; }
 
             let mut fields = Vec::<Option<String>>::new();
+            let mut pending_armor_set = None::<String>;
             let mut constructor_found = false;
             for candidate in instructions.iter().skip(start + 1) {
                 if candidate.opcode == 0xb2 {
                     let Some(bytes) = candidate.operands.get(0..2) else { continue };
                     let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
                     let Some((owner, field, descriptor)) = class.member_reference(constant_index) else { continue };
+                    let armor_set_holder = descriptor.contains("ArmorSet")
+                        || (compiled_simple_name(&owner) == "ArmorInit" && field.ends_with("Set"));
+                    if armor_set_holder {
+                        pending_armor_set = Some(field);
+                        continue;
+                    }
+                    pending_armor_set = None;
                     let empty_stack = compiled_simple_name(&owner) == "ItemStack"
                         && (field == "field_190927_a" || field == "EMPTY");
                     let registered_item = descriptor.contains("/item/Item;")
@@ -527,6 +555,17 @@ fn compiled_recipe_entries(
                     if !empty_stack && !registered_item { continue; }
                     if let Some(item) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
                         fields.push(item);
+                    }
+                } else if candidate.opcode == 0xb4 {
+                    let Some(bytes) = candidate.operands.get(0..2) else { continue };
+                    let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    let Some((owner, field, descriptor)) = class.member_reference(constant_index) else { continue };
+                    if let Some(set_field) = pending_armor_set.take() {
+                        if compiled_simple_name(&owner) == "ArmorSet"
+                            && (descriptor.contains("/item/Item") || descriptor.ends_with("/Item;"))
+                        {
+                            fields.push(compiled_armor_set_piece_item(&set_field, &field, target_modid));
+                        }
                     }
                 } else if candidate.opcode == 0xb7 {
                     let Some(bytes) = candidate.operands.get(0..2) else { continue };
@@ -1504,6 +1543,23 @@ mod tests {
         assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("consume[sequence[step]]++"));
+    }
+
+    #[test]
+    fn compiled_armor_set_nested_fields_resolve_to_registered_piece_ids() {
+        assert_eq!(
+            compiled_armor_set_piece_item("vampyreonPrimeSet", "helmet", "converted").as_deref(),
+            Some("converted:vampyreon_prime_helmet")
+        );
+        assert_eq!(
+            compiled_armor_set_piece_item("spectrosPrimeSet", "chestplate", "converted").as_deref(),
+            Some("converted:spectros_prime_chestplate")
+        );
+        assert_eq!(
+            compiled_armor_set_piece_item("vampyreonSet", "leggings", "converted").as_deref(),
+            Some("converted:vampyreon_leggings")
+        );
+        assert!(compiled_armor_set_piece_item("vampyreonSet", "unknown", "converted").is_none());
     }
 
     #[test]
