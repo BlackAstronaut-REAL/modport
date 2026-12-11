@@ -561,10 +561,11 @@ public final class LegacyDimensionMirrorHandler {{
             Map<BlockState, BlockState> baseConversions
     ) {{
         SourceRule rule = sourceRules.computeIfAbsent(state.getBlock(), LegacyDimensionMirrorHandler::sourceRule);
+        // The original mirror applies its ore rolls after the material mapping,
+        // so every solid material can receive ores except preserved special-metadata
+        // blocks and bedrock (which returns from its own branch).
         boolean genericSolid = state.isSolid()
             && !spec.preserveSourceBlocks().contains(rule.fullId())
-            && !rule.leaves() && !rule.logs() && !rule.planks() && !rule.ice()
-            && !rule.grass() && !rule.dirt() && !rule.brick() && !rule.obsidian()
             && !rule.bedrock();
 
         // Cache only the deterministic mapping. The height- and position-based
