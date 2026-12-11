@@ -10306,8 +10306,26 @@ fn generate_entity_java_with_mutation(
                 java_string_literal(&constant)
             ))
             .unwrap_or_default();
+        let factory_arguments = supermutation_ai
+            .map(|behavior| behavior.ranged_projectile_factory_arguments.as_slice())
+            .unwrap_or(&[]);
+        let factory_prefix_supported = factory_arguments.len() >= 7
+            && (factory_arguments[0].to_ascii_lowercase().contains("world")
+                || factory_arguments[0].contains("field_70170_p"))
+            && (factory_arguments[1].contains("parent") || factory_arguments[1].contains("owner"))
+            && factory_arguments[2].trim() == "x"
+            && factory_arguments[3].trim() == "y"
+            && factory_arguments[4].trim() == "z";
+        let factory_comment = if factory_arguments.is_empty() {
+            "// Original projectile factory was unavailable (compiled-only or unsupported); using the generated fallback.\n".to_owned()
+        } else {
+            format!(
+                "// Recovered source projectile factory arguments: {}\n",
+                factory_arguments.join(", ").replace("*/", "* /").replace(['\r', '\n'], " ")
+            )
+        };
         let spawn_expression = ranged_projectile
-            .filter(|projectile| projectile.is_fireball)
+            .filter(|projectile| projectile.is_fireball && factory_prefix_supported)
             .map(|projectile| {
                 let generated_class = generated_projectile_class(projectile);
                 let field = projectile_entity_field(projectile);
@@ -10337,12 +10355,13 @@ fn generate_entity_java_with_mutation(
             target.getY() + target.getBbHeight() / 2.0D - spawnY,
             target.getZ() - spawnZ
         );
-{shot_sound}{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
+{shot_sound}{factory_comment}{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
         this.level().addFreshEntity(projectile);
     }}
 "#,
             spawn_expression = spawn_expression,
-            shot_sound = shot_sound
+            shot_sound = shot_sound,
+            factory_comment = factory_comment
         )
     } else {
         String::new()
@@ -17858,7 +17877,7 @@ mod legacy_mob_attack_event_regression_tests {
                 ranged_projectile_damage_divisor: None,
                 ranged_projectile_factory_arguments: Vec::new(),
                 ranged_attack_sound: None,
-                ranged_before_shoot_sound: None,
+                ranged_before_shoot_sound: Some("SoundEvents.field_187559_bL".into()),
             }],
             ..Default::default()
         };
@@ -17977,6 +17996,10 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
         assert!(java.contains("this.attackTimer = delay * -2"));
         assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get(), this.level(), this, direction, 4, 8)"));
+        assert!(java.contains("Recovered source projectile factory arguments: this.field_70170_p, parent, x, y, z, 8, 4.0F"));
+        assert!(java.contains("this::playLegacyRangedBeforeShootSound"));
+        assert!(java.contains("delay - 10) this.beforeShoot.run()"));
+        assert!(java.contains("ENTITY_GHAST_WARN"));
         assert!(!java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
         assert!(projectile_java.contains("extends LargeFireball"));
         assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
