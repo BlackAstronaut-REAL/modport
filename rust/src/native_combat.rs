@@ -6325,6 +6325,7 @@ public final class EquipmentDamageReduction {{
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
         held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
         reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
+        bound_target_rules=if bound_target_rules.is_empty() { "        // No expiring held-item entity bindings were identified.".to_owned() } else { bound_target_rules },
         aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
 }
