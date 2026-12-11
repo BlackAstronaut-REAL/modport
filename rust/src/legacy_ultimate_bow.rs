@@ -24,6 +24,7 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
         .and_then(|re| re.captures(&source).and_then(|c| c[1].parse::<i32>().ok())).unwrap_or(0);
     let power = level_of("field_77345_t");
     let flame = level_of("field_77343_v") > 0;
+    let punch = level_of("field_77344_u");
     let damage = if power > 0 { 2.0 + 0.5 * f64::from(power) + 0.5 } else { 2.0 };
 
     let java = format!(r#"package {package}.item;
@@ -42,6 +43,18 @@ import net.minecraft.world.level.Level;
 
 /** Fires instantly at full velocity without ammo; holding use repeats the shot. */
 public class UltimateBowItem extends Item {{
+    static {{
+        if ({punch} > 0) net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(UltimateBowItem::onDamaged);
+    }}
+
+    /** Punch: extra knockback along the arrow's flight direction. */
+    private static void onDamaged(net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event) {{
+        if (!(event.getSource().getDirectEntity() instanceof ConvertedProjectileUltimateArrow arrow)) return;
+        net.minecraft.world.phys.Vec3 push = arrow.getDeltaMovement().multiply(1.0D, 0.0D, 1.0D).normalize().scale({punch} * 0.6D);
+        event.getEntity().push(push.x, 0.1D, push.z);
+        event.getEntity().hurtMarked = true;
+    }}
+
     public UltimateBowItem(Item.Properties properties) {{
         super(properties);
     }}
