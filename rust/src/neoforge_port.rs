@@ -9379,6 +9379,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
         Some(value) if value.contains("player") => "net.minecraft.world.entity.player.Player.class",
         Some(value) if value.contains("villager") => "net.minecraft.world.entity.npc.Villager.class",
         Some(value) if value.contains("animal") => "net.minecraft.world.entity.animal.Animal.class",
+        Some(value) if value.ends_with("mob") => "net.minecraft.world.entity.monster.Monster.class",
         _ => "net.minecraft.world.entity.LivingEntity.class",
     };
     let g = "net.minecraft.world.entity.ai.goal";
@@ -9390,6 +9391,11 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
         match name {
             "EntityAIHurtByTarget" | "HurtByTargetGoal" =>
                 Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            // Tamed companions go after rival (untamed) members of their own kind within range.
+            "MyEntityAIJealousy" if numbers.len() >= 2 =>
+                Some(format!(
+                    "new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.LivingEntity.class, {}, true, false, (rival, rivalLevel) -> ((net.minecraft.world.entity.Entity) this) instanceof net.minecraft.world.entity.TamableAnimal self && self.isTame() && !self.isOrderedToSit() && self.getOwner() != null && rival.getClass() == this.getClass() && rival instanceof net.minecraft.world.entity.TamableAnimal other && !other.isTame() && this.distanceToSqr(rival) < {:?}D)",
+                    numbers[1] as i32, numbers[0] * numbers[0])),
             "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" |
             "NearestAttackableTargetGoal" =>
                 Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
@@ -9445,7 +9451,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!("new {g}.FleeSunGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAILeapAtTarget" | "LeapAtTargetGoal" =>
                 Some(format!("new {g}.LeapAtTargetGoal(this, {:?}F)", speed(0, 0.4))),
-            "EntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
+            "EntityAIAvoidEntity" | "MyEntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
                 Some(format!("new {g}.AvoidEntityGoal<>(this, {target_class}, {:?}F, {:?}D, {:?}D)",
                     numbers[0], numbers[1], numbers[2])),
             "EntityAISwimming" | "RandomSwimmingGoal" =>
