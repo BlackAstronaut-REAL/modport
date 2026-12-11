@@ -505,7 +505,7 @@ pub fn generate_world_splitter_java(
                 resource_location(&namespace, &path)
             }).unwrap_or_else(|| "null".to_owned()),
             rule.sound_interval_ticks.unwrap_or(0),
-            rule.sound_category,
+            format!("net.minecraft.sounds.SoundSource.{}", rule.sound_category),
             rule.sound_volume,
             rule.sound_pitch_base,
             rule.sound_pitch_random_range,
