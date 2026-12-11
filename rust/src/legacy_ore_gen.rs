@@ -47,7 +47,171 @@ fn placement(rule: &Rule, multiplier: f64) -> Vec<Value> {
     out
 }
 
-pub fn write(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
+
+fn maze_java(package: &str, mod_id: &str) -> String {
+    format!(r#"package {package}.worldgen;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** The Crystal dimension's per-chunk maze: a three-high bedrock maze (4x4 cells of 4 blocks) sealed by bedrock floor and ceiling. */
+public class CrystalMazeFeature extends Feature<CrystalMazeFeature.Config> {{
+    public record Config(String stone, int y) implements FeatureConfiguration {{
+        public static final Codec<Config> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.STRING.fieldOf("stone").forGetter(Config::stone),
+            Codec.INT.fieldOf("y").forGetter(Config::y)
+        ).apply(i, Config::new));
+    }}
+
+    private static final DeferredRegister<Feature<?>> FEATURES = DeferredRegister.create(Registries.FEATURE, "{mod_id}");
+    public static final DeferredHolder<Feature<?>, CrystalMazeFeature> TYPE =
+        FEATURES.register("crystal_maze", () -> new CrystalMazeFeature(Config.CODEC));
+
+    public static void register(IEventBus bus) {{
+        FEATURES.register(bus);
+    }}
+
+    public CrystalMazeFeature(Codec<Config> codec) {{
+        super(codec);
+    }}
+
+    private record Point(int x, int y) {{}}
+
+    private static final int SIZE = 4;
+    private static final int CELL = 4;
+
+    @Override
+    public boolean place(FeaturePlaceContext<Config> context) {{
+        WorldGenLevel level = context.level();
+        Random random = new Random(context.random().nextLong());
+        int x0 = context.origin().getX() & ~15;
+        int z0 = context.origin().getZ() & ~15;
+        int y = context.config().y();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
+        BlockState stone = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(context.config().stone())).defaultBlockState();
+
+        for (int i = 0; i < 16; i++) for (int j = 0; j < 16; j++) for (int k = 0; k < 3; k++) {{
+            set(level, x0 + j, y + k, z0 + i, air);
+        }}
+
+        int[][] cells = new int[SIZE][SIZE];
+        for (int[] row : cells) java.util.Arrays.fill(row, 15);
+        for (int i = 0; i < SIZE; i++) {{
+            cells[0][i] |= 128;
+            cells[SIZE - 1][i] |= 32;
+            cells[i][0] |= 16;
+            cells[i][SIZE - 1] |= 64;
+        }}
+        List<Point> out = new ArrayList<>();
+        List<Point> in = new ArrayList<>();
+        List<Point> front = new ArrayList<>();
+        for (int i = 0; i < SIZE; i++) for (int j = 0; j < SIZE; j++) out.add(new Point(i, j));
+        Point current = take(out, random);
+        in.add(current);
+        moveNeighbours(current, cells, out, front);
+        while (!front.isEmpty()) {{
+            current = take(front, random);
+            in.add(current);
+            moveNeighbours(current, cells, out, front);
+            removeWall(current, findInNeighbour(current, cells, in, random), cells);
+        }}
+        for (int cx = 0; cx < SIZE; cx++) for (int cz = 0; cz < SIZE; cz++) {{
+            int v = cells[cx][cz];
+            if ((v & 1) != 0) side(level, cx * CELL, cz * CELL, (cx + 1) * CELL, cz * CELL, x0, y, z0, bedrock);
+            if ((v & 2) != 0) side(level, (cx + 1) * CELL - 1, cz * CELL, (cx + 1) * CELL - 1, (cz + 1) * CELL, x0, y, z0, bedrock);
+            if ((v & 4) != 0) side(level, cx * CELL, (cz + 1) * CELL - 1, (cx + 1) * CELL, (cz + 1) * CELL - 1, x0, y, z0, bedrock);
+            if ((v & 8) != 0) side(level, cx * CELL, cz * CELL, cx * CELL, (cz + 1) * CELL, x0, y, z0, bedrock);
+        }}
+        // Open the outer ring so neighbouring mazes connect.
+        for (int i = 0; i < 16; i++) for (int k = 0; k < 3; k++) {{
+            set(level, x0, y + k, z0 + i, air);
+            set(level, x0 + i, y + k, z0, air);
+            set(level, x0 + 15, y + k, z0 + i, air);
+            set(level, x0 + i, y + k, z0 + 15, air);
+        }}
+        for (int i = 0; i < 16; i++) for (int j = 0; j < 16; j++) {{
+            set(level, x0 + j, y - 1, z0 + i, bedrock);
+            set(level, x0 + j, y + 3, z0 + i, bedrock);
+        }}
+        for (int k = 0; k < 4; k++) set(level, x0 + random.nextInt(16), y + 3, z0 + random.nextInt(16), stone);
+        set(level, x0 + random.nextInt(16), y - 1, z0 + random.nextInt(16), stone);
+        return true;
+    }}
+
+    private static void set(WorldGenLevel level, int x, int y, int z, BlockState state) {{
+        level.setBlock(new BlockPos(x, y, z), state, 2);
+    }}
+
+    private static Point take(List<Point> list, Random random) {{
+        return list.remove(random.nextInt(list.size()));
+    }}
+
+    private static void side(WorldGenLevel level, int fx, int fz, int tx, int tz, int x, int y, int z, BlockState block) {{
+        int ax = Math.min(fx, tx), bx = Math.max(fx, tx), az = Math.min(fz, tz), bz = Math.max(fz, tz);
+        if (ax == bx) {{
+            for (int j = az; j <= bz; j++) if (j < CELL * SIZE) for (int k = 0; k < 3; k++) set(level, ax + x, y + k, j + z, block);
+        }} else {{
+            for (int i = ax; i <= bx; i++) if (i < CELL * SIZE) for (int k = 0; k < 3; k++) set(level, i + x, y + k, az + z, block);
+        }}
+    }}
+
+    private static void movePoint(Point p, List<Point> from, List<Point> to) {{
+        if (from.remove(p)) to.add(p);
+    }}
+
+    private static void moveNeighbours(Point p, int[][] cells, List<Point> out, List<Point> front) {{
+        if ((cells[p.x()][p.y()] & 16) == 0) movePoint(new Point(p.x(), p.y() - 1), out, front);
+        if ((cells[p.x()][p.y()] & 32) == 0) movePoint(new Point(p.x() + 1, p.y()), out, front);
+        if ((cells[p.x()][p.y()] & 64) == 0) movePoint(new Point(p.x(), p.y() + 1), out, front);
+        if ((cells[p.x()][p.y()] & 128) == 0) movePoint(new Point(p.x() - 1, p.y()), out, front);
+    }}
+
+    private static int findInNeighbour(Point p, int[][] cells, List<Point> in, Random random) {{
+        int d = random.nextInt(4);
+        for (int k = 0; k < 4; k++) {{
+            switch (d) {{
+                case 0 -> {{ if ((cells[p.x()][p.y()] & 16) == 0 && in.contains(new Point(p.x(), p.y() - 1))) return 1; }}
+                case 1 -> {{ if ((cells[p.x()][p.y()] & 32) == 0 && in.contains(new Point(p.x() + 1, p.y()))) return 2; }}
+                case 2 -> {{ if ((cells[p.x()][p.y()] & 64) == 0 && in.contains(new Point(p.x(), p.y() + 1))) return 4; }}
+                default -> {{ if ((cells[p.x()][p.y()] & 128) == 0 && in.contains(new Point(p.x() - 1, p.y()))) return 8; }}
+            }}
+            d = (d + 1) % 4;
+        }}
+        return 0;
+    }}
+
+    private static void removeWall(Point p, int d, int[][] cells) {{
+        cells[p.x()][p.y()] ^= d;
+        switch (d) {{
+            case 1 -> cells[p.x()][p.y() - 1] ^= 4;
+            case 2 -> cells[p.x() + 1][p.y()] ^= 8;
+            case 4 -> cells[p.x()][p.y() + 1] ^= 1;
+            case 8 -> cells[p.x() - 1][p.y()] ^= 2;
+            default -> {{ }}
+        }}
+    }}
+}}
+"#)
+}
+
+pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let (Some(main_path), Some(world_path)) = (java_files.get("OreSpawnMain"), java_files.get("OreSpawnWorld")) else { return Ok((0, 0)) };
     let (Ok(main), Ok(world)) = (fs::read_to_string(main_path), fs::read_to_string(world_path)) else { return Ok((0, 0)) };
 
@@ -225,6 +389,28 @@ pub fn write(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, Pat
                 fs::write(modifier_dir.join("legacy_crystal_veins.json"), serde_json::to_string_pretty(&json!({
                     "type": "neoforge:add_features", "biomes": [format!("{mod_id}:dim_crystal")], "features": vein_features, "step": "underground_ores"
                 }))?)?;
+            }
+        }
+        // The per-chunk maze layer (CrystalMaze at the y given in ChunkProviderOreSpawn5).
+        if let (Some(_), Some(stone)) = (java_files.get("CrystalMaze"), crystal_stone.as_ref()) {
+            let y = java_files.get("ChunkProviderOreSpawn5").and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|t| Regex::new(r"buildCrystalMaze\([^,]+,[^,]+,\s*(\d+),").ok().and_then(|re| re.captures(&t).and_then(|c| c[1].parse::<i64>().ok())))
+                .unwrap_or(25);
+            let worldgen_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("worldgen");
+            let hook = worldgen_dir.join("CodeStructureFeature.java");
+            if let Ok(text) = fs::read_to_string(&hook) {
+                fs::write(worldgen_dir.join("CrystalMazeFeature.java"), maze_java(package, mod_id))?;
+                if !text.contains("CrystalMazeFeature.register") {
+                    fs::write(&hook, text.replacen("FEATURES.register(bus);", "FEATURES.register(bus);\n        CrystalMazeFeature.register(bus);", 1))?;
+                }
+                fs::write(feature_dir.join("legacy_crystal_maze.json"), serde_json::to_string_pretty(&json!({
+                    "type": format!("{mod_id}:crystal_maze"), "config": {"stone": stone, "y": y}}))?)?;
+                fs::write(placed_dir.join("legacy_crystal_maze.json"), serde_json::to_string_pretty(&json!({
+                    "feature": format!("{mod_id}:legacy_crystal_maze"), "placement": [{"type": "minecraft:biome"}]}))?)?;
+                fs::write(modifier_dir.join("legacy_crystal_maze.json"), serde_json::to_string_pretty(&json!({
+                    "type": "neoforge:add_features", "biomes": [format!("{mod_id}:dim_crystal")],
+                    "features": [format!("{mod_id}:legacy_crystal_maze")], "step": "underground_structures"}))?)?;
+                written += 1;
             }
         }
         // Rice (1 chunk in 10) and quinoa (1 in 20): five plants on crystal grass.
