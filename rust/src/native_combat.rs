@@ -10867,7 +10867,8 @@ mod tests {
         let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
         assert!(java.contains("player.getOffhandItem()"));
         assert!(java.contains("player.getMainHandItem()"));
-        assert!(java.contains("new ProjectileWardRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"dusk_of_eternity\"), ResourceLocation.fromNamespaceAndPath(\"ported\", \"dawn_of_eternity\"), \"mode_data\", 1, 10D, 5D, 10D)"));\n        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
+        assert!(java.contains("new ProjectileWardRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"dusk_of_eternity\"), ResourceLocation.fromNamespaceAndPath(\"ported\", \"dawn_of_eternity\"), \"mode_data\", 1, 10D, 5D, 10D)"));
+        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
         assert!(java.contains("projectile != attacker"));
         assert!(warnings.is_empty());
     }
