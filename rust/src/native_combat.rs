@@ -8434,7 +8434,7 @@ pub fn generate_max_attack_item_hit_reactions_java(
             item_location(&item.registry_name), item.cooldown_millis, item.complex_cooldown
         )).collect::<Vec<_>>().join(",\n");
         format!(
-            "        new CooldownAccelerationRule({}, {}F, List.of(\n{}\n        ))",
+            "        new CooldownAccelerationRule({}, {}, List.of(\n{}\n        ))",
             item_location(&rule.registry_name), java_float_literal(rule.acceleration_fraction),
             if cooldown_items.is_empty() { "            // No ICooldown items were recovered.".to_owned() } else { cooldown_items }
         )
@@ -10823,7 +10823,7 @@ mod tests {
                                         if (this.isPaired(player, EnumHand.MAIN_HAND)) {
                                             for (Entity entity : player.world.getEntities(
                                                 Entity.class, player.getBoundingBox().grow(10.0D, 5.0D, 10.0D))) {
-                                                if (this.isProjectile(entity) && entity != attacker) entity.setDead();
+                                                if (this.isProjectile(entity) && entity != attacker) entity.func_70106_y();
                                             }
                                         }
                                     }
@@ -10857,7 +10857,7 @@ mod tests {
         let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
         assert!(java.contains("player.getOffhandItem()"));
         assert!(java.contains("player.getMainHandItem()"));
-        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(10D, 5D, 10D)"));
+        assert!(java.contains("new ProjectileWardRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"dusk_of_eternity\"), ResourceLocation.fromNamespaceAndPath(\"ported\", \"dawn_of_eternity\"), \"mode_data\", 1, 10D, 5D, 10D)"));\n        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
         assert!(java.contains("projectile != attacker"));
         assert!(warnings.is_empty());
     }
@@ -10907,7 +10907,7 @@ mod tests {
         assert!(projectiles.is_empty());
         assert_eq!(cooldowns.len(), 1);
         assert_eq!(cooldowns[0].registry_name, "iron_tower");
-        assert_eq!(cooldowns[0].acceleration_fraction, 0.3);
+        assert_eq!(cooldowns[0].acceleration_fraction, 0.3F32);
         assert_eq!(cooldowns[0].cooldown_items.len(), 1);
         assert_eq!(cooldowns[0].cooldown_items[0].registry_name, "cool_blade");
         assert_eq!(cooldowns[0].cooldown_items[0].cooldown_millis, 4000);
