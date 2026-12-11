@@ -446,7 +446,11 @@ public final class LegacyDimensionMirrorHandler {{
 
         ChunkAccess chunk = event.getChunk();
         ChunkPos pos = chunk.getPos();
-        String chunkKey = level.dimension().location() + ":" + ChunkPos.asLong(pos.x, pos.z);
+        // Include the active server identity and world seed so opening a second
+        // singleplayer world in the same JVM cannot inherit the first world's cache.
+        String serverKey = Integer.toHexString(System.identityHashCode(level.getServer()))
+            + ":" + level.getSeed();
+        String chunkKey = serverKey + ":" + level.dimension().location() + ":" + ChunkPos.asLong(pos.x, pos.z);
         if (!CHECKED_CHUNKS.add(chunkKey)) return;
         // Repair old void chunks once per server session, but do not overwrite
         // chunks containing player edits.
@@ -723,6 +727,8 @@ mod tests {
         assert!(dimension_lookup < old_chunk_scan);
         assert!(source.contains("CHECKED_CHUNKS.add(chunkKey)"));
         assert!(source.contains("ChunkPos.asLong(pos.x, pos.z)"));
+        assert!(source.contains("System.identityHashCode(level.getServer())"));
+        assert!(source.contains("level.getSeed()"));
         assert!(source.contains("level.getServer().execute(() ->"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
