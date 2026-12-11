@@ -6303,15 +6303,25 @@ public final class EquipmentDamageReduction {{
             ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
             for (ReactionRule rule : HELD_ITEM_REACTIONS) {{
                 if (!heldId.equals(rule.item())) continue;
-                float radius = trueDamage ? rule.trueDamageRadius() : rule.radius();
-                if (radius <= 0.0F) continue;
-                for (LivingEntity nearby : player.level().getEntitiesOfClass(
-                    LivingEntity.class, player.getBoundingBox().inflate(radius)
-                )) {{
-                    if (nearby != player) {{
-                        CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
-                    }}
+                if (trueDamage && rule.trueDamageRadius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.trueDamageRadius());
                 }}
+                // IMaxAttack.performTrueReduction invokes both trueNullableReaction
+                // and nullableReaction for true damage; normal max-health damage
+                // invokes nullableReaction only.
+                if (rule.radius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.radius());
+                }}
+            }}
+        }}
+    }}
+
+    private static void reflectMitigatedDamage(Player player, float damage, float radius) {{
+        for (LivingEntity nearby : player.level().getEntitiesOfClass(
+            LivingEntity.class, player.getBoundingBox().inflate(radius)
+        )) {{
+            if (nearby != player) {{
+                CombatDamage.dealTrueDamage(player, nearby, damage);
             }}
         }}
     }}
@@ -10372,6 +10382,9 @@ mod tests {
         );
         assert!(java.contains("new ReactionRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"true_reflector\"), 0.0F, 12.0F)"));
         assert!(java.contains("rule.trueDamageRadius()"));
+        assert!(java.contains("if (trueDamage && rule.trueDamageRadius() > 0.0F)"));
+        assert!(java.contains("if (rule.radius() > 0.0F)"));
+        assert!(java.contains("reflectMitigatedDamage(player, mitigatedDamage, rule.radius())"));
         assert!(java.contains("applyHeldItemReactions(player, damage, adjusted, true)"));
     }
 
