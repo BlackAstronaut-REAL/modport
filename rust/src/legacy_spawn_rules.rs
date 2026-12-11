@@ -187,7 +187,7 @@ public final class LegacySpawnPlacements {{
         if (kind == 2) {{
             event.register(type, SpawnPlacementTypes.IN_WATER, Heightmap.Types.OCEAN_FLOOR, (t, level, reason, pos, random) -> level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER), RegisterSpawnPlacementsEvent.Operation.OR);
         }} else if (kind == 1) {{
-            event.register(type, SpawnPlacementTypes.ON_GROUND, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, (t, level, reason, pos, random) -> Monster.checkMonsterSpawnRules(t, level, reason, pos, random), RegisterSpawnPlacementsEvent.Operation.OR);
+            event.register(type, SpawnPlacementTypes.ON_GROUND, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, (t, level, reason, pos, random) -> level.getDifficulty() != net.minecraft.world.Difficulty.PEACEFUL && Monster.isDarkEnoughToSpawn(level, pos, random) && Mob.checkMobSpawnRules(t, level, reason, pos, random), RegisterSpawnPlacementsEvent.Operation.OR);
         }} else {{
             event.register(type, SpawnPlacementTypes.ON_GROUND, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mob::checkMobSpawnRules, RegisterSpawnPlacementsEvent.Operation.OR);
         }}

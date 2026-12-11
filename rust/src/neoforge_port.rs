@@ -9658,7 +9658,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             // Tamed companions go after rival (untamed) members of their own kind within range.
             "MyEntityAIJealousy" if numbers.len() >= 2 =>
                 Some(format!(
-                    "new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.LivingEntity.class, {}, true, false, (rival, rivalLevel) -> ((net.minecraft.world.entity.Entity) this) instanceof net.minecraft.world.entity.TamableAnimal self && self.isTame() && !self.isOrderedToSit() && self.getOwner() != null && rival.getClass() == this.getClass() && rival instanceof net.minecraft.world.entity.TamableAnimal other && !other.isTame() && this.distanceToSqr(rival) < {:?}D)",
+                    "new {g}.target.NearestAttackableTargetGoal<net.minecraft.world.entity.LivingEntity>(this, net.minecraft.world.entity.LivingEntity.class, {}, true, false, (rival, rivalLevel) -> ((net.minecraft.world.entity.Entity) this) instanceof net.minecraft.world.entity.TamableAnimal self && self.isTame() && !self.isOrderedToSit() && self.getOwner() != null && rival.getClass() == this.getClass() && rival instanceof net.minecraft.world.entity.TamableAnimal other && !other.isTame() && this.distanceToSqr(rival) < {:?}D)",
                     numbers[1] as i32, numbers[0] * numbers[0])),
             // Girlfriend turns on players/Boyfriends on Valentine's Day (Feb 14) unless she has "feelingBetter".
             "MyValentineTarget" => {
@@ -9667,7 +9667,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 let check = if want_player { "t instanceof net.minecraft.world.entity.player.Player".to_owned() }
                     else { "net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(t.getType()).getPath().equals(\"boyfriend\")".to_owned() };
                 Some(format!(
-                    "new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.LivingEntity.class, 0, true, true, (t, tLevel) -> java.time.LocalDate.now().getMonthValue() == 2 && java.time.LocalDate.now().getDayOfMonth() == 14 && {check} && this.distanceToSqr(t) < {:?}D)",
+                    "new {g}.target.NearestAttackableTargetGoal<net.minecraft.world.entity.LivingEntity>(this, net.minecraft.world.entity.LivingEntity.class, 0, true, true, (t, tLevel) -> java.time.LocalDate.now().getMonthValue() == 2 && java.time.LocalDate.now().getDayOfMonth() == 14 && {check} && this.distanceToSqr(t) < {:?}D)",
                     range * range))
             }
             "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" |

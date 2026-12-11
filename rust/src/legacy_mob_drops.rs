@@ -163,6 +163,34 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
     }).into_owned();
     if failed { return None; }
     text = Regex::new(r"\bItemStack\b").ok()?.replace_all(&text, "net.minecraft.world.item.ItemStack").into_owned();
+    // Switch cases share one scope: give repeated local ItemStack declarations unique names.
+    {
+        let decl = Regex::new(r"net\.minecraft\.world\.item\.ItemStack (\w+) = ").ok()?;
+        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut out = String::new();
+        let mut last = 0usize;
+        let mut current: Option<(String, String)> = None; // (old, new) name for the active segment
+        let positions: Vec<(usize, usize, String)> = decl.captures_iter(&text).map(|c| (c.get(0).unwrap().start(), c.get(1).unwrap().end(), c[1].to_owned())).collect();
+        for (start, name_end, name) in positions {
+            let word = |segment: &str, cur: &Option<(String, String)>| match cur {
+                Some((old, new)) => Regex::new(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(segment, new.as_str()).into_owned()).unwrap_or_else(|_| segment.to_owned()),
+                None => segment.to_owned(),
+            };
+            out.push_str(&word(&text[last..start], &current));
+            let count = seen.entry(name.clone()).or_insert(0);
+            *count += 1;
+            let new_name = if *count > 1 { format!("{name}{count}") } else { name.clone() };
+            out.push_str(&format!("net.minecraft.world.item.ItemStack {new_name}"));
+            current = Some((name, new_name));
+            last = name_end;
+        }
+        let tail = match &current {
+            Some((old, new)) => Regex::new(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(&text[last..], new.as_str()).into_owned()).unwrap_or_else(|_| text[last..].to_owned()),
+            None => text[last..].to_owned(),
+        };
+        out.push_str(&tail);
+        text = out;
+    }
     let residue = Regex::new(r"\bEntity[A-Z]\w*|\bItem\b|\b(?:field|func)_\d+|OreSpawnMain|\bItems\.|\bBlocks\.|Enchantment\.|new ItemStack|this\.(?:[a-zA-Z]\w*)").ok()?;
     if let Some(m) = residue.find_iter(&text).find(|m| !matches!(m.as_str(), "this.getRandom" | "this.isTame" | "this.isBaby" | "this.getX" | "this.getY" | "this.getZ")) {
         if std::env::var_os("MODPORT_DROP_DEBUG").is_some() { eprintln!("DROP-WHY residue {}", m.as_str()); }
