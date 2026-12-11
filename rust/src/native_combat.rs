@@ -9376,6 +9376,7 @@ public final class CombatDamage {{
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
+        if (target.level().isClientSide) return result;
         if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
             attacker.level(), attacker.blockPosition(), damageClasses
         )) {{
@@ -9396,9 +9397,9 @@ public final class CombatDamage {{
         }}
         amount = effects.amount();
         if (attacker != null) {{
-            attacker.level().playSound(null, attacker.blockPosition(),
-                {package}.registry.LegacySounds.vanilla("ENTITY_PLAYER_ATTACK_CRIT"),
-                net.minecraft.sounds.SoundSource.PLAYERS, 2.0F, 3.0F);
+            net.minecraft.sounds.SoundEvent hitSound =
+                {package}.registry.LegacySounds.vanilla("ENTITY_PLAYER_ATTACK_CRIT");
+            if (hitSound != null) attacker.playSound(hitSound, 2.0F, 3.0F);
         }}
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
@@ -9434,7 +9435,7 @@ public final class CombatDamage {{
     ) {{
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
-            || target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune")
+            || (attacker != null && target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune"))
             || target.level().isClientSide || amount <= 0.0F
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
