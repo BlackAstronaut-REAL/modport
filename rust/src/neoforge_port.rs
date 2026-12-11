@@ -751,6 +751,7 @@ fn projectile_impact_profile_with_effects(
 ) -> Option<ProjectileImpactProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
     let return_behavior = projectile_return_profile(&source);
+    let split_behavior = source_projectile_split_profile(&source);
     let hook = crate::regex_cache::cached_regex(
         r"(?is)\bfunc_70184_a\s*\("
     ).ok()?.find(&source)?;
@@ -1104,7 +1105,7 @@ fn projectile_impact_profile_with_effects(
         }
         }
     }
-    if rules.is_empty() && return_behavior.is_none() { return None; }
+    if rules.is_empty() && return_behavior.is_none() && split_behavior.is_none() { return None; }
     rules.sort_by_key(|rule| rule.form);
     let block_impact_only = body.contains("Type.BLOCK") || body.contains(".BLOCK");
     let accumulate_pierced_targets = block_impact_only
@@ -1127,7 +1128,7 @@ fn projectile_impact_profile_with_effects(
         excluded_entity_class,
         selection_patterns,
         zero_gravity,
-        split_behavior: source_projectile_split_profile(&source),
+        split_behavior,
     })
 }
 
@@ -5419,6 +5420,11 @@ fn write_native_registries(
         additional_sound_ids.extend(plan.use_sound_id.iter().cloned());
     }
     additional_sound_ids.extend(effect_ticks.iter().map(|plan| plan.burst_sound_id.clone()));
+    additional_sound_ids.extend(projectiles.iter().filter_map(|projectile| {
+        projectile.impact.as_ref()
+            .and_then(|impact| impact.split_behavior.as_ref())
+            .and_then(|split| split.sound_id.clone())
+    }));
 
     if !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty() {
         let entity_root = java_base.join("entity");
@@ -8492,6 +8498,7 @@ fn compiled_projectile_split_profile(
 fn compiled_projectile_impact_profile(
     class: &crate::bytecode::ClassFile,
 ) -> Option<ProjectileImpactProfile> {
+    let split_behavior = compiled_projectile_split_profile(class);
     let hit = class.methods.iter().find(|method| matches!(method.name.as_str(), "func_70184_a" | "onHit"))?;
     let code = hit.code.as_ref()?;
     let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
@@ -8514,7 +8521,7 @@ fn compiled_projectile_impact_profile(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
-        split_behavior: compiled_projectile_split_profile(class),
+        split_behavior,
     });
     }
 
@@ -8530,7 +8537,7 @@ fn compiled_projectile_impact_profile(
             rules.push(rule);
         }
     }
-    if rules.is_empty() {
+    if rules.is_empty() && split_behavior.is_none() {
         return None;
     }
     rules.dedup_by(|left, right| {
@@ -8547,7 +8554,7 @@ fn compiled_projectile_impact_profile(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
-        split_behavior: compiled_projectile_split_profile(class),
+        split_behavior,
     })
 }
 
@@ -9378,6 +9385,49 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     ) + &generate_projectile_return_methods(projectile)
 }
 
+fn generate_projectile_split_methods(
+    package: &str,
+    projectile: &ProjectileRecord,
+) -> String {
+    let Some(split) = projectile.impact.as_ref().and_then(|impact| impact.split_behavior.as_ref()) else {
+        return String::new();
+    };
+    let sound = split.sound_id.as_deref().map(|id| format!(
+        "        this.level().playSound(null, this.blockPosition(), {package}.registry.ModEntities.{}.get(), net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F);\n",
+        entity_sound_field(id), split.sound_volume, split.sound_pitch
+    )).unwrap_or_default();
+    format!(r#"    public void setSplitting() {{
+        this.getPersistentData().putBoolean("modport_splitting", true);
+    }}
+
+    @Override
+    public void tick() {{
+        super.tick();
+        if (this.level().isClientSide() || !this.getPersistentData().getBoolean("modport_splitting")
+                || this.tickCount < {delay} || this.getOwner() == null) return;
+        net.minecraft.world.phys.Vec3 motion = this.getDeltaMovement();
+        for (int childIndex = 0; childIndex < {children}; childIndex++) {{
+            {class_name} child = new {class_name}(ModEntities.{entity_field}.get(), this.level());
+            child.setOwner(this.getOwner());
+            child.setPos(this.getX(), this.getY(), this.getZ());
+            child.shoot(motion.x, motion.y, motion.z, {velocity}F, {inaccuracy}F);
+            child.hasImpulse = true;
+            this.level().addFreshEntity(child);
+        }}
+{sound}        this.discard();
+    }}
+
+"#,
+        delay = split.delay_ticks,
+        children = split.child_count,
+        class_name = generated_projectile_class(projectile),
+        entity_field = projectile_entity_field(projectile),
+        velocity = split.child_velocity,
+        inaccuracy = split.child_inaccuracy,
+        sound = sound,
+    )
+}
+
 fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
     let class_name = generated_projectile_class(projectile);
     // bound_item is the launcher/weapon that creates this entity, not the
@@ -9402,6 +9452,12 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         "Items.ENDER_PEARL".to_owned()
     };
     let item_import = String::new();
+    let has_split_behavior = projectile.impact.as_ref().is_some_and(|impact| impact.split_behavior.is_some());
+    let split_imports = if has_split_behavior {
+        format!("import {package}.registry.ModEntities;\nimport net.minecraft.sounds.SoundSource;\n")
+    } else {
+        String::new()
+    };
     let projectile_base_imports = if projectile.is_arrow {
         "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\n"
     } else {
@@ -9461,7 +9517,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     };
     format!(r#"package {package}.entity;
 
-{item_import}{impact_import}import net.minecraft.world.entity.EntityType;
+{item_import}{impact_import}{split_imports}import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 {projectile_base_imports}import net.minecraft.world.phys.HitResult;
@@ -9488,9 +9544,11 @@ import net.minecraft.world.level.Level;
     }}
 
 {impact_methods}
-}}
+{split_methods}}}
 "#,
         impact_methods=generate_projectile_impact_methods(projectile),
+        split_imports=split_imports,
+        split_methods=generate_projectile_split_methods(package, projectile),
         projectile_base_imports=projectile_base_imports,
         projectile_base=projectile_base,
         gravity_override=gravity_override
@@ -13929,6 +13987,100 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovers_parent_only_delayed_projectile_split_profile() {
+        let source = r#"
+            public class EntitySplitBomb {
+                private boolean splitting = false;
+                public void setSplitting() { this.splitting = true; }
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (!this.isDead && this.splitting && this.ticksExisted >= 15
+                            && this.getThrower() != null) {
+                        for (int i = 0; i < 12; ++i) {
+                            EntitySplitBomb child = new EntitySplitBomb(world, posX, posY, posZ);
+                            child.setThrower(this.getThrower());
+                            child.func_70186_c(this.motionX, this.motionY, this.motionZ, 1.5F, 20.0F);
+                            world.spawnEntity(child);
+                        }
+                        this.playSound(SoundInit.GENERIC_POP, 1.5F, 1.0F);
+                        this.setDead();
+                    }
+                }
+            }
+        "#;
+        let profile = source_projectile_split_profile(source).expect("split profile");
+        assert_eq!(profile.delay_ticks, 15);
+        assert_eq!(profile.child_count, 12);
+        assert_eq!(profile.child_velocity, 1.5);
+        assert_eq!(profile.child_inaccuracy, 20.0);
+        assert_eq!(profile.sound_id.as_deref(), Some("generic_pop"));
+        assert_eq!(profile.sound_volume, 1.5);
+        assert_eq!(profile.sound_pitch, 1.0);
+    }
+
+    #[test]
+    fn split_launcher_is_opt_in_and_runtime_does_not_rearm_children() {
+        let source = r#"
+            public class ItemSplitLauncher {
+                public void func_77659_a() {
+                    EntitySplitBomb shot = new EntitySplitBomb(world, player);
+                    shot.setSplitting();
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        assert!(projectile_launch_profile("split_launcher", source).split_on_launch);
+        let ordinary = r#"
+            public class ItemOrdinaryLauncher {
+                public void func_77659_a() {
+                    EntitySplitBomb shot = new EntitySplitBomb(world, player);
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        assert!(!projectile_launch_profile("ordinary_launcher", ordinary).split_on_launch);
+
+        let projectile = ProjectileRecord {
+            id: "split_bomb".into(),
+            class_name: "EntitySplitBomb".into(),
+            source_path: "EntitySplitBomb.java".into(),
+            bound_item: Some("split_launcher".into()),
+            bound_items: vec!["split_launcher".into()],
+            primary_bound_items: vec!["split_launcher".into()],
+            is_arrow: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                split_behavior: Some(ProjectileSplitProfile {
+                    delay_ticks: 15,
+                    child_count: 12,
+                    child_velocity: 1.5,
+                    child_inaccuracy: 20.0,
+                    sound_id: Some("generic_pop".into()),
+                    sound_volume: 1.5,
+                    sound_pitch: 1.0,
+                }),
+            }),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("public void setSplitting()"));
+        assert!(java.contains("this.tickCount < 15"));
+        assert!(java.contains("childIndex < 12"));
+        assert!(java.contains("child.setOwner(this.getOwner())"));
+        assert!(java.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
+        assert!(java.contains("this.discard()"));
+        assert!(java.contains("GENERIC_POP"));
+        assert!(!java.contains("child.setSplitting()"));
+    }
 
     #[test]
     fn energy_burst_keeps_its_two_source_damage_branches_when_hit_code_is_unavailable() {
