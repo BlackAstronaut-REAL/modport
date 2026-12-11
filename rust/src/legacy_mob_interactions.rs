@@ -76,6 +76,10 @@ pub struct LegacySupermutationAiBehavior {
     pub ranged_attack_delay_per_mutation: Option<f64>,
     #[serde(default)]
     pub ranged_attack_delay_default: Option<f64>,
+    #[serde(default)]
+    pub ranged_projectile_class: Option<String>,
+    #[serde(default)]
+    pub ranged_projectile_explosion_power: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -276,6 +280,29 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     (base.is_finite() && scale.is_finite()).then_some((base, scale))
 }
 
+fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>)> {
+    let constructor = Regex::new(
+        r"(?is)\\bnew\\s+([A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\("
+    ).ok()?;
+    for body in method_bodies(source, "createShootAI") {
+        let Some(capture) = constructor.captures(&body) else { continue };
+        let class_name = capture.get(1)?.as_str().rsplit('.').next()?.to_owned();
+        let call = capture.get(0)?;
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let explosion_power = arguments.iter().rev().find_map(|argument| {
+            let value = argument.trim()
+                .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
+            value.parse::<f64>().ok()
+                .filter(|value| value.is_finite() && (0.0..=16.0).contains(value))
+                .map(|value| value.round() as i32)
+        });
+        return Some((class_name, explosion_power));
+    }
+    None
+}
+
 fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
     let constructor = Regex::new(
         r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
@@ -324,6 +351,8 @@ fn supermutation_ai_behavior(
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
         ranged_attack_delay_default: attack_delay.and_then(|_| legacy_float_attack_delay_default(source)),
+        ranged_projectile_class: legacy_float_attack_factory(source).map(|factory| factory.0),
+        ranged_projectile_explosion_power: legacy_float_attack_factory(source).and_then(|factory| factory.1),
     })
 }
 
@@ -611,6 +640,8 @@ fn compiled_supermutation_ai_behavior(
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
         ranged_attack_delay_default: None,
+        ranged_projectile_class: None,
+        ranged_projectile_explosion_power: None,
     })
 }
 
@@ -1199,6 +1230,8 @@ mod tests {
         assert_eq!(ghast.ranged_attack_delay_base, Some(10.0));
         assert_eq!(ghast.ranged_attack_delay_per_mutation, Some(-2.0));
         assert_eq!(ghast.ranged_attack_delay_default, Some(8.0));
+        assert_eq!(ghast.ranged_projectile_class.as_deref(), Some("EntityDeviantFireball"));
+        assert_eq!(ghast.ranged_projectile_explosion_power, Some(4));
         assert!(report.warnings.iter().any(|warning| warning.contains("mutable NeoForge goal adapter")));
     }
 
