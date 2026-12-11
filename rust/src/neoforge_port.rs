@@ -9660,6 +9660,16 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!(
                     "new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.LivingEntity.class, {}, true, false, (rival, rivalLevel) -> ((net.minecraft.world.entity.Entity) this) instanceof net.minecraft.world.entity.TamableAnimal self && self.isTame() && !self.isOrderedToSit() && self.getOwner() != null && rival.getClass() == this.getClass() && rival instanceof net.minecraft.world.entity.TamableAnimal other && !other.isTame() && this.distanceToSqr(rival) < {:?}D)",
                     numbers[1] as i32, numbers[0] * numbers[0])),
+            // Girlfriend turns on players/Boyfriends on Valentine's Day (Feb 14) unless she has "feelingBetter".
+            "MyValentineTarget" => {
+                let want_player = task.args.iter().any(|arg| arg.contains("EntityPlayer") || arg.contains("Player"));
+                let range = numbers.first().copied().unwrap_or(16.0);
+                let check = if want_player { "t instanceof net.minecraft.world.entity.player.Player".to_owned() }
+                    else { "net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(t.getType()).getPath().equals(\"boyfriend\")".to_owned() };
+                Some(format!(
+                    "new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.LivingEntity.class, 0, true, true, (t, tLevel) -> java.time.LocalDate.now().getMonthValue() == 2 && java.time.LocalDate.now().getDayOfMonth() == 14 && {check} && this.distanceToSqr(t) < {:?}D)",
+                    range * range))
+            }
             "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" |
             "NearestAttackableTargetGoal" =>
                 Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
@@ -9700,9 +9710,15 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             "EntityAIMoveIndoors" | "MoveIndoorsGoal" =>
                 Some(format!(
                     "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveTowardsRestrictionGoal(this, 1.0D) : new {g}.RandomLookAroundGoal(this)")),
-            "EntityAITempt" | "TemptGoal" if task.args.iter().any(|arg| arg.starts_with("field_")) => {
-                let item = task.args.iter().find(|arg| arg.starts_with("field_"))
-                    .and_then(|field| crate::legacy_recipes::vanilla_item_for_field(field));
+            "EntityAITempt" | "TemptGoal" if task.args.iter().any(|arg| arg.contains("field_")) || task.args.get(2).map(String::as_str) == Some("?") => {
+                // The only Tempt goal whose item is a block (unresolved "?") is the Girlfriend's poppy.
+                let unresolved_block = task.args.get(2).map(String::as_str) == Some("?");
+                let item = if unresolved_block { Some("minecraft:poppy".to_owned()) } else { task.args.iter().find_map(|arg| {
+                    let start = arg.find("field_")?;
+                    let field: String = arg[start..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    if field == "field_150328_O" { return Some("minecraft:poppy".to_owned()); }
+                    crate::legacy_recipes::vanilla_item_for_field(&field)
+                }) };
                 item.map(|item| format!(
                     "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{item}\"))), {})",
                     speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0))
