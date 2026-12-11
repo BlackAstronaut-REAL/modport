@@ -48,6 +48,84 @@ fn placement(rule: &Rule, multiplier: f64) -> Vec<Value> {
 }
 
 
+fn vein_java(package: &str, mod_id: &str) -> String {
+    format!(r#"package {package}.worldgen;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.Random;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** Crystal dimension tourmaline / tiger's eye: a few diagonal columns leaning in a random direction. */
+public class CrystalVeinFeature extends Feature<CrystalVeinFeature.Config> {{
+    public record Config(String stone, String block, int y_base, int y_rand, int patchy, int width_bound, int length_base, int length_rand) implements FeatureConfiguration {{
+        public static final Codec<Config> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.STRING.fieldOf("stone").forGetter(Config::stone),
+            Codec.STRING.fieldOf("block").forGetter(Config::block),
+            Codec.INT.fieldOf("y_base").forGetter(Config::y_base),
+            Codec.INT.fieldOf("y_rand").forGetter(Config::y_rand),
+            Codec.INT.fieldOf("patchy").forGetter(Config::patchy),
+            Codec.INT.fieldOf("width_bound").forGetter(Config::width_bound),
+            Codec.INT.fieldOf("length_base").forGetter(Config::length_base),
+            Codec.INT.fieldOf("length_rand").forGetter(Config::length_rand)
+        ).apply(i, Config::new));
+    }}
+
+    private static final DeferredRegister<Feature<?>> FEATURES = DeferredRegister.create(Registries.FEATURE, "{mod_id}");
+    public static final DeferredHolder<Feature<?>, CrystalVeinFeature> TYPE =
+        FEATURES.register("crystal_vein", () -> new CrystalVeinFeature(Config.CODEC));
+
+    public static void register(IEventBus bus) {{
+        FEATURES.register(bus);
+    }}
+
+    public CrystalVeinFeature(Codec<Config> codec) {{
+        super(codec);
+    }}
+
+    @Override
+    public boolean place(FeaturePlaceContext<Config> context) {{
+        WorldGenLevel level = context.level();
+        Config c = context.config();
+        Random random = new Random(context.random().nextLong());
+        BlockState stone = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(c.stone())).defaultBlockState();
+        BlockState block = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(c.block())).defaultBlockState();
+        int x0 = (context.origin().getX() & ~15) + 3 + random.nextInt(10);
+        int z0 = (context.origin().getZ() & ~15) + 3 + random.nextInt(10);
+        int y0 = c.y_base() + random.nextInt(c.y_rand());
+        int bundles = 1 + random.nextInt(c.patchy());
+        for (int i = 0; i < bundles; i++) {{
+            float dx = random.nextFloat() - random.nextFloat();
+            float dz = random.nextFloat() - random.nextFloat();
+            float dy = 0.5F + random.nextFloat() / 2.0F;
+            int width = c.width_bound() > 1 ? random.nextInt(c.width_bound()) : 0;
+            int length = c.length_base() + width * 3 + random.nextInt(c.length_rand());
+            float rx = x0, ry = y0, rz = z0;
+            for (int iy = 0; iy <= length; iy++) {{
+                for (int ix = 0; ix <= width; ix++) for (int iz = 0; iz <= width; iz++) {{
+                    BlockPos pos = new BlockPos((int) (rx + ix), (int) ry, (int) (rz + iz));
+                    if (level.ensureCanWrite(pos) && level.getBlockState(pos).is(stone.getBlock())) level.setBlock(pos, block, 2);
+                }}
+                ry += dy; rx += dx; rz += dz;
+            }}
+        }}
+        return true;
+    }}
+}}
+"#)
+}
+
 fn maze_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.worldgen;
 
@@ -368,19 +446,25 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
         if let Some(stone) = &crystal_stone {
             // Tourmaline / tiger's eye: rare chunks with a bundle of diagonal crystal columns (approximated as one vein).
             let mut vein_features = Vec::new();
-            for (name, field, size, chance, lo, hi) in [("pink_tourmaline", "CrystalCrystal", 32, 30, 30, 34), ("tigers_eye", "TigersEye", 8, 30, 5, 9)] {
+            let worldgen_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("worldgen");
+            let hook = worldgen_dir.join("CodeStructureFeature.java");
+            let hook_text = fs::read_to_string(&hook).ok();
+            for (name, field, patchy, width_bound, length_base, length_rand, chance, y_base, y_rand) in [
+                ("pink_tourmaline", "CrystalCrystal", 10, 2, 1, 15, 30, 30, 5), ("tigers_eye", "TigersEye", 5, 1, 0, 6, 30, 5, 5)] {
                 let Some(block) = blocks.get(field) else { continue };
                 let id = format!("legacy_crystal_{name}");
+                if hook_text.is_none() { break }
+                if !fs::read_to_string(&hook)?.contains("CrystalVeinFeature.register") {
+                    fs::write(&hook, fs::read_to_string(&hook)?.replacen("FEATURES.register(bus);", "FEATURES.register(bus);\n        CrystalVeinFeature.register(bus);", 1))?;
+                }
+                fs::write(worldgen_dir.join("CrystalVeinFeature.java"), vein_java(package, mod_id))?;
                 fs::write(feature_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
-                    "type": "minecraft:ore",
-                    "config": {"size": size, "discard_chance_on_air_exposure": 0.0,
-                        "targets": [{"target": {"predicate_type": "minecraft:block_match", "block": stone}, "state": {"Name": block}}]}
+                    "type": format!("{mod_id}:crystal_vein"),
+                    "config": {"stone": stone, "block": block, "y_base": y_base, "y_rand": y_rand, "patchy": patchy,
+                        "width_bound": width_bound, "length_base": length_base, "length_rand": length_rand}
                 }))?)?;
                 fs::write(placed_dir.join(format!("{id}.json")), serde_json::to_string_pretty(&json!({
-                    "feature": format!("{mod_id}:{id}"), "placement": [
-                        {"type": "minecraft:rarity_filter", "chance": chance}, {"type": "minecraft:in_square"},
-                        {"type": "minecraft:height_range", "height": {"type": "minecraft:uniform", "min_inclusive": {"absolute": lo}, "max_inclusive": {"absolute": hi}}},
-                        {"type": "minecraft:biome"}]
+                    "feature": format!("{mod_id}:{id}"), "placement": [{"type": "minecraft:rarity_filter", "chance": chance}, {"type": "minecraft:biome"}]
                 }))?)?;
                 vein_features.push(format!("{mod_id}:{id}"));
                 written += 1;
