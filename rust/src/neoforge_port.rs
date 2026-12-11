@@ -10959,7 +10959,7 @@ import net.neoforged.fml.common.Mod;
         body.push_str(&format!("import {package}.item.LegacyHeldItemEvents;\n"));
     }
     if has_legacy_particles {
-        body.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\\n"));
+        body.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -10999,7 +10999,7 @@ public final class NeoForgeMod {{
         body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onEntityTick);\n");
     }
     if has_legacy_particles {
-        body.push_str("        LegacyParticleRegistry.register(modEventBus);\\n");
+        body.push_str("        LegacyParticleRegistry.register(modEventBus);\n");
     }
     body.push_str("    }\n}\n");
     body
