@@ -2298,7 +2298,7 @@ pub fn port_to_neoforge(
                 .count();
             let mutation_attacks = legacy_mob_interactions.mutation_attacks.len();
             warnings.push(format!(
-                "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), and carries {mutation_attacks} mutation-scaled max-health attack profile(s). {ranged_updates} ranged attack-delay profile(s) were detected for further goal adaptation."
+                "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), emits {ranged_updates} mutation-scaled mutable ranged goal(s), and carries {mutation_attacks} mutation-scaled max-health attack profile(s)."
             ));
         }
     }
@@ -5517,6 +5517,8 @@ fn write_native_registries(
                             .find(|interaction| interaction.entity_class == entity.class_name),
                         has_mutation_state,
                         mutation_attack,
+                        mob_interactions.supermutation_ai.iter()
+                            .find(|behavior| behavior.entity_class == entity.class_name),
                     )
                 )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
@@ -9951,7 +9953,7 @@ fn generate_entity_java(
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
-    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, None)
+    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, None, None)
 }
 
 fn generate_entity_java_with_mutation(
@@ -9961,6 +9963,7 @@ fn generate_entity_java_with_mutation(
     deviant_input: Option<&LegacyDeviantEntityInput>,
     has_mutation_state: bool,
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
+    supermutation_ai: Option<&crate::legacy_mob_interactions::LegacySupermutationAiBehavior>,
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
         return generate_raw_cube_entity_java(package, entity, pickup);
@@ -10075,6 +10078,93 @@ fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let behavior = &entity.behavior;
+    let ranged_delay = supermutation_ai.and_then(|ai| {
+        Some((
+            ai.ranged_attack_delay_base?,
+            ai.ranged_attack_delay_per_mutation?,
+            ai.ranged_attack_delay_default.unwrap_or(ai.ranged_attack_delay_base?),
+        ))
+    }).filter(|_| has_mutation_state);
+    let ranged_attack_goal_members = if ranged_delay.is_some() {
+        r#"
+    private static final class LegacyMutableRangedAttackGoal extends net.minecraft.world.entity.ai.goal.Goal {
+        private final net.minecraft.world.entity.Mob mob;
+        private final java.util.function.IntSupplier attackDelay;
+        private final java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack;
+        private final double maxDistance;
+        private int attackTimer;
+
+        private LegacyMutableRangedAttackGoal(
+            net.minecraft.world.entity.Mob mob,
+            java.util.function.IntSupplier attackDelay,
+            double maxDistance,
+            java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack
+        ) {
+            this.mob = mob;
+            this.attackDelay = attackDelay;
+            this.maxDistance = maxDistance;
+            this.attack = attack;
+            this.setFlags(java.util.EnumSet.noneOf(net.minecraft.world.entity.ai.goal.Goal.Flag.class));
+        }
+
+        @Override
+        public boolean canUse() {
+            return this.mob.getTarget() != null;
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            return this.mob.getTarget() != null;
+        }
+
+        @Override
+        public void start() {
+            this.attackTimer = 0;
+        }
+
+        @Override
+        public void stop() {
+            this.mob.setTarget(null);
+        }
+
+        @Override
+        public void tick() {
+            net.minecraft.world.entity.LivingEntity target = this.mob.getTarget();
+            if (target == null) return;
+            int delay = Math.max(1, this.attackDelay.getAsInt());
+            if (Math.sqrt(this.mob.distanceToSqr(target)) < this.maxDistance
+                    && this.mob.getSensing().hasLineOfSight(target)) {
+                ++this.attackTimer;
+                if (this.attackTimer == delay) {
+                    this.attack.accept(target);
+                    this.attackTimer = delay * -2;
+                }
+            } else if (this.attackTimer > 0) {
+                --this.attackTimer;
+            }
+        }
+    }
+
+    private void fireLegacyRangedProjectile(net.minecraft.world.entity.LivingEntity target) {
+        if (this.level().isClientSide()) return;
+        net.minecraft.world.phys.Vec3 look = this.getLookAngle();
+        double spawnX = this.getX() + look.x * 4.0D;
+        double spawnY = this.getY() + this.getBbHeight() / 2.0D + 0.5D;
+        double spawnZ = this.getZ() + look.z * 4.0D;
+        net.minecraft.world.phys.Vec3 direction = new net.minecraft.world.phys.Vec3(
+            target.getX() - spawnX,
+            target.getY() + target.getBbHeight() / 2.0D - spawnY,
+            target.getZ() - spawnZ
+        );
+        net.minecraft.world.entity.projectile.LargeFireball projectile =
+            new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);
+        projectile.setPos(spawnX, spawnY, spawnZ);
+        this.level().addFreshEntity(projectile);
+    }
+"#.to_owned()
+    } else {
+        String::new()
+    };
     let mutation_attack_code = mutation_attack.map(|attack| {
         if attack.deals_true_damage {
             format!(
@@ -10117,6 +10207,11 @@ fn generate_entity_java_with_mutation(
                 None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
             }
         }
+    }
+    if let Some((base, per_mutation, default_delay)) = ranged_delay {
+        goals.push_str(&format!(
+            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile));\\n",
+        ));
     }
     let mut sounds = String::new();
     let sound_method = |value: &Option<String>, signature: &str| -> String {
@@ -10338,18 +10433,20 @@ import {base_import};
 import net.minecraft.world.level.Level;
 
 public final class {class_name} extends {base_class} {{
-{mutation_state}{multiversal_ghost_members}
+{mutation_state}{multiversal_ghost_members}{ranged_attack_goal_members}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
 {movement_ctor}{ghost_constructor}{pathfinding_malus}    }}
-{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
+{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}{ranged_attack_goal_members}
 {deviant_interaction}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
 {goals}    }}
 {sounds}}}
-"#)
+"#,
+        ranged_attack_goal_members = ranged_attack_goal_members,
+    )
 }
 
 fn generate_entity_spawn_placements_java(package: &str, entities: &[EntityMetadata]) -> String {
@@ -17551,6 +17648,7 @@ mod legacy_mob_attack_event_regression_tests {
                 movement_speed_per_mutation: Some(0.3),
                 ranged_attack_delay_base: None,
                 ranged_attack_delay_per_mutation: None,
+                ranged_attack_delay_default: None,
             }],
             ..Default::default()
         };
