@@ -519,18 +519,28 @@ fn source_projectile_split_profile(source_text: &str) -> Option<ProjectileSplitP
     ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
     if !(1..=1200).contains(&delay_ticks) { return None; }
 
-    let child_count = crate::regex_cache::cached_regex(
-        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
-    ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
-    if !(1..=256).contains(&child_count) { return None; }
-
     let child_constructor = format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(&class_name));
-    if !crate::regex_cache::cached_regex(&child_constructor).ok()?.is_match(&body)
+    let child_constructor = crate::regex_cache::cached_regex(&child_constructor).ok()?;
+    if !child_constructor.is_match(&body)
         || (!body.contains("setThrower") && !body.contains("setOwner"))
         || (!body.contains("func_70186_c") && !body.contains("setThrowableHeading") && !body.contains(".shoot("))
     {
         return None;
     }
+
+    // Fear Bomb's client tick has a separate two-particle loop before the
+    // server-side split loop. Select the loop that actually constructs children.
+    let loop_pattern = crate::regex_cache::cached_regex(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok()?;
+    let child_count = loop_pattern.captures_iter(&body).find_map(|capture| {
+        let matched = capture.get(0)?;
+        let open = matched.end() + body[matched.end()..].find('{')?;
+        let (loop_body, _) = crate::source::java::extract_balanced(&body, open, '{', '}').ok()?;
+        if !child_constructor.is_match(&loop_body) { return None; }
+        capture.get(1)?.as_str().parse::<u32>().ok()
+    })?;
+    if !(1..=256).contains(&child_count) { return None; }
 
     let heading = crate::regex_cache::cached_regex(
         r"(?is)\b(?:func_70186_c|setThrowableHeading|shoot)\s*\("
@@ -8468,11 +8478,39 @@ fn compiled_projectile_split_profile(
         return None;
     }
 
-    let integers = instructions.iter()
-        .filter_map(|instruction| projectile_instruction_integer(class, instruction))
-        .collect::<Vec<_>>();
-    let delay_ticks = *integers.iter().find(|value| (1..=1200).contains(value))?;
-    let child_count = *integers.iter().find(|value| (1..=256).contains(value) && **value != delay_ticks)?;
+    let ticks_field = instructions.iter().position(|instruction| {
+        instruction.opcode == 0xb4
+            && compiled_instruction_member(class, instruction).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "field_70173_aa" | "ticksExisted" | "tickCount")
+            })
+    })?;
+    let delay_ticks = instructions.iter().skip(ticks_field + 1).take(4)
+        .find_map(|instruction| projectile_instruction_integer(class, instruction))
+        .filter(|value| (1..=1200).contains(value))?;
+
+    // Match the integer comparison immediately preceding construction of a
+    // child of this projectile. Earlier tick loops can be particle loops.
+    let mut child_count = None;
+    for (new_index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xbb { continue; }
+        let Some(bytes) = instruction.operands.get(0..2) else { continue };
+        let class_index = u16::from_be_bytes([bytes[0], bytes[1]]);
+        if class.class_name(class_index) != class.this_name() { continue; }
+        let start = new_index.saturating_sub(8);
+        for compare_index in (start..new_index).rev() {
+            if !(0x9f..=0xa4).contains(&instructions[compare_index].opcode) { continue; }
+            if let Some(count) = compare_index.checked_sub(1)
+                .and_then(|index| projectile_instruction_integer(class, &instructions[index]))
+            {
+                if (1..=256).contains(&count) {
+                    child_count = Some(count);
+                }
+            }
+            break;
+        }
+        if child_count.is_some() { break; }
+    }
+    let child_count = child_count?;
     let numbers = instructions.iter()
         .filter_map(|instruction| compiled_instruction_number(class, instruction))
         .collect::<Vec<_>>();
@@ -13996,7 +14034,9 @@ mod tests {
                 public void setSplitting() { this.splitting = true; }
                 public void func_70071_h_() {
                     super.func_70071_h_();
-                    if (!this.isDead && this.splitting && this.ticksExisted >= 15
+                    if (world.isRemote) {
+                        for (int i = 0; i < 2; ++i) { spawnFlameParticle(); }
+                    } else if (!this.isDead && this.splitting && this.ticksExisted >= 15
                             && this.getThrower() != null) {
                         for (int i = 0; i < 12; ++i) {
                             EntitySplitBomb child = new EntitySplitBomb(world, posX, posY, posZ);
