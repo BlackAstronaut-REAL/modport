@@ -405,6 +405,7 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
@@ -473,14 +474,15 @@ public final class LegacyDimensionMirrorHandler {{
     }}
 
     private static boolean isEntirelyAir(ChunkAccess chunk) {{
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int y = 0; y < 256; y++) {{
-            for (int x = 0; x < 16; x++) {{
-                for (int z = 0; z < 16; z++) {{
-                    pos.set(chunk.getPos().getMinBlockX() + x, y, chunk.getPos().getMinBlockZ() + z);
-                    if (!chunk.getBlockState(pos).isAir()) return false;
-                }}
-            }}
+        LevelChunkSection[] sections = chunk.getSections();
+        int minSectionY = chunk.getMinBuildHeight() >> 4;
+        // Section non-air counts avoid walking all 65,536 block positions when
+        // an old chunk is re-opened after a server restart.
+        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {{
+            int sectionMinY = (minSectionY + sectionIndex) << 4;
+            if (sectionMinY > 255 || sectionMinY + 15 < 0) continue;
+            LevelChunkSection section = sections[sectionIndex];
+            if (section != null && !section.hasOnlyAir()) return false;
         }}
         return true;
     }}
@@ -496,21 +498,28 @@ public final class LegacyDimensionMirrorHandler {{
         BlockPos.MutableBlockPos targetPos = new BlockPos.MutableBlockPos();
 
         // The original dimension used the 1.12 world height (0..255).
-        for (int y = 0; y < 256; y++) {{
-            for (int x = 0; x < 16; x++) {{
-                for (int z = 0; z < 16; z++) {{
-                    int worldX = pos.getMinBlockX() + x;
-                    int worldZ = pos.getMinBlockZ() + z;
-                    sourcePos.set(worldX, y, worldZ);
-                    targetPos.set(worldX, y, worldZ);
-                    BlockState original = source.getBlockState(sourcePos);
-                    // Air always maps to air in the legacy mirror. Skip conversion entirely
-                    // for the large empty volume above and between terrain features.
-                    if (original.isAir()) continue;
-                    BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules);
-                    // Mirrored chunks are new or were proven entirely air above.
-                    // Avoid 65,536 redundant setBlockState calls for air results.
-                    if (!converted.isAir()) target.setBlockState(targetPos, converted, false);
+        // Empty 16-block sections are skipped using their maintained non-air count.
+        LevelChunkSection[] sections = source.getSections();
+        int minSectionY = source.getMinBuildHeight() >> 4;
+        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {{
+            LevelChunkSection section = sections[sectionIndex];
+            if (section == null || section.hasOnlyAir()) continue;
+            int sectionMinY = (minSectionY + sectionIndex) << 4;
+            int firstY = Math.max(0, sectionMinY);
+            int lastY = Math.min(255, sectionMinY + 15);
+            if (firstY > lastY) continue;
+            for (int y = firstY; y <= lastY; y++) {{
+                for (int x = 0; x < 16; x++) {{
+                    for (int z = 0; z < 16; z++) {{
+                        int worldX = pos.getMinBlockX() + x;
+                        int worldZ = pos.getMinBlockZ() + z;
+                        sourcePos.set(worldX, y, worldZ);
+                        targetPos.set(worldX, y, worldZ);
+                        BlockState original = source.getBlockState(sourcePos);
+                        if (original.isAir()) continue;
+                        BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules);
+                        if (!converted.isAir()) target.setBlockState(targetPos, converted, false);
+                    }}
                 }}
             }}
         }}
@@ -737,6 +746,9 @@ mod tests {
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
         assert!(source.contains("if (original.isAir()) continue"));
+        assert!(source.contains("section.hasOnlyAir()"));
+        assert!(source.contains("chunk.getMinBuildHeight() >> 4"));
+        assert!(source.contains("LevelChunkSection[] sections = source.getSections()"));
         assert!(source.contains("if (!converted.isAir()) target.setBlockState"));
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
