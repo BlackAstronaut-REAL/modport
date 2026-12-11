@@ -829,6 +829,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -870,6 +872,8 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
 
         })
     }
@@ -1150,6 +1154,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
 
         }));
     }
@@ -1185,6 +1191,8 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
 
         })
     } else {
@@ -2580,12 +2588,7 @@ pub fn discover_owner_reactive_minions(
 
     let mut minion_rules = Vec::new();
     let mut warnings = Vec::new();
-    let mut entity_names = BTreeMap::<String, String>::new();
     for entity in entities {
-        let simple = entity.class_name.rsplit(['.', '/', '$']).next()
-            .unwrap_or(&entity.class_name).to_owned();
-        entity_names.insert(simple, entity.registry_name.rsplit(':').next()
-            .unwrap_or(&entity.registry_name).trim().to_ascii_lowercase());
         let source = crate::source::java::strip_java_comments(&entity.source_text);
         if !owner_reactive.is_match(&source) { continue; }
         let methods = source_method_bodies(&source);
@@ -9303,14 +9306,12 @@ pub fn write_native_combat(
         java_root.join("HotbarDeathSave.java"),
         generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
     )?;
-    if !plan.owner_reactive_minions.is_empty() || !plan.minion_summon_rules.is_empty() {
-        fs::write(
-            java_root.join("LegacyMinionHooks.java"),
-            generate_owner_reactive_minion_hooks_java(
-                package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules
-            ),
-        )?;
-    }
+    fs::write(
+        java_root.join("LegacyMinionHooks.java"),
+        generate_owner_reactive_minion_hooks_java(
+            package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules
+        ),
+    )?;
     fs::write(
         java_root.join("LegacyMaxAttackCallbacks.java"),
         generate_max_attack_item_hit_reactions_java(
@@ -9409,9 +9410,7 @@ pub fn write_native_combat(
     if !plan.melee_potion_effect_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
     }
-    if !plan.owner_reactive_minions.is_empty() || !plan.minion_summon_rules.is_empty() {
-        generated_java.push(format!("src/main/java/{}/combat/LegacyMinionHooks.java", package.replace('.', "/")));
-    }
+    generated_java.push(format!("src/main/java/{}/combat/LegacyMinionHooks.java", package.replace('.', "/")));
     if !plan.melee_true_damage_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
     }
@@ -10729,6 +10728,8 @@ mod tests {
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
