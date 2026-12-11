@@ -10175,7 +10175,7 @@ fn generate_entity_java_with_mutation(
         String::new()
     };
     let imax_attack_immune_constructor = if is_imax_attack_immune {
-        "        this.getPersistentData().putBoolean(\\\"modport_legacy_imax_attack_immune\\\", true);\\n"
+        "        this.getPersistentData().putBoolean(\"modport_legacy_imax_attack_immune\", true);\n"
     } else {
         ""
     };
@@ -10301,7 +10301,7 @@ fn generate_entity_java_with_mutation(
         .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
         .and_then(crate::legacy_sounds::vanilla_sound_constant)
         .map(|constant| format!(
-            "    private void playLegacyRangedBeforeShootSound() {{\\n        net.minecraft.sounds.SoundEvent beforeSound = {package}.registry.LegacySounds.vanilla({});\\n        if (beforeSound != null) {{\\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\\n        }}\\n    }}\\n",
+            "    private void playLegacyRangedBeforeShootSound() {{\n        net.minecraft.sounds.SoundEvent beforeSound = {package}.registry.LegacySounds.vanilla({});\n        if (beforeSound != null) {{\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\n        }}\n    }}\n",
             java_string_literal(&constant)
         ))
         .unwrap_or_default();
