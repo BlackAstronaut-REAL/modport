@@ -2275,6 +2275,15 @@ pub fn port_to_neoforge(
     let mut legacy_mob_interactions = scan_legacy_mob_interactions_with_compiled(
         roots, &equipment, &native_registry_fields, &native_entities, &graph.class_files
     );
+    if native_combat.is_none()
+        && legacy_mob_interactions.supermutation_ai.iter()
+            .any(|behavior| behavior.ranged_projectile_damage_divisor.is_some())
+    {
+        native_combat = Some(crate::native_combat::NativeCombatPlan {
+            source_class: "LegacyRangedProjectileDamageAdapter".to_owned(),
+            ..Default::default()
+        });
+    }
     let (block_interactions, block_interaction_warnings) =
         scan_legacy_specific_block_interactions(&block_sources, &native_registry_fields);
     legacy_mob_interactions.block_interactions = block_interactions;
@@ -9557,7 +9566,8 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         super(entityType, level);
     }}
 
-    private final int legacyDamageDivisor;
+    private int legacyDamageDivisor;
+    private int legacyExplosionPower = 4;
 
     public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
             LivingEntity shooter, Vec3 movement, int explosionPower) {{
@@ -9567,11 +9577,51 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
             LivingEntity shooter, Vec3 movement, int explosionPower, int legacyDamageDivisor) {{
         super(level, shooter, movement, explosionPower);
+        this.legacyExplosionPower = Math.max(0, explosionPower);
         this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor);
     }}
 
     public int getLegacyDamageDivisor() {{
         return this.legacyDamageDivisor;
+    }}
+
+    @Override
+    protected void onHit(HitResult result) {{
+        if (this.level().isClientSide()) return;
+        if (this.legacyDamageDivisor <= 0) {{
+            super.onHit(result);
+            return;
+        }}
+        if (result instanceof EntityHitResult entityHit) {{
+            net.minecraft.world.entity.Entity target = entityHit.getEntity();
+            if (!target.isRemoved()) {{
+                target.hurt(this.damageSources().fireball(this, this.getOwner()), 0.5F);
+                if (target instanceof LivingEntity livingTarget) {{
+                    {package}.combat.CombatDamage.dealMaxHealthDamage(
+                        this, livingTarget, this.legacyDamageDivisor
+                    );
+                }}
+            }}
+        }}
+        this.level().explode(
+            null, this.getX(), this.getY(), this.getZ(), this.legacyExplosionPower,
+            false, net.minecraft.world.level.Level.ExplosionInteraction.NONE
+        );
+        this.discard();
+    }}
+
+    @Override
+    public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {{
+        super.addAdditionalSaveData(tag);
+        tag.putInt("ModPortLegacyDamageDivisor", this.legacyDamageDivisor);
+        tag.putInt("ModPortLegacyExplosionPower", this.legacyExplosionPower);
+    }}
+
+    @Override
+    public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {{
+        super.readAdditionalSaveData(tag);
+        this.legacyDamageDivisor = Math.max(0, tag.getInt("ModPortLegacyDamageDivisor"));
+        this.legacyExplosionPower = Math.max(0, tag.getInt("ModPortLegacyExplosionPower"));
     }}
 "#)
     } else {
@@ -17845,6 +17895,10 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
         assert!(projectile_java.contains("this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor)"));
         assert!(projectile_java.contains("getLegacyDamageDivisor()"));
+        assert!(projectile_java.contains("CombatDamage.dealMaxHealthDamage("));
+        assert!(projectile_java.contains("this.damageSources().fireball(this, this.getOwner()), 0.5F"));
+        assert!(projectile_java.contains("Level.ExplosionInteraction.NONE"));
+        assert!(projectile_java.contains("ModPortLegacyDamageDivisor"));
         assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
         assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
     }
