@@ -1,0 +1,32 @@
+# Lost Infinity machine recipe parity
+
+Last audited: 2026-12-10
+
+This inventory records source-backed machine recipes recovered from the read-only Lost Infinity 1.12.2 decompile. It describes generic extraction/runtime capabilities; it is not a list of item-name-specific parser rules and is not an in-game certification.
+
+## Recovered machine recipes
+
+| Machine | Recipe count | Input layout and matching | Runtime status |
+|---|---:|---|---|
+| Chemistry Table | 2 | Nine ordered selections over three physical ingredient slots; the selection buttons define the nine-step order. | Compiled sequence detection and nine-step consumption are covered by focused tests. In-game verification pending. |
+| Fossil Combiner | 1 | Fifteen fixed slots, including intentional empty positions. Every occupied/empty position must match. | Compiled extraction retains empty entries and uses ordered slot matching. In-game verification pending. |
+| Modulator | 16 | Six slots: the first two module slots may swap, the armor slot is fixed, and the final three ingot slots match as an unordered group. | Compiled matching-mode detection and ArmorSet nested-piece resolution are covered by regression tests. In-game verification pending. |
+| Module Creator | 10 | Three unordered ingredients plus the required Module Container catalyst in a fourth input slot. | Compiled container-field recovery identifies the catalyst and the runtime consumes it with the three ingredients. In-game verification pending. |
+| Nicronium Infuser | 1 | One input, one fuel slot, one output. Powerful Polarcronite burns for 1,000 ticks; processing takes 1,500 ticks. | Compiled fuel and cook-time recovery is covered by regression tests. In-game verification pending. |
+| Sap Evaporator | 1 | One input, one fuel slot, one output. Pyre Log burns for 500 ticks; processing takes 100 ticks. | Compiled fuel and cook-time recovery is covered by regression tests. In-game verification pending. |
+
+**Total recovered from the audited recipe classes: 31 recipes across six machine types.**
+
+## Implementation notes
+
+- Source and compiled discovery both link recipe declarations through the machine block entity, registered block, and GUI/menu association.
+- The generated `ModMachineRecipes` runtime handles ordered and unordered recipes, the Modulator hybrid layout, catalyst slots, fuel-driven processing, and Chemistry Table selection sequences.
+- Compiled-only discovery recognizes the nine-entry sequence pattern, the six-entry hybrid Modulator pattern, and the fifteen-slot empty-aware Fossil Combiner pattern.
+- Armor outputs/inputs expressed as `ArmorInit.someSet.helmet` (or another armor piece) are recovered from the compiled `GETSTATIC` + `GETFIELD` chain and mapped to the corresponding piece registry identifier.
+- The compiled fuel adapter reads the machine's `getItemBurnTime` and `getCookTime` helpers and resolves the referenced registered fuel item. It does not assume every one-input/three-slot machine is a furnace.
+
+The audited LIS classes use unit ingredient stacks. Other compiled machine recipe patterns involving non-unit ingredient counts, NBT-sensitive matching, dynamic outputs, side effects, or custom processing rules must remain explicitly unsupported until their behavior is recovered and tested.
+
+## Verification still required
+
+Generated-code and parser tests do not prove the machine works in a live world. Test each machine for recipe matching, input consumption, output stacking, menu/GUI interaction, fuel/progress timing, save/reload, and multiplayer synchronization. Any recipe that remains `runtime_supported: false` in `port-analysis.json` needs a behavior-specific adapter rather than a silent fallback.
