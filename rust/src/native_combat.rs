@@ -53,6 +53,10 @@ pub struct NativeCombatPlan {
     pub mining_bonus_drops: Vec<NativeMiningBonusDropRule>,
     #[serde(default)]
     pub melee_potion_effect_items: Vec<NativeMeleePotionEffectRule>,
+    #[serde(default)]
+    pub projectile_ward_hit_reactions: Vec<NativeProjectileWardHitReactionRule>,
+    #[serde(default)]
+    pub cooldown_acceleration_hit_reactions: Vec<NativeCooldownAccelerationHitReactionRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,6 +261,31 @@ pub struct NativeMeleePotionEffectRule {
     pub consumes_effect: bool,
     #[serde(default)]
     pub true_damage_per_effect_level: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeProjectileWardHitReactionRule {
+    pub registry_name: String,
+    pub paired_item_registry_name: String,
+    pub mode_tag: String,
+    pub required_mode: i32,
+    pub radius_x: f64,
+    pub radius_y: f64,
+    pub radius_z: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeCooldownItemRule {
+    pub registry_name: String,
+    pub cooldown_millis: u64,
+    pub complex_cooldown: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeCooldownAccelerationHitReactionRule {
+    pub registry_name: String,
+    pub acceleration_fraction: f32,
+    pub cooldown_items: Vec<NativeCooldownItemRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2467,6 +2496,223 @@ fn source_right_click_true_damage_rule(
 }
 
 
+
+/// Recover source-backed IHitReactive handlers whose effects can be represented
+/// generically by the NeoForge runtime. Unsupported callback bodies are surfaced
+/// as warnings instead of being silently treated as complete.
+pub fn discover_max_attack_item_hit_reactions(
+    items: &[NativeHeldItemReductionInput],
+) -> (
+    Vec<NativeProjectileWardHitReactionRule>,
+    Vec<NativeCooldownAccelerationHitReactionRule>,
+    Vec<String>,
+) {
+    let implements_hit_reactive = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIHitReactive\b"
+    ).unwrap();
+    let implements_hotbar_hit = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b"
+    ).unwrap();
+    let implements_cooldown = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bICooldown\b"
+    ).unwrap();
+    let class_parent = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let projectile_bounds = Regex::new(
+        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+    ).unwrap();
+    let mode_tag_pattern = Regex::new(
+        r#"(?is)(?:func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let mode_value_pattern = Regex::new(
+        r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)"
+    ).unwrap();
+    let paired_class_pattern = Regex::new(
+        r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    let cooldown_factor_pattern = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*\boriginalCD\s*\*\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let cooldown_duration_pattern = Regex::new(
+        r"(?is)\breturn\s+(\d+)\s*;"
+    ).unwrap();
+    let mut projectile_rules = Vec::new();
+    let mut cooldown_rules = Vec::new();
+    let mut warnings = Vec::new();
+
+    // Build an input-independent ICooldown class closure from interface and base
+    // class contracts. This also finds registered subclasses of ItemCooldown.
+    let mut cooldown_classes = BTreeSet::from(["ItemCooldown".to_owned()]);
+    for item in items {
+        let source = crate::source::java::strip_java_comments(&item.source_text);
+        if implements_cooldown.is_match(&source) {
+            cooldown_classes.insert(item.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&item.class_name).to_owned());
+        }
+    }
+    loop {
+        let before = cooldown_classes.len();
+        for item in items {
+            let source = crate::source::java::strip_java_comments(&item.source_text);
+            if let Some(parent) = class_parent.captures(&source).and_then(|capture| capture.get(1)) {
+                let parent = parent.as_str().rsplit(['.', '/', '$']).next().unwrap_or(parent.as_str());
+                if cooldown_classes.contains(parent) {
+                    cooldown_classes.insert(item.class_name.rsplit(['.', '/', '$']).next()
+                        .unwrap_or(&item.class_name).to_owned());
+                }
+            }
+        }
+        if cooldown_classes.len() == before { break; }
+    }
+
+    let mut cooldown_item_rules = Vec::new();
+    for item in items {
+        let class_name = item.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&item.class_name);
+        if !cooldown_classes.contains(class_name) { continue; }
+        let source = crate::source::java::strip_java_comments(&item.source_text);
+        let methods = source_method_bodies(&source);
+        let complex = methods.iter().find(|(name, _)| name == "hasSimpleCooldown")
+            .is_some_and(|(_, body)| Regex::new(r"(?is)\breturn\s+false\s*;")
+                .unwrap().is_match(body));
+        let duration = if complex {
+            Some(0)
+        } else {
+            methods.iter().find(|(name, _)| name == "getCooldown")
+                .and_then(|(_, body)| cooldown_duration_pattern.captures(body))
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u64>().ok())
+                .or(Some(5_000))
+        };
+        if let Some(cooldown_millis) = duration {
+            cooldown_item_rules.push(NativeCooldownItemRule {
+                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                    .trim().to_ascii_lowercase(),
+                cooldown_millis,
+                complex_cooldown: complex,
+            });
+        }
+    }
+    cooldown_item_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    cooldown_item_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+
+    for item in items {
+        let filtered = crate::native_lore::filter_legacy_registry_variant(
+            &item.source_text, &item.registry_name
+        ).unwrap_or_else(|| item.source_text.clone());
+        let source = crate::source::java::strip_java_comments(&filtered);
+        if source.trim().is_empty() { continue; }
+        let methods = source_method_bodies(&source);
+        let is_hit_reactive = implements_hit_reactive.is_match(&source);
+        let is_hotbar_hit = implements_hotbar_hit.is_match(&source);
+        if !is_hit_reactive && !is_hotbar_hit { continue; }
+
+        let hit_body = methods.iter().find(|(name, _)| name == "hitReaction")
+            .map(|(_, body)| body.as_str());
+        let mut recovered_any = false;
+        if is_hit_reactive {
+            if let Some(body) = hit_body {
+                let projectile_helper = methods.iter().find(|(name, _)| name == "isProjectile")
+                    .map(|(_, body)| body.as_str()).unwrap_or("");
+                let removes_projectiles = (projectile_helper.contains("EntityThrowable")
+                    || projectile_helper.contains("EntityArrow")
+                    || projectile_helper.contains("EntityFireball")
+                    || projectile_helper.contains("EntityShulkerBullet"))
+                    && (body.contains("func_70106_y") || body.contains(".discard("))
+                    && (body.contains("getEntities") || body.contains("func_72872_a"));
+                if removes_projectiles {
+                    let bounds = projectile_bounds.captures(body);
+                    let mode_tag = methods.iter().find(|(name, _)| name == "getMode")
+                        .and_then(|(_, getter)| mode_tag_pattern.captures(getter))
+                        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+                    let required_mode = mode_value_pattern.captures(body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<i32>().ok());
+                    let paired_class = methods.iter().find(|(name, _)| name == "isPaired")
+                        .and_then(|(_, paired)| paired_class_pattern.captures(paired))
+                        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+                    let paired_item = paired_class.as_deref().and_then(|class| {
+                        items.iter().find(|candidate| {
+                            candidate.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&candidate.class_name) == class
+                        })
+                    });
+                    let radii = bounds.and_then(|capture| Some((
+                        capture.get(1)?.as_str().parse::<f64>().ok()?,
+                        capture.get(2)?.as_str().parse::<f64>().ok()?,
+                        capture.get(3)?.as_str().parse::<f64>().ok()?,
+                    )));
+                    if let (Some(mode_tag), Some(required_mode), Some(paired_item), Some((radius_x, radius_y, radius_z))) =
+                        (mode_tag, required_mode, paired_item, radii)
+                    {
+                        if (radius_x.is_finite() && radius_y.is_finite() && radius_z.is_finite()
+                            && radius_x > 0.0 && radius_y > 0.0 && radius_z > 0.0
+                            && radius_x <= 256.0 && radius_y <= 256.0 && radius_z <= 256.0)
+                            && body.contains("OFF_HAND") && body.contains("== stack")
+                            && body.contains("isPaired")
+                        {
+                            projectile_rules.push(NativeProjectileWardHitReactionRule {
+                                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                                    .trim().to_ascii_lowercase(),
+                                paired_item_registry_name: paired_item.registry_name.rsplit(':').next()
+                                    .unwrap_or(&paired_item.registry_name).trim().to_ascii_lowercase(),
+                                mode_tag,
+                                required_mode,
+                                radius_x,
+                                radius_y,
+                                radius_z,
+                            });
+                            recovered_any = true;
+                        }
+                    }
+                }
+
+                // Recover the ICooldown "advance every hotbar cooldown" reaction:
+                // the source derives the cooldown length from lastUse/bar progress,
+                // then moves the timestamp backwards by a fixed fraction.
+                let advances_cooldowns = body.contains("ICooldown")
+                    && body.contains("getDurabilityForDisplay")
+                    && body.contains("lastUse")
+                    && (body.contains("putLong") || body.contains("func_74772_a"));
+                if advances_cooldowns {
+                    if let Some(factor) = cooldown_factor_pattern.captures(body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0)
+                    {
+                        if !cooldown_item_rules.is_empty() {
+                            cooldown_rules.push(NativeCooldownAccelerationHitReactionRule {
+                                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                                    .trim().to_ascii_lowercase(),
+                                acceleration_fraction: factor,
+                                cooldown_items: cooldown_item_rules.clone(),
+                            });
+                            recovered_any = true;
+                        }
+                    }
+                }
+            }
+            if !recovered_any {
+                warnings.push(format!(
+                    "{} implements IHitReactive, but its hitReaction is not a recognized generic projectile-ward or hotbar-cooldown callback.",
+                    item.class_name
+                ));
+            }
+        }
+        if is_hotbar_hit {
+            warnings.push(format!(
+                "{} implements IHotbarHit; its callback requires owner/minion target state and remains unsupported by this adapter.",
+                item.class_name
+            ));
+        }
+    }
+    projectile_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    projectile_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    cooldown_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    cooldown_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (projectile_rules, cooldown_rules, warnings)
+}
 
 /// Recover potion effects applied directly by registered melee item hit hooks.
 /// This remains separate from max-health attacks because ordinary melee weapons
@@ -8164,6 +8410,123 @@ public final class MeleeMaxHealthAbility {{
 
 /// Generate a normal damage side-effect adapter for effects applied by legacy
 /// item hit hooks, without requiring IMaxAttack or a special weapon identifier.
+pub fn generate_max_attack_item_hit_reactions_java(
+    package: &str,
+    mod_id: &str,
+    projectile_rules: &[NativeProjectileWardHitReactionRule],
+    cooldown_rules: &[NativeCooldownAccelerationHitReactionRule],
+) -> String {
+    let item_location = |id: &str| format!(
+        "ResourceLocation.fromNamespaceAndPath({}, {})",
+        java_string_literal(mod_id), java_string_literal(id)
+    );
+    let projectile_entries = projectile_rules.iter().map(|rule| format!(
+        "        new ProjectileWardRule({}, {}, {}, {}, {}D, {}D, {}D)",
+        item_location(&rule.registry_name),
+        item_location(&rule.paired_item_registry_name),
+        java_string_literal(&rule.mode_tag),
+        rule.required_mode,
+        rule.radius_x, rule.radius_y, rule.radius_z
+    )).collect::<Vec<_>>().join(",\n");
+    let cooldown_entries = cooldown_rules.iter().map(|rule| {
+        let cooldown_items = rule.cooldown_items.iter().map(|item| format!(
+            "            new CooldownItemRule({}, {}L, {})",
+            item_location(&item.registry_name), item.cooldown_millis, item.complex_cooldown
+        )).collect::<Vec<_>>().join(",\n");
+        format!(
+            "        new CooldownAccelerationRule({}, {}F, List.of(\n{}\n        ))",
+            item_location(&rule.registry_name), java_float_literal(rule.acceleration_fraction),
+            if cooldown_items.is_empty() { "            // No ICooldown items were recovered.".to_owned() } else { cooldown_items }
+        )
+    }).collect::<Vec<_>>().join(",\n");
+
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+
+/** Source-backed IHitReactive behavior recovered from legacy held items. */
+public final class LegacyMaxAttackCallbacks {{
+    private static final List<ProjectileWardRule> PROJECTILE_WARDS = List.of(
+{projectile_entries}
+    );
+    private static final List<CooldownAccelerationRule> COOLDOWN_ACCELERATIONS = List.of(
+{cooldown_entries}
+    );
+
+    private record ProjectileWardRule(ResourceLocation item, ResourceLocation pairedItem,
+        String modeTag, int requiredMode, double radiusX, double radiusY, double radiusZ) {{}}
+    private record CooldownItemRule(ResourceLocation item, long cooldownMillis, boolean complexCooldown) {{}}
+    private record CooldownAccelerationRule(ResourceLocation item, float fraction,
+        List<CooldownItemRule> cooldownItems) {{}}
+
+    private LegacyMaxAttackCallbacks() {{}}
+
+    public static void onMaxHealthHit(Player player, Entity attacker, float damage) {{
+        if (player == null || player.level().isClientSide || damage <= 0.0F) return;
+        ItemStack main = player.getMainHandItem();
+        ItemStack off = player.getOffhandItem();
+        ResourceLocation mainId = main.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(main.getItem());
+        ResourceLocation offId = off.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(off.getItem());
+
+        for (ProjectileWardRule rule : PROJECTILE_WARDS) {{
+            if (!rule.item().equals(offId) || !rule.pairedItem().equals(mainId)) continue;
+            CompoundTag data = off.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (data.getInt(rule.modeTag()) != rule.requiredMode()) continue;
+            for (Projectile projectile : player.level().getEntitiesOfClass(
+                Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())
+            )) {{
+                if (projectile != attacker) projectile.discard();
+            }}
+        }}
+
+        if (COOLDOWN_ACCELERATIONS.isEmpty()) return;
+        List<ItemStack> hotbar = player.getInventory().items;
+        long now = System.currentTimeMillis();
+        for (CooldownAccelerationRule rule : COOLDOWN_ACCELERATIONS) {{
+            if (!rule.item().equals(mainId) && !rule.item().equals(offId)) continue;
+            for (int slot = 0; slot < Math.min(9, hotbar.size()); slot++) {{
+                ItemStack cooldownStack = hotbar.get(slot);
+                if (cooldownStack.isEmpty()) continue;
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(cooldownStack.getItem());
+                for (CooldownItemRule cooldown : rule.cooldownItems()) {{
+                    if (!cooldown.item().equals(id)) continue;
+                    CompoundTag data = cooldownStack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    if (!data.contains("lastUse")) break;
+                    long maxDelay = cooldown.complexCooldown()
+                        ? data.getInt("ComplexCooldown") : cooldown.cooldownMillis();
+                    long storedTime = data.getLong("lastUse");
+                    long passedTime = now - storedTime;
+                    if (maxDelay <= 0L || passedTime <= 0L || passedTime > maxDelay) break;
+                    long cooldownReduction = (long)Math.floor(maxDelay * (double)rule.fraction());
+                    if (cooldownReduction <= 0L) break;
+                    data.putLong("lastUse", storedTime - cooldownReduction);
+                    cooldownStack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                    break;
+                }}
+            }}
+        }}
+    }}
+}}
+"#,
+        projectile_entries=if projectile_entries.is_empty() {
+            "        // No source-backed projectile ward callback was identified.".to_owned()
+        } else { projectile_entries },
+        cooldown_entries=if cooldown_entries.is_empty() {
+            "        // No source-backed hotbar cooldown acceleration callback was identified.".to_owned()
+        } else { cooldown_entries },
+    )
+}
+
 pub fn generate_melee_potion_effects_java(
     package: &str,
     mod_id: &str,
@@ -8537,6 +8900,13 @@ pub fn write_native_combat(
         java_root.join("HotbarDeathSave.java"),
         generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
     )?;
+    fs::write(
+        java_root.join("LegacyMaxAttackCallbacks.java"),
+        generate_max_attack_item_hit_reactions_java(
+            package, mod_id, &plan.projectile_ward_hit_reactions,
+            &plan.cooldown_acceleration_hit_reactions
+        ),
+    )?;
 
     fs::write(
         java_root.join("RightClickMaxHealth.java"),
@@ -8611,6 +8981,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HyperKnuckleExecuteAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDeathSave.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/LegacyMaxAttackCallbacks.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
@@ -9559,6 +9930,9 @@ public final class CombatDamage {{
                 {package}.registry.LegacySounds.vanilla("ENTITY_PLAYER_ATTACK_CRIT");
             if (hitSound != null) attacker.playSound(hitSound, 2.0F, 3.0F);
         }}
+        if (target instanceof Player player) {{
+            LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount);
+        }}
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
             return result;
@@ -10432,6 +10806,115 @@ mod tests {
         assert!(java.contains("attacker.getId()"));
         assert!(java.contains("now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()"));
         assert!(java.contains("result.markInvalid()"));
+    }
+
+    #[test]
+    fn recovers_dusk_style_offhand_paired_projectile_ward_from_i_hit_reactive() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "dusk_of_eternity".to_owned(),
+                class_name: "ItemDuskOfEternity".to_owned(),
+                source_text: r#"
+                    class ItemDuskOfEternity extends Item implements IHitReactive {
+                        void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+                            if (!player.world.isRemote) {
+                                if (player.getHeldItemOffhand() == stack) {
+                                    if (this.getMode(stack) == 1) {
+                                        if (this.isPaired(player, EnumHand.MAIN_HAND)) {
+                                            for (Entity entity : player.world.getEntities(
+                                                Entity.class, player.getBoundingBox().grow(10.0D, 5.0D, 10.0D))) {
+                                                if (this.isProjectile(entity) && entity != attacker) entity.setDead();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        int getMode(ItemStack stack) { return stack.getTagCompound().getInteger("mode_data"); }
+                        boolean isProjectile(Entity entity) {
+                            return entity instanceof EntityThrowable || entity instanceof EntityArrow
+                                || entity instanceof EntityFireball || entity instanceof EntityShulkerBullet;
+                        }
+                        boolean isPaired(EntityLivingBase player, EnumHand other) {
+                            return player.getHeldItem(other).getItem() instanceof ItemDawnOfEternity;
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "dawn_of_eternity".to_owned(),
+                class_name: "ItemDawnOfEternity".to_owned(),
+                source_text: "class ItemDawnOfEternity extends Item {}".to_owned(),
+            },
+        ];
+        let (projectiles, cooldowns, warnings) = discover_max_attack_item_hit_reactions(&items);
+        assert_eq!(projectiles.len(), 1);
+        assert_eq!(projectiles[0].registry_name, "dusk_of_eternity");
+        assert_eq!(projectiles[0].paired_item_registry_name, "dawn_of_eternity");
+        assert_eq!(projectiles[0].mode_tag, "mode_data");
+        assert_eq!(projectiles[0].required_mode, 1);
+        assert_eq!((projectiles[0].radius_x, projectiles[0].radius_y, projectiles[0].radius_z), (10.0, 5.0, 10.0));
+        let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
+        assert!(java.contains("player.getOffhandItem()"));
+        assert!(java.contains("player.getMainHandItem()"));
+        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(10D, 5D, 10D)"));
+        assert!(java.contains("projectile != attacker"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn recovers_iron_tower_style_hotbar_cooldown_acceleration() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "iron_tower".to_owned(),
+                class_name: "ItemIronTower".to_owned(),
+                source_text: r#"
+                    class ItemIronTower extends Item implements IHitReactive {
+                        void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+                            if (damage > 0.0F) {
+                                for (int i = 0; i <= 8; ++i) {
+                                    ItemStack hotbar = player.inventory.getStackInSlot(i);
+                                    if (hotbar.getItem() instanceof ICooldown) {
+                                        Item item = hotbar.getItem();
+                                        if (item.showDurabilityBar(hotbar)) {
+                                            long storedTime = hotbar.getTagCompound().getLong("lastUse");
+                                            long currentTime = System.currentTimeMillis();
+                                            double barProgress = 1.0F - item.getDurabilityForDisplay(hotbar);
+                                            long passedTime = currentTime - storedTime;
+                                            int originalCD = (int)((double)passedTime / barProgress);
+                                            int cooldownReduction = (int)((double)originalCD * 0.3);
+                                            long replaceLong = storedTime - (long)cooldownReduction;
+                                            hotbar.getTagCompound().putLong("lastUse", replaceLong);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "cool_blade".to_owned(),
+                class_name: "CoolBlade".to_owned(),
+                source_text: r#"
+                    class CoolBlade extends ItemCooldown {
+                        protected int getCooldown() { return 4000; }
+                    }
+                "#.to_owned(),
+            },
+        ];
+        let (projectiles, cooldowns, warnings) = discover_max_attack_item_hit_reactions(&items);
+        assert!(projectiles.is_empty());
+        assert_eq!(cooldowns.len(), 1);
+        assert_eq!(cooldowns[0].registry_name, "iron_tower");
+        assert_eq!(cooldowns[0].acceleration_fraction, 0.3);
+        assert_eq!(cooldowns[0].cooldown_items.len(), 1);
+        assert_eq!(cooldowns[0].cooldown_items[0].registry_name, "cool_blade");
+        assert_eq!(cooldowns[0].cooldown_items[0].cooldown_millis, 4000);
+        let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
+        assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"cool_blade\\"), 4000L, false)"));
+        assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
+        assert!(warnings.is_empty());
     }
 
     #[test]
