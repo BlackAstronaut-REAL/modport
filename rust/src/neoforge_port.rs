@@ -1605,6 +1605,18 @@ pub fn port_to_neoforge(
             }
         }
     }
+    // The legacy Java block layer controls the real chunk render pass;
+    // it takes precedence over model-only heuristics (notably CUTOUT_MIPPED
+    // versus TRANSLUCENT for full transparent blocks).
+    for block in &mut block_records {
+        if let Some(source) = all_block_sources.iter().find(|source| source.class_name == block.class_name) {
+            if let Some((kind, no_occlusion)) = crate::legacy_block_render::source_render_type(&source.source_text) {
+                block.properties.insert("model_render_type".to_owned(), json!(kind));
+                block.properties.insert("legacy_render_type".to_owned(), json!(kind));
+                if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
+            }
+        }
+    }
     // The blockstate selects the model used in-world. Copy each source
     // blockstate and its model/parent chain into the actual NeoForge output.
     for block in &block_records {
