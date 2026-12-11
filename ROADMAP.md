@@ -270,7 +270,7 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 
 ## 9. Lost Infinity port follow-ups
 
-**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. Profile its chunk-generation and structure-placement costs before changing its output. Several block/model/texture and lore issues previously listed are also fixed.
+**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. The mirror handler now rejects unrelated dimensions before scanning, avoids duplicate chunk work within a server session, caches source-block classification and target-block resolution per chunk, and skips redundant air writes. Live profiling and generated-world verification are still required to measure the improvement and identify remaining chunk-copy costs. Several block/model/texture and lore issues previously listed are also fixed.
 
 Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
 
@@ -287,7 +287,7 @@ The original `xol.lostinfinity.init.DimensionInit` registers these eight dimensi
 | Cartographer Realm — Bot | `lostinfinity:cartographerrealmbot` | [x] Working |
 | Celestial Void (user calls it Empty Void) | `lostinfinity:celestialvoid` | [x] Working |
 | Shadow Sea | `lostinfinity:shadowsea` | [x] Appears to work; verify in gameplay pass |
-| Infinite Murk | `lostinfinity:infinitemurk` | [x] Terrain generation works; major client/server performance cost remains. Profile and optimize generation rather than treating it as a broken dimension. |
+| Infinite Murk | `lostinfinity:infinitemurk` | [x] Terrain generation works; mirror-path optimizations are committed, but live client/server performance still needs profiling. |
 
 Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate dimension.
 
