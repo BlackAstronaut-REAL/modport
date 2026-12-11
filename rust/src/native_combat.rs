@@ -10077,6 +10077,9 @@ mod tests {
                         public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
                             return reductionMultiplier - 0.3F;
                         }
+                        public float trueReduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            return reductionMultiplier - 0.15F;
+                        }
                     }
                 "#.into(),
             },
@@ -10105,6 +10108,7 @@ mod tests {
         let tower = rules.iter().find(|rule| rule.registry_name == "iron_tower").unwrap();
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
+        assert!((tower.true_damage_reduction.unwrap() - 0.15).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
     }
 
@@ -10156,6 +10160,7 @@ mod tests {
         assert!(java.contains("applyHeldItemReactions(player, damage, adjusted)"));
         assert!(java.contains("player.getBoundingBox().inflate(rule.radius())"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage)"));
+        assert!(java.contains("public static float applyTrueDamage"));
     }
 
     #[test]
