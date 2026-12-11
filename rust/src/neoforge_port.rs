@@ -17924,6 +17924,27 @@ mod native_projectile_visual_tests {
     }
 
     #[test]
+    fn collect_native_projectiles_accepts_registered_legacy_fireball_subclasses() {
+        let source = ProjectileSource {
+            class_name: "EntityDeviantFireball".into(),
+            superclass: "EntityFireball".into(),
+            registry_name: "deviant_fireball".into(),
+            source_path: "projectile/entity/EntityDeviantFireball.java".into(),
+            source_text: String::new(),
+        };
+        let projectiles = collect_native_projectiles(
+            &[source],
+            &[],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(projectiles.len(), 1);
+        assert!(projectiles[0].is_fireball);
+        assert!(!projectiles[0].is_arrow);
+    }
+
+    #[test]
     fn arrow_projectiles_use_abstract_arrow_and_vanilla_arrow_renderer() {
         let projectile = fixture_projectile("EntityCustomArrow", true);
         let entity = generate_projectile_java("com.example", &projectile);
