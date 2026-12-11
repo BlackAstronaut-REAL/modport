@@ -5844,6 +5844,7 @@ pub fn discover_equipment_damage_reduction(
         armor_sets,
         held_item_reductions: Vec::new(),
         held_item_reactions: Vec::new(),
+        bound_target_restrictions: Vec::new(),
         armor_set_auras: Vec::new(),
     })
 }
