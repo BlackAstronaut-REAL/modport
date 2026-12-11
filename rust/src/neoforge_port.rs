@@ -646,7 +646,7 @@ fn compiled_projectile_trail_profile(
     Some((particle, particles_per_tick))
 }
 
-fn projectile_selection_type_tag(source_text: &str) -> Option<String> {fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
+fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source_text);
     crate::regex_cache::cached_regex(
         r#"(?is)\bsetSelectionType\s*\([^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
