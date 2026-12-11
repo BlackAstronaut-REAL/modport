@@ -562,7 +562,7 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                 } else if receiver.as_ref().is_some_and(|r| r.code.starts_with('l') && r.ty == Ty::R) && entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or("")).is_some() {
                     result = entity_call(&name, &desc, receiver.as_ref().map(|r| r.code.as_str()).unwrap_or(""));
                     handled = true;
-                } else if op == 0xb8 && owner == "net/minecraft/util/math/MathHelper" {
+                } else if op == 0xb8 && (owner == "net/minecraft/util/math/MathHelper" || owner == "net/minecraft/util/MathHelper") {
                     if let Some((ex, _)) = math_helper(&name, &args) { result = Some(ex); handled = true; }
                 } else if op == 0xb8 && owner == "java/lang/Math" {
                     if let Some(ex) = math_class(&name, &args, &parsed.return_type) { result = Some(ex); handled = true; }
@@ -716,7 +716,7 @@ pub fn translate_model_motion(
     }
     // setRotationAngles (func_78087_a) is the animation entry point. render
     // (func_78088_a) only submits model parts and must never run from setupAnim.
-    let entry_key = candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
+    let mut entry_key = candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
         .find(|key| key.starts_with("func_78087_a(FFFFFFLnet/minecraft/entity/Entity;)V"))
         .or_else(|| candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
             .find(|key| key.starts_with("func_78088_a(Lnet/minecraft/entity/Entity;FFFFFF)V")))?;
@@ -744,6 +744,17 @@ pub fn translate_model_motion(
     }
     if std::env::var_os("MODPORT_MOTION_DEBUG").is_some() {
         for (key, reason) in &failures { eprintln!("[motion] {this_name}.{key}: {reason}"); }
+    }
+    // 1.7.10 models often leave setRotationAngles empty and animate inside render (which then
+    // also submits the parts, a call the translator drops), so run render's rotation logic instead.
+    {
+        let writes = |text: &str| text.contains("Rot =") || text.contains(".x =") || text.contains(".y =") || text.contains(".z =");
+        let render_key = candidates.iter().map(|m| format!("{}{}", m.name, m.descriptor))
+            .find(|key| key.starts_with("func_78088_a(Lnet/minecraft/entity/Entity;FFFFFF)V"));
+        if let Some(render_key) = render_key {
+            let entry_trivial = translated.get(&entry_key).map_or(true, |t| !writes(t));
+            if entry_trivial && translated.get(&render_key).is_some_and(|t| writes(t)) { entry_key = render_key; }
+        }
     }
     if !translated.contains_key(&entry_key) { return None; }
 
