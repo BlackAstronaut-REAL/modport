@@ -611,6 +611,7 @@ public final class LegacyDimensionMirrorHandler {{
     ) {{
         return target.setValue(property, source.getValue(property));
     }}
+}}
 "#)
 }
 
@@ -740,6 +741,7 @@ mod tests {
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
         assert!(source.contains("y < 65 && random.nextInt(150) == 0"));
+        assert!(source.trim_end().ends_with("}"), "generated Java handler must close its class");
     }
 
     #[test]
