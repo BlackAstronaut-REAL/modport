@@ -10437,7 +10437,7 @@ public final class {class_name} extends {base_class} {{
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
 {movement_ctor}{ghost_constructor}{pathfinding_malus}    }}
-{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}{ranged_attack_goal_members}
+{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
 {deviant_interaction}
     @Override
     protected void registerGoals() {{
@@ -17704,12 +17704,50 @@ mod legacy_mob_attack_event_regression_tests {
             deals_true_damage: true,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, Some(&attack)
+            "com.example", &entity, None, None, true, Some(&attack), None
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
         ));
         assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
+    }
+
+    #[test]
+    fn generated_mutable_ranged_goal_tracks_supermutation_delay_without_vanilla_fixed_interval() {
+        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantGhast".into(),
+            display_name: "Deviant Ghast".into(),
+            registry_name: "deviant_ghast".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 4.0, height: 4.0, health: 300.0,
+            movement_speed: 0.3, attack_damage: 5.0, armor: 0.0,
+            follow_range: 64.0, xp: 5, fire_immune: true,
+            water_mob: false, flying_mob: true, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let ranged = LegacySupermutationAiBehavior {
+            entity_class: "EntityDeviantGhast".into(),
+            movement_speed_base: None,
+            movement_speed_per_mutation: None,
+            ranged_attack_delay_base: Some(10.0),
+            ranged_attack_delay_per_mutation: Some(-2.0),
+            ranged_attack_delay_default: Some(8.0),
+        };
+
+        let java = generate_entity_java_with_mutation(
+            "com.example", &entity, None, None, true, None, Some(&ranged)
+        );
+        assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
+        assert!(java.contains("mutation == 0 ? 8.0"));
+        assert!(java.contains("10D + -2D * mutation"));
+        assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
+        assert!(java.contains("this.attackTimer = delay * -2"));
+        assert!(java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
+        assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
+        assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
     }
 
     #[test]
