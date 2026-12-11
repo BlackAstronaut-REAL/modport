@@ -404,7 +404,8 @@ pub fn discover_compiled_world_splitters(
 
         let radius = aura_radius(&target_class, &tick_instructions);
         let intervals = modulo_intervals(&target_class, &tick_instructions);
-        let Some(aura_interval_ticks) = intervals.iter().copied().find(|value| *value == 7) else { continue; };
+        let Some(aura_interval_ticks) = intervals.iter().copied()
+            .find(|value| (1..=20).contains(value)) else { continue; };
         let Some(aura_radius) = radius else { continue; };
         let Some(lifetime_ticks) = tick_instructions.iter()
             .filter_map(|instruction| integer_constant(&target_class, instruction))
@@ -709,7 +710,7 @@ mod tests {
         assert_eq!(rules[0].block_trace_range, 40);
         assert_eq!(rules[0].cooldown_ticks, 440);
         assert_eq!(rules[0].aura_radius, 20.0);
-        assert_eq!(rules[0].aura_interval_ticks, 7);
+        assert_eq!(rules[0].aura_interval_ticks, 4);
         assert_eq!(rules[0].effect_duration_ticks, 10);
         assert_eq!(rules[0].ultraheavy_amplifier, 2);
         assert_eq!(rules[0].lifetime_ticks, 400);

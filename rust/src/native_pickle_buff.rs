@@ -221,25 +221,44 @@ fn sound_profile(
     let constants = instructions[..call_index].iter().enumerate().filter_map(|(index, _)| {
         float_argument_constant(class, &instructions, index).map(|value| (index, value))
     }).collect::<Vec<_>>();
-    let (volume, pitch) = if let Some(random_index) = random_index {
-        let pitch = constants.iter().rev().find(|(index, _)| *index < random_index);
-        let volume = pitch.and_then(|(pitch_index, _)| constants.iter().rev()
-            .find(|(index, _)| *index < *pitch_index));
-        (volume.map(|(_, value)| *value).unwrap_or(1.0),
-            pitch.map(|(_, value)| *value).unwrap_or(1.0))
-    } else {
-        (constants.get(constants.len().saturating_sub(2)).map(|(_, value)| *value).unwrap_or(1.0),
-            constants.last().map(|(_, value)| *value).unwrap_or(1.0))
-    };
-    let pitch_range = if let Some(random_index) = random_index {
+    let (volume, pitch, pitch_range) = if let Some(random_index) = random_index {
         let random_tail = &instructions[random_index + 1..call_index];
-        if let Some(multiply_index) = random_tail.iter().position(|instruction| instruction.opcode == 0x6a) {
+        let tail_multiplier = random_tail.iter()
+            .position(|instruction| instruction.opcode == 0x6a);
+        let constants_before_random = constants.iter()
+            .filter(|(index, _)| *index < random_index)
+            .map(|(_, value)| *value)
+            .collect::<Vec<_>>();
+        let range_before_random = tail_multiplier.is_none()
+            && random_tail.iter().any(|instruction| instruction.opcode == 0x62)
+            && constants_before_random.len() >= 3;
+        let count = constants_before_random.len();
+        let (volume, pitch) = if range_before_random {
+            (constants_before_random[count - 3], constants_before_random[count - 2])
+        } else {
+            (
+                count.checked_sub(2).map(|index| constants_before_random[index]).unwrap_or(1.0),
+                count.checked_sub(1).map(|index| constants_before_random[index]).unwrap_or(1.0),
+            )
+        };
+        let pitch_range = if let Some(multiply_index) = tail_multiplier {
             random_tail[..multiply_index].iter().rev()
                 .find_map(|instruction| float_constant(class, instruction)).unwrap_or(1.0)
+        } else if range_before_random {
+            *constants_before_random.last().unwrap_or(&1.0)
         } else if random_tail.iter().any(|instruction| instruction.opcode == 0x62) {
             1.0
-        } else { 0.0 }
-    } else { 0.0 };
+        } else {
+            0.0
+        };
+        (volume, pitch, pitch_range)
+    } else {
+        (
+            constants.get(constants.len().saturating_sub(2)).map(|(_, value)| *value).unwrap_or(1.0),
+            constants.last().map(|(_, value)| *value).unwrap_or(1.0),
+            0.0,
+        )
+    };
     (Some(sound), category, volume, pitch, pitch_range)
 }
 

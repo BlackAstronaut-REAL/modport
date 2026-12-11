@@ -747,7 +747,7 @@ fn lore_line_state(line: &str) -> Option<bool> {
     if negative { return Some(false); }
     let positive = words.iter().any(|word| matches!(
         *word, "active" | "activated" | "enabled" | "on" | "true"
-            | "cloaking" | "cloaked" | "invisible" | "hidden" | "stealth"
+            | "cloaked" | "invisible" | "hidden" | "stealth"
     ));
     positive.then_some(true)
 }
