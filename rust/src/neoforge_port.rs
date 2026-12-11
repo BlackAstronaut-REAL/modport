@@ -1140,6 +1140,7 @@ struct ProjectileLaunchProfile {
     weapon_form: Option<u8>,
     random_weapon_form_bound: Option<u8>,
     upgraded: bool,
+    split_on_launch: bool,
     ammo_tag: Option<String>,
     maximum_ammo: Option<u32>,
 }
@@ -1163,6 +1164,7 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
         weapon_form: None,
         random_weapon_form_bound: None,
         upgraded: false,
+        split_on_launch: false,
         ammo_tag: None,
         maximum_ammo: None,
     };
@@ -1212,6 +1214,11 @@ fn projectile_launch_profile(registry_name: &str, source_text: &str) -> Projecti
 
     profile.upgraded = crate::regex_cache::cached_regex(
         r"(?is)\.(?:setUpgraded|setDouble)\s*\(\s*\)"
+    ).ok().is_some_and(|regex| regex.is_match(&body));
+    // Only the launcher whose item-use path explicitly arms the projectile
+    // enables splitting. Other weapons using the same projectile remain normal.
+    profile.split_on_launch = crate::regex_cache::cached_regex(
+        r"(?is)\.\s*setSplitting\s*\(\s*\)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
     // Legacy counted projectiles store a finite reserve on the stack, then
     // decrement it once per use and delete the last item when exhausted.
@@ -6842,6 +6849,12 @@ public class {class_name} extends Item {{
         }
         source.push_str("    );\n");
     }
+    let split_setup = if profile.split_on_launch
+        && projectile.impact.as_ref().is_some_and(|impact| impact.split_behavior.is_some()) {
+        "projectile.setSplitting();"
+    } else {
+        ""
+    };
     let form_setup = profile.random_weapon_form_bound
         .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
         .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
@@ -6868,6 +6881,7 @@ public class {class_name} extends Item {{
                 );
                 {form_setup}
                 {upgrade_setup}
+                {split_setup}
                 {essence_setup}projectile.shootFromRotation(
                     player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
                 );
@@ -6891,6 +6905,7 @@ public class {class_name} extends Item {{
         essence_setup=essence_setup,
         ammo_consume=ammo_consume,
         form_setup=form_setup,
+        split_setup=split_setup,
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
     if !components.is_empty() || has_ammo {
@@ -7868,6 +7883,7 @@ fn compiled_projectile_launch_profile(
         weapon_form: None,
         random_weapon_form_bound: None,
         upgraded: false,
+        split_on_launch: false,
         ammo_tag: None,
         maximum_ammo: None,
     };
@@ -7879,6 +7895,9 @@ fn compiled_projectile_launch_profile(
         let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
             let Some((_, name, _)) = compiled_instruction_member(&class, instruction) else { continue; };
+            if name == "setSplitting" {
+                profile.split_on_launch = true;
+            }
             if !matches!(name.as_str(), "func_184538_a" | "shootFromRotation" | "setThrowableHeading") {
                 if name == "setUpgraded" {
                     profile.upgraded = true;
