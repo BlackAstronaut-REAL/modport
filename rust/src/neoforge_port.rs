@@ -1903,6 +1903,8 @@ pub fn port_to_neoforge(
         crate::native_combat::discover_melee_potion_effect_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
+    let (projectile_ward_hit_reactions, cooldown_acceleration_hit_reactions, hit_reaction_warnings) =
+        crate::native_combat::discover_max_attack_item_hit_reactions(&held_item_reduction_inputs);
     let hotbar_death_save_items =
         crate::native_combat::discover_hotbar_death_save_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
@@ -1939,7 +1941,9 @@ pub fn port_to_neoforge(
             || !hotbar_death_save_items.is_empty()
             || !forbidden_blade_area_items.is_empty()
             || !pickle_man_buff_items.is_empty()
-            || !name_selection_items.is_empty())
+            || !name_selection_items.is_empty()
+            || !projectile_ward_hit_reactions.is_empty()
+            || !cooldown_acceleration_hit_reactions.is_empty())
     {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
             source_class: "ItemCombatAbilityAdapter".to_owned(),
@@ -1958,6 +1962,16 @@ pub fn port_to_neoforge(
     }
     if let Some(combat) = native_combat.as_mut() {
         combat.melee_potion_effect_items = melee_potion_effect_items;
+        combat.projectile_ward_hit_reactions = projectile_ward_hit_reactions;
+        combat.cooldown_acceleration_hit_reactions = cooldown_acceleration_hit_reactions;
+        if !combat.projectile_ward_hit_reactions.is_empty() || !combat.cooldown_acceleration_hit_reactions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} paired offhand projectile-ward IHitReactive callback(s) and {} hotbar cooldown-acceleration IHitReactive callback(s).",
+                combat.projectile_ward_hit_reactions.len(),
+                combat.cooldown_acceleration_hit_reactions.len()
+            ));
+        }
+        warnings.extend(hit_reaction_warnings);
         if !combat.melee_potion_effect_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
