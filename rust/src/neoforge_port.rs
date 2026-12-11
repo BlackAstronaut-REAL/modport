@@ -10227,6 +10227,7 @@ fn generate_entity_java_with_mutation(
         private final net.minecraft.world.entity.Mob mob;
         private final java.util.function.IntSupplier attackDelay;
         private final java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack;
+        private final Runnable beforeShoot;
         private final double maxDistance;
         private int attackTimer;
 
@@ -10234,12 +10235,14 @@ fn generate_entity_java_with_mutation(
             net.minecraft.world.entity.Mob mob,
             java.util.function.IntSupplier attackDelay,
             double maxDistance,
-            java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack
+            java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack,
+            Runnable beforeShoot
         ) {
             this.mob = mob;
             this.attackDelay = attackDelay;
             this.maxDistance = maxDistance;
             this.attack = attack;
+            this.beforeShoot = beforeShoot;
             this.setFlags(java.util.EnumSet.noneOf(net.minecraft.world.entity.ai.goal.Goal.Flag.class));
         }
 
@@ -10271,6 +10274,7 @@ fn generate_entity_java_with_mutation(
             if (Math.sqrt(this.mob.distanceToSqr(target)) < this.maxDistance
                     && this.mob.getSensing().hasLineOfSight(target)) {
                 ++this.attackTimer;
+                if (this.attackTimer == delay - 10) this.beforeShoot.run();
                 if (this.attackTimer == delay) {
                     this.attack.accept(target);
                     this.attackTimer = delay * -2;
@@ -10285,6 +10289,14 @@ fn generate_entity_java_with_mutation(
     } else {
         String::new()
     };
+    let ranged_before_shoot_method = supermutation_ai
+        .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
+        .and_then(crate::legacy_sounds::vanilla_sound_constant)
+        .map(|constant| format!(
+            "    private void playLegacyRangedBeforeShootSound() {{\\n        net.minecraft.sounds.SoundEvent beforeSound = {package}.registry.LegacySounds.vanilla({});\\n        if (beforeSound != null) {{\\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\\n        }}\\n    }}\\n",
+            java_string_literal(&constant)
+        ))
+        .unwrap_or_default();
     let ranged_attack_projectile_method = if ranged_delay.is_some() {
         let shot_sound = supermutation_ai
             .and_then(|behavior| behavior.ranged_attack_sound.as_deref())
@@ -10379,8 +10391,16 @@ fn generate_entity_java_with_mutation(
         }
     }
     if let Some((base, per_mutation, default_delay)) = ranged_delay {
+        let before_callback = if supermutation_ai
+            .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
+            .and_then(crate::legacy_sounds::vanilla_sound_constant)
+            .is_some() {
+                "this::playLegacyRangedBeforeShootSound"
+            } else {
+                "() -> {}"
+            };
         goals.push_str(&format!(
-            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile));\\n",
+            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile, {before_callback}));\\n",
         ));
     }
     let mut sounds = String::new();
@@ -10608,7 +10628,7 @@ public final class {class_name} extends {base_class} {{
         super(entityType, level);
 {movement_ctor}{ghost_constructor}{pathfinding_malus}    }}
 {movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
-{deviant_interaction}{ranged_attack_projectile_method}
+{deviant_interaction}{ranged_attack_projectile_method}{ranged_before_shoot_method}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
@@ -10616,6 +10636,7 @@ public final class {class_name} extends {base_class} {{
 {sounds}}}
 "#,
         ranged_attack_goal_members = ranged_attack_goal_members,
+        ranged_before_shoot_method = ranged_before_shoot_method,
     )
 }
 

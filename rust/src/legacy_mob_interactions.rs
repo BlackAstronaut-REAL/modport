@@ -374,6 +374,10 @@ fn legacy_float_attack_sound_profile(source: &str) -> (Option<String>, Option<St
             6.. => (sound(4), sound(5)),
             5 => (None, sound(4)),
             4 | 3 => (None, sound(2)),
+            2 => (
+                Some("SoundEvents.field_187559_bL".to_owned()),
+                Some("SoundEvents.field_187557_bK".to_owned())
+            ),
             _ => (None, None),
         };
     }
