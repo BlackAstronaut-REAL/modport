@@ -409,15 +409,27 @@ import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class LegacyDimensionMirrorHandler {{
     private record MirrorSpec(Map<String, String> blocks, Set<String> preserveSourceBlocks) {{}}
+    private record SourceRule(
+            String path, String fullId, boolean stairs, boolean slabs, boolean glass,
+            boolean woodenStairs, boolean woodenSlabs, boolean leaves, boolean logs,
+            boolean planks, boolean ice, boolean grass, boolean dirt, boolean brick,
+            boolean obsidian, boolean bedrock, boolean moonFlower
+    ) {{}}
 
     private static final Map<String, MirrorSpec> SPECS = Map.ofEntries(
         {specs}
     );
+    // A chunk is inspected/mirrored at most once per server session. This also
+    // prevents duplicate deferred tasks for the same newly generated chunk.
+    private static final Set<String> CHECKED_CHUNKS = ConcurrentHashMap.newKeySet();
 
     private LegacyDimensionMirrorHandler() {{}}
 
@@ -427,17 +439,33 @@ public final class LegacyDimensionMirrorHandler {{
 
     private static void onChunkLoad(ChunkEvent.Load event) {{
         if (!(event.getLevel() instanceof ServerLevel level)) return;
-        ChunkAccess chunk = event.getChunk();
-        // Also repair old void chunks, but never overwrite chunks containing player edits.
-        if (!event.isNewChunk() && !isEntirelyAir(chunk)) return;
+        // Reject unrelated dimensions before doing any per-block work. Previously
+        // every loaded chunk in every dimension could trigger a 65,536-block scan.
         MirrorSpec spec = SPECS.get(level.dimension().location().toString());
         if (spec == null) return;
 
-        ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
-        if (overworld == null) return;
+        ChunkAccess chunk = event.getChunk();
         ChunkPos pos = chunk.getPos();
+        String chunkKey = level.dimension().location() + ":" + ChunkPos.asLong(pos.x, pos.z);
+        if (!CHECKED_CHUNKS.add(chunkKey)) return;
+        // Repair old void chunks once per server session, but do not overwrite
+        // chunks containing player edits.
+        if (!event.isNewChunk() && !isEntirelyAir(chunk)) return;
+
+        ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
+        if (overworld == null) {{
+            CHECKED_CHUNKS.remove(chunkKey);
+            return;
+        }}
         // Do not synchronously request Overworld chunks from the ChunkEvent.Load callback.
-        level.getServer().execute(() -> mirrorChunk(level, overworld, pos, spec));
+        level.getServer().execute(() -> {{
+            try {{
+                mirrorChunk(level, overworld, pos, spec);
+            }} catch (RuntimeException exception) {{
+                CHECKED_CHUNKS.remove(chunkKey);
+                throw exception;
+            }}
+        }});
     }}
 
     private static boolean isEntirelyAir(ChunkAccess chunk) {{
@@ -456,6 +484,8 @@ public final class LegacyDimensionMirrorHandler {{
     private static void mirrorChunk(ServerLevel level, ServerLevel overworld, ChunkPos pos, MirrorSpec spec) {{
         LevelChunk source = overworld.getChunk(pos.x, pos.z);
         LevelChunk target = level.getChunk(pos.x, pos.z);
+        Map<String, Block> targetBlocks = resolveTargets(spec);
+        Map<Block, SourceRule> sourceRules = new IdentityHashMap<>();
         RandomSource random = RandomSource.create(level.getSeed()
             ^ ((long) pos.x * 341873128712L) ^ ((long) pos.z * 132897987541L));
         BlockPos.MutableBlockPos sourcePos = new BlockPos.MutableBlockPos();
@@ -470,52 +500,82 @@ public final class LegacyDimensionMirrorHandler {{
                     sourcePos.set(worldX, y, worldZ);
                     targetPos.set(worldX, y, worldZ);
                     BlockState original = source.getBlockState(sourcePos);
-                    target.setBlockState(targetPos, convert(original, y, random, spec), false);
+                    BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules);
+                    // Mirrored chunks are new or were proven entirely air above.
+                    // Avoid 65,536 redundant setBlockState calls for air results.
+                    if (!converted.isAir()) target.setBlockState(targetPos, converted, false);
                 }}
             }}
         }}
         target.setUnsaved(true);
     }}
 
-    private static BlockState convert(BlockState state, int y, RandomSource random, MirrorSpec spec) {{
-        String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-        String fullId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+    private static Map<String, Block> resolveTargets(MirrorSpec spec) {{
+        Map<String, Block> resolved = new HashMap<>();
+        for (Map.Entry<String, String> entry : spec.blocks().entrySet()) {{
+            ResourceLocation id = ResourceLocation.parse(entry.getValue());
+            resolved.put(entry.getKey(), BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.AIR));
+        }}
+        return resolved;
+    }}
+
+    private static SourceRule sourceRule(Block block) {{
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
+        String path = id.getPath();
+        BlockState defaults = block.defaultBlockState();
+        return new SourceRule(
+            path, id.toString(), block instanceof StairBlock, block instanceof SlabBlock,
+            path.contains("glass"), defaults.is(BlockTags.WOODEN_STAIRS),
+            defaults.is(BlockTags.WOODEN_SLABS),
+            path.contains("leaves") && defaults.is(BlockTags.LEAVES),
+            path.contains("log") && defaults.is(BlockTags.LOGS),
+            path.contains("planks"), path.contains("ice"), path.contains("grass"),
+            defaults.is(BlockTags.DIRT), path.contains("brick"), path.contains("obsidian"),
+            path.contains("bedrock"), path.endsWith("moon_flower")
+        );
+    }}
+
+    private static BlockState convert(
+            BlockState state, int y, RandomSource random, MirrorSpec spec,
+            Map<String, Block> targetBlocks, Map<Block, SourceRule> sourceRules
+    ) {{
+        SourceRule rule = sourceRules.computeIfAbsent(state.getBlock(), LegacyDimensionMirrorHandler::sourceRule);
 
         // The legacy handler treated non-full blocks separately: preserve fluids,
         // keep only its special stairs/slabs/glass/flower cases, and otherwise air them.
         if (!state.isSolid()) {{
-            if (state.getBlock() instanceof StairBlock) {{
-                return mapped(state, target(spec, state.is(BlockTags.WOODEN_STAIRS) ? "murkplank_stairs" : "murkbrick_stairs"));
+            if (rule.stairs()) {{
+                return mapped(state, target(targetBlocks, rule.woodenStairs() ? "murkplank_stairs" : "murkbrick_stairs"));
             }}
-            if (state.getBlock() instanceof SlabBlock) {{
-                return mapped(state, target(spec, state.is(BlockTags.WOODEN_SLABS) ? "murkplank_half" : "murkbrick_half"));
+            if (rule.slabs()) {{
+                return mapped(state, target(targetBlocks, rule.woodenSlabs() ? "murkplank_half" : "murkbrick_half"));
             }}
-            if (path.contains("glass")) return mapped(state, target(spec, "murkglass"));
+            if (rule.glass()) return mapped(state, target(targetBlocks, "murkglass"));
             if (!state.getFluidState().isEmpty()) return state;
-            if (path.endsWith("moon_flower") && isMature(state)) {{
-                return mapped(state, target(spec, "void_flower"));
+            if (rule.moonFlower() && isMature(state)) {{
+                return mapped(state, target(targetBlocks, "void_flower"));
             }}
             return Blocks.AIR.defaultBlockState();
         }}
 
         // ISpecialMurkMeta blocks retain their registered state until a
         // block-specific metadata adapter is available.
-        if (spec.preserveSourceBlocks().contains(fullId)) return state;
-        if (path.contains("leaves") && state.is(BlockTags.LEAVES)) return mapped(state, target(spec, "leaves_murk"));
-        if (path.contains("log") && state.is(BlockTags.LOGS)) return mapped(state, target(spec, "logs_murk"));
-        if (path.contains("planks")) return mapped(state, target(spec, "murkplanks"));
-        if (path.contains("ice")) return mapped(state, target(spec, "murkice"));
-        if (path.contains("grass")) return mapped(state, target(spec, "murksoil"));
-        if (state.is(BlockTags.DIRT)) return mapped(state, target(spec, "murkdirt"));
-        if (path.contains("brick")) return mapped(state, target(spec, "murkbricks"));
-        if (path.contains("obsidian")) return mapped(state, target(spec, "igneous_murkstone"));
-        if (path.contains("bedrock")) {{
-            if (y < 15 && random.nextInt(20) == 0) return target(spec, "multiversite_murk").defaultBlockState();
-            return target(spec, "murkcore").defaultBlockState();
+        if (spec.preserveSourceBlocks().contains(rule.fullId())) return state;
+        if (rule.leaves()) return mapped(state, target(targetBlocks, "leaves_murk"));
+        if (rule.logs()) return mapped(state, target(targetBlocks, "logs_murk"));
+        if (rule.planks()) return mapped(state, target(targetBlocks, "murkplanks"));
+        if (rule.ice()) return mapped(state, target(targetBlocks, "murkice"));
+        if (rule.grass()) return mapped(state, target(targetBlocks, "murksoil"));
+        if (rule.dirt()) return mapped(state, target(targetBlocks, "murkdirt"));
+        if (rule.brick()) return mapped(state, target(targetBlocks, "murkbricks"));
+        if (rule.obsidian()) return mapped(state, target(targetBlocks, "igneous_murkstone"));
+        if (rule.bedrock()) {{
+            if (y < 15 && random.nextInt(20) == 0) return target(targetBlocks, "multiversite_murk").defaultBlockState();
+            return target(targetBlocks, "murkcore").defaultBlockState();
         }}
-        if (y < 25 && random.nextInt(100) == 0) return target(spec, "darksteel_ore").defaultBlockState();
-        if (y < 65 && random.nextInt(150) == 0) return target(spec, "atomite_ore").defaultBlockState();
-        return mapped(state, target(spec, "murkstone"));
+        if (y < 25 && random.nextInt(100) == 0) return target(targetBlocks, "darksteel_ore").defaultBlockState();
+        if (y < 65 && random.nextInt(150) == 0) return target(targetBlocks, "atomite_ore").defaultBlockState();
+        return mapped(state, target(targetBlocks, "murkstone"));
     }}
 
     private static boolean isMature(BlockState state) {{
@@ -527,10 +587,8 @@ public final class LegacyDimensionMirrorHandler {{
         return false;
     }}
 
-    private static Block target(MirrorSpec spec, String role) {{
-        String id = spec.blocks().get(role);
-        if (id == null) return Blocks.AIR;
-        return BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(id)).orElse(Blocks.AIR);
+    private static Block target(Map<String, Block> targetBlocks, String role) {{
+        return targetBlocks.getOrDefault(role, Blocks.AIR);
     }}
 
     private static BlockState mapped(BlockState source, Block target) {{
@@ -542,10 +600,10 @@ public final class LegacyDimensionMirrorHandler {{
     }}
 
     private static <T extends Comparable<T>> BlockState copyProperty(
-            BlockState source, BlockState target, Property<T> property) {{
+            BlockState source, BlockState target, Property<T> property
+    ) {{
         return target.setValue(property, source.getValue(property));
     }}
-}}
 "#)
 }
 
@@ -660,7 +718,15 @@ mod tests {
         let source = generate_handler("com.example", "ported", &[plan]);
         assert!(source.contains("event.isNewChunk()"));
         assert!(source.contains("isEntirelyAir(chunk)"));
-        assert!(source.contains("level.getServer().execute(() -> mirrorChunk(level, overworld, pos, spec))"));
+        let dimension_lookup = source.find("MirrorSpec spec = SPECS.get").unwrap();
+        let old_chunk_scan = source.find("isEntirelyAir(chunk)").unwrap();
+        assert!(dimension_lookup < old_chunk_scan);
+        assert!(source.contains("CHECKED_CHUNKS.add(chunkKey)"));
+        assert!(source.contains("ChunkPos.asLong(pos.x, pos.z)"));
+        assert!(source.contains("level.getServer().execute(() ->"));
+        assert!(source.contains("resolveTargets(spec)"));
+        assert!(source.contains("sourceRules.computeIfAbsent"));
+        assert!(source.contains("if (!converted.isAir()) target.setBlockState"));
         assert!(source.contains("getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
         assert!(source.contains("y < 65 && random.nextInt(150) == 0"));
