@@ -270,7 +270,7 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 
 ## 9. Lost Infinity port follow-ups
 
-**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, and Celestial Void (the user's "Empty Void") are working. Shadow Sea appears to work. Cross-checking the original compiled `DimensionInit.class` identifies **Infinite Murk** as the eighth registered dimension and the likely unnamed dimension reported as broken; confirm that diagnosis in-game. Several block/model/texture and lore issues previously listed are also fixed.
+**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. Profile its chunk-generation and structure-placement costs before changing its output. Several block/model/texture and lore issues previously listed are also fixed.
 
 Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
 
@@ -323,7 +323,7 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 
-**Next LIS milestone:** confirm and fix Infinite Murk, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
+**Next LIS milestone:** audit and verify special machine recipes, profile and optimize Infinite Murk generation without changing its working terrain/structure output, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
 
 ---
 
