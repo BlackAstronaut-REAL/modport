@@ -6950,10 +6950,98 @@ pub fn generate_legacy_quantum_mark_particle_java(package: &str) -> String {
 }
 
 pub fn generate_legacy_laser_fizzle_particle_java(package: &str) -> String {
-    generate_legacy_claw_marks_particle_java(package)
-        .replace("LegacyClawMarksParticle", "LegacyLaserFizzleParticle")
-        .replace("CLAW_MARKS", "LASER_FIZZLE")
-        .replace("ClawMarks", "LaserFizzle")
+    format!(r#"package {package}.combat;
+
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.ParticleProvider;
+import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.util.RandomSource;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import {package}.NeoForgeMod;
+
+/** NeoForge recreation of the legacy ParticleLaserFizzle. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID,
+    bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class LegacyLaserFizzleParticle implements ParticleProvider<SimpleParticleType> {{
+    private final SpriteSet sprites;
+
+    public LegacyLaserFizzleParticle(SpriteSet sprites) {{
+        this.sprites = sprites;
+    }}
+
+    @SubscribeEvent
+    public static void registerProviders(RegisterParticleProvidersEvent event) {{
+        event.registerSpriteSet(LegacyParticleRegistry.LASER_FIZZLE.get(), LegacyLaserFizzleParticle::new);
+    }}
+
+    @Override
+    public Particle createParticle(SimpleParticleType type, ClientLevel level,
+        double x, double y, double z, double xSpeed, double ySpeed, double zSpeed) {{
+        return new LaserFizzle(level, x, y, z, xSpeed, ySpeed, zSpeed, this.sprites);
+    }}
+
+    private static final class LaserFizzle extends TextureSheetParticle {{
+        private final SpriteSet sprites;
+
+        private LaserFizzle(ClientLevel level, double x, double y, double z,
+            double xSpeed, double ySpeed, double zSpeed, SpriteSet sprites) {{
+            super(level, x, y, z);
+            this.sprites = sprites;
+            RandomSource random = RandomSource.create();
+            this.xd = 0.5D - random.nextDouble();
+            this.yd = ySpeed * 0.2D;
+            this.zd = 0.5D - random.nextDouble();
+            if (xSpeed == 0.0D && zSpeed == 0.0D) {{
+                this.xd *= 0.1D;
+                this.zd *= 0.1D;
+            }}
+            this.quadSize = random.nextFloat();
+            this.lifetime = (int)(14.0D / (random.nextDouble() * 0.8D + 0.2D));
+            this.hasPhysics = true;
+            this.setSpriteFromAge(sprites);
+        }}
+
+        @Override
+        public void tick() {{
+            this.xo = this.x;
+            this.yo = this.y;
+            this.zo = this.z;
+            if (this.lifetime - this.age < 8) {{
+                if (this.quadSize > 0.5F) this.quadSize -= 0.5F;
+            }} else if (this.quadSize < 3.0F) {{
+                this.quadSize += 0.2F;
+            }}
+            if (this.age++ >= this.lifetime) this.remove();
+            this.yd += 0.002D;
+            this.move(this.xd, this.yd, this.zd);
+            if (this.y == this.yo) {{
+                this.xd *= 1.1D;
+                this.zd *= 1.1D;
+            }}
+            this.xd *= 0.96D;
+            this.yd *= 0.96D;
+            this.zd *= 0.96D;
+            if (this.onGround) {{
+                this.xd *= 0.7D;
+                this.zd *= 0.7D;
+            }}
+            this.setSpriteFromAge(this.sprites);
+        }}
+
+        @Override
+        public ParticleRenderType getRenderType() {{
+            return ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
+        }}
+    }}
+}}
+"#)
 }
 
 pub fn generate_legacy_projectile_trails_java(
@@ -12773,6 +12861,11 @@ mod hotbar_death_save_regression_tests {
         assert!(registry.contains("PARTICLES.register(\"laser_fizzle\""));
         let provider = generate_legacy_laser_fizzle_particle_java("com.example");
         assert!(provider.contains("LegacyParticleRegistry.LASER_FIZZLE.get()"));
+        assert!(provider.contains("this.yd += 0.002D"));
+        assert!(provider.contains("this.yd = ySpeed * 0.2D"));
+        assert!(provider.contains("this.lifetime = (int)(14.0D / (random.nextDouble() * 0.8D + 0.2D))"));
+        assert!(provider.contains("this.xd *= 0.7D"));
+        assert!(provider.contains("this.quadSize -= 0.5F"));
     }
 
     #[test]
