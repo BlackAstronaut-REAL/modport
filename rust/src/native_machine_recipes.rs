@@ -1119,7 +1119,9 @@ public final class ModMachineRecipes {{
         }
 
         String expected = recipe.ingredients().length == 0 ? "" : recipe.ingredients()[0];
-        boolean inputMatches = !input.isEmpty() && !expected.isEmpty() && key(input).equals(expected);
+        int requiredInputCount = recipe.counts().length == 0 ? 1 : Math.max(1, recipe.counts()[0]);
+        boolean inputMatches = !input.isEmpty() && !expected.isEmpty()
+            && key(input).equals(expected) && input.getCount() >= requiredInputCount;
         if (!inputMatches) {
             int cooled = Math.max(0, state[2] - 2);
             changed |= cooled != state[2];
@@ -1161,7 +1163,7 @@ public final class ModMachineRecipes {{
         changed = true;
         if (state[2] >= recipe.cookTicks()) {
             state[2] = 0;
-            input.shrink(1);
+            input.shrink(requiredInputCount);
             if (output.isEmpty()) inventory.setItem(2, new ItemStack(resultItem, recipe.resultCount()));
             else output.grow(recipe.resultCount());
             inventory.setChanged();
@@ -1985,6 +1987,34 @@ mod tests {
         assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
         assert!(java.contains("fuel.shrink(1)"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
+    }
+
+    #[test]
+    fn fuel_machine_uses_the_declared_input_stack_count() {
+        let recipe = NativeMachineRecipePlan {
+            machine_id: "counted_infuser".into(),
+            source_recipe_class: "CountedInfuserRecipes".into(),
+            source_path: "CountedInfuserRecipes.class".into(),
+            recipe_id: "counted_ingot".into(),
+            ingredients: vec![NativeMachineIngredient {
+                item: Some("newmod:raw_ingot".into()), count: 3,
+            }],
+            result_item: "newmod:refined_ingot".into(),
+            result_count: 1,
+            matching_mode: "fuel_smelting".into(),
+            catalyst_item: None,
+            fuel_item: Some("newmod:coal_cell".into()),
+            fuel_burn_ticks: 200,
+            cook_ticks: 100,
+            associated_blocks: vec!["counted_infuser".into()],
+            gui_slot_count: 3,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
+        assert!(java.contains("int requiredInputCount = recipe.counts().length == 0 ? 1 : Math.max(1, recipe.counts()[0])"));
+        assert!(java.contains("key(input).equals(expected) && input.getCount() >= requiredInputCount"));
+        assert!(java.contains("input.shrink(requiredInputCount)"));
     }
 
     #[test]
