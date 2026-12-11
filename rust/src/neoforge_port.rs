@@ -6210,7 +6210,7 @@ fn generate_legacy_mob_interaction_methods_java(
         for (class_name, base, per_mutation) in movement_ai {
             let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
             body.push_str(&format!(
-                "        if (entity.getType() == {entity_type}) {{\n            int mutation = entity.getPersistentData().getInt(\"modport_legacy_mutation\");\n            if (mutation <= 0) return;\n            var movementSpeed = entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);\n            if (movementSpeed != null) movementSpeed.setBaseValue({}D + {}D * mutation);\n            return;\n        }}\n",
+                "        if (entity.getType() == {entity_type}) {{\n            int mutation = Math.max(0, entity.getPersistentData().getInt(\"modport_legacy_mutation\"));\n            var movementSpeed = entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);\n            if (movementSpeed != null) movementSpeed.setBaseValue({}D + {}D * mutation);\n            return;\n        }}\n",
                 base, per_mutation
             ));
         }
@@ -17577,7 +17577,9 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("ParticleTypes.LAVA"));
         assert!(java.contains("EntityTickEvent.Post"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
+        assert!(java.contains("int mutation = Math.max(0, entity.getPersistentData().getInt(\"modport_legacy_mutation\"))"));
         assert!(java.contains("setBaseValue(0.54D + 0.3D * mutation)"));
+        assert!(!java.contains("if (mutation <= 0) return;"));
         assert!(java.contains("player.sendSystemMessage"));
     }
 
