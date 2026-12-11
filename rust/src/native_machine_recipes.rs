@@ -1597,6 +1597,142 @@ mod tests {
     }
 
     #[test]
+    fn compiled_recipe_entries_resolve_nested_armor_set_result_fields() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/ModulatorRecipes".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                Some(ConstantPoolEntry::Class { name_index: 3 }),
+                Some(ConstantPoolEntry::Utf8("test/Recipe".into())),
+                Some(ConstantPoolEntry::Class { name_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("test/ArmorInit".into())),
+                Some(ConstantPoolEntry::Class { name_index: 7 }),
+                Some(ConstantPoolEntry::Utf8("vampyreonPrimeSet".into())),
+                Some(ConstantPoolEntry::Utf8("Ltest/ArmorSet;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 }),
+                Some(ConstantPoolEntry::Utf8("test/ArmorSet".into())),
+                Some(ConstantPoolEntry::Class { name_index: 13 }),
+                Some(ConstantPoolEntry::Utf8("helmet".into())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 15, descriptor_index: 16 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 14, name_and_type_index: 17 }),
+                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())),
+                Some(ConstantPoolEntry::Class { name_index: 19 }),
+                Some(ConstantPoolEntry::Utf8("ingredient".into())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 22 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 20, name_and_type_index: 23 }),
+                Some(ConstantPoolEntry::Utf8("<init>".into())),
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;[Lnet/minecraft/item/ItemStack;)V".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 25, descriptor_index: 26 }),
+                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 27 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0008,
+                name: "init".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 3,
+                    max_locals: 0,
+                    code: vec![
+                        0xbb, 0, 6, 0x59, 0xb2, 0, 12, 0xb4, 0, 18,
+                        0xb2, 0, 24, 0xb7, 0, 28, 0xb1,
+                    ],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        index.field_registry.insert("test/ItemInit#ingredient".into(), "iron_ingot".into());
+        let entries = compiled_recipe_entries(&class, &index, "converted");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "converted:vampyreon_prime_helmet");
+        assert_eq!(entries[0].1.len(), 1);
+        assert_eq!(entries[0].1[0].item.as_deref(), Some("converted:iron_ingot"));
+    }
+
+    #[test]
+    fn compiled_machine_fuel_settings_recover_registered_fuel_and_processing_ticks() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/TileEntitySapEvaporator".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                Some(ConstantPoolEntry::Class { name_index: 3 }),
+                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())),
+                Some(ConstantPoolEntry::Class { name_index: 5 }),
+                Some(ConstantPoolEntry::Utf8("pyreLog".into())),
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())),
+                Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 }),
+                Some(ConstantPoolEntry::Fieldref { class_index: 6, name_and_type_index: 9 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![
+                MemberInfo {
+                    access_flags: 0x000a,
+                    name: "getItemBurnTime".into(),
+                    descriptor: "(Lnet/minecraft/item/ItemStack;)I".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 1,
+                        max_locals: 1,
+                        code: vec![0xb2, 0, 10, 0x11, 0x01, 0xf4, 0xac],
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                },
+                MemberInfo {
+                    access_flags: 0x0002,
+                    name: "getCookTime".into(),
+                    descriptor: "(Lnet/minecraft/item/ItemStack;)I".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 1,
+                        max_locals: 2,
+                        code: vec![0x10, 100, 0xac],
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                },
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        index.field_registry.insert("test/ItemInit#pyreLog".into(), "pyre_log".into());
+        assert_eq!(
+            compiled_machine_fuel_settings(&class, &index, "converted"),
+            Some(("converted:pyre_log".into(), 500, 100))
+        );
+    }
+
+    #[test]
     fn compiled_machine_recipe_modes_separate_lis_layouts() {
         assert_eq!(compiled_recipe_mode_from_evidence(true, true, true, true), "sequence");
         assert_eq!(compiled_recipe_mode_from_evidence(false, true, true, true), "hybrid");
