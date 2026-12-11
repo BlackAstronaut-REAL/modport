@@ -285,20 +285,24 @@ fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>)> {
         r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).ok()?;
     for body in method_bodies(source, "createShootAI") {
-        let Some(capture) = constructor.captures(&body) else { continue };
-        let class_name = capture.get(1)?.as_str().rsplit('.').next()?.to_owned();
-        let call = capture.get(0)?;
-        let open = call.end().checked_sub(1)?;
-        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
-        let arguments = crate::source::java::split_top_level(&arguments, ',');
-        let explosion_power = arguments.iter().rev().find_map(|argument| {
-            let value = argument.trim()
-                .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
-            value.parse::<f64>().ok()
-                .filter(|value| value.is_finite() && (0.0..=16.0).contains(value))
-                .map(|value| value.round() as i32)
-        });
-        return Some((class_name, explosion_power));
+        for capture in constructor.captures_iter(&body) {
+            let class_name = capture.get(1)?.as_str().rsplit('.').next()?.to_owned();
+            if class_name == "EntityAIFloatAttack" {
+                continue;
+            }
+            let call = capture.get(0)?;
+            let open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let explosion_power = arguments.iter().rev().find_map(|argument| {
+                let value = argument.trim()
+                    .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
+                value.parse::<f64>().ok()
+                    .filter(|value| value.is_finite() && (0.0..=16.0).contains(value))
+                    .map(|value| value.round() as i32)
+            });
+            return Some((class_name, explosion_power));
+        }
     }
     None
 }
