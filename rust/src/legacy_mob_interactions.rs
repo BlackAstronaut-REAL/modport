@@ -278,7 +278,7 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
 
 fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
     let constructor = Regex::new(
-        r"(?is)\\bnew\\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?EntityAIFloatAttack\\s*\\("
+        r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
     ).ok()?;
     for body in method_bodies(source, "createShootAI") {
         let Some(call) = constructor.find(&body) else { continue };
