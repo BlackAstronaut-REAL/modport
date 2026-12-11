@@ -16894,6 +16894,7 @@ mod projectile_impact_tests {
             bound_items: vec!["knife_gun".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -16942,6 +16943,7 @@ mod projectile_impact_tests {
             bound_items: vec!["conditional_shock".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(impact),
         };
         let java = generate_projectile_impact_methods(&projectile);
@@ -16983,6 +16985,7 @@ mod projectile_impact_tests {
             bound_items: vec!["wormhole_rifle".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile.clone()),
         };
         let generated = generate_projectile_java("com.example", &projectile);
@@ -17035,6 +17038,7 @@ mod projectile_impact_tests {
             bound_items: vec!["ray_of_selection".into()],
             primary_bound_items: vec!["ray_of_selection".into()],
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let generated = generate_projectile_java("com.example", &projectile);
@@ -17085,6 +17089,7 @@ mod projectile_impact_tests {
             bound_items: vec!["moonglow_galaxy_bomb".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 boost_negative_effects_on_hit: false,
@@ -17161,6 +17166,7 @@ mod projectile_impact_tests {
             bound_items: vec!["moonglow_throwingknife".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -17320,6 +17326,7 @@ mod projectile_launcher_profile_tests {
             bound_items: vec!["galaxy_bomb".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -17377,6 +17384,7 @@ mod projectile_launcher_profile_tests {
             bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: None,
         };
         let java = generate_projectile_launcher_java(
@@ -17435,6 +17443,7 @@ mod projectile_launcher_profile_tests {
             bound_items: vec!["returning_weapon".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -17545,6 +17554,7 @@ mod projectile_launcher_profile_tests {
             bound_items: vec!["infinity_trident".into()],
             primary_bound_items: vec!["infinity_trident".into()],
             is_arrow: false,
+            is_fireball: false,
             impact: Some(impact),
         };
         let launcher = generate_projectile_launcher_java_with_classes(
@@ -17603,6 +17613,7 @@ mod projectile_launcher_profile_tests {
             bound_items: vec!["astral_bow".into()],
             primary_bound_items: vec!["astral_bow".into()],
             is_arrow: false,
+            is_fireball: false,
             impact: None,
         };
         let generated = generate_projectile_launcher_java_with_classes(
@@ -17660,6 +17671,7 @@ mod projectile_launcher_profile_tests {
             bound_items: Vec::new(),
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -18120,6 +18132,7 @@ mod legacy_item_override_predicate_tests {
             bound_items: vec!["fury_of_feared".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -18162,6 +18175,7 @@ mod legacy_item_override_predicate_tests {
             bound_items: vec!["the_apex".into()],
             primary_bound_items: Vec::new(),
             is_arrow: false,
+            is_fireball: false,
             impact: Some(profile),
         };
         let java = generate_projectile_java("com.example", &projectile);
