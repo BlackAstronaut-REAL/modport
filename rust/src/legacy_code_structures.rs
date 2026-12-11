@@ -20,7 +20,7 @@ use crate::bytecode::{decode_instructions, ClassFile};
 use crate::compiled_registry::CompiledRegistryIndex;
 use crate::legacy_fixed_placements::{record_structure_builder, Recorded};
 
-const BUILDER_CLASSES: [&str; 3] = ["GenericDungeon", "NightmareDungeon", "RubyBirdDungeon"];
+const BUILDER_CLASSES: [&str; 4] = ["GenericDungeon", "NightmareDungeon", "RubyBirdDungeon", "BasiliskMaze"];
 const DATA_VERSION: i32 = 3955;
 
 #[derive(Debug, Clone)]
@@ -445,7 +445,7 @@ fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
             if (0xb6..=0xb9).contains(&i.opcode) {
                 let Some((owner, callee, _)) = world.member_reference(u16::from_be_bytes([i.operands[0], i.operands[1]])) else { continue };
                 let simple = owner.rsplit('/').next().unwrap_or(&owner).to_owned();
-                if BUILDER_CLASSES.contains(&simple.as_str()) && callee.starts_with("make") { builders.push((simple, callee.clone())); }
+                if BUILDER_CLASSES.contains(&simple.as_str()) && (callee.starts_with("make") || callee == "buildBasiliskMaze") { builders.push((simple, callee.clone())); }
                 if chance.is_none() && owner.ends_with("java/util/Random") && callee == "nextInt" && n > 0 {
                     chance = const_int(world, &instructions[n - 1]);
                 }
@@ -492,7 +492,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
     for class in BUILDER_CLASSES {
         let Some(info) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class))) else { continue };
         let methods: Vec<String> = info.methods.iter()
-            .filter(|m| m.name.starts_with("make") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
+            .filter(|m| (m.name.starts_with("make") || m.name == "buildBasiliskMaze") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
             .map(|m| m.name.clone()).collect();
         for method in methods {
             let Some(mut recorded) = record_structure_builder(index, class, &method, &[]) else {

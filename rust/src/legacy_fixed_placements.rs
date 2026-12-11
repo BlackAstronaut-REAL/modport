@@ -249,10 +249,23 @@ impl<'a> Machine<'a> {
                 if let Some(text) = t.borrow().text.clone() { self.rec.out.spawners.push((x, y, z, text)); }
                 Some(None)
             }
+            // The maze's three guardians become one spawner at the first guardian's spot.
+            ("BasiliskMaze", "spawnCreature") => {
+                if let (Some(V::Obj(t)), Some(x), Some(y), Some(z)) = (args.get(1), dbl(2), dbl(3), dbl(4)) {
+                    if let Some(text) = t.borrow().text.clone() {
+                        if self.rec.out.spawners.is_empty() { self.rec.out.spawners.push((x.floor() as i32, y.floor() as i32, z.floor() as i32, text)); }
+                    }
+                }
+                ret(V::Null)
+            }
             ("Random", "nextInt") => ret(V::I(match int(0) { Some(b) => self.rec.next_int(b), None => self.rec.next(32) })),
             ("Random", "nextBoolean") => ret(V::I((self.rec.next(1) != 0) as i32)),
             ("Random", "nextFloat") => ret(V::F(self.rec.next(24) as f32 / (1 << 24) as f32)),
             ("Random", "nextDouble") => {
+                let hi = (self.rec.next(26) as i64) << 27;
+                ret(V::D((hi + self.rec.next(27) as i64) as f64 / (1u64 << 53) as f64))
+            }
+            ("Math", "random") => {
                 let hi = (self.rec.next(26) as i64) << 27;
                 ret(V::D((hi + self.rec.next(27) as i64) as f64 / (1u64 << 53) as f64))
             }
@@ -291,6 +304,38 @@ impl<'a> Machine<'a> {
             ("WorldGenStructure", "generateStructure") => {
                 if let (Some(r), Some(pos), Some(rot)) = (&receiver, args.get(1), args.get(2)) { self.record(r, pos, rotation_code(rot)); }
                 return Ok(None);
+            }
+            ("Point", "<init>") if args.len() == 2 => {
+                if let Some(V::Obj(o)) = &receiver {
+                    let mut o = o.borrow_mut();
+                    o.fields.insert("x".to_owned(), V::I(args[0].int()?));
+                    o.fields.insert("y".to_owned(), V::I(args[1].int()?));
+                }
+                return Ok(None);
+            }
+            ("Vector", "<init>") => {
+                if let Some(V::Obj(o)) = &receiver { o.borrow_mut().fields.insert("items".to_owned(), V::Arr(Rc::new(RefCell::new(Vec::new())))); }
+                return Ok(None);
+            }
+            ("Vector", "addElement" | "removeElementAt" | "elementAt" | "size" | "isEmpty" | "indexOf") => {
+                let items = match &receiver { Some(V::Obj(o)) => match o.borrow().fields.get("items") { Some(V::Arr(a)) => a.clone(), _ => return Err(Abort) }, _ => return Err(Abort) };
+                let mut items = items.borrow_mut();
+                let point = |v: &V| -> Option<(i32, i32)> {
+                    let V::Obj(o) = v else { return None };
+                    let o = o.borrow();
+                    match (o.fields.get("x"), o.fields.get("y")) { (Some(V::I(x)), Some(V::I(y))) => Some((*x, *y)), _ => None }
+                };
+                return Ok(match name {
+                    "addElement" => { items.push(args.first().cloned().ok_or(Abort)?); None }
+                    "removeElementAt" => { let n = args.first().ok_or(Abort)?.int()?; if n < 0 || n as usize >= items.len() { return Err(Abort); } items.remove(n as usize); None }
+                    "elementAt" => { let n = args.first().ok_or(Abort)?.int()?; Some(items.get(n as usize).cloned().ok_or(Abort)?) }
+                    "size" => Some(V::I(items.len() as i32)),
+                    "isEmpty" => Some(V::I(items.is_empty() as i32)),
+                    _ => {
+                        let want = point(args.first().ok_or(Abort)?).ok_or(Abort)?;
+                        Some(V::I(items.iter().position(|v| point(v) == Some(want)).map_or(-1, |i| i as i32)))
+                    }
+                });
             }
             ("BlockPos", "<init>") if args.len() == 3 => {
                 if let Some(V::Obj(o)) = &receiver {
@@ -550,6 +595,20 @@ impl<'a> Machine<'a> {
                         match *i.operands.first().ok_or(Abort)? { 6 => V::F(0.0), 7 => V::D(0.0), 11 => V::L(0), _ => V::I(0) }
                     };
                     stack.push(V::Arr(Rc::new(RefCell::new(vec![fill; n as usize]))));
+                }
+                0xc5 => {
+                    let descriptor = class.class_name(operand_u16(i)?).ok_or(Abort)?.to_owned();
+                    let dims = *i.operands.get(2).ok_or(Abort)? as usize;
+                    let mut sizes = Vec::new();
+                    for _ in 0..dims { sizes.push(pop!().int()?); }
+                    sizes.reverse();
+                    if sizes.iter().any(|n| !(0..=4096).contains(n)) || sizes.iter().map(|n| *n as usize).product::<usize>() > 1 << 20 { return Err(Abort); }
+                    let leaf = match descriptor.trim_start_matches('[').chars().next() { Some('F') => V::F(0.0), Some('D') => V::D(0.0), Some('J') => V::L(0), Some('L') => V::Null, _ => V::I(0) };
+                    fn build(sizes: &[i32], leaf: &V) -> V {
+                        let items: Vec<V> = if sizes.len() == 1 { vec![leaf.clone(); sizes[0] as usize] } else { (0..sizes[0]).map(|_| build(&sizes[1..], leaf)).collect() };
+                        V::Arr(Rc::new(RefCell::new(items)))
+                    }
+                    stack.push(build(&sizes, &leaf));
                 }
                 0xbe => { let a = pop!(); stack.push(match a { V::Arr(a) => V::I(a.borrow().len() as i32), _ => V::Unk }); }
                 0xc0 => {}
