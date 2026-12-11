@@ -5506,11 +5506,12 @@ pub fn discover_bound_target_damage_restrictions(
     for item in items {
         let source = item.source_text.as_str();
         if source.trim().is_empty() { continue; }
-        let Some(id_local) = entity_id_local.captures(source)
-            .and_then(|capture| capture.get(1)).map(|value| value.as_str())
-        else { continue; };
+        let id_locals = entity_id_local.captures_iter(source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        if id_locals.is_empty() { continue; }
         let id_tags = id_write.captures_iter(source)
-            .filter(|capture| capture.get(2).is_some_and(|value| value.as_str() == id_local))
+            .filter(|capture| capture.get(2).is_some_and(|value| id_locals.contains(value.as_str())))
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
             .collect::<BTreeSet<_>>();
         let time_tags = time_write.captures_iter(source)
@@ -10381,6 +10382,9 @@ mod tests {
             class_name: "ItemBoundSeal".to_owned(),
             source_text: r#"
                 class ItemBoundSeal extends Item {
+                    void onKill(Entity killed) {
+                        int killedId = killed.func_145782_y();
+                    }
                     void bind(Entity entity, ItemStack stack) {
                         int id = entity.func_145782_y();
                         NBTTagCompound compound = stack.getTag();
