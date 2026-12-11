@@ -5543,6 +5543,8 @@ fn write_native_registries(
                         has_mutation_state,
                         mob_interactions.imax_attack_immune_entity_classes.iter()
                             .any(|class| class == &entity.class_name),
+                        mob_interactions.max_attack_entity_hooks.iter()
+                            .find(|hooks| hooks.entity_class == entity.class_name),
                         mutation_attack,
                         mob_interactions.supermutation_ai.iter()
                             .find(|behavior| behavior.entity_class == entity.class_name),
@@ -10090,7 +10092,7 @@ fn generate_entity_java(
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
-    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, false, None, None, None)
+    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, false, None, None, None, None)
 }
 
 fn generate_entity_java_with_mutation(
@@ -10100,6 +10102,7 @@ fn generate_entity_java_with_mutation(
     deviant_input: Option<&LegacyDeviantEntityInput>,
     has_mutation_state: bool,
     is_imax_attack_immune: bool,
+    max_attack_entity_hooks: Option<&crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks>,
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
     supermutation_ai: Option<&crate::legacy_mob_interactions::LegacySupermutationAiBehavior>,
     ranged_projectile: Option<&ProjectileRecord>,
@@ -10179,6 +10182,22 @@ fn generate_entity_java_with_mutation(
     } else {
         ""
     };
+    let max_attack_entity_hooks_constructor = max_attack_entity_hooks.map(|hooks| {
+        let mut code = String::new();
+        if let Some(multiplier) = hooks.hit_effect_multiplier {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\\\"modport_legacy_hit_effect_multiplier\\\", {:.6}F);\\n",
+                multiplier
+            ));
+        }
+        if let Some(resistance) = hooks.knockback_resistance {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\\\"modport_legacy_knockback_resistance\\\", {:.6}F);\\n",
+                resistance
+            ));
+        }
+        code
+    }).unwrap_or_default();
     let ghost_constructor = if multiversal_ghost {
         "        this.setNoAi(true);\n        this.setNoGravity(true);\n        this.setInvulnerable(true);\n        this.noPhysics = true;\n".to_owned()
     } else {
@@ -10653,7 +10672,7 @@ public final class {class_name} extends {base_class} {{
 {mutation_state}{multiversal_ghost_members}{ranged_attack_goal_members}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
-{movement_ctor}{ghost_constructor}{imax_attack_immune_constructor}{pathfinding_malus}    }}
+{movement_ctor}{ghost_constructor}{imax_attack_immune_constructor}{max_attack_entity_hooks_constructor}{pathfinding_malus}    }}
 {movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
 {deviant_interaction}{ranged_attack_projectile_method}{ranged_before_shoot_method}
     @Override
@@ -10664,6 +10683,7 @@ public final class {class_name} extends {base_class} {{
 "#,
         ranged_attack_goal_members = ranged_attack_goal_members,
         ranged_before_shoot_method = ranged_before_shoot_method,
+        max_attack_entity_hooks_constructor = max_attack_entity_hooks_constructor,
     )
 }
 
@@ -17941,7 +17961,7 @@ mod legacy_mob_attack_event_regression_tests {
             deals_true_damage: true,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, false, Some(&attack), None, None
+            "com.example", &entity, None, None, true, false, None, Some(&attack), None, None
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
@@ -17995,7 +18015,7 @@ mod legacy_mob_attack_event_regression_tests {
             impact: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, false, None, Some(&ranged), Some(&projectile)
+            "com.example", &entity, None, None, true, false, None, None, Some(&ranged), Some(&projectile)
         );
         let projectile_java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));

@@ -108,6 +108,13 @@ pub struct LegacySpecialHarvest {
     pub runtime_supported: bool,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyMaxAttackEntityHooks {
+    pub entity_class: String,
+    pub hit_effect_multiplier: Option<f32>,
+    pub knockback_resistance: Option<f32>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacySpecificBlockInteraction {
     pub registry_name: String,
@@ -139,6 +146,7 @@ pub struct LegacyMobInteractionReport {
     /// Generated entities that IMaxAttack must reject (EntityImmaterial or a
     /// source-backed IConditionalDamage implementation that always denies hits).
     pub imax_attack_immune_entity_classes: Vec<String>,
+    pub max_attack_entity_hooks: Vec<LegacyMaxAttackEntityHooks>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
@@ -155,6 +163,7 @@ impl LegacyMobInteractionReport {
             && self.block_interactions.is_empty()
             && self.special_harvests.is_empty()
             && self.imax_attack_immune_entity_classes.is_empty()
+            && self.max_attack_entity_hooks.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
     }
@@ -1083,31 +1092,123 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     report.prime_entity_classes.sort();
 
     let conditional_damage_interface = Regex::new(
-        r"(?is)\\bimplements\\b[^;{]*\\bIConditionalDamage\\b"
+        r"(?is)\bimplements\b[^;{]*\bIConditionalDamage\b"
     ).unwrap();
-    let unconditional_deny = Regex::new(r"(?is)^\\s*return\\s+false\\s*;\\s*$").unwrap();
+    let entity_reactive_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIEntityReactive\b"
+    ).unwrap();
+    let knockback_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIKnockbackImmunity\b"
+    ).unwrap();
+    let owner_reactive_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
+    ).unwrap();
+    let unconditional_deny = Regex::new(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
+    let unconditional_allow = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
+    let literal = r"(-?(?:\d+(?:\.\d*)?|\.\d+)[fFdD]?)";
+    let hit_effect_parameter = Regex::new(
+        r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
     for entity in entities {
         let immaterial = class_is_a(&entity.class_name, "EntityImmaterial", &parents)
             || compiled_class_is_a(&entity.class_name, "EntityImmaterial", &compiled)
             || entity.superclass == "EntityImmaterial"
             || entity.superclass.ends_with("/EntityImmaterial");
         let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
-        let conditionally_immune = source.is_some_and(|source| {
-            conditional_damage_interface.is_match(source)
-                && first_method_body(source, &["canBeDamaged"])
-                    .is_some_and(|body| unconditional_deny.is_match(&body))
-        });
+        let conditional_implements = source.is_some_and(|source| conditional_damage_interface.is_match(source));
+        let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
+        let conditionally_immune = conditional_implements
+            && conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body));
         if immaterial || conditionally_immune {
             report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
-        } else if source.is_some_and(|source| conditional_damage_interface.is_match(source)) {
+        } else if conditional_implements
+            && !conditional_body.as_ref().is_some_and(|body| unconditional_allow.is_match(body))
+        {
             report.warnings.push(format!(
-                "{} implements IConditionalDamage, but its canBeDamaged predicate is not an unconditional constant; it remains in the unsupported combat-hook report.",
+                "{} implements IConditionalDamage, but its canBeDamaged predicate is not an unconditional constant; it remains unsupported by the generated IMaxAttack adapter.",
                 entity.class_name
             ));
+        }
+
+        let mut hit_effect_multiplier = None;
+        if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
+            if let Some(body) = first_method_body(source, &["hitEffect"]) {
+                if let Some(parameter) = hit_effect_parameter.captures(source)
+                    .and_then(|capture| capture.get(1))
+                    .map(|value| value.as_str())
+                {
+                    let multiply = Regex::new(&format!(
+                        r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
+                        regex::escape(parameter), literal
+                    )).unwrap();
+                    let divide = Regex::new(&format!(
+                        r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
+                        regex::escape(parameter), literal
+                    )).unwrap();
+                    if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
+                        hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                    } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
+                        let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                        hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
+                    } else if Regex::new(&format!(
+                        r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
+                    )).unwrap().is_match(&body) {
+                        // Identity reaction needs no generated hook.
+                    } else if Regex::new(r"(?is)^\s*return\s+0(?:\.0*)?[fFdD]?\s*;\s*$")
+                        .unwrap().is_match(&body)
+                    {
+                        hit_effect_multiplier = Some(0.0);
+                    }
+                }
+                if hit_effect_multiplier.is_none()
+                    && !Regex::new(r"(?is)^\s*return\s+(?:damage|var2)\s*;\s*$").unwrap().is_match(&body)
+                {
+                    report.warnings.push(format!(
+                        "{} implements IEntityReactive; its hitEffect body is not a simple scalar transform and remains unsupported.",
+                        entity.class_name
+                    ));
+                }
+            }
+        }
+
+        let mut knockback_resistance = None;
+        if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
+            if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
+                let expression = Regex::new(&format!(r"(?is)^\s*return\s+{}\s*;\s*$", literal)).unwrap();
+                knockback_resistance = expression.captures(&body)
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|value| value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok())
+                    .filter(|value| value.is_finite());
+                if knockback_resistance.is_none() {
+                    report.warnings.push(format!(
+                        "{} implements IKnockbackImmunity; its getKnockbackResistance method is not a constant and remains unsupported.",
+                        entity.class_name
+                    ));
+                }
+            }
+        }
+
+        if let Some(source) = source.filter(|source| owner_reactive_interface.is_match(source)) {
+            if first_method_body(source, &["maxHealthDamageEffect", "trueDamageEffect"])
+                .is_some_and(|body| !body.trim().is_empty())
+            {
+                report.warnings.push(format!(
+                    "{} implements IOwnerReactive; owner/minion damage reactions are retained as an unsupported IMaxAttack hook.",
+                    entity.class_name
+                ));
+            }
+        }
+        if hit_effect_multiplier.is_some() || knockback_resistance.is_some() {
+            report.max_attack_entity_hooks.push(LegacyMaxAttackEntityHooks {
+                entity_class: entity.class_name.clone(),
+                hit_effect_multiplier,
+                knockback_resistance,
+            });
         }
     }
     report.imax_attack_immune_entity_classes.sort();
     report.imax_attack_immune_entity_classes.dedup();
+    report.max_attack_entity_hooks.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
     let prime_classes: BTreeSet<String> = report.prime_entity_classes.iter().cloned().collect();
     report.deviant_entity_classes.retain(|class| !prime_classes.contains(class));
 

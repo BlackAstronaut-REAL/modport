@@ -9444,7 +9444,15 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        amount = EquipmentDamageReduction.applyTrueDamage(target, decision.amount(), result);
+        amount = decision.amount();
+        if (attacker instanceof LivingEntity
+            && target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")) {{
+            float beforeReaction = amount;
+            amount *= target.getPersistentData().getFloat("modport_legacy_hit_effect_multiplier");
+            if (amount < beforeReaction) result.addReduction(beforeReaction - amount);
+            else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
+        }}
+        amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
         if (amount <= 0.0F) {{
             result.markMissed();
             return result;
@@ -9455,8 +9463,19 @@ public final class CombatDamage {{
             .getHolderOrThrow(TRUE_DAMAGE);
         DamageSource source = new DamageSource(type, attacker, attacker);
         float before = target.getHealth();
+        net.minecraft.world.phys.Vec3 movementBefore = target.getDeltaMovement();
         boolean accepted = target.hurt(source, amount);
         result.finish(before, target.getHealth(), accepted, amount);
+        if (attacker != null && result.didSuccessfulHit() && result.targetHealthChanged()) {{
+            net.minecraft.world.phys.Vec3 attackerMovement = attacker.getDeltaMovement();
+            double resistance = target.getPersistentData().contains("modport_legacy_knockback_resistance")
+                ? target.getPersistentData().getFloat("modport_legacy_knockback_resistance") : 0.0D;
+            double x = Math.max(-0.1D, Math.min(0.1D, attackerMovement.x * 0.5D)) * (1.0D - resistance);
+            double y = 0.1D * (1.0D - resistance);
+            double z = Math.max(-0.1D, Math.min(0.1D, attackerMovement.z * 0.5D)) * (1.0D - resistance);
+            target.setDeltaMovement(movementBefore.add(x, y, z));
+            target.hasImpulse = true;
+        }}
         return result;
     }}
 
