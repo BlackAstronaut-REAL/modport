@@ -82,9 +82,16 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.neoforged.neoforge.common.NeoForge;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.component.CustomData;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
-/** Enchantments the legacy items gave themselves in `onCreated`, applied when the item is crafted. */
+/**
+ * Enchantments the legacy items gave themselves in `onCreated`, applied when the item is crafted and,
+ * once per stack, whenever a player holds one that never got them (loot, creative, commands, other recipes).
+ */
 public final class LegacyCraftEnchants {{
     private record Entry(ResourceKey<Enchantment> key, int level) {{}}
 
@@ -97,18 +104,34 @@ public final class LegacyCraftEnchants {{
 
     public static void register() {{
         NeoForge.EVENT_BUS.addListener(LegacyCraftEnchants::onCrafted);
+        NeoForge.EVENT_BUS.addListener(LegacyCraftEnchants::onPlayerTick);
     }}
 
     private static void onCrafted(PlayerEvent.ItemCraftedEvent event) {{
-        ItemStack stack = event.getCrafting();
+        apply(event.getEntity(), event.getCrafting());
+    }}
+
+    private static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide || player.tickCount % 10 != 0) return;
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {{
+            apply(player, inventory.getItem(slot));
+        }}
+    }}
+
+    private static void apply(Player player, ItemStack stack) {{
+        if (stack.isEmpty()) return;
         var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (!"{mod_id}".equals(id.getNamespace())) return;
         var entries = ENCHANTS.get(id.getPath());
         if (entries == null) return;
-        var lookup = event.getEntity().level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        if (stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).contains("modport_enchanted")) return;
+        var lookup = player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         for (Entry entry : entries) {{
             lookup.get(entry.key()).ifPresent(holder -> stack.enchant(holder, entry.level()));
         }}
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean("modport_enchanted", true));
     }}
 }}
 "#);
