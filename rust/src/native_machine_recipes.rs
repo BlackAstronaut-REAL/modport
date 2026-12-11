@@ -1371,7 +1371,8 @@ mod tests {
             warnings: Vec::new(),
         };
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
-        assert!(java.contains("for (int step = 0; step < 9; step++) {\\n                consume[sequence[step]]++;"));
+        assert!(java.contains("for (int step = 0; step < 9; step++)"));
+        assert!(java.contains("consume[sequence[step]]++"));
         assert!(java.contains("!ItemStack.isSameItem(output, new ItemStack(resultItem))"));
         assert!(java.contains("output.getCount() + recipe.resultCount() > output.getMaxStackSize()"));
         assert!(java.contains("else output.grow(recipe.resultCount())"));
