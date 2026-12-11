@@ -1854,6 +1854,20 @@ pub fn port_to_neoforge(
             source_text: item.source_text.clone(),
         }
     })).collect::<Vec<_>>();
+    let owner_reactive_entity_inputs = graph.entities.values().filter_map(|entity| {
+        let source_path = graph.java_files.get(&entity.class_name).or_else(|| {
+            let simple_name = entity.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&entity.class_name);
+            graph.java_files.iter().find(|(class_name, _)| {
+                class_name.rsplit(['.', '/', '$']).next().unwrap_or(class_name) == simple_name
+            }).map(|(_, path)| path)
+        })?;
+        let source_text = std::fs::read_to_string(source_path).ok()?;
+        Some(crate::native_combat::NativeHeldItemReductionInput {
+            registry_name: entity.registry_name.clone(),
+            class_name: entity.class_name.clone(),
+            source_text,
+        })
+    }).collect::<Vec<_>>();
     let tool_charge_item_inputs = held_item_reduction_inputs.iter().map(|item| {
         crate::native_tool_charges::NativeToolChargeItemInput {
             registry_name: item.registry_name.clone(),
@@ -1905,6 +1919,10 @@ pub fn port_to_neoforge(
         );
     let (projectile_ward_hit_reactions, cooldown_acceleration_hit_reactions, hit_reaction_warnings) =
         crate::native_combat::discover_max_attack_item_hit_reactions(&held_item_reduction_inputs);
+    let (owner_reactive_minions, minion_summon_rules, owner_reactive_warnings) =
+        crate::native_combat::discover_owner_reactive_minions(
+            &owner_reactive_entity_inputs, &held_item_reduction_inputs
+        );
     let hotbar_death_save_items =
         crate::native_combat::discover_hotbar_death_save_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
@@ -1943,7 +1961,9 @@ pub fn port_to_neoforge(
             || !pickle_man_buff_items.is_empty()
             || !name_selection_items.is_empty()
             || !projectile_ward_hit_reactions.is_empty()
-            || !cooldown_acceleration_hit_reactions.is_empty())
+            || !cooldown_acceleration_hit_reactions.is_empty()
+            || !owner_reactive_minions.is_empty()
+            || !minion_summon_rules.is_empty())
     {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
             source_class: "ItemCombatAbilityAdapter".to_owned(),
@@ -1964,6 +1984,8 @@ pub fn port_to_neoforge(
         combat.melee_potion_effect_items = melee_potion_effect_items;
         combat.projectile_ward_hit_reactions = projectile_ward_hit_reactions;
         combat.cooldown_acceleration_hit_reactions = cooldown_acceleration_hit_reactions;
+        combat.owner_reactive_minions = owner_reactive_minions;
+        combat.minion_summon_rules = minion_summon_rules;
         if !combat.projectile_ward_hit_reactions.is_empty() || !combat.cooldown_acceleration_hit_reactions.is_empty() {
             warnings.push(format!(
                 "Recovered {} paired offhand projectile-ward IHitReactive callback(s) and {} hotbar cooldown-acceleration IHitReactive callback(s).",
@@ -1972,6 +1994,14 @@ pub fn port_to_neoforge(
             ));
         }
         warnings.extend(hit_reaction_warnings);
+        if !combat.owner_reactive_minions.is_empty() || !combat.minion_summon_rules.is_empty() {
+            warnings.push(format!(
+                "Recovered {} IOwnerReactive minion callback(s) and {} owner-bound ISummon rule(s).",
+                combat.owner_reactive_minions.len(),
+                combat.minion_summon_rules.len()
+            ));
+        }
+        warnings.extend(owner_reactive_warnings);
         if !combat.melee_potion_effect_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
