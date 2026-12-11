@@ -554,21 +554,50 @@ fn compiled_recipe_entries(
     recovered
 }
 
+fn compiled_recipe_integer_constant(instruction: &crate::bytecode::Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some(instruction.opcode as i32 - 0x03),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]) as i32),
+        _ => None,
+    }
+}
+
+/// Compiled sequence recipes compare a nine-element input array and read its
+/// final slot. The GUI represents that order as nine button selections over
+/// three physical input slots.
+fn compiled_sequence_recipe_shape(instructions: &[crate::bytecode::Instruction]) -> bool {
+    let checks_nine_inputs = instructions.windows(3).any(|window| {
+        window[0].opcode == 0xbe
+            && compiled_recipe_integer_constant(&window[1]) == Some(9)
+            && (0x9f..=0xa4).contains(&window[2].opcode)
+    });
+    let reads_ninth_input = instructions.windows(2).any(|window| {
+        compiled_recipe_integer_constant(&window[0]) == Some(8)
+            && window[1].opcode == 0x32
+    });
+    checks_nine_inputs && reads_ninth_input
+}
+
 fn compiled_recipe_matching_mode(class: &ClassFile) -> String {
+    let mut unordered = false;
     for method in &class.methods {
         let Some(code) = &method.code else { continue };
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        if compiled_sequence_recipe_shape(&instructions) {
+            return "sequence".to_owned();
+        }
         for instruction in instructions.iter().filter(|item| (0xb6..=0xb9).contains(&item.opcode)) {
             let Some(bytes) = instruction.operands.get(0..2) else { continue };
             let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
-            if class.member_reference(constant_index)
-                .is_some_and(|(_, name, _)| name == "containsAll")
-            {
-                return "unordered".to_owned();
-            }
+            unordered |= class.member_reference(constant_index)
+                .is_some_and(|(_, name, _)| name == "containsAll");
         }
     }
-    "ordered".to_owned()
+    if unordered { "unordered".to_owned() } else { "ordered".to_owned() }
 }
 
 fn compiled_class_references_owner(class: &ClassFile, target_owner: &str) -> bool {
@@ -683,14 +712,23 @@ pub fn discover_compiled_native_machine_recipes(
                     .max()
                     .unwrap_or(0);
                 let input_slots = gui_slot_count.saturating_sub(1);
-                let runtime_supported = input_slots > 0
-                    && ingredients.len() == input_slots
-                    && matches!(mode.as_str(), "ordered" | "unordered");
+                let sequence_supported = mode == "sequence"
+                    && ingredients.len() == 9
+                    && input_slots == 3
+                    && has_selection_sequence_buttons(gui);
+                let runtime_supported = sequence_supported || (
+                    input_slots > 0
+                        && ingredients.len() == input_slots
+                        && matches!(mode.as_str(), "ordered" | "unordered")
+                );
                 let mut warnings = vec!["Compiled recipe recovery does not yet cover non-unit stack counts or all custom processing effects.".to_owned()];
+                if sequence_supported {
+                    warnings.push("Recovered a compiled nine-step recipe sequence and linked it to the GUI's three selection buttons; every selection consumes one matching input.".to_owned());
+                }
                 if !runtime_supported {
                     warnings.push(format!(
-                        "Compiled recipe has {} ingredient position(s), but the recovered GUI exposes {} input slot(s); a machine-specific adapter is required.",
-                        ingredients.len(), input_slots
+                        "Compiled recipe has {} ingredient position(s) in '{}' mode, but the recovered GUI exposes {} input slot(s); a machine-specific adapter is required.",
+                        ingredients.len(), mode, input_slots
                     ));
                 }
                 output.push(NativeMachineRecipePlan {
@@ -917,22 +955,26 @@ public final class ModMachineRecipes {{
                 }
             }
             if (!matches) continue;
+            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
+            if (resultId == null) continue;
+            var resultItem = BuiltInRegistries.ITEM.get(resultId);
             ItemStack output = inventory.getItem(outputIndex);
-            if (!output.isEmpty()) continue;
+            if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(resultItem))) continue;
+            if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) continue;
             int[] consume = new int[3];
-            for (int step = 0; step < 3; step++) consume[sequence[step]]++;
+            for (int step = 0; step < 9; step++) {
+                consume[sequence[step]]++;
+            }
             boolean enough = true;
             for (int slot = 0; slot < 3; slot++) {
                 if (inventory.getItem(slot).getCount() < consume[slot]) { enough = false; break; }
             }
             if (!enough) continue;
-            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
-            if (resultId == null) continue;
-            var resultItem = BuiltInRegistries.ITEM.get(resultId);
             for (int slot = 0; slot < 3; slot++) {
                 if (consume[slot] > 0) inventory.getItem(slot).shrink(consume[slot]);
             }
-            inventory.setItem(outputIndex, new ItemStack(resultItem, recipe.resultCount()));
+            if (output.isEmpty()) inventory.setItem(outputIndex, new ItemStack(resultItem, recipe.resultCount()));
+            else output.grow(recipe.resultCount());
             inventory.setChanged();
             return true;
         }
@@ -1269,6 +1311,70 @@ mod tests {
         assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("consume[sequence[step]]++"));
+    }
+
+    #[test]
+    fn compiled_recipe_mode_detects_nine_step_sequence_bytecode() {
+        use crate::bytecode::Instruction;
+        let instruction = |offset, opcode, mnemonic, operands: Vec<u8>| Instruction {
+            offset, opcode, mnemonic, operands,
+        };
+        let sequence = vec![
+            instruction(0, 0xbe, "arraylength", vec![]),
+            instruction(1, 0x10, "bipush", vec![9]),
+            instruction(3, 0xa0, "if_icmpne", vec![0, 8]),
+            instruction(6, 0x10, "bipush", vec![8]),
+            instruction(8, 0x32, "aaload", vec![]),
+        ];
+        assert!(compiled_sequence_recipe_shape(&sequence));
+
+        let wrong_length = vec![
+            instruction(0, 0xbe, "arraylength", vec![]),
+            instruction(1, 0x10, "bipush", vec![8]),
+            instruction(3, 0xa0, "if_icmpne", vec![0, 8]),
+            instruction(6, 0x10, "bipush", vec![8]),
+            instruction(8, 0x32, "aaload", vec![]),
+        ];
+        assert!(!compiled_sequence_recipe_shape(&wrong_length));
+
+        let missing_last_read = vec![
+            instruction(0, 0xbe, "arraylength", vec![]),
+            instruction(1, 0x10, "bipush", vec![9]),
+            instruction(3, 0xa0, "if_icmpne", vec![0, 8]),
+            instruction(6, 0x10, "bipush", vec![7]),
+            instruction(8, 0x32, "aaload", vec![]),
+        ];
+        assert!(!compiled_sequence_recipe_shape(&missing_last_read));
+    }
+
+    #[test]
+    fn generated_sequence_runtime_consumes_all_nine_selections_and_stacks_output() {
+        let recipe = NativeMachineRecipePlan {
+            machine_id: "sequence_machine".into(),
+            source_recipe_class: "SequenceMachineRecipes".into(),
+            source_path: "SequenceMachineRecipes.class".into(),
+            recipe_id: "sequence_machine_output".into(),
+            ingredients: (0..9).map(|index| NativeMachineIngredient {
+                item: Some(format!("newmod:ingredient_{index}")),
+                count: 1,
+            }).collect(),
+            result_item: "newmod:output".into(),
+            result_count: 1,
+            matching_mode: "sequence".into(),
+            catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 0,
+            associated_blocks: vec!["sequence_machine".into()],
+            gui_slot_count: 4,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
+        assert!(java.contains("for (int step = 0; step < 9; step++) {\\n                consume[sequence[step]]++;"));
+        assert!(java.contains("!ItemStack.isSameItem(output, new ItemStack(resultItem))"));
+        assert!(java.contains("output.getCount() + recipe.resultCount() > output.getMaxStackSize()"));
+        assert!(java.contains("else output.grow(recipe.resultCount())"));
     }
 
     #[test]
