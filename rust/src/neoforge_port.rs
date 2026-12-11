@@ -9620,8 +9620,12 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     @Override
     public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {{
         super.readAdditionalSaveData(tag);
-        this.legacyDamageDivisor = Math.max(0, tag.getInt("ModPortLegacyDamageDivisor"));
-        this.legacyExplosionPower = Math.max(0, tag.getInt("ModPortLegacyExplosionPower"));
+        if (tag.contains("ModPortLegacyDamageDivisor")) {{
+            this.legacyDamageDivisor = Math.max(0, tag.getInt("ModPortLegacyDamageDivisor"));
+        }}
+        if (tag.contains("ModPortLegacyExplosionPower")) {{
+            this.legacyExplosionPower = Math.max(0, tag.getInt("ModPortLegacyExplosionPower"));
+        }}
     }}
 "#)
     } else {
