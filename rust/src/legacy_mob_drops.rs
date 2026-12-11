@@ -44,6 +44,14 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
         .replace("this.func_70631_g_()", "this.isBaby()");
     if tameable { text = text.replace("this.func_70909_n()", "this.isTame()"); }
     text = text.replace("OreSpawnMain.OreSpawnRand", "this.getRandom()");
+    // BandP: its stolen-item inventory is not ported; the default variant (getWhat() == 0) is assumed.
+    while let Some(pos) = text.find("this.MymainInventory.length") {
+        let for_start = text[..pos].rfind("for(")?;
+        let open = text[pos..].find('{').map(|i| pos + i)?;
+        let close = matching_close(&text, open, '{', '}')?;
+        text.replace_range(for_start..=close, "");
+    }
+    text = text.replace("this.getWhat() == 0", "true");
     // Particle effects have no drop meaning.
     while let Some(pos) = text.find("this.field_70170_p.func_72869_a(") {
         let open = pos + "this.field_70170_p.func_72869_a".len();
