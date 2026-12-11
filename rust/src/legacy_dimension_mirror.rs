@@ -492,6 +492,10 @@ public final class LegacyDimensionMirrorHandler {{
         LevelChunk target = level.getChunk(pos.x, pos.z);
         Map<String, Block> targetBlocks = resolveTargets(spec);
         Map<Block, SourceRule> sourceRules = new IdentityHashMap<>();
+        // Most source chunks contain long runs of identical block states. Cache
+        // their deterministic target state once, while keeping per-position ore
+        // rolls outside the cache so the original distribution stays unchanged.
+        Map<BlockState, BlockState> baseConversions = new HashMap<>();
         RandomSource random = RandomSource.create(level.getSeed()
             ^ ((long) pos.x * 341873128712L) ^ ((long) pos.z * 132897987541L));
         BlockPos.MutableBlockPos sourcePos = new BlockPos.MutableBlockPos();
@@ -517,7 +521,7 @@ public final class LegacyDimensionMirrorHandler {{
                         targetPos.set(worldX, y, worldZ);
                         BlockState original = source.getBlockState(sourcePos);
                         if (original.isAir()) continue;
-                        BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules);
+                        BlockState converted = convert(original, y, random, spec, targetBlocks, sourceRules, baseConversions);
                         if (!converted.isAir()) target.setBlockState(targetPos, converted, false);
                     }}
                 }}
@@ -553,10 +557,35 @@ public final class LegacyDimensionMirrorHandler {{
 
     private static BlockState convert(
             BlockState state, int y, RandomSource random, MirrorSpec spec,
-            Map<String, Block> targetBlocks, Map<Block, SourceRule> sourceRules
+            Map<String, Block> targetBlocks, Map<Block, SourceRule> sourceRules,
+            Map<BlockState, BlockState> baseConversions
     ) {{
         SourceRule rule = sourceRules.computeIfAbsent(state.getBlock(), LegacyDimensionMirrorHandler::sourceRule);
+        boolean genericSolid = state.isSolid()
+            && !spec.preserveSourceBlocks().contains(rule.fullId())
+            && !rule.leaves() && !rule.logs() && !rule.planks() && !rule.ice()
+            && !rule.grass() && !rule.dirt() && !rule.brick() && !rule.obsidian()
+            && !rule.bedrock();
 
+        // Cache only the deterministic mapping. The height- and position-based
+        // bedrock/ore rolls below still run for every block, preserving worldgen.
+        BlockState base = baseConversions.computeIfAbsent(
+            state, original -> convertBase(original, rule, spec, targetBlocks));
+
+        if (state.isSolid() && rule.bedrock()) {{
+            if (y < 15 && random.nextInt(20) == 0) return target(targetBlocks, "multiversite_murk").defaultBlockState();
+            return target(targetBlocks, "murkcore").defaultBlockState();
+        }}
+        if (genericSolid) {{
+            if (y < 25 && random.nextInt(100) == 0) return target(targetBlocks, "darksteel_ore").defaultBlockState();
+            if (y < 65 && random.nextInt(150) == 0) return target(targetBlocks, "atomite_ore").defaultBlockState();
+        }}
+        return base;
+    }}
+
+    private static BlockState convertBase(
+            BlockState state, SourceRule rule, MirrorSpec spec, Map<String, Block> targetBlocks
+    ) {{
         // The legacy handler treated non-full blocks separately: preserve fluids,
         // keep only its special stairs/slabs/glass/flower cases, and otherwise air them.
         if (!state.isSolid()) {{
@@ -585,12 +614,7 @@ public final class LegacyDimensionMirrorHandler {{
         if (rule.dirt()) return mapped(state, target(targetBlocks, "murkdirt"));
         if (rule.brick()) return mapped(state, target(targetBlocks, "murkbricks"));
         if (rule.obsidian()) return mapped(state, target(targetBlocks, "igneous_murkstone"));
-        if (rule.bedrock()) {{
-            if (y < 15 && random.nextInt(20) == 0) return target(targetBlocks, "multiversite_murk").defaultBlockState();
-            return target(targetBlocks, "murkcore").defaultBlockState();
-        }}
-        if (y < 25 && random.nextInt(100) == 0) return target(targetBlocks, "darksteel_ore").defaultBlockState();
-        if (y < 65 && random.nextInt(150) == 0) return target(targetBlocks, "atomite_ore").defaultBlockState();
+        if (rule.bedrock()) return target(targetBlocks, "murkcore").defaultBlockState();
         return mapped(state, target(targetBlocks, "murkstone"));
     }}
 
@@ -745,6 +769,9 @@ mod tests {
         assert!(source.contains("level.getServer().execute(() ->"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
+        assert!(source.contains("Map<BlockState, BlockState> baseConversions = new HashMap<>()"));
+        assert!(source.contains("baseConversions.computeIfAbsent"));
+        assert!(source.contains("boolean genericSolid"));
         assert!(source.contains("if (original.isAir()) continue"));
         assert!(source.contains("section.hasOnlyAir()"));
         assert!(source.contains("chunk.getMinBuildHeight() >> 4"));
