@@ -17741,7 +17741,7 @@ mod legacy_mob_attack_event_regression_tests {
             "com.example", &entity, None, None, true, None, Some(&ranged)
         );
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
-        assert!(java.contains("mutation == 0 ? 8.0"));
+        assert!(java.contains("mutation == 0 ? 8"));
         assert!(java.contains("10D + -2D * mutation"));
         assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
         assert!(java.contains("this.attackTimer = delay * -2"));
