@@ -300,6 +300,7 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [x] Compiled-only nine-step sequence recognition now identifies the nine-input/last-entry bytecode pattern, requires the matching three-input selection GUI, consumes all nine selections, and permits compatible output stacking.
 - [ ] Audit every recovered LIS machine recipe in port-analysis.json; add dedicated adapters for declarations still marked runtime_supported: false rather than silently treating them as ordinary crafting recipes.
 - [ ] Verify each machine in a generated NeoForge world: recipe matching, ingredient consumption, fuel/progress, output stacking, GUI buttons, save/reload, and multiplayer synchronization.
+- Audit inventory and source evidence: [LIS machine recipe parity](rust/docs/LIS_MACHINE_RECIPE_PARITY.md) (31 recipes across six machine types; generated-world verification remains pending).
 
 ### Blocks, fluids, and rendering
 
