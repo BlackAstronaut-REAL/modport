@@ -617,7 +617,8 @@ fn projectile_zero_gravity(source_text: &str) -> bool {
     let Some(method) = crate::regex_cache::cached_regex(
         r"(?is)\b(?:func_70185_h|getGravityVelocity|getDefaultGravity)\s*\(\s*\)"
     ).ok().and_then(|regex| regex.find(&source)) else { return false; };
-    let Some(open) = method.end().checked_sub(1) else { return false; };
+    let Some(open) = source[method.start()..method.end()].rfind('(')
+        .map(|offset| method.start() + offset) else { return false; };
     let Ok((_, signature_end)) = crate::source::java::extract_balanced(&source, open, '(', ')')
         else { return false; };
     let Some(body_open) = source[signature_end..].find('{').map(|offset| signature_end + offset)

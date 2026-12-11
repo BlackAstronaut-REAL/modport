@@ -1101,7 +1101,7 @@ mod tests {
         assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
         assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
         assert_eq!(plan.cooldown_ticks, 10);
-        let generated = generate_held_item_events_java("com.example", &[plan], &[]);
+        let generated = generate_held_item_java("com.example", "HeldItemRayOfSelection", &plan, &[]);
         assert!(generated.contains("ModEntities.SND_LASER_WEAPON_4.get()"));
         assert!(generated.contains("SoundSource.PLAYERS, 1F, 1F"));
     }
@@ -1179,7 +1179,8 @@ mod tests {
             "com.example", "HeldItemCloakingDevice", &held_state_only, &lore
         );
         assert!(fallback.contains("if (loreState.getBoolean(\"Cloaking\"))"));
-        assert!(!fallback.contains("tooltip.add(Component.literal(\"Cloaking: Active\"))"));
+        assert_eq!(fallback.matches("tooltip.add(Component.literal(\"Cloaking: Active\"))").count(), 1);
+        assert_eq!(fallback.matches("tooltip.add(Component.literal(\"Cloaking: Inactive\"))").count(), 1);
         assert_eq!(dynamic_lore_state_pair(&[
             "Cloaking: Inactive".to_owned(),
             "Cloaking device".to_owned(),

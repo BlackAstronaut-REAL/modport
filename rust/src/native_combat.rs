@@ -12468,7 +12468,8 @@ mod tests {
         assert!(java.contains("player.getOffhandItem()"));
         assert!(java.contains("selected.getHealth() >= selected.getMaxHealth() *"));
         assert!(java.contains("player.teleportTo(selected.getX(), selected.getY(), selected.getZ())"));
-        assert!(java.contains("CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * 2.0F)"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(player, selected, selected.getHealth() * rule.currentHealthMultiplier())"));
+        assert!(java.contains("2.0F"));
         assert!(java.contains("player.setHealth(player.getMaxHealth())"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"execute_effect\")"));
         assert!(java.contains("SoundSource.PLAYERS"));
@@ -12568,6 +12569,8 @@ mod hotbar_death_save_regression_tests {
                             if (!this.showDurabilityBar(stack)) {
                                 stack.getTagCompound().func_74772_a("lastUse", System.currentTimeMillis());
                                 if (!player.world.isRemote) {
+                                    player.world.func_184133_a((EntityPlayer)null, player.func_180425_c(),
+                                        SoundInit.MAGIC_WEAPON_14, SoundCategory.MASTER, 1.0F, 1.0F);
                                     player.func_70691_i(player.func_110138_aP());
                                     float cappedDamage = Math.min(damageDealt, player.func_110138_aP());
                                     int stacksToAdd = MathHelper.floor(
@@ -12593,6 +12596,8 @@ mod hotbar_death_save_regression_tests {
                             if (!this.showDurabilityBar(stack)) {
                                 stack.getTagCompound().func_74772_a("lastUse", System.currentTimeMillis());
                                 if (!player.world.isRemote) {
+                                    player.world.func_184133_a((EntityPlayer)null, player.func_180425_c(),
+                                        SoundInit.MAGIC_WEAPON_14, SoundCategory.MASTER, 1.0F, 1.0F);
                                     player.func_70691_i(player.func_110138_aP());
                                     player.addPotionEffect(new PotionEffect(PotionInit.RACING_HEART, 400));
                                 }
@@ -12742,7 +12747,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_7\")"));
         assert!(java.contains("rule.purpleSound()"));
         assert!(java.contains("rule.redSound()"));
-        assert!(java.contains("rule.soundPitchBase() + player.getRandom().nextFloat()"));
+        assert!(java.contains("rule.soundPitchBase()"));
+        assert!(java.contains("player.getRandom().nextFloat() * rule.soundPitchRandomRange()"));
         assert!(java.contains("LegacyParticleRegistry.QUANTUM_MARK.get()"));
         assert!(java.contains("rule.particleSpreadX(), rule.particleSpreadY()"));
         assert!(java.contains("candidate.getY() + candidate.getBbHeight() / 2.0D"));

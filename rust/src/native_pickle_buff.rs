@@ -86,6 +86,23 @@ fn float_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction)
         _ => None,
     }
 }
+fn float_argument_constant(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    index: usize,
+) -> Option<f32> {
+    let instruction = instructions.get(index)?;
+    if let Some(value) = float_constant(class, instruction) { return Some(value); }
+    // javac may widen an integer literal for a float parameter using iconst + i2f.
+    if instruction.opcode == 0x86 {
+        return index.checked_sub(1)
+            .and_then(|previous| instructions.get(previous))
+            .and_then(|previous| integer_constant(class, previous))
+            .map(|value| value as f32);
+    }
+    None
+}
+
 
 fn loaded_class_name(class: &ClassFile, instructions: &[crate::bytecode::Instruction]) -> Option<String> {
     instructions.iter().rev().take(8).find_map(|instruction| {
@@ -201,8 +218,8 @@ fn sound_profile(
     let random_index = instructions[..call_index].iter().rposition(|instruction| {
         member_reference(class, instruction).is_some_and(|(_, name, _)| name == "nextFloat")
     });
-    let constants = instructions[..call_index].iter().enumerate().filter_map(|(index, instruction)| {
-        float_constant(class, instruction).map(|value| (index, value))
+    let constants = instructions[..call_index].iter().enumerate().filter_map(|(index, _)| {
+        float_argument_constant(class, &instructions, index).map(|value| (index, value))
     }).collect::<Vec<_>>();
     let (volume, pitch) = if let Some(random_index) = random_index {
         let pitch = constants.iter().rev().find(|(index, _)| *index < random_index);

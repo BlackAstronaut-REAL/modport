@@ -99,6 +99,24 @@ fn float_constant(
     };
     value.is_finite().then_some(value)
 }
+fn numeric_argument_constant(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    index: usize,
+) -> Option<f64> {
+    let instruction = instructions.get(index)?;
+    if let Some(value) = double_constant(class, instruction) { return Some(value); }
+    if let Some(value) = float_constant(class, instruction) { return Some(value as f64); }
+    if let Some(value) = integer_constant(class, instruction) { return Some(value as f64); }
+    match instruction.opcode {
+        0x87 => index.checked_sub(1).and_then(|previous| instructions.get(previous))
+            .and_then(|previous| integer_constant(class, previous)).map(|value| value as f64),
+        0x8d => index.checked_sub(1).and_then(|previous| instructions.get(previous))
+            .and_then(|previous| float_constant(class, previous)).map(|value| value as f64),
+        _ => None,
+    }
+}
+
 
 fn string_constant(
     class: &ClassFile,
@@ -272,8 +290,8 @@ fn trace_target_class(
         })
     })?;
     let range = instructions[..trace_index].iter().rev().take(8)
-        .find_map(|instruction| integer_constant(class, instruction))
-        .filter(|value| (1..=200).contains(value))? as u32;
+        .filter_map(|instruction| integer_constant(class, instruction))
+        .find(|value| (1..=200).contains(value))? as u32;
     let entity_class = instructions.iter().skip(trace_index + 1).find_map(|instruction| {
         if instruction.opcode != 0xbb { return None; }
         let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
@@ -293,9 +311,11 @@ fn aura_radius(
         {
             continue;
         }
-        if let Some(value) = instructions[..index].iter().rev().take(5)
-            .find_map(|candidate| double_constant(class, candidate))
-            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0)
+        if let Some(value) = instructions[..index].iter().enumerate().rev().take(8)
+            .find_map(|(argument_index, _)| {
+                numeric_argument_constant(class, instructions, argument_index)
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0)
+            })
         {
             return Some(value);
         }
@@ -309,10 +329,10 @@ fn modulo_intervals(
 ) -> BTreeSet<u32> {
     instructions.iter().enumerate().filter_map(|(index, instruction)| {
         if instruction.opcode != 0x70 { return None; } // irem
-        instructions[..index].iter().rev().take(4)
-            .find_map(|candidate| integer_constant(class, candidate))
+        instructions[..index].iter().rev().take(8)
+            .filter_map(|candidate| integer_constant(class, candidate))
+            .find(|value| (1..=200).contains(value))
             .and_then(|value| u32::try_from(value).ok())
-            .filter(|value| (1..=200).contains(value))
     }).collect()
 }
 
