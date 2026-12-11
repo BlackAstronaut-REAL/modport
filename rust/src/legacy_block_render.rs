@@ -63,7 +63,7 @@ fn compiled_render_layer(index: &CompiledRegistryIndex, class_name: &str) -> Opt
                     *instruction.operands.first()?, *instruction.operands.get(1)?
                 ]);
                 if let Some((owner, field, _)) = current.member_reference(reference) {
-                    if simple(owner) == "BlockRenderLayer" {
+                    if simple(&owner) == "BlockRenderLayer" {
                         layers.insert(field.to_owned());
                     }
                 }
