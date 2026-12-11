@@ -463,7 +463,7 @@ pub fn generate_pickle_man_buff_java(
         let sweep_particles = rule.attack_particle_registry_name.as_deref()
             .is_some_and(|name| name.eq_ignore_ascii_case("sweep_attack"));
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, {}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name),
             java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
             rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
