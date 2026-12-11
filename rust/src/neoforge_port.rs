@@ -5520,6 +5520,12 @@ fn write_native_registries(
                         mutation_attack,
                         mob_interactions.supermutation_ai.iter()
                             .find(|behavior| behavior.entity_class == entity.class_name),
+                        mob_interactions.supermutation_ai.iter()
+                            .find(|behavior| behavior.entity_class == entity.class_name)
+                            .and_then(|behavior| behavior.ranged_projectile_class.as_deref())
+                            .and_then(|class_name| projectiles.iter().find(|projectile| {
+                                compact(&projectile.class_name) == compact(class_name)
+                            })),
                     )
                 )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
@@ -9973,7 +9979,7 @@ fn generate_entity_java(
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
-    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, None, None)
+    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, None, None, None)
 }
 
 fn generate_entity_java_with_mutation(
@@ -9984,6 +9990,7 @@ fn generate_entity_java_with_mutation(
     has_mutation_state: bool,
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
     supermutation_ai: Option<&crate::legacy_mob_interactions::LegacySupermutationAiBehavior>,
+    ranged_projectile: Option<&ProjectileRecord>,
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
         return generate_raw_cube_entity_java(package, entity, pickup);
@@ -10165,7 +10172,29 @@ fn generate_entity_java_with_mutation(
         }
     }
 
-    private void fireLegacyRangedProjectile(net.minecraft.world.entity.LivingEntity target) {
+"#.to_owned()
+    } else {
+        String::new()
+    };
+    let ranged_attack_projectile_method = if ranged_delay.is_some() {
+        let spawn_expression = ranged_projectile
+            .filter(|projectile| projectile.is_fireball)
+            .map(|projectile| {
+                let generated_class = generated_projectile_class(projectile);
+                let field = projectile_entity_field(projectile);
+                let power = supermutation_ai
+                    .and_then(|behavior| behavior.ranged_projectile_explosion_power)
+                    .unwrap_or(4);
+                format!(
+                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power});\\n"
+                )
+            })
+            .unwrap_or_else(|| {
+                "        net.minecraft.world.entity.projectile.LargeFireball projectile = new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);\\n".to_owned()
+            });
+        format!(
+            r#"
+    private void fireLegacyRangedProjectile(net.minecraft.world.entity.LivingEntity target) {{
         if (this.level().isClientSide()) return;
         net.minecraft.world.phys.Vec3 look = this.getLookAngle();
         double spawnX = this.getX() + look.x * 4.0D;
@@ -10176,12 +10205,12 @@ fn generate_entity_java_with_mutation(
             target.getY() + target.getBbHeight() / 2.0D - spawnY,
             target.getZ() - spawnZ
         );
-        net.minecraft.world.entity.projectile.LargeFireball projectile =
-            new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);
-        projectile.setPos(spawnX, spawnY, spawnZ);
+{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
         this.level().addFreshEntity(projectile);
-    }
-"#.to_owned()
+    }}
+"#,
+            spawn_expression = spawn_expression
+        )
     } else {
         String::new()
     };
@@ -10458,7 +10487,7 @@ public final class {class_name} extends {base_class} {{
         super(entityType, level);
 {movement_ctor}{ghost_constructor}{pathfinding_malus}    }}
 {movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
-{deviant_interaction}
+{deviant_interaction}{ranged_attack_projectile_method}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
@@ -17670,6 +17699,8 @@ mod legacy_mob_attack_event_regression_tests {
                 ranged_attack_delay_base: None,
                 ranged_attack_delay_per_mutation: None,
                 ranged_attack_delay_default: None,
+                ranged_projectile_class: None,
+                ranged_projectile_explosion_power: None,
             }],
             ..Default::default()
         };
@@ -17756,17 +17787,34 @@ mod legacy_mob_attack_event_regression_tests {
             ranged_attack_delay_base: Some(10.0),
             ranged_attack_delay_per_mutation: Some(-2.0),
             ranged_attack_delay_default: Some(8.0),
+            ranged_projectile_class: Some("EntityDeviantFireball".into()),
+            ranged_projectile_explosion_power: Some(4),
         };
 
+        let projectile = ProjectileRecord {
+            id: "deviant_fireball".into(),
+            class_name: "EntityDeviantFireball".into(),
+            source_path: "EntityDeviantFireball.java".into(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: true,
+            impact: None,
+        };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, None, Some(&ranged)
+            "com.example", &entity, None, None, true, None, Some(&ranged), Some(&projectile)
         );
+        let projectile_java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
         assert!(java.contains("mutation == 0 ? 8"));
         assert!(java.contains("10D + -2D * mutation"));
         assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
         assert!(java.contains("this.attackTimer = delay * -2"));
-        assert!(java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
+        assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get()"));
+        assert!(!java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
+        assert!(projectile_java.contains("extends LargeFireball"));
+        assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
         assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
         assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
     }
