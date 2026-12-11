@@ -9557,9 +9557,21 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         super(entityType, level);
     }}
 
+    private final int legacyDamageDivisor;
+
     public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
             LivingEntity shooter, Vec3 movement, int explosionPower) {{
+        this(entityType, level, shooter, movement, explosionPower, 0);
+    }}
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
+            LivingEntity shooter, Vec3 movement, int explosionPower, int legacyDamageDivisor) {{
         super(level, shooter, movement, explosionPower);
+        this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor);
+    }}
+
+    public int getLegacyDamageDivisor() {{
+        return this.legacyDamageDivisor;
     }}
 "#)
     } else {
@@ -10184,8 +10196,11 @@ fn generate_entity_java_with_mutation(
                 let power = supermutation_ai
                     .and_then(|behavior| behavior.ranged_projectile_explosion_power)
                     .unwrap_or(4);
+                let divisor = supermutation_ai
+                    .and_then(|behavior| behavior.ranged_projectile_damage_divisor)
+                    .unwrap_or(0);
                 format!(
-                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power});\n"
+                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power}, {divisor});\n"
                 )
             })
             .unwrap_or_else(|| {
@@ -17712,6 +17727,7 @@ mod legacy_mob_attack_event_regression_tests {
                 ranged_attack_delay_default: None,
                 ranged_projectile_class: None,
                 ranged_projectile_explosion_power: None,
+                ranged_projectile_damage_divisor: None,
             }],
             ..Default::default()
         };
@@ -17800,6 +17816,7 @@ mod legacy_mob_attack_event_regression_tests {
             ranged_attack_delay_default: Some(8.0),
             ranged_projectile_class: Some("EntityDeviantFireball".into()),
             ranged_projectile_explosion_power: Some(4),
+            ranged_projectile_damage_divisor: Some(8),
         };
 
         let projectile = ProjectileRecord {
@@ -17822,10 +17839,12 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("10D + -2D * mutation"));
         assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
         assert!(java.contains("this.attackTimer = delay * -2"));
-        assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get()"));
+        assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get(), this.level(), this, direction, 4, 8)"));
         assert!(!java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
         assert!(projectile_java.contains("extends LargeFireball"));
         assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
+        assert!(projectile_java.contains("this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor)"));
+        assert!(projectile_java.contains("getLegacyDamageDivisor()"));
         assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
         assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
     }
