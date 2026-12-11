@@ -10329,7 +10329,7 @@ fn generate_entity_java_with_mutation(
         } else {
             format!(
                 "// Recovered source projectile factory arguments: {}\n",
-                factory_arguments.join(", ").replace("*/", "* /").replace(['\r', '\n'], " ")
+                factory_arguments.join(", ").replace("*/", "* /").replace('\r', " ").replace('\n', " ")
             )
         };
         let spawn_expression = ranged_projectile
@@ -17995,7 +17995,7 @@ mod legacy_mob_attack_event_regression_tests {
             impact: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, None, Some(&ranged), Some(&projectile)
+            "com.example", &entity, None, None, true, false, None, Some(&ranged), Some(&projectile)
         );
         let projectile_java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
