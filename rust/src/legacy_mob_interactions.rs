@@ -74,6 +74,8 @@ pub struct LegacySupermutationAiBehavior {
     pub movement_speed_per_mutation: Option<f64>,
     pub ranged_attack_delay_base: Option<f64>,
     pub ranged_attack_delay_per_mutation: Option<f64>,
+    #[serde(default)]
+    pub ranged_attack_delay_default: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -274,6 +276,29 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     (base.is_finite() && scale.is_finite()).then_some((base, scale))
 }
 
+fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
+    let constructor = Regex::new(
+        r"(?is)\\bnew\\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?EntityAIFloatAttack\\s*\\("
+    ).ok()?;
+    for body in method_bodies(source, "createShootAI") {
+        let Some(call) = constructor.find(&body) else { continue };
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let delay = match arguments.len() {
+            0..=3 => "20",
+            4 => arguments.get(3)?.trim(),
+            _ => arguments.get(2)?.trim(),
+        };
+        let value = delay.trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+            .trim().parse::<f64>().ok()?;
+        if value.is_finite() && (1.0..=1200.0).contains(&value) {
+            return Some(value);
+        }
+    }
+    None
+}
+
 fn supermutation_ai_behavior(
     entity_class: &str,
     source: &str,
@@ -298,6 +323,7 @@ fn supermutation_ai_behavior(
         movement_speed_per_mutation: movement_speed.map(|value| value.1),
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+        ranged_attack_delay_default: attack_delay.and_then(|_| legacy_float_attack_delay_default(source)),
     })
 }
 
@@ -584,6 +610,7 @@ fn compiled_supermutation_ai_behavior(
         movement_speed_per_mutation: movement_speed.map(|value| value.1),
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+        ranged_attack_delay_default: None,
     })
 }
 
@@ -917,7 +944,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             if let Some(behavior) = source_behavior.or(compiled_behavior) {
                 if behavior.ranged_attack_delay_base.is_some() {
                     report.warnings.push(format!(
-                        "{} changes a legacy floating-projectile attack delay during supermutation; the mutation level is preserved, but that custom goal delay has no equivalent mutable NeoForge adapter yet.",
+                        "{} has a mutation-scaled floating-projectile delay; a mutable NeoForge goal adapter will preserve the recovered tick cadence, while source-specific projectile effects remain subject to separate recovery.",
                         class_name
                     ));
                 }
@@ -1139,6 +1166,11 @@ mod tests {
         "#).unwrap();
         fs::write(temp.path().join("EntityDeviantGhast.java"), r#"
             class EntityDeviantGhast extends EntityDeviantMob {
+                protected EntityAIFloatAttack createShootAI() {
+                    return new EntityAIFloatAttack(this,
+                        (world, parent, x, y, z, strength) -> new EntityDeviantFireball(world, parent, x, y, z, 8, 4.0F),
+                        SoundEvents.GHAST_SHOOT, 8);
+                }
                 public void updateSupermutationAI() {
                     ((EntityAIFloatAttack) ai).updateDelay(10 - 2 * this.getMutation());
                 }
@@ -1166,7 +1198,8 @@ mod tests {
         let ghast = report.supermutation_ai.iter().find(|entry| entry.entity_class == "EntityDeviantGhast").unwrap();
         assert_eq!(ghast.ranged_attack_delay_base, Some(10.0));
         assert_eq!(ghast.ranged_attack_delay_per_mutation, Some(-2.0));
-        assert!(report.warnings.iter().any(|warning| warning.contains("EntityDeviantGhast")));
+        assert_eq!(ghast.ranged_attack_delay_default, Some(8.0));
+        assert!(report.warnings.iter().any(|warning| warning.contains("mutable NeoForge goal adapter")));
     }
 
     #[test]
