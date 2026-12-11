@@ -394,6 +394,17 @@ struct ProjectileReturnProfile {
 }
 
 #[derive(Debug, Clone)]
+struct ProjectileSplitProfile {
+    delay_ticks: u32,
+    child_count: u32,
+    child_velocity: f32,
+    child_inaccuracy: f32,
+    sound_id: Option<String>,
+    sound_volume: f32,
+    sound_pitch: f32,
+}
+
+#[derive(Debug, Clone)]
 struct ProjectileImpactProfile {
     area_radius: Option<f32>,
     rules: Vec<ProjectileImpactRule>,
@@ -404,6 +415,7 @@ struct ProjectileImpactProfile {
     excluded_entity_class: Option<String>,
     selection_patterns: Vec<String>,
     zero_gravity: bool,
+    split_behavior: Option<ProjectileSplitProfile>,
 }
 
 #[derive(Debug, Clone)]
@@ -479,6 +491,80 @@ fn projectile_return_profile(source_text: &str) -> Option<ProjectileReturnProfil
     Some(ProjectileReturnProfile {
         item_lock_tag: lock_tag, return_distance, initial_speed, maximum_speed,
         speed_increment, flight_timeout_ticks, essence_tag,
+    })
+}
+
+/// Recover delayed splitting from the projectile's own tick method. This is
+/// source-pattern driven: a disabled flag is armed by a launcher, then a timer
+/// spawns same-class children with inherited ownership and recovered heading.
+fn source_projectile_split_profile(source_text: &str) -> Option<ProjectileSplitProfile> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let tick_pattern = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\([^)]*\)\s*\{"
+    ).ok()?;
+    let tick = tick_pattern.find(&source)?;
+    let open = tick.end().checked_sub(1)?;
+    let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
+
+    let flag = crate::regex_cache::cached_regex(
+        r"(?is)\bboolean\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*false\b"
+    ).ok()?.captures(&source)?.get(1)?.as_str().to_owned();
+    if !body.contains(&flag) { return None; }
+
+    let class_name = crate::regex_cache::cached_regex(
+        r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&source)?.get(1)?.as_str().to_owned();
+    let delay_ticks = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:field_70173_aa|ticksExisted|tickCount)\s*>=\s*(\d+)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    if !(1..=1200).contains(&delay_ticks) { return None; }
+
+    let child_count = crate::regex_cache::cached_regex(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    if !(1..=256).contains(&child_count) { return None; }
+
+    let child_constructor = format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(&class_name));
+    if !crate::regex_cache::cached_regex(&child_constructor).ok()?.is_match(&body)
+        || (!body.contains("setThrower") && !body.contains("setOwner"))
+        || (!body.contains("func_70186_c") && !body.contains("setThrowableHeading") && !body.contains(".shoot("))
+    {
+        return None;
+    }
+
+    let heading = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70186_c|setThrowableHeading|shoot)\s*\("
+    ).ok()?.find(&body)?;
+    let open = heading.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    let child_velocity = arguments.get(3).and_then(|value| parse_projectile_number(value))
+        .filter(|value| (0.05..=16.0).contains(value))?;
+    let child_inaccuracy = arguments.get(4).and_then(|value| parse_projectile_number(value))
+        .filter(|value| *value <= 64.0)?;
+
+    let sound_id = crate::regex_cache::cached_regex(
+        r"(?is)\bSoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body).and_then(|capture| capture.get(1))
+        .and_then(|capture| entity_sound_id(capture.as_str()));
+    let sound_call = crate::regex_cache::cached_regex(
+        r"(?is)(?:func_184185_a|playSound)\s*\("
+    ).ok()?.find(&body);
+    let (sound_volume, sound_pitch) = if let Some(call) = sound_call {
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        (
+            arguments.get(1).and_then(|value| parse_projectile_number(value)).unwrap_or(1.0),
+            arguments.get(2).and_then(|value| parse_projectile_number(value)).unwrap_or(1.0),
+        )
+    } else {
+        (1.0, 1.0)
+    };
+
+    Some(ProjectileSplitProfile {
+        delay_ticks, child_count, child_velocity, child_inaccuracy,
+        sound_id, sound_volume, sound_pitch,
     })
 }
 
@@ -1041,6 +1127,7 @@ fn projectile_impact_profile_with_effects(
         excluded_entity_class,
         selection_patterns,
         zero_gravity,
+        split_behavior: source_projectile_split_profile(&source),
     })
 }
 
@@ -8332,6 +8419,57 @@ fn compiled_projectile_form_impact_rules(
     (!rules.is_empty()).then_some(rules)
 }
 
+fn compiled_projectile_split_profile(
+    class: &crate::bytecode::ClassFile,
+) -> Option<ProjectileSplitProfile> {
+    let split_field = class.fields.iter().any(|field| {
+        field.descriptor == "Z" && field.name.to_ascii_lowercase().contains("split")
+    });
+    if !split_field || !class.methods.iter().any(|method| method.name == "setSplitting") {
+        return None;
+    }
+    let tick = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70071_h_" | "tick")
+    })?;
+    let code = tick.code.as_ref()?;
+    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
+    let refs = instructions.iter()
+        .filter_map(|instruction| compiled_instruction_member(class, instruction))
+        .collect::<Vec<_>>();
+    if !refs.iter().any(|(_, name, _)| matches!(name.as_str(), "setThrower" | "setOwner"))
+        || !refs.iter().any(|(_, name, _)| matches!(name.as_str(), "func_70186_c" | "setThrowableHeading" | "shoot"))
+        || !refs.iter().any(|(_, name, _)| matches!(name.as_str(), "func_72838_d" | "addFreshEntity" | "spawnEntity"))
+    {
+        return None;
+    }
+
+    let integers = instructions.iter()
+        .filter_map(|instruction| projectile_instruction_integer(class, instruction))
+        .collect::<Vec<_>>();
+    let delay_ticks = *integers.iter().find(|value| (1..=1200).contains(value))?;
+    let child_count = *integers.iter().find(|value| (1..=256).contains(value) && **value != delay_ticks)?;
+    let numbers = instructions.iter()
+        .filter_map(|instruction| compiled_instruction_number(class, instruction))
+        .collect::<Vec<_>>();
+    let child_velocity = numbers.iter().copied()
+        .find(|value| (0.05..=16.0).contains(value))? as f32;
+    let child_inaccuracy = numbers.iter().copied()
+        .find(|value| (*value as f32) > child_velocity + 0.01 && *value <= 64.0)? as f32;
+    let sound_id = refs.iter()
+        .find(|(owner, _, _)| owner.ends_with("/SoundInit") || owner.ends_with(".SoundInit"))
+        .and_then(|(_, field, _)| entity_sound_id(field));
+
+    Some(ProjectileSplitProfile {
+        delay_ticks: delay_ticks as u32,
+        child_count: child_count as u32,
+        child_velocity,
+        child_inaccuracy,
+        sound_id,
+        sound_volume: 1.5,
+        sound_pitch: 1.0,
+    })
+}
+
 fn compiled_projectile_impact_profile(
     class: &crate::bytecode::ClassFile,
 ) -> Option<ProjectileImpactProfile> {
@@ -8357,6 +8495,7 @@ fn compiled_projectile_impact_profile(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: compiled_projectile_split_profile(class),
     });
     }
 
@@ -8389,6 +8528,7 @@ fn compiled_projectile_impact_profile(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: compiled_projectile_split_profile(class),
     })
 }
 
@@ -8546,6 +8686,7 @@ fn collect_native_projectiles(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: None,
     });
         }
         if let Some(return_profile) = return_behavior {
@@ -8559,6 +8700,7 @@ fn collect_native_projectiles(
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: None,
     });
             profile.return_behavior = Some(return_profile);
         }
@@ -16570,6 +16712,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: None,
     }),
         };
         let java = generate_projectile_java("com.example", &projectile);
@@ -16615,6 +16758,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        split_behavior: None,
     };
         let projectile = ProjectileRecord {
             id: "galaxy_knife".into(),
