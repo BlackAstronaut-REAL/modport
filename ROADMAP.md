@@ -322,7 +322,8 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 
 - [ ] **Weapon-specific abilities — in-game testing required.** Several abilities have been recovered and generated, and are believed to be partially ported, but they should not be marked complete until tested in-game. Check activation conditions, damage, cooldowns, effects, targets, and edge cases against the original behavior.
 - [x] **Supermutation movement scaling:** the recovered mutation-based movement speed now returns to its source baseline when mutation is cleared; the previous runtime left the accelerated speed in place at mutation level zero.
-- [ ] **Supermutation ranged attack delay:** source/compiled delay expressions are recovered, but the legacy floating-projectile attack goal still needs a behaviorally equivalent NeoForge runtime adapter.
+- [x] **Supermutation ranged attack cadence:** generated entities now use a mutable `LegacyMutableRangedAttackGoal` that evaluates the recovered delay from current mutation each tick and preserves the legacy range/line-of-sight gate and post-shot `-2 × delay` cooldown. Source `createShootAI` constructor delays are retained for the pre-supermutation state.
+- [ ] **Supermutation projectile parity:** the new goal currently fires a NeoForge `LargeFireball` fallback. Recover the original per-species projectile factory, hit damage/explosion behavior, and shot audio, then verify in-game; compiled-only inputs without a recovered constructor delay use the mutation expression's base as their initial delay.
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 
