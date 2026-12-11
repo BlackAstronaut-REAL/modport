@@ -74,8 +74,8 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
             let open = pos + (needle.len() - 1);
             let Some(close) = matching_close(&text, open, '{', '}') else { break };
             if text[open..close].contains("getCurrentEquippedItem") {
-                text.replace_range(pos..=close, "");
-                from = pos;
+                text.replace_range(pos..=close, "if (this.isTame()) { LegacyDrops.dropEquipment(this); }");
+                from = pos + 1;
             } else {
                 from = close;
             }
@@ -270,6 +270,17 @@ public final class LegacyDrops {{
     }}
 
     /** Drops {{@code count}} random entries of the item (or block) registry, one each. */
+    /** A tamed companion hands back everything it carries or wears. */
+    public static void dropEquipment(Mob mob) {{
+        for (net.minecraft.world.entity.EquipmentSlot slot : net.minecraft.world.entity.EquipmentSlot.values()) {{
+            ItemStack stack = mob.getItemBySlot(slot);
+            if (!stack.isEmpty()) {{
+                mob.spawnAtLocation(stack.copy());
+                mob.setItemSlot(slot, ItemStack.EMPTY);
+            }}
+        }}
+    }}
+
     public static void randomItems(Mob mob, int count, boolean blocks) {{
         List<Item> pool = new ArrayList<>();
         if (blocks) {{
