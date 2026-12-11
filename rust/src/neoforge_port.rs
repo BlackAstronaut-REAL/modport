@@ -427,6 +427,7 @@ struct ProjectileRecord {
     bound_items: Vec<String>,
     primary_bound_items: Vec<String>,
     is_arrow: bool,
+    is_fireball: bool,
     impact: Option<ProjectileImpactProfile>,
 }
 
@@ -3264,7 +3265,7 @@ if !legacy_potion_effects.is_empty() {
     }).collect();
     if !projectiles.is_empty() {
         warnings.push(format!(
-            "{} projectile class(es) were discovered; {} throwable-family projectile(s) now have native entity and launcher placeholders. Arrow, fireball, and specialized projectile families remain inventoried only.",
+            "{} projectile class(es) were discovered; {} arrow, throwable, and fireball projectile(s) now have native entity registrations, with linked launcher placeholders where a registered item was recovered.",
             projectiles.len(), native_projectile_records.len()
         ));
     }
@@ -8654,11 +8655,16 @@ fn collect_native_projectiles(
             "entityarrow", "abstractarrow", "arrowentity", "entitytippedarrow",
             "entityspectralarrow", "tippedarrow", "spectralarrow",
         ].iter().any(|token| superclass.contains(token));
+        let is_fireball = [
+            "entityfireball", "entitylargefireball", "abstracthurtingprojectile",
+            "largefireball", "fireball",
+        ].iter().any(|token| superclass.contains(token))
+            || projectile_class.contains("fireball");
         let is_throwable = [
             "entitythrowable", "entitybasethrowable", "throwableitemprojectile",
             "throwableprojectile", "entitysnowball", "entityegg", "entityenderpearl",
         ].iter().any(|token| superclass.contains(token));
-        if !is_arrow && !is_throwable {
+        if !is_arrow && !is_throwable && !is_fireball {
             continue;
         }
         let id = normalized_id(&source.registry_name);
@@ -8798,6 +8804,7 @@ fn collect_native_projectiles(
             bound_items,
             primary_bound_items,
             is_arrow,
+            is_fireball,
             impact,
         });
     }
@@ -9519,6 +9526,8 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     };
     let projectile_base_imports = if projectile.is_arrow {
         "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\n"
+    } else if projectile.is_fireball {
+        "import net.minecraft.world.entity.projectile.LargeFireball;\nimport net.minecraft.world.phys.Vec3;\nimport net.minecraft.world.item.Items;\n"
     } else {
         "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
     };
@@ -9535,6 +9544,17 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     @Override
     protected ItemStack getDefaultPickupItem() {{
         return new ItemStack(Items.ARROW);
+    }}
+"#)
+    } else if projectile.is_fireball {
+        format!(r#"public final class {class_name} extends LargeFireball {{
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
+            LivingEntity shooter, Vec3 movement, int explosionPower) {{
+        super(level, shooter, movement, explosionPower);
     }}
 "#)
     } else {
@@ -14222,6 +14242,7 @@ mod tests {
             bound_items: vec!["split_launcher".into()],
             primary_bound_items: vec!["split_launcher".into()],
             is_arrow: false,
+            is_fireball: false,
             impact: Some(ProjectileImpactProfile {
                 area_radius: None,
                 rules: Vec::new(),
@@ -17838,6 +17859,7 @@ mod native_projectile_visual_tests {
             bound_items: Vec::new(),
             primary_bound_items: Vec::new(),
             is_arrow,
+            is_fireball: false,
             impact: None,
         }
     }
