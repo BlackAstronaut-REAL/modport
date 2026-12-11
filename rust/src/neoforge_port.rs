@@ -2137,7 +2137,7 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let creative_tab_catalog = CreativeTabCatalog::load(roots);    let creative_tab_catalog = CreativeTabCatalog::load(roots);
+    let creative_tab_catalog = CreativeTabCatalog::load(roots);
     let creative_tab_assignments = native_creative_tab_assignments(
         &creative_tab_catalog,
         &item_records,
