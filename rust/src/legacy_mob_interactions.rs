@@ -282,7 +282,7 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
 
 fn legacy_float_attack_factory(source: &str) -> Option<(String, Option<i32>)> {
     let constructor = Regex::new(
-        r"(?is)\\bnew\\s+([A-Za-z_$][A-Za-z0-9_$.]*)\\s*\\("
+        r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).ok()?;
     for body in method_bodies(source, "createShootAI") {
         let Some(capture) = constructor.captures(&body) else { continue };
