@@ -8662,8 +8662,7 @@ fn collect_native_projectiles(
             "entityspectralarrow", "tippedarrow", "spectralarrow",
         ].iter().any(|token| superclass.contains(token));
         let is_fireball = [
-            "entityfireball", "entitylargefireball", "abstracthurtingprojectile",
-            "largefireball", "fireball",
+            "entityfireball", "entitylargefireball", "largefireball", "fireball",
         ].iter().any(|token| superclass.contains(token))
             || projectile_class.contains("fireball");
         let is_throwable = [
@@ -10186,11 +10185,11 @@ fn generate_entity_java_with_mutation(
                     .and_then(|behavior| behavior.ranged_projectile_explosion_power)
                     .unwrap_or(4);
                 format!(
-                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power});\\n"
+                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power});\n"
                 )
             })
             .unwrap_or_else(|| {
-                "        net.minecraft.world.entity.projectile.LargeFireball projectile = new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);\\n".to_owned()
+                "        net.minecraft.world.entity.projectile.LargeFireball projectile = new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);\n".to_owned()
             });
         format!(
             r#"
@@ -17756,7 +17755,7 @@ mod legacy_mob_attack_event_regression_tests {
             deals_true_damage: true,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, Some(&attack), None
+            "com.example", &entity, None, None, true, Some(&attack), None, None
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
