@@ -532,7 +532,121 @@ fn projectile_zero_gravity(source_text: &str) -> bool {
         .ok().is_some_and(|regex| regex.is_match(&body))
 }
 
-fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
+fn source_projectile_trail_profile(source_text: &str) -> Option<(String, u32)> {
+    if source_text.trim().is_empty() {
+        return None;
+    }
+    let source = crate::source::java::strip_java_comments(source_text);
+    let tick = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70071_h_|tick)\s*\("
+    ).ok()?.find(&source)?;
+    let signature_open = tick.end().checked_sub(1)?;
+    let (_, signature_end) = crate::source::java::extract_balanced(
+        &source, signature_open, '(', ')'
+    ).ok()?;
+    let body_open = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset)?;
+    let (body, _) = crate::source::java::extract_balanced(
+        &source, body_open, '{', '}'
+    ).ok()?;
+    if !body.contains("field_72995_K") && !body.contains("isClientSide") {
+        return None;
+    }
+    if !body.contains("field_70130_N") || !body.contains("field_70131_O") {
+        return None;
+    }
+    let particle = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:ParticleInit|ParticleTypes)\s*\.\s*([A-Z0-9_]+)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().to_ascii_lowercase();
+    if particle != "laser_fizzle" {
+        return None;
+    }
+    let spawn_call = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
+    ).ok()?.is_match(&body);
+    if !spawn_call {
+        return None;
+    }
+    let count = crate::regex_cache::cached_regex(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    (1..=32).contains(&count).then_some((particle, count))
+}
+
+fn projectile_instruction_integer(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<i32> {
+    match instruction.opcode {
+        0x02..=0x08 => Some(instruction.opcode as i32 - 3),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                crate::bytecode::ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_projectile_trail_profile(
+    class: &crate::bytecode::ClassFile,
+) -> Option<(String, u32)> {
+    let tick = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70071_h_" | "tick")
+    })?;
+    let instructions = crate::bytecode::decode_instructions(
+        &tick.code.as_ref()?.code
+    ).ok()?;
+    let particle = instructions.iter().find_map(|instruction| {
+        if instruction.opcode != 0xb2 || instruction.operands.len() < 2 {
+            return None;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let (owner, field, _) = class.member_reference(index)?;
+        (owner.ends_with("/ParticleInit") || owner.ends_with(".ParticleInit"))
+            .then_some(field.to_ascii_lowercase())
+    })?;
+    if particle != "laser_fizzle" {
+        return None;
+    }
+    let has_particle_spawn = instructions.iter().any(|instruction| {
+        if !(0xb6..=0xb9).contains(&instruction.opcode) || instruction.operands.len() < 2 {
+            return false;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(index).is_some_and(|(_, name, _)| name == "func_175688_a")
+    });
+    if !has_particle_spawn {
+        return None;
+    }
+    let has_client_guard = instructions.iter().any(|instruction| {
+        if !matches!(instruction.opcode, 0xb4 | 0xb2) || instruction.operands.len() < 2 {
+            return false;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(index).is_some_and(|(_, name, _)| {
+            name == "field_72995_K" || name == "isRemote"
+        })
+    });
+    if !has_client_guard {
+        return None;
+    }
+    let particles_per_tick = instructions.iter()
+        .filter_map(|instruction| projectile_instruction_integer(class, instruction))
+        .find(|value| *value == 4)? as u32;
+    Some((particle, particles_per_tick))
+}
+
+fn projectile_selection_type_tag(source_text: &str) -> Option<String> {fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source_text);
     crate::regex_cache::cached_regex(
         r#"(?is)\bsetSelectionType\s*\([^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
@@ -1989,7 +2103,41 @@ pub fn port_to_neoforge(
             // Only the empty critter cage is thrown; caged items release their mob when used on a block.
             .filter(|_| !(item.class_name == "CritterCage" && !item.id.ends_with("cageempty")));
     }
-    let creative_tab_catalog = CreativeTabCatalog::load(roots);
+    let projectile_trails = native_projectile_records.iter()
+        .filter_map(|projectile| {
+            let source = projectile_sources.iter().find(|source| {
+                normalized_id(&source.registry_name) == projectile.id
+            })?;
+            let profile = source_projectile_trail_profile(&source.source_text).or_else(|| {
+                let class_path = compiled_class_path(&graph.class_files, &source.class_name)?;
+                let bytes = fs::read(class_path).ok()?;
+                let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+                compiled_projectile_trail_profile(&class)
+            })?;
+            Some(crate::native_combat::NativeProjectileTrailRule {
+                projectile_registry_name: projectile.id.clone(),
+                particle_registry_name: profile.0,
+                particles_per_tick: profile.1,
+            })
+        })
+        .collect::<Vec<_>>();
+    if !projectile_trails.is_empty() {
+        if native_combat.is_none() {
+            native_combat = Some(crate::native_combat::NativeCombatPlan {
+                source_class: "ProjectileVisualAdapter".to_owned(),
+                ..Default::default()
+            });
+        }
+        if let Some(combat) = native_combat.as_mut() {
+            combat.projectile_trails = projectile_trails.clone();
+        }
+        warnings.push(format!(
+            "Recovered {} source-backed client-side projectile trail(s), including legacy particle identity and spawn cadence.",
+            projectile_trails.len()
+        ));
+    }
+
+    let creative_tab_catalog = CreativeTabCatalog::load(roots);    let creative_tab_catalog = CreativeTabCatalog::load(roots);
     let creative_tab_assignments = native_creative_tab_assignments(
         &creative_tab_catalog,
         &item_records,
@@ -5288,6 +5436,7 @@ fn write_native_registries(
             multi_life.is_some(),
             native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
             !held_items.is_empty() || !effect_ticks.is_empty(),
+            native_combat.is_some(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -10768,6 +10917,7 @@ fn generate_mod_entrypoint(
     has_multi_life: bool,
     has_damage_policy_bootstrap: bool,
     has_held_item_hooks: bool,
+    has_legacy_particles: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -10802,6 +10952,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_held_item_hooks {
         body.push_str(&format!("import {package}.item.LegacyHeldItemEvents;\n"));
+    }
+    if has_legacy_particles {
+        body.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -10839,6 +10992,9 @@ public final class NeoForgeMod {{
     if has_held_item_hooks {
         body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onPlayerTick);\n");
         body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onEntityTick);\n");
+    }
+    if has_legacy_particles {
+        body.push_str("        LegacyParticleRegistry.register(modEventBus);\\n");
     }
     body.push_str("    }\n}\n");
     body
@@ -17459,3 +17615,44 @@ mod legacy_item_override_predicate_tests {
 
 
 }
+
+#[cfg(test)]
+mod projectile_trail_tests {
+    use super::*;
+
+    #[test]
+    fn discovers_ray_of_selection_laser_fizzle_trail_from_source() {
+        let source = r#"
+            class EntitySelectionLaser extends EntityBaseThrowable {
+                @SideOnly(Side.CLIENT)
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (this.field_70170_p.field_72995_K) {
+                        for (int k = 0; k < 4; ++k) {
+                            this.field_70170_p.func_175688_a(ParticleInit.LASER_FIZZLE,
+                                this.field_70165_t, this.field_70163_u, this.field_70161_v,
+                                0.0D, -0.1D, 0.0D, new int[0]);
+                        }
+                    }
+                }
+            }
+        "#;
+        assert_eq!(
+            source_projectile_trail_profile(source),
+            Some(("laser_fizzle".to_owned(), 4))
+        );
+    }
+
+    #[test]
+    fn discovers_ray_of_selection_laser_fizzle_trail_from_compiled_fixture() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity/EntitySelectionLaser.class");
+        let bytes = fs::read(fixture).expect("compiled EntitySelectionLaser fixture");
+        let class = crate::bytecode::ClassFile::parse(&bytes).expect("parse EntitySelectionLaser");
+        assert_eq!(
+            compiled_projectile_trail_profile(&class),
+            Some(("laser_fizzle".to_owned(), 4))
+        );
+    }
+}
+

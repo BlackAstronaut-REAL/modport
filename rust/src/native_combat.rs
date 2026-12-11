@@ -46,6 +46,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub name_selection_items: Vec<NativeNameSelectionRule>,
     #[serde(default)]
+    pub projectile_trails: Vec<NativeProjectileTrailRule>,
+    #[serde(default)]
     pub phantom_blade_items: Vec<NativePhantomBladeRule>,
     #[serde(default)]
     pub mining_bonus_drops: Vec<NativeMiningBonusDropRule>,
@@ -201,6 +203,13 @@ pub struct NativeNameSelectionRule {
     pub group_patterns: Vec<String>,
     #[serde(default)]
     pub cycle_sound: Option<NativeSelectionSoundCue>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeProjectileTrailRule {
+    pub projectile_registry_name: String,
+    pub particle_registry_name: String,
+    pub particles_per_tick: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -6809,7 +6818,16 @@ public final class RightClickMaxHealth {{
 /// Hyper Knuckle right-click hook. The generated handler performs the teleport,
 /// true-damage execution, and full heal as one server-side action.
 
-pub fn generate_legacy_particle_registry_java(package: &str, mod_id: &str) -> String {
+pub fn generate_legacy_particle_registry_java(
+    package: &str, mod_id: &str, include_laser_fizzle: bool
+) -> String {
+    let laser_fizzle = if include_laser_fizzle {
+        r#"    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> LASER_FIZZLE =
+        PARTICLES.register("laser_fizzle", () -> new SimpleParticleType(true));
+"#
+    } else {
+        ""
+    };
     format!(r#"package {package}.combat;
 
 import net.minecraft.core.particles.ParticleType;
@@ -6827,14 +6845,14 @@ public final class LegacyParticleRegistry {{
         PARTICLES.register("claw_marks", () -> new SimpleParticleType(true));
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> QUANTUM_MARK =
         PARTICLES.register("quantum_mark", () -> new SimpleParticleType(true));
-
+{laser_fizzle}
     private LegacyParticleRegistry() {{}}
 
     public static void register(IEventBus modEventBus) {{
         PARTICLES.register(modEventBus);
     }}
 }}
-"#)
+"#, laser_fizzle = laser_fizzle)
 }
 
 pub fn generate_legacy_claw_marks_particle_java(package: &str) -> String {
@@ -6925,6 +6943,81 @@ pub fn generate_legacy_quantum_mark_particle_java(package: &str) -> String {
         .replace("LegacyClawMarksParticle", "LegacyQuantumMarkParticle")
         .replace("CLAW_MARKS", "QUANTUM_MARK")
         .replace("ClawMarks", "QuantumMark")
+}
+
+pub fn generate_legacy_laser_fizzle_particle_java(package: &str) -> String {
+    generate_legacy_claw_marks_particle_java(package)
+        .replace("LegacyClawMarksParticle", "LegacyLaserFizzleParticle")
+        .replace("CLAW_MARKS", "LASER_FIZZLE")
+        .replace("ClawMarks", "LaserFizzle")
+}
+
+pub fn generate_legacy_projectile_trails_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeProjectileTrailRule],
+) -> String {
+    let entries = rules.iter()
+        .filter(|rule| rule.particle_registry_name == "laser_fizzle")
+        .map(|rule| format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {})",
+            java_string_literal(mod_id),
+            java_string_literal(&rule.projectile_registry_name),
+            rule.particles_per_tick
+        ))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
+import {package}.NeoForgeMod;
+
+/** Replays source-backed legacy projectile particles on the client. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
+public final class LegacyProjectileTrails {{
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation projectile, int particlesPerTick) {{}}
+
+    private LegacyProjectileTrails() {{}}
+
+    @SubscribeEvent
+    public static void onEntityTick(EntityTickEvent.Post event) {{
+        Entity entity = event.getEntity();
+        if (!(entity.level() instanceof ClientLevel level)) return;
+        ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        if (entityId == null) return;
+        for (Rule rule : RULES) {{
+            if (!rule.projectile().equals(entityId)) continue;
+            RandomSource random = entity.getRandom();
+            for (int i = 0; i < rule.particlesPerTick(); i++) {{
+                level.addParticle(LegacyParticleRegistry.LASER_FIZZLE.get(),
+                    entity.getX() + (random.nextDouble() - 0.5D) * entity.getBbWidth(),
+                    entity.getY() + random.nextDouble() * entity.getBbHeight() - 0.25D,
+                    entity.getZ() + (random.nextDouble() - 0.5D) * entity.getBbWidth(),
+                    (random.nextDouble() - 0.5D) * 2.0D,
+                    -random.nextDouble(),
+                    (random.nextDouble() - 0.5D) * 2.0D);
+            }}
+            return;
+        }}
+    }}
+}}
+"#, entries = if entries.is_empty() {
+        "        // No supported projectile trail rules were recovered.".to_owned()
+    } else {
+        entries
+    })
 }
 
 pub fn generate_hyper_knuckle_execute_java(
@@ -8103,7 +8196,10 @@ pub fn write_native_combat(
     )?;
     fs::write(
         java_root.join("LegacyParticleRegistry.java"),
-        generate_legacy_particle_registry_java(package, mod_id),
+        generate_legacy_particle_registry_java(
+            package, mod_id,
+            plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle")
+        ),
     )?;
     fs::write(
         java_root.join("LegacyClawMarksParticle.java"),
@@ -8113,6 +8209,16 @@ pub fn write_native_combat(
         java_root.join("LegacyQuantumMarkParticle.java"),
         generate_legacy_quantum_mark_particle_java(package),
     )?;
+    if !plan.projectile_trails.is_empty() {
+        fs::write(
+            java_root.join("LegacyLaserFizzleParticle.java"),
+            generate_legacy_laser_fizzle_particle_java(package),
+        )?;
+        fs::write(
+            java_root.join("LegacyProjectileTrails.java"),
+            generate_legacy_projectile_trails_java(package, mod_id, &plan.projectile_trails),
+        )?;
+    }
     if plan.forbidden_blade_area_items.iter()
         .any(|rule| rule.particle_registry_name.as_deref() == Some("quantum_mark")) {
         let particle_dir = output_root.join("src/main/resources/assets")
@@ -8219,6 +8325,10 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.projectile_trails.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/LegacyLaserFizzleParticle.java", package.replace('.', "/")));
+        generated_java.push(format!("src/main/java/{}/combat/LegacyProjectileTrails.java", package.replace('.', "/")));
+    }
     if !plan.forbidden_blade_area_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/ForbiddenBladeAreaAbility.java", package.replace('.', "/")));
     }
@@ -8240,6 +8350,15 @@ pub fn write_native_combat(
     }
 
     let mut generated_resources = Vec::new();
+    if plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle") {
+        let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
+        fs::create_dir_all(&particle_dir)?;
+        fs::write(
+            particle_dir.join("laser_fizzle.json"),
+            format!(r#"{{"textures":["{mod_id}:laser_fizzle"]}}"#),
+        )?;
+        generated_resources.push(format!("assets/{mod_id}/particles/laser_fizzle.json"));
+    }
     let true_damage_enabled = true; // CombatDamage always exposes the fixed true-damage API.
     if true_damage_enabled {
         let damage_type = resources_root.join("data").join(mod_id).join("damage_type/true_damage.json");
@@ -12629,6 +12748,27 @@ mod hotbar_death_save_regression_tests {
         assert!((cycle_sound.volume - 1.5).abs() < 0.0001);
         assert!((cycle_sound.pitch_base - 0.9).abs() < 0.0001);
         assert!((cycle_sound.pitch_random_range - 0.2).abs() < 0.0001);
+    }
+
+    #[test]
+    fn generates_laser_fizzle_projectile_trail_runtime_and_provider() {
+        let rule = NativeProjectileTrailRule {
+            projectile_registry_name: "selection_laser".into(),
+            particle_registry_name: "laser_fizzle".into(),
+            particles_per_tick: 4,
+        };
+        let java = generate_legacy_projectile_trails_java(
+            "com.example", "lostinfinity", &[rule]
+        );
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"selection_laser\")"));
+        assert!(java.contains("LegacyParticleRegistry.LASER_FIZZLE.get()"));
+        assert!(java.contains("for (int i = 0; i < rule.particlesPerTick(); i++)"));
+        assert!(java.contains("entity.getBbWidth()"));
+        assert!(java.contains("random.nextDouble() * entity.getBbHeight() - 0.25D"));
+        let registry = generate_legacy_particle_registry_java("com.example", "lostinfinity", true);
+        assert!(registry.contains("PARTICLES.register(\"laser_fizzle\""));
+        let provider = generate_legacy_laser_fizzle_particle_java("com.example");
+        assert!(provider.contains("LegacyParticleRegistry.LASER_FIZZLE.get()"));
     }
 
     #[test]

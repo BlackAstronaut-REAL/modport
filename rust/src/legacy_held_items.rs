@@ -108,12 +108,13 @@ fn method_body(source: &str, names: &[&str]) -> Option<String> {
 
 fn sound_call(source: &str) -> Option<(String, String, f32, f32)> {
     let regex = Regex::new(
-        r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
+        r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?;
     let capture = regex.captures(source)?;
     Some((
         capture.get(1)?.as_str().to_ascii_lowercase(),
-        capture.get(2)?.as_str().to_owned(),
+        capture.get(2).map(|value| value.as_str().to_owned())
+            .unwrap_or_else(|| "PLAYERS".to_owned()),
         capture.get(3)?.as_str().parse().ok()?,
         capture.get(4)?.as_str().parse().ok()?,
     ))
@@ -1068,6 +1069,60 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn discovers_player_sound_overload_without_explicit_category() {
+        let source = r#"
+            class ItemRayOfSelection extends ItemCooldown implements IHeldTick {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    if (!this.showDurabilityBar(stack)) {
+                        playerIn.func_184185_a(SoundInit.LASER_WEAPON_4, 1.0F, 1.0F);
+                        stack.func_77978_p().func_74772_a("lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 500; }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.field_70173_aa % 5 == 0) {
+                        player.field_70170_p.func_184133_a((EntityPlayer)null,
+                            player.func_180425_c(), SoundInit.GENERIC_WEAPON_3,
+                            SoundCategory.MASTER, 1.0F, 0.9F);
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "ray_of_selection", "ItemRayOfSelection", source, &BTreeSet::new()
+        ).unwrap();
+        assert_eq!(plan.use_sound_id.as_deref(), Some("laser_weapon_4"));
+        assert_eq!(plan.use_sound_category, "PLAYERS");
+        assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
+        assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
+        assert_eq!(plan.cooldown_ticks, 10);
+        let generated = generate_held_item_events_java("com.example", &[plan], &[]);
+        assert!(generated.contains("ModEntities.SND_LASER_WEAPON_4.get()"));
+        assert!(generated.contains("SoundSource.PLAYERS, 1F, 1F"));
+    }
+
+    #[test]
+    fn discovers_compiled_ray_selection_firing_sound_without_category() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let class_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemRayOfSelection.class"
+        );
+        let bytes = fs::read(&class_path).expect("compiled Ray of Selection fixture");
+        let class = ClassFile::parse(&bytes).expect("parse compiled Ray of Selection");
+        let plan = compiled_held_plan(
+            &class, "ray_of_selection", "ItemRayOfSelection", &BTreeSet::new()
+        ).expect("compiled IHeldTick plan");
+        assert_eq!(plan.use_sound_id.as_deref(), Some("laser_weapon_4"));
+        assert_eq!(plan.use_sound_category, "PLAYERS");
+        assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
+        assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
+        assert_eq!(plan.cooldown_ticks, 10);
     }
 
     #[test]
