@@ -563,7 +563,7 @@ mod tests {
     #[test]
     fn bundled_neoforge_docs_are_complete_and_version_pinned() {
         let index = NeoForgeDocsIndex::load(default_docs_root()).expect("load bundled docs");
-        assert_eq!(index.page_count(), 63);
+        assert_eq!(index.page_count(), 64);
         assert_eq!(index.manifest().minecraft_version, "1.21.1");
         assert_eq!(index.manifest().category_count, 15);
     }
@@ -572,7 +572,7 @@ mod tests {
     fn embedded_neoforge_docs_are_self_contained_for_packaged_binaries() {
         let root = materialize_embedded_docs();
         let index = NeoForgeDocsIndex::load(root).expect("load embedded docs without checkout");
-        assert_eq!(index.page_count(), 63);
+        assert_eq!(index.page_count(), 64);
         assert_eq!(index.manifest().minecraft_version, "1.21.1");
         assert_eq!(index.manifest().category_count, 15);
     }

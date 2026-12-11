@@ -586,7 +586,144 @@ const DEFINITIONS: &[Definition] = &[
     t!("DataComponents", "ENCHANTMENT_GLINT_OVERRIDE", "DataComponentType<Boolean> ENCHANTMENT_GLINT_OVERRIDE", "rendering", "Use only for constant/stack-level glint override behavior.", "net/minecraft/core/component/DataComponents.html", "Item#hasEffect"),
     t!("MobEffectInstance", "getDuration", "int getDuration()", "effects", "Preserve tick units and infinite-duration representation.", "net/minecraft/world/effect/MobEffectInstance.html", "PotionEffect#getDuration"),
     t!("MobEffectInstance", "getAmplifier", "int getAmplifier()", "effects", "Preserve zero-based amplifier.", "net/minecraft/world/effect/MobEffectInstance.html", "PotionEffect#getAmplifier"),
-    t!("BiomeModifier", "modify", "void modify(Holder<Biome>, Phase, ModifiableBiomeInfo.Builder)", "worldgen", "Use biome modifiers to alter spawn settings/features during datapack loading.", "net/neoforged/neoforge/common/world/BiomeModifier.html", "IWorldGenerator#generate; GameRegistry#registerWorldGenerator"),
+    t!("BiomeModifier", "modify", "void modify(Holder<Biome>, Phase, ModifiableBiomeInfo.Builder)", "worldgen", "Use biome modifiers to alter spawn settings/features during datapack loading.", "net/neoforged/neoforge/common/world/BiomeModifier.html", "IWorldGenerator#generate; GameRegistry#registerWorldGenerator; EntityRegistry#addSpawn; EntityRegistry#removeSpawn; BiomeManager#addSpawnBiome; BiomeManager#removeSpawnBiome; BiomeEvent.CreateDecorator#setNewBiomeDecorator; WorldEvent.PotentialSpawns#getList"),
+    // Biome modifiers are the modern registry/datapack bridge for legacy biome decorators and spawn lists.
+    t!("BiomeModifier", "codec", "MapCodec<? extends BiomeModifier> codec()", "worldgen", "Return the registered codec for the modifier type; custom modifiers require both this codec and their modify phase implementation.", "net/neoforged/neoforge/common/world/BiomeModifier.html", ""),
+    t!("ChunkGenerator", "createStructures", "void createStructures(RegistryAccess, ChunkGeneratorStructureState, StructureManager, ChunkAccess, StructureTemplateManager)", "worldgen", "Runs in STRUCTURE_STARTS before neighboring chunks or block access exist; preserve structure-set placement, seed and biome validity checks.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#recreateStructures; MapGenStructure#generate; MapGenStructure#getStructureStart; MapGenStructure#getStructureAt; StructureStart#generateStructure"),
+    t!("ChunkGenerator", "createReferences", "void createReferences(WorldGenLevel, StructureManager, ChunkAccess)", "worldgen", "Runs in STRUCTURE_REFERENCES and records nearby structure starts; keep reference radius and cross-chunk structure bounds intact.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#recreateStructures"),
+    t!("ChunkGenerator", "createBiomes", "CompletableFuture<ChunkAccess> createBiomes(RandomState, Blender, StructureManager, ChunkAccess)", "worldgen", "Fills the chunk's 4x4x4 quart biome grid; translate the legacy biome manager and dimension-specific biome split without writing blocks in this stage.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "WorldProvider#registerWorldChunkManager; WorldProvider#getWorldChunkManager"),
+    t!("ChunkGenerator", "fillFromNoise", "CompletableFuture<ChunkAccess> fillFromNoise(Blender, RandomState, StructureManager, ChunkAccess)", "worldgen", "Builds base terrain during NOISE; preserve the legacy density/noise algorithm, fluid levels, seed derivation and block palette, with writes restricted to the current chunk.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#generateChunk; ChunkGeneratorEvent.InitNoiseField#getNoisefield; ChunkGeneratorEvent.InitNoiseField#setNoisefield"),
+    t!("ChunkGenerator", "buildSurface", "void buildSurface(WorldGenRegion, StructureManager, RandomState, ChunkAccess)", "worldgen", "Applies the SURFACE pass after base terrain; preserve biome top/filler rules, surface noise, sea-level behavior and per-column replacement order.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "BiomeGenBase#genBiomeTerrain; BiomeGenBase#genTerrainBlocks; BiomeGenBase#generateBiomeTerrain; ChunkGeneratorEvent.ReplaceBiomeBlocks#getPrimer"),
+    t!("ChunkGenerator", "applyCarvers", "void applyCarvers(WorldGenRegion, long, RandomState, BiomeManager, StructureManager, ChunkAccess, GenerationStep.Carving)", "worldgen", "Runs CARVERS after surface building; preserve carving step, biome lookup, random stream, aquifer/fluid decisions and the chunk carving mask.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "MapGenBase#func_151539_a; MapGenBase#generate; MapGenBase#recursiveGenerate; MapGenCaves#recursiveGenerate; MapGenRavine#recursiveGenerate; InitMapGenEvent#getNewGen; InitMapGenEvent#setNewGen"),
+    t!("ChunkGenerator", "applyBiomeDecoration", "void applyBiomeDecoration(WorldGenLevel, ChunkAccess, StructureManager)", "worldgen", "Runs FEATURES in GenerationStep.Decoration order, placing referenced structure pieces before biome placed features; preserve ordering, seed, neighbor-chunk read radius and write radius.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#populate; IChunkProvider#populate; ChunkProviderGenerate#populate; BiomeGenBase#decorate; BiomeDecorator#decorate; PopulateChunkEvent.Populate#getType; DecorateBiomeEvent.Decorate#getType; DecorateBiomeEvent.Decorate#getPlacementPos; ForgeEventFactory#onChunkPopulate"),
+    t!("ChunkGenerator", "spawnOriginalMobs", "void spawnOriginalMobs(WorldGenRegion)", "worldgen", "Runs the SPAWN chunk stage; preserve the biome/category spawn lists, spawn placement rules, dimension restrictions and whether initial mob generation is enabled.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "BiomeGenBase#getSpawnableList; WorldProvider#setAllowedSpawnTypes"),
+    t!("ChunkGenerator", "getBaseHeight", "int getBaseHeight(int, int, Heightmap.Types, LevelHeightAccessor, RandomState)", "worldgen", "Return the first height matching the requested heightmap using the same terrain and fluid rules as fillFromNoise; do not approximate it from a surface-only guess.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#getHeight; ChunkProviderGenerate#provideChunk"),
+    t!("ChunkGenerator", "getBaseColumn", "NoiseColumn getBaseColumn(int, int, LevelHeightAccessor, RandomState)", "worldgen", "Return a deterministic vertical block column matching generated terrain, top/filler replacement, fluids and build-height limits.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#generateChunk; ChunkPrimer#getBlockState"),
+    t!("ChunkGenerator", "getMobsAt", "WeightedRandomList<MobSpawnSettings.SpawnerData> getMobsAt(Holder<Biome>, StructureManager, MobCategory, BlockPos)", "worldgen", "Resolve biome and structure-specific spawns for the requested category and location; preserve weighted entries and group sizes.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#getPossibleCreatures; IChunkProvider#getPossibleCreatures; WorldEvent.PotentialSpawns#getList; WorldEvent.PotentialSpawns#getType; ForgeEventFactory#getPotentialSpawns"),
+    t!("ChunkGenerator", "findNearestMapStructure", "Pair<BlockPos, Holder<Structure>> findNearestMapStructure(ServerLevel, HolderSet<Structure>, BlockPos, int, boolean)", "worldgen", "Search by structure holder set rather than legacy string/numeric IDs; preserve radius and skip-known-structures behavior.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#getNearestStructurePos; World#findClosestStructure; World#findNearestStructure"),
+    t!("ChunkGenerator", "getBiomeSource", "BiomeSource getBiomeSource()", "worldgen", "Return the generator's source of quart-resolution biome holders; keep it separate from terrain noise and dimension effects.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "WorldProvider#getWorldChunkManager"),
+    t!("ChunkGenerator", "getGenDepth", "int getGenDepth()", "worldgen", "Return the vertical generation depth, not the absolute maximum build height.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#getMaxHeight"),
+    t!("ChunkGenerator", "getMinY", "int getMinY()", "worldgen", "Return the minimum build Y for the dimension; preserve legacy zero-based dimensions and any non-default vertical range.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "IChunkGenerator#getMinY"),
+    t!("ChunkGenerator", "getSeaLevel", "int getSeaLevel()", "worldgen", "Return the generator's fluid/surface sea level; this is not necessarily the overworld's sea level or the dimension's spawn height.", "net/minecraft/world/level/chunk/ChunkGenerator.html", "WorldProvider#getAverageGroundLevel; WorldProvider#getSeaLevel"),
+    t!("ChunkGenerator", "codec", "MapCodec<? extends ChunkGenerator> codec()", "worldgen", "Expose the generator codec used by the registered CHUNK_GENERATOR type and dimension LevelStem data.", "net/minecraft/world/level/chunk/ChunkGenerator.html", ""),
+
+    // Dimension composition is registered as a LevelStem (dimension type + generator).
+    t!("LevelStem", "type", "Holder<DimensionType> type()", "worldgen", "Return the registered dimension type for this dimension stem; keep it distinct from the generator codec and numeric legacy dimension ID.", "net/minecraft/world/level/dimension/LevelStem.html", "WorldProvider#getDimensionType; WorldProvider#getDimensionId; WorldProvider#getDimensionName"),
+    t!("LevelStem", "generator", "ChunkGenerator generator()", "worldgen", "Return the dimension's configured chunk generator; preserve its codec/configuration and do not replace custom providers with the overworld generator.", "net/minecraft/world/level/dimension/LevelStem.html", "WorldProvider#createChunkGenerator; WorldProvider#registerWorld"),
+    t!("DimensionType", "minY", "int minY()", "worldgen", "Preserve the world's minimum build Y independently from generator sea level and terrain height.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight; WorldProvider#getActualHeight; WorldProvider#getAverageGroundLevel"),
+    t!("DimensionType", "height", "int height()", "worldgen", "Preserve the full build-height span used for chunk sections and worldgen bounds.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight; WorldProvider#getActualHeight"),
+    t!("DimensionType", "logicalHeight", "int logicalHeight()", "worldgen", "Preserve the logical height used by beds/respawn anchors and dimension mechanics separately from physical build height.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getHeight"),
+    t!("DimensionType", "coordinateScale", "double coordinateScale()", "worldgen", "Preserve cross-dimension coordinate scaling for portals and travel; do not conflate with biome or chunk coordinate scales.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getMovementFactor"),
+    t!("DimensionType", "hasSkyLight", "boolean hasSkyLight()", "worldgen", "Preserve skylight availability for chunk lighting and surface/sky behavior.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#hasSkyLight; WorldProvider#getHasNoSky"),
+    t!("DimensionType", "hasCeiling", "boolean hasCeiling()", "worldgen", "Preserve ceiling/roof behavior independently from sky light and dimension surface classification.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isSurfaceWorld; WorldProvider#hasSkyLight"),
+    t!("DimensionType", "ultraWarm", "boolean ultraWarm()", "worldgen", "Preserve ultra-warm dimension behavior used by water vaporization and weather/portal rules.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#doesWaterVaporize; WorldProvider#isNether"),
+    t!("DimensionType", "natural", "boolean natural()", "worldgen", "Preserve natural-world behavior separately from the presence of a sky or a spawn point.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isSurfaceWorld"),
+    t!("DimensionType", "ambientLight", "float ambientLight()", "worldgen", "Preserve dimension ambient light used by world and mob lighting.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#generateLightBrightnessTable; WorldProvider#getLightBrightnessTable"),
+    t!("DimensionType", "bedWorks", "boolean bedWorks()", "worldgen", "Preserve whether beds work in this dimension and their interaction with respawn behavior.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#canSleepAt; WorldProvider#canRespawnHere"),
+    t!("DimensionType", "respawnAnchorWorks", "boolean respawnAnchorWorks()", "worldgen", "Preserve respawn anchor support independently from bed support.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#canRespawnHere"),
+    t!("DimensionType", "piglinSafe", "boolean piglinSafe()", "worldgen", "Preserve dimension piglin-safe behavior for entities that inspect dimension attributes.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isNether"),
+    t!("DimensionType", "hasRaids", "boolean hasRaids()", "worldgen", "Preserve whether raids can occur in this dimension.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isSurfaceWorld"),
+    t!("DimensionType", "infiniburn", "TagKey<Block> infiniburn()", "worldgen", "Preserve the dimension's fire/infiniburn block tag; this changes how fire spreads and persists across terrain.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#isNether"),
+    t!("DimensionType", "effectsLocation", "ResourceLocation effectsLocation()", "worldgen", "Preserve the dimension effects key used to resolve its client-side sky/fog/cloud renderer.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#getSkyRenderer; WorldProvider#getCloudRenderer; WorldProvider#getWeatherRenderer; WorldProvider#getFogColor; WorldProvider#getCloudColor; WorldProvider#calcSunriseSunsetColors"),
+    t!("DimensionType", "fixedTime", "OptionalLong fixedTime()", "worldgen", "Preserve a fixed celestial time for dimensions whose WorldProvider overrides day/night angle or world time.", "net/minecraft/world/level/dimension/DimensionType.html", "WorldProvider#calculateCelestialAngle; WorldProvider#getWorldTime"),
+
+    t!("BiomeSource", "getNoiseBiome", "Holder<Biome> getNoiseBiome(int, int, int, Climate.Sampler)", "worldgen", "Resolve a biome at quart coordinates, including vertical coordinate and climate sampler; convert block/chunk coordinates deliberately.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldProvider#getWorldChunkManager; WorldProvider#registerWorldChunkManager; BiomeProvider#getBiomesForGeneration; WorldChunkManager#getBiomeGenAt; WorldChunkManager#getBiomesForGeneration; WorldChunkManager#loadBlockGeneratorData; GenLayer#getInts"),
+    t!("BiomeSource", "possibleBiomes", "Set<Holder<Biome>> possibleBiomes()", "worldgen", "Declare every biome the source can return so structure placement, climate searches and registry validation see the complete biome set.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldProvider#getWorldChunkManager; BiomeProvider#getBiomesToSpawnIn; WorldChunkManager#getBiomesToSpawnIn"),
+    t!("BiomeSource", "getBiomesWithin", "Set<Holder<Biome>> getBiomesWithin(int, int, int, int, Climate.Sampler)", "worldgen", "Find all source biomes within the requested search radius while retaining quart-coordinate and climate-sampler semantics.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldChunkManager#getBiomesToSpawnIn; BiomeProvider#areBiomesViable; BiomeProvider#getBiomes; WorldChunkManager#areBiomesViable"),
+    t!("BiomeSource", "findBiomeHorizontal", "Pair<BlockPos, Holder<Biome>> findBiomeHorizontal(int, int, int, int, Predicate<Holder<Biome>>, RandomSource, Climate.Sampler)", "worldgen", "Preserve the search origin, radius, candidate predicate and random selection; do not replace with a global registry lookup.", "net/minecraft/world/level/biome/BiomeSource.html", "WorldChunkManager#findBiomePosition; BiomeProvider#findBiomePosition"),
+    t!("Heightmap.Types", "isOpaque", "Predicate<BlockState> isOpaque()", "worldgen", "Use the selected heightmap predicate when implementing getBaseHeight; WORLD_SURFACE, OCEAN_FLOOR and motion-blocking heightmaps intentionally disagree for the same generated column.", "net/minecraft/world/level/levelgen/Heightmap.Types.html", "ChunkGenerator#getBaseHeight; IChunkGenerator#getHeight"),
+    t!("Biome", "coldEnoughToSnow", "boolean coldEnoughToSnow(BlockPos)", "worldgen", "Evaluate the biome's altitude-adjusted cold threshold at the actual block position; do not replace position-aware legacy temperature checks with getBaseTemperature().", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#func_180626_a; BiomeGenBase#genTerrainBlocks"),
+    t!("Biome", "getGenerationSettings", "BiomeGenerationSettings getGenerationSettings()", "worldgen", "Read the biome's ordered configured carvers and placed-feature lists after biome modifiers have been applied.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#createBiomeDecorator; BiomeGenBase#decorate"),
+    t!("Biome", "getMobSettings", "MobSpawnSettings getMobSettings()", "worldgen", "Read weighted biome spawners and entity spawn costs after biome modifiers; keep this distinct from structure-specific spawn overrides.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#getSpawnableList; BiomeGenBase#getSpawningChance"),
+    t!("Biome", "getBaseTemperature", "float getBaseTemperature()", "worldgen", "Return the biome base temperature; position-adjusted temperature is a separate calculation used for snow and precipitation.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#getFloatTemperature; BiomeGenBase#getFloatRainfall"),
+
+    t!("Biome", "getModifiedClimateSettings", "Biome.ClimateSettings getModifiedClimateSettings()", "worldgen", "Read post-biome-modifier climate values; this is the source for temperature, downfall, precipitation and temperature modifier, not client visual effects.", "net/minecraft/world/level/biome/Biome.html", "WorldChunkManager#getRainfall; WorldChunkManager#getTemperatureAtHeight; BiomeGenBase#getFloatTemperature; BiomeGenBase#getFloatRainfall"),
+    t!("Biome.ClimateSettings", "temperature", "float temperature()", "worldgen", "Read the climate base temperature before position/altitude temperature adjustment; keep the source temperature modifier when porting snow and freezing checks.", "net/minecraft/world/level/biome/Biome.ClimateSettings.html", "WorldChunkManager#getTemperatureAtHeight; BiomeGenBase#getFloatTemperature"),
+    t!("Biome.ClimateSettings", "downfall", "float downfall()", "worldgen", "Read biome rainfall/downfall independently from precipitation enabled and current weather.", "net/minecraft/world/level/biome/Biome.ClimateSettings.html", "WorldChunkManager#getRainfall; BiomeGenBase#getFloatRainfall"),
+    t!("Biome.ClimateSettings", "hasPrecipitation", "boolean hasPrecipitation()", "worldgen", "Preserve the biome precipitation flag independently from rainfall intensity and dimension weather.", "net/minecraft/world/level/biome/Biome.ClimateSettings.html", "BiomeGenBase#canRain; BiomeGenBase#getEnableSnow"),
+
+    t!("Biome", "hasPrecipitation", "boolean hasPrecipitation()", "worldgen", "Preserve the biome precipitation flag separately from temperature, downfall amount and current weather.", "net/minecraft/world/level/biome/Biome.html", "BiomeGenBase#getEnableSnow; BiomeGenBase#canRain; BiomeGenBase#isSnowyBiome"),
+    t!("BiomeGenerationSettings", "getCarvers", "Iterable<Holder<ConfiguredWorldCarver<?>>> getCarvers(GenerationStep.Carving)", "worldgen", "Retrieve carvers for one carving stage without merging or reordering other stages.", "net/minecraft/world/level/biome/BiomeGenerationSettings.html", "MapGenBase#func_151539_a"),
+    t!("BiomeGenerationSettings", "features", "List<HolderSet<PlacedFeature>> features()", "worldgen", "Return ordered placed-feature holder sets by decoration step; the same feature registered twice or in inconsistent order can cause a feature-cycle failure.", "net/minecraft/world/level/biome/BiomeGenerationSettings.html", "BiomeGenBase#decorate; BiomeGenBase#addDefaultFlowers; BiomeGenBase#addFlower; BiomeDecorator#generateOres; BiomeDecorator#generateTrees; BiomeDecorator#generateGrass; BiomeDecorator#generateFlowers; BiomeDecorator#generateBigMushrooms; BiomeDecorator#generateCacti; BiomeDecorator#generateWater; BiomeDecorator#generateLakes; BiomeGenBase#getRandomWorldGenForTrees; BiomeGenBase#getRandomWorldGenForGrass"),
+    t!("BiomeGenerationSettings", "hasFeature", "boolean hasFeature(PlacedFeature)", "worldgen", "Test whether a placed feature occurs in the biome's generation settings without confusing it with a configured feature.", "net/minecraft/world/level/biome/BiomeGenerationSettings.html", "BiomeGenBase#getRandomWorldGenForTrees; BiomeGenBase#getRandomWorldGenForGrass"),
+    t!("MobSpawnSettings", "getMobs", "WeightedRandomList<MobSpawnSettings.SpawnerData> getMobs(MobCategory)", "worldgen", "Return the weighted spawn entries for one modern mob category; retain source weight, minimum group and maximum group values.", "net/minecraft/world/level/biome/MobSpawnSettings.html", "BiomeGenBase#getSpawnableList; BiomeGenBase#addSpawn; BiomeManager#addBiome; BiomeManager#getBiomes; EntityRegistry#addSpawn; IChunkGenerator#getPossibleCreatures; IChunkProvider#getPossibleCreatures; WorldEvent.PotentialSpawns#getList; ForgeEventFactory#getPotentialSpawns"),
+    t!("MobSpawnSettings", "getCreatureProbability", "float getCreatureProbability()", "worldgen", "Preserve the biome's creature spawn probability independently of weighted spawn entries.", "net/minecraft/world/level/biome/MobSpawnSettings.html", "BiomeGenBase#getSpawningChance; WorldEvent.PotentialSpawns#getType"),
+    t!("MobSpawnSettings", "getMobSpawnCost", "MobSpawnSettings.MobSpawnCost getMobSpawnCost(EntityType<?>)", "worldgen", "Preserve per-entity spawn cost and charge when the source has density-based spawn controls.", "net/minecraft/world/level/biome/MobSpawnSettings.html", "BiomeGenBase#getSpawnableList"),
+    t!("Feature", "place", "boolean place(FeaturePlaceContext<FC>)", "worldgen", "Implement the placement algorithm using the supplied worldgen level, generator, deterministic random source, origin and typed configuration.", "net/minecraft/world/level/levelgen/feature/Feature.html", "WorldGenerator#generate; WorldGenMinable#generate; WorldGenTrees#generate; WorldGenBigTree#generate; WorldGenFlowers#generate; WorldGenLiquids#generate; WorldGenDungeons#generate; IWorldGenerator#generate; OreGenEvent.GenerateMinable#getGenerator"),
+    t!("ConfiguredFeature", "place", "boolean place(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)", "worldgen", "Bind a feature implementation to its immutable configuration; preserve its placement origin and random stream.", "net/minecraft/world/level/levelgen/feature/ConfiguredFeature.html", "WorldGenerator#generate; WorldGenMinable#generate; WorldGenTrees#generate; WorldGenBigTree#generate"),
+    t!("PlacedFeature", "place", "boolean place(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)", "worldgen", "Apply the configured feature and its ordered placement modifiers; preserve count, rarity, in-square, heightmap and biome constraints.", "net/minecraft/world/level/levelgen/placement/PlacedFeature.html", "WorldGenerator#generate; WorldGenerator#setScale; WorldGenerator#setHeightRange; BiomeDecorator#generateOres; BiomeDecorator#generateTrees; BiomeDecorator#generateFlowers"),
+    t!("PlacedFeature", "placeWithBiomeCheck", "boolean placeWithBiomeCheck(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)", "worldgen", "Place only when the configured feature is allowed by the biome at the target position; retain source biome checks and placement origin.", "net/minecraft/world/level/levelgen/placement/PlacedFeature.html", "WorldGenerator#generate; BiomeGenBase#decorate"),
+    t!("FeaturePlaceContext", "level", "WorldGenLevel level()", "worldgen", "Use the stage-aware worldgen level for block reads and writes; avoid ServerLevel chunk requests that can deadlock during generation.", "net/minecraft/world/level/levelgen/feature/FeaturePlaceContext.html", "WorldGenerator#generate"),
+    t!("FeaturePlaceContext", "chunkGenerator", "ChunkGenerator chunkGenerator()", "worldgen", "Expose the active generator to features that depend on terrain/height calculations.", "net/minecraft/world/level/levelgen/feature/FeaturePlaceContext.html", "WorldGenerator#generate"),
+    t!("FeaturePlaceContext", "random", "RandomSource random()", "worldgen", "Use the supplied feature random stream; do not seed a fresh global Random when porting placement logic.", "net/minecraft/world/level/levelgen/feature/FeaturePlaceContext.html", "WorldGenerator#generate"),
+    t!("FeaturePlaceContext", "origin", "BlockPos origin()", "worldgen", "Preserve the exact feature origin and transform local offsets from that position.", "net/minecraft/world/level/levelgen/feature/FeaturePlaceContext.html", "WorldGenerator#generate"),
+    t!("FeaturePlaceContext", "config", "FC config()", "worldgen", "Read the feature's typed configuration instead of relying on class-name-specific constants.", "net/minecraft/world/level/levelgen/feature/FeaturePlaceContext.html", "WorldGenMinable#generate; WorldGenTrees#generate"),
+    t!("PlacementModifier", "getPositions", "Stream<BlockPos> getPositions(PlacementContext, RandomSource, BlockPos)", "worldgen", "Transform the feature origin into candidate positions; preserve modifier order and random consumption for repeatable counts and offsets.", "net/minecraft/world/level/levelgen/placement/PlacementModifier.html", "WorldGenerator#setScale; WorldGenerator#setHeightRange"),
+    t!("WorldCarver", "configured", "ConfiguredWorldCarver<C> configured(C)", "worldgen", "Pair a carver implementation with its typed configuration before adding it to biome carving settings.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenBase#generate; MapGenBase#func_151539_a"),
+    t!("WorldCarver", "configuredCodec", "MapCodec<ConfiguredWorldCarver<C>> configuredCodec()", "worldgen", "Expose the configured-carver codec used when registering and decoding carver data.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", ""),
+    t!("WorldCarver", "getRange", "int getRange()", "worldgen", "Return the chunk reach required by this carver; generation must respect neighboring-chunk availability.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenBase#generate"),
+    t!("WorldCarver", "carveBlock", "boolean carveBlock(CarvingContext, C, ChunkAccess, Function<BlockPos, Holder<Biome>>, CarvingMask, BlockPos.MutableBlockPos, BlockPos.MutableBlockPos, Aquifer, MutableBoolean)", "worldgen", "Override only when the source customizes individual cave block writes. Preserve carving-mask coordinates, top/filler restoration and the source-specific replacement predicate; calling the vanilla implementation would silently replace the target state with aquifer output.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenCaves#digBlock; MapGenCaves#func_175793_a; MapGenRavine#digBlock"),
+    t!("WorldCarver", "canReplaceBlock", "boolean canReplaceBlock(C, BlockState)", "worldgen", "Translate the legacy state and block-above predicate into the configured carver's target-state filter. Keep custom top/filler checks separate when the source's digBlock bypasses the normal predicate.", "net/minecraft/world/level/levelgen/carver/WorldCarver.html", "MapGenCaves#canReplaceBlock; MapGenCaves#func_175793_a; MapGenRavine#canReplaceBlock"),
+    t!("CaveWorldCarver", "carve", "boolean carve(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, RandomSource, Aquifer, ChunkPos, CarvingMask)", "worldgen", "The vanilla cave path sampler runs for one source chunk and clips into the target chunk. Match legacy source-chunk chance and seed separately; custom carveBlock overrides affect block replacement, not path geometry.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#recursiveGenerate"),
+    t!("CaveWorldCarver", "createRoom", "void createRoom(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, Aquifer, double, double, double, float, double, CarvingMask, WorldCarver.CarveSkipChecker)", "worldgen", "Preserve room origin, radius, vertical ratio, source-chunk ownership and clipping when adapting a legacy cave room.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#addRoom"),
+    t!("CaveWorldCarver", "createTunnel", "void createTunnel(CarvingContext, CaveCarverConfiguration, ChunkAccess, Function<BlockPos, Holder<Biome>>, long, Aquifer, double, double, double, double, double, float, float, float, int, int, double, CarvingMask, WorldCarver.CarveSkipChecker)", "worldgen", "Keep the per-tunnel seed, yaw/pitch recurrence, branch point, length, vertical/horizontal scale and mask clipping distinct from surface replacement.", "net/minecraft/world/level/levelgen/carver/CaveWorldCarver.html", "MapGenCaves#addTunnel"),
+    t!("CarvingMask", "set", "void set(int, int, int)", "worldgen", "Mark chunk-local X/Z and absolute Y after a block has actually been carved; avoid passing world X/Z directly.", "net/minecraft/world/level/chunk/CarvingMask.html", "MapGenCaves#digBlock; MapGenRavine#digBlock"),
+    t!("CarvingMask", "get", "boolean get(int, int, int)", "worldgen", "Check the existing chunk-local carving bit before attempting a second write at the same position.", "net/minecraft/world/level/chunk/CarvingMask.html", "MapGenBase#generate; MapGenCaves#addTunnel"),
+    t!("ConfiguredWorldCarver", "carve", "boolean carve(CarvingContext, ChunkAccess, Function<BlockPos, Holder<Biome>>, RandomSource, Aquifer, ChunkPos, CarvingMask)", "worldgen", "Execute one configured carver with biome lookup, aquifer and carving mask; preserve per-chunk start and cave-fluid rules.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate; MapGenBase#func_151539_a; MapGenCaves#recursiveGenerate; MapGenRavine#recursiveGenerate"),
+    t!("ConfiguredWorldCarver", "isStartChunk", "boolean isStartChunk(RandomSource)", "worldgen", "Decide whether this chunk begins a carver path using the supplied random source and configuration.", "net/minecraft/world/level/levelgen/carver/ConfiguredWorldCarver.html", "MapGenBase#generate"),
+    t!("ServerLevel", "getStructureManager", "StructureTemplateManager getStructureManager()", "worldgen", "Access the level's cached template manager for datapack structure templates; use during server-side placement rather than resolving client resources.", "net/minecraft/server/level/ServerLevel.html", "WorldServer#getStructureTemplateManager; WorldGenStructure#generate"),
+    t!("MinecraftServer", "getStructureManager", "StructureTemplateManager getStructureManager()", "worldgen", "Access the server-wide template manager shared across dimensions; this matches legacy WorldGenStructure helpers that resolve NBT templates through the overworld server manager.", "net/minecraft/server/MinecraftServer.html", "WorldServer#getStructureTemplateManager; IStructure#worldServer; WorldGenStructure#loadTemplate"),
+
+    t!("StructureTemplateManager", "get", "Optional<StructureTemplate> get(ResourceLocation)", "worldgen", "Resolve a namespaced structure template and preserve the missing-resource case instead of silently creating an empty template.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager.html", "TemplateManager#get; WorldServer#getStructureTemplateManager; WorldGenStructure#generate"),
+    t!("StructureTemplateManager", "getOrCreate", "StructureTemplate getOrCreate(ResourceLocation)", "worldgen", "Create or retrieve a mutable template only when the source explicitly expects an empty template to be created for a missing id.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager.html", "TemplateManager#get"),
+    t!("StructureTemplate", "placeInWorld", "boolean placeInWorld(ServerLevelAccessor, BlockPos, BlockPos, StructurePlaceSettings, RandomSource, int)", "worldgen", "Place the template with the source origin, pivot, rotation, processor settings, random stream and block flags; this is template placement, not a registered StructureStart.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate.html", "Template#addBlocksToWorld; Template#addBlocksToWorldChunk; WorldGenStructure#generate"),
+    t!("StructureTemplate", "getBoundingBox", "BoundingBox getBoundingBox(StructurePlaceSettings, BlockPos)", "worldgen", "Calculate transformed template bounds before chunk clipping; keep rotation, mirror and pivot consistent with placement.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate.html", "Template#getTransformedSize; Template#transformedBlockPos"),
+    t!("StructurePlaceSettings", "setMirror", "StructurePlaceSettings setMirror(Mirror)", "worldgen", "Preserve the mirror transform from legacy template placement settings; NONE means coordinates and handedness are not reflected.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "PlacementSettings#setMirror; WorldGenStructure#generate"),
+    t!("StructurePlaceSettings", "setIgnoreEntities", "StructurePlaceSettings setIgnoreEntities(boolean)", "worldgen", "Carry the legacy decision to include or exclude NBT template entities; false keeps saved entities eligible for placement.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "PlacementSettings#setIgnoreEntities; WorldGenStructure#generate"),
+    t!("StructurePlaceSettings", "setRotation", "StructurePlaceSettings setRotation(Rotation)", "worldgen", "Preserve the template's exact rotation and fluent settings chain; a rotation changes both placement coordinates and bounding boxes.", "net/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings.html", "Rotation; Template#addBlocksToWorld; WorldGenStructure#generate"),
+    t!("Structure", "generate", "StructureStart generate(RegistryAccess, ChunkGenerator, BiomeSource, RandomState, StructureTemplateManager, long, ChunkPos, int, LevelHeightAccessor, Predicate<Holder<Biome>>)", "worldgen", "Create a structure start from registry settings, seed, biome validity and chunk placement; preserve spacing/separation and reference count.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generate; MapGenStructure#generateStructure; MapGenStructure#getStructureStart; StructureStart#generateStructure"),
+    t!("Structure", "afterPlace", "void afterPlace(WorldGenLevel, StructureManager, ChunkGenerator, RandomSource, BoundingBox, ChunkPos, PiecesContainer)", "worldgen", "Run structure post-placement processing after its pieces have been placed in the affected chunk.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generateStructure"),
+    t!("Structure", "step", "GenerationStep.Decoration step()", "worldgen", "Select the decoration stage at which structure pieces are placed relative to biome features.", "net/minecraft/world/level/levelgen/structure/Structure.html", "MapGenStructure#generate; MapGenStructure#generateStructure"),
+    t!("StructureManager", "getAllStructuresAt", "Map<Structure, LongSet> getAllStructuresAt(BlockPos)", "worldgen", "Return all structure starts/references containing the position; do not reduce multi-structure overlap to a single boolean.", "net/minecraft/world/level/StructureManager.html", "IChunkGenerator#isInsideStructure; IChunkGenerator#isPositionInStructure; MapGenStructure#getStructureAt; MapGenStructure#getStructureStart"),
+    t!("StructureManager", "getStructureAt", "StructureStart getStructureAt(BlockPos, Structure)", "worldgen", "Resolve a structure start at the position for the requested structure type.", "net/minecraft/world/level/StructureManager.html", "IChunkGenerator#isInsideStructure; IChunkGenerator#isPositionInStructure"),
+    t!("StructureManager", "getStructureWithPieceAt", "StructureStart getStructureWithPieceAt(BlockPos, Predicate<Holder<Structure>>)", "worldgen", "Find the structure start whose piece contains the position using a holder-aware predicate.", "net/minecraft/world/level/StructureManager.html", "IChunkGenerator#isInsideStructure; IChunkGenerator#isPositionInStructure"),
+    t!("StructureStart", "placeInChunk", "void placeInChunk(WorldGenLevel, StructureManager, ChunkGenerator, RandomSource, BoundingBox, ChunkPos)", "worldgen", "Place only the clipped structure-piece region for this chunk; preserve structure bounding box, random source and chunk ownership.", "net/minecraft/world/level/levelgen/structure/StructureStart.html", "IChunkGenerator#recreateStructures; StructureStart#generateStructure"),
+    t!("StructureStart", "getBoundingBox", "BoundingBox getBoundingBox()", "worldgen", "Return the full start bounds used for reference propagation and clipping structure pieces across chunks.", "net/minecraft/world/level/levelgen/structure/StructureStart.html", "IChunkGenerator#recreateStructures"),
+    t!("StructureStart", "isValid", "boolean isValid()", "worldgen", "Distinguish a valid generated structure start from the invalid sentinel; do not write an empty start as a structure.", "net/minecraft/world/level/levelgen/structure/StructureStart.html", "IChunkGenerator#recreateStructures"),
+    t!("StructurePiece", "postProcess", "void postProcess(WorldGenLevel, StructureManager, ChunkGenerator, RandomSource, BoundingBox, ChunkPos, BlockPos)", "worldgen", "Generate one piece inside the supplied chunk clip; preserve local/world coordinate transforms, bounds checks, block placement order and loot setup.", "net/minecraft/world/level/levelgen/structure/StructurePiece.html", "StructureComponent#addComponentParts; StructureComponent#fillWithBlocks; StructureComponent#fillWithRandomizedBlocks; StructureComponent#buildComponent"),
+
+    t!("StructurePlacement", "isStructureChunk", "boolean isStructureChunk(ChunkGeneratorStructureState, int, int)", "worldgen", "Evaluate the placement policy for the candidate chunk using the current world seed, structure state, exclusion zones and frequency reduction; do not approximate it with a random chance per chunk.", "net/minecraft/world/level/levelgen/structure/placement/StructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("StructurePlacement", "applyAdditionalChunkRestrictions", "boolean applyAdditionalChunkRestrictions(int, int, long)", "worldgen", "Apply placement-specific region restrictions with the exact level seed; keep this separate from biome validity and spacing/separation.", "net/minecraft/world/level/levelgen/structure/placement/StructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("StructurePlacement", "applyInteractionsWithOtherStructures", "boolean applyInteractionsWithOtherStructures(ChunkGeneratorStructureState, int, int)", "worldgen", "Respect exclusion zones and structure interactions before accepting a candidate start.", "net/minecraft/world/level/levelgen/structure/placement/StructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("StructurePlacement", "getLocatePos", "BlockPos getLocatePos(ChunkPos)", "worldgen", "Convert the accepted structure chunk into its configured locate position and offset; do not assume the chunk origin is the structure origin.", "net/minecraft/world/level/levelgen/structure/placement/StructurePlacement.html", "MapGenStructure#getNearestStructurePos"),
+    t!("ChunkGeneratorStructureState", "ensureStructuresGenerated", "void ensureStructuresGenerated()", "worldgen", "Generate and cache concentric-ring placement positions before structure lookups; preserve the same level seed and possible structure-set registry.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#getStructureStart; MapGenStructure#getCoordList"),
+    t!("ChunkGeneratorStructureState", "getLevelSeed", "long getLevelSeed()", "worldgen", "Return the exact level seed used by structure placement and start-generation random streams.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("ChunkGeneratorStructureState", "getPlacementsForStructure", "List<StructurePlacement> getPlacementsForStructure(Holder<Structure>)", "worldgen", "Resolve every placement registered for one structure holder; a structure may participate in multiple structure sets.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#getStructureStart"),
+    t!("ChunkGeneratorStructureState", "getRingPositionsFor", "List<ChunkPos> getRingPositionsFor(ConcentricRingsStructurePlacement)", "worldgen", "Return the precomputed ring positions for concentric structure placement; preserve search radius and deterministic ring ordering.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#getCoordList"),
+    t!("ChunkGeneratorStructureState", "hasStructureChunkInRange", "boolean hasStructureChunkInRange(Holder<StructureSet>, int, int, int)", "worldgen", "Check whether a structure set has a valid candidate inside the supplied chunk range, including biome/placement constraints.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("ChunkGeneratorStructureState", "possibleStructureSets", "List<Holder<StructureSet>> possibleStructureSets()", "worldgen", "Enumerate the dimension's registry-backed structure sets rather than inferring available structures from class names.", "net/minecraft/world/level/chunk/ChunkGeneratorStructureState.html", "MapGenStructure#getStructureName"),
+    t!("RandomSpreadStructurePlacement", "getPotentialStructureChunk", "ChunkPos getPotentialStructureChunk(long, int, int)", "worldgen", "Reproduce the legacy region-to-chunk candidate calculation using seed, region coordinates, spacing, separation, spread type and salt.", "net/minecraft/world/level/levelgen/structure/placement/RandomSpreadStructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords; MapGenStructure#findNearestStructurePosBySpacing"),
+    t!("RandomSpreadStructurePlacement", "spacing", "int spacing()", "worldgen", "Preserve the maximum candidate region size; spacing is not the same quantity as separation.", "net/minecraft/world/level/levelgen/structure/placement/RandomSpreadStructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("RandomSpreadStructurePlacement", "separation", "int separation()", "worldgen", "Preserve the minimum gap between candidate starts and validate it against spacing.", "net/minecraft/world/level/levelgen/structure/placement/RandomSpreadStructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("RandomSpreadStructurePlacement", "spreadType", "RandomSpreadType spreadType()", "worldgen", "Preserve linear/triangular region spread when choosing the candidate chunk; changing it changes all structure positions.", "net/minecraft/world/level/levelgen/structure/placement/RandomSpreadStructurePlacement.html", "MapGenStructure#canSpawnStructureAtCoords"),
+    t!("StructureSet", "structures", "List<StructureSet.StructureSelectionEntry> structures()", "worldgen", "Retain every weighted structure entry in the set and its ordering/selection behavior.", "net/minecraft/world/level/levelgen/structure/StructureSet.html", "MapGenStructure#getStructureName; MapGenStructure#getStructureStart"),
+    t!("StructureSet", "placement", "StructurePlacement placement()", "worldgen", "Bind the set to its exact placement strategy; the same structure type with a different spacing/salt is a different world-generation contract.", "net/minecraft/world/level/levelgen/structure/StructureSet.html", "MapGenStructure#canSpawnStructureAtCoords"),
+
+    t!("RandomState", "getOrCreateNoise", "NormalNoise getOrCreateNoise(ResourceKey<NormalNoise.NoiseParameters>)", "worldgen", "Resolve a seeded noise instance from the world's noise registry; preserve parameter key, octave layout and seed.", "net/minecraft/world/level/levelgen/RandomState.html", "NoiseGeneratorOctaves#generateNoiseOctaves; NoiseGeneratorPerlin#func_151599_a"),
+    t!("PositionalRandomFactory", "at", "RandomSource at(int, int, int)", "worldgen", "Create a deterministic random stream for one position from a world-seed-backed factory; preserve the namespace/key salt and coordinates.", "net/minecraft/world/level/levelgen/PositionalRandomFactory.html", "Chunk#getRandomWithSeed"),
+    t!("RandomSource", "nextLong", "long nextLong()", "worldgen", "Consume the next deterministic value from the supplied stream; do not create a fresh java.util.Random at each sample or skip calls.", "net/minecraft/util/RandomSource.html", "NoiseGeneratorOctaves#<init>; NoiseGeneratorImproved#<init>; NoiseGeneratorSimplex#<init>"),
+    t!("RandomState", "getOrCreateRandomFactory", "PositionalRandomFactory getOrCreateRandomFactory(ResourceLocation)", "worldgen", "Create deterministic positional random streams keyed by a stable ResourceLocation; do not substitute an unseeded Random.", "net/minecraft/world/level/levelgen/RandomState.html", "Chunk#getRandomWithSeed"),
+    t!("RandomState", "router", "NoiseRouter router()", "worldgen", "Expose the density-function router defining terrain, aquifers, climate and ore veins for this world's noise settings.", "net/minecraft/world/level/levelgen/RandomState.html", ""),
+    t!("RandomState", "sampler", "Climate.Sampler sampler()", "worldgen", "Expose the sampler used by biome sources to resolve climate at quart coordinates.", "net/minecraft/world/level/levelgen/RandomState.html", "WorldProvider#getWorldChunkManager"),
+    t!("NoiseRouter", "finalDensity", "DensityFunction finalDensity()", "worldgen", "Read the final terrain density function; preserve density sign/cutoff and interpolation semantics when translating legacy height maps.", "net/minecraft/world/level/levelgen/NoiseRouter.html", "NoiseGeneratorOctaves#generateNoiseOctaves"),
+    t!("NoiseRouter", "initialDensityWithoutJaggedness", "DensityFunction initialDensityWithoutJaggedness()", "worldgen", "Read the pre-jagged density input used by the noise-based terrain pipeline.", "net/minecraft/world/level/levelgen/NoiseRouter.html", "NoiseGeneratorOctaves#generateNoiseOctaves"),
+    t!("NoiseRouter", "temperature", "DensityFunction temperature()", "worldgen", "Read the temperature climate density function used by biome selection and surface behavior.", "net/minecraft/world/level/levelgen/NoiseRouter.html", "WorldProvider#getWorldChunkManager"),
+    t!("NoiseRouter", "vegetation", "DensityFunction vegetation()", "worldgen", "Read the vegetation climate density function; do not conflate with biome surface vegetation placement.", "net/minecraft/world/level/levelgen/NoiseRouter.html", "BiomeGenBase#getRandomWorldGenForGrass"),
+    t!("NormalNoise", "getValue", "double getValue(double, double, double)", "worldgen", "Sample seeded 3D octave noise; preserve coordinate scales, octave amplitudes and call order for deterministic terrain parity.", "net/minecraft/world/level/levelgen/synth/NormalNoise.html", "NoiseGeneratorOctaves#generateNoiseOctaves; NoiseGeneratorPerlin#getRegion; NoiseGeneratorPerlin#getValue; NoiseGeneratorImproved#populateNoiseArray"),
+    t!("NormalNoise", "maxValue", "double maxValue()", "worldgen", "Return the amplitude bound for the configured octave set when normalizing a noise contribution.", "net/minecraft/world/level/levelgen/synth/NormalNoise.html", ""),
+    t!("ChunkAccess", "getBlockState", "BlockState getBlockState(BlockPos)", "worldgen", "Read staged chunk data without forcing a FULL chunk load; retain prototype-chunk visibility rules during generation.", "net/minecraft/world/level/chunk/ChunkAccess.html", "ChunkPrimer#getBlockState"),
+    t!("ChunkAccess", "setBlockState", "BlockState setBlockState(BlockPos, BlockState, boolean)", "worldgen", "Write a block into the current generation stage and preserve the moved/unchecked flag and block-entity behavior.", "net/minecraft/world/level/chunk/ChunkAccess.html", "ChunkPrimer#setBlockState"),
+
     t!("FMLCommonSetupEvent", "enqueueWork", "void enqueueWork(Runnable)", "lifecycle", "Queue common setup work after registries are ready; don't register objects late.", "net/neoforged/fml/event/lifecycle/FMLCommonSetupEvent.html", "FMLPreInitializationEvent; FMLInitializationEvent"),
     t!("InterModEnqueueEvent", "enqueueWork", "void enqueueWork(Runnable)", "lifecycle", "Enqueue inter-mod messages in the dedicated lifecycle phase.", "net/neoforged/fml/event/lifecycle/InterModEnqueueEvent.html", "FMLPostInitializationEvent"),
     t!("FoodProperties", "nutrition", "int nutrition()", "food", "Nutrition value used for hunger restoration.", "net/minecraft/world/food/FoodProperties.html", "ItemFood#getHealAmount; ItemFood#func_150905_g"),
@@ -1163,7 +1300,7 @@ const DEFINITIONS: &[Definition] = &[
     // Legacy block-access, block-state container and render registration contracts.
     t!("BlockGetter", "getBlockState", "BlockState getBlockState(BlockPos)", "block_access", "Read the block state without requiring a full Level; preserve nullable/loaded-region behavior in the surrounding adapter.", "net/minecraft/world/level/BlockGetter.html", "IBlockAccess#getBlockState"),
     t!("BlockGetter", "getBlockEntity", "BlockEntity getBlockEntity(BlockPos)", "block_access", "Read a nullable block entity at a position without forcing chunk loads.", "net/minecraft/world/level/BlockGetter.html", "IBlockAccess#getTileEntity"),
-    t!("LevelReader", "getBiome", "Holder<Biome> getBiome(BlockPos)", "world_environment", "Biome access is registry-backed and returns a Holder; preserve the holder when passing biome references across APIs.", "net/minecraft/world/level/LevelReader.html", "IBlockAccess#getBiome"),
+    t!("LevelReader", "getBiome", "Holder<Biome> getBiome(BlockPos)", "world_environment", "Biome access is registry-backed and returns a Holder; preserve the holder when passing biome references across APIs.", "net/minecraft/world/level/LevelReader.html", "IBlockAccess#getBiome; BiomeProvider#getBiome; WorldChunkManager#getBiomeGenAt; WorldChunkManager#getBiomeGenerator"),
     t!("SignalGetter", "getDirectSignal", "int getDirectSignal(BlockPos, Direction)", "redstone", "Read the direct strong signal emitted from a position and direction; preserve the API's direction convention.", "net/minecraft/world/level/SignalGetter.html", "IBlockAccess#getStrongPower"),
     t!("BlockAndTintGetter", "getBrightness", "int getBrightness(LightLayer, BlockPos)", "lighting", "Read the requested block or sky light channel independently before packing a legacy combined-light value.", "net/minecraft/world/level/BlockAndTintGetter.html", "IBlockAccess#getCombinedLight"),
     t!("LightTexture", "pack", "int pack(int blockLight, int skyLight)", "lighting", "Pack block and sky light channels using the renderer's packed-light encoding; do not swap the channel order.", "net/minecraft/client/renderer/LightTexture.html", "IBlockAccess#getCombinedLight"),
@@ -1234,6 +1371,40 @@ pub fn find_target_api_methods_by_legacy_alias(alias: &str) -> Vec<TargetApiMeth
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_carver_dictionary_covers_custom_cave_translation_contracts() {
+        let entries = target_api_dictionary();
+        let has = |owner: &str, method: &str| entries.iter()
+            .any(|entry| entry.owner == owner && entry.method == method);
+        for (owner, method) in [
+            ("WorldCarver", "carveBlock"),
+            ("WorldCarver", "canReplaceBlock"),
+            ("CaveWorldCarver", "carve"),
+            ("CaveWorldCarver", "createRoom"),
+            ("CaveWorldCarver", "createTunnel"),
+            ("CarvingMask", "set"),
+            ("CarvingMask", "get"),
+        ] {
+            assert!(has(owner, method), "missing target cave API contract {owner}#{method}");
+        }
+    }
+
+    #[test]
+    fn target_worldgen_dictionary_keeps_heightmap_and_position_temperature_contracts() {
+        let entries = target_api_dictionary();
+        let has = |owner: &str, method: &str| entries.iter()
+            .any(|entry| entry.owner == owner && entry.method == method);
+        for (owner, method) in [
+            ("Heightmap.Types", "isOpaque"),
+            ("Biome", "coldEnoughToSnow"),
+            ("PositionalRandomFactory", "at"),
+            ("RandomSource", "nextLong"),
+        ] {
+            assert!(has(owner, method), "missing target worldgen contract {owner}#{method}");
+        }
+    }
+
+
     use super::*;
 
     #[test]
@@ -1245,6 +1416,101 @@ mod tests {
             "inventory", "fluids", "networking", "menus", "worldgen",
         ] {
             assert!(entries.iter().any(|entry| entry.category == category), "missing target category {category}");
+        }
+    }
+
+    #[test]
+    fn worldgen_dictionary_covers_legacy_generator_biome_feature_carver_and_structure_paths() {
+        let entries = target_api_dictionary();
+        let worldgen_count = entries.iter().filter(|entry| entry.category == "worldgen").count();
+        assert!(worldgen_count >= 55, "worldgen target coverage is too small: {worldgen_count}");
+
+        for (alias, owner, method) in [
+            ("IChunkGenerator#generateChunk", "ChunkGenerator", "fillFromNoise"),
+            ("IChunkGenerator#populate", "ChunkGenerator", "applyBiomeDecoration"),
+            ("IChunkGenerator#recreateStructures", "ChunkGenerator", "createStructures"),
+            ("MapGenBase#func_151539_a", "ChunkGenerator", "applyCarvers"),
+            ("WorldProvider#registerWorldChunkManager", "BiomeSource", "getNoiseBiome"),
+            ("BiomeGenBase#decorate", "ChunkGenerator", "applyBiomeDecoration"),
+            ("BiomeGenBase#getSpawnableList", "MobSpawnSettings", "getMobs"),
+            ("IChunkGenerator#getPossibleCreatures", "ChunkGenerator", "getMobsAt"),
+            ("IChunkGenerator#getNearestStructurePos", "ChunkGenerator", "findNearestMapStructure"),
+            ("WorldGenerator#generate", "Feature", "place"),
+            ("WorldGenMinable#generate", "Feature", "place"),
+            ("StructureComponent#addComponentParts", "StructurePiece", "postProcess"),
+            ("NoiseGeneratorOctaves#generateNoiseOctaves", "NormalNoise", "getValue"),
+            ("NoiseGeneratorPerlin#getRegion", "NormalNoise", "getValue"),
+            ("NoiseGeneratorPerlin#getValue", "NormalNoise", "getValue"),
+            ("NoiseGeneratorImproved#populateNoiseArray", "NormalNoise", "getValue"),
+            ("BiomeProvider#getBiome", "LevelReader", "getBiome"),
+            ("BiomeProvider#getBiomes", "BiomeSource", "getBiomesWithin"),
+            ("BiomeProvider#getBiomesForGeneration", "BiomeSource", "getNoiseBiome"),
+            ("BiomeProvider#findBiomePosition", "BiomeSource", "findBiomeHorizontal"),
+            ("BiomeProvider#areBiomesViable", "BiomeSource", "getBiomesWithin"),
+            ("BiomeProvider#getBiomesToSpawnIn", "BiomeSource", "possibleBiomes"),
+            ("GenLayer#getInts", "BiomeSource", "getNoiseBiome"),
+            ("MapGenCaves#recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("MapGenRavine#recursiveGenerate", "ConfiguredWorldCarver", "carve"),
+            ("WorldGenLiquids#generate", "Feature", "place"),
+            ("WorldGenDungeons#generate", "Feature", "place"),
+            ("WorldGenStructure#generate", "StructureTemplate", "placeInWorld"),
+            ("WorldGenStructure#loadTemplate", "MinecraftServer", "getStructureManager"),
+            ("IStructure#worldServer", "MinecraftServer", "getStructureManager"),
+            ("Template#addBlocksToWorld", "StructureTemplate", "placeInWorld"),
+        ] {
+            let matches = find_target_api_methods_by_legacy_alias(alias);
+            assert!(
+                matches.iter().any(|entry| entry.owner == owner && entry.method == method),
+                "missing worldgen contract for {alias} -> {owner}#{method}"
+            );
+        }
+
+        for (owner, method) in [
+            ("ChunkGenerator", "fillFromNoise"),
+            ("ChunkGenerator", "buildSurface"),
+            ("ChunkGenerator", "applyCarvers"),
+            ("ChunkGenerator", "applyBiomeDecoration"),
+            ("BiomeSource", "getNoiseBiome"),
+            ("Biome.ClimateSettings", "temperature"),
+            ("Biome.ClimateSettings", "downfall"),
+            ("Biome", "getModifiedClimateSettings"),
+            ("PlacedFeature", "place"),
+            ("ConfiguredWorldCarver", "carve"),
+            ("StructureStart", "placeInChunk"),
+            ("RandomState", "getOrCreateRandomFactory"),
+            ("NoiseRouter", "finalDensity"),
+            ("StructurePlacement", "isStructureChunk"),
+            ("ChunkGeneratorStructureState", "getPlacementsForStructure"),
+            ("ChunkGeneratorStructureState", "hasStructureChunkInRange"),
+            ("RandomSpreadStructurePlacement", "getPotentialStructureChunk"),
+            ("RandomSpreadStructurePlacement", "spacing"),
+            ("RandomSpreadStructurePlacement", "separation"),
+            ("StructureSet", "structures"),
+            ("StructureSet", "placement"),
+            ("ServerLevel", "getStructureManager"),
+            ("MinecraftServer", "getStructureManager"),
+            ("StructurePlaceSettings", "setMirror"),
+            ("StructurePlaceSettings", "setIgnoreEntities"),
+            ("StructureTemplateManager", "get"),
+            ("StructureTemplate", "placeInWorld"),
+            ("StructureTemplate", "getBoundingBox"),
+            ("StructurePlaceSettings", "setRotation"),
+            ("LevelStem", "generator"),
+            ("LevelStem", "type"),
+            ("DimensionType", "minY"),
+            ("DimensionType", "height"),
+            ("DimensionType", "coordinateScale"),
+            ("DimensionType", "hasSkyLight"),
+            ("DimensionType", "ultraWarm"),
+            ("DimensionType", "effectsLocation"),
+            ("DimensionType", "bedWorks"),
+            ("DimensionType", "respawnAnchorWorks"),
+            ("DimensionType", "logicalHeight"),
+        ] {
+            assert!(
+                find_target_api_methods(owner, method).iter().any(|entry| entry.category == "worldgen"),
+                "missing worldgen API entry {owner}#{method}"
+            );
         }
     }
 

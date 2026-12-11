@@ -4,6 +4,11 @@ use mojmodelbridge::mod_graph::{scan_mod_graph, EntityMetadata};
 use mojmodelbridge::mcreator_armor::{compiled_armor_stats, discover_armor_sources};
 use mojmodelbridge::mcreator_block::{discover_block_sources, is_plant_source};
 use mojmodelbridge::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, ToolMaterialStats};
+use mojmodelbridge::compiled_registry::scan_compiled_registrations;
+use mojmodelbridge::legacy_biome::scan_legacy_biomes;
+use mojmodelbridge::legacy_dimension::scan_legacy_dimensions;
+use mojmodelbridge::native_fluid::discover_native_fluids;
+use mojmodelbridge::native_gui::{discover_block_guis, discover_compiled_block_guis};
 use mojmodelbridge::source::java::{extract_balanced, split_top_level};
 use regex::Regex;
 use serde_json::Value;
@@ -13,7 +18,11 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 pub const CATEGORIES: &[&str] = &[
-    "Mobs", "Blocks", "Weapons", "Tools", "Armor", "Items", "Food", "Models",
+    "Mobs", "Projectiles", "Blocks", "Weapons", "Tools", "Armor", "Items", "Food",
+    "Fluids", "Biomes", "Dimensions", "Structures", "Worldgen", "GUIs", "Recipes",
+    "Loot Tables", "Enchantments", "Effects", "Potions", "Creative Tabs", "Sounds",
+    "Particles", "Advancements", "Tags", "Functions", "Predicates", "Damage Types",
+    "Other Data", "Models",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +79,124 @@ impl BrowserIndex {
             })
             .collect()
     }
+}
+
+
+fn discovery_entry(
+    category: &str,
+    name: String,
+    detail: String,
+    metadata: Value,
+) -> BrowserEntry {
+    BrowserEntry {
+        category: category.to_owned(),
+        name,
+        detail,
+        icon_kind: IconKind::Texture,
+        icon_path: None,
+        model_source: None,
+        resource_model_source: None,
+        resource_model_rotation: [0, 0],
+        additional_resource_model_sources: Vec::new(),
+        additional_resource_model_rotations: Vec::new(),
+        texture_paths: Vec::new(),
+        render_shape: None,
+        lore: Vec::new(),
+        components_json: "{}".to_owned(),
+        metadata_json: serde_json::to_string_pretty(&metadata)
+            .unwrap_or_else(|_| "{}".to_owned()),
+    }
+}
+
+fn resource_discovery_category(path: &Path) -> Option<&'static str> {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let parts: Vec<String> = normalized.split('/')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_ascii_lowercase())
+        .collect();
+
+    if let Some(index) = parts.iter().position(|part| part == "data") {
+        let resource = parts.get(index + 2).map(String::as_str).unwrap_or("");
+        return match resource {
+            "dimension" | "dimensions" | "dimension_type" | "dimension_types" => Some("Dimensions"),
+            "recipes" | "recipe" => Some("Recipes"),
+            "loot_tables" | "loot_table" | "item_modifiers" => Some("Loot Tables"),
+            "advancements" | "advancement" => Some("Advancements"),
+            "tags" => Some("Tags"),
+            "functions" | "function" => Some("Functions"),
+            "predicates" | "predicate" => Some("Predicates"),
+            "enchantment" | "enchantments" => Some("Enchantments"),
+            "damage_type" | "damage_types" => Some("Damage Types"),
+            "structures" | "structure" => Some("Structures"),
+            "worldgen" => match parts.get(index + 3).map(String::as_str).unwrap_or("") {
+                "biome" | "biomes" => Some("Biomes"),
+                "structure" | "structures" | "structure_set" | "structure_sets" | "template_pool" | "template_pools" => Some("Structures"),
+                "configured_feature" | "configured_features" | "placed_feature" | "placed_features"
+                | "configured_carver" | "configured_carvers" | "placed_carver" | "placed_carvers"
+                | "noise_settings" | "density_function" | "density_functions"
+                | "world_preset" | "multi_noise_biome_source_parameter_list" => Some("Worldgen"),
+                _ => Some("Worldgen"),
+            },
+            "jukebox_song" | "jukebox_songs" => Some("Sounds"),
+            "trim_material" | "trim_pattern" | "damage_type_tag" | "chat_type" => Some("Other Data"),
+            _ => None,
+        };
+    }
+
+    if let Some(index) = parts.iter().position(|part| part == "assets") {
+        let resource = parts.get(index + 2).map(String::as_str).unwrap_or("");
+        match resource {
+            "sounds" => return Some("Sounds"),
+            "particles" => return Some("Particles"),
+            "structures" => return Some("Structures"),
+            "textures" if matches!(parts.get(index + 3).map(String::as_str), Some("particle" | "particles")) => return Some("Particles"),
+            "textures" if matches!(parts.get(index + 3).map(String::as_str), Some("fluid" | "fluids")) => return Some("Fluids"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn source_class_category(superclass: &str) -> Option<&'static str> {
+    let parent = superclass.rsplit(['.', '/', '$']).next().unwrap_or(superclass).to_ascii_lowercase();
+    if parent.contains("biomegenbase") || parent == "biome" || parent.ends_with("biome") {
+        Some("Biomes")
+    } else if parent.contains("worldprovider") || parent.contains("dimensionprovider") {
+        Some("Dimensions")
+    } else if parent.contains("enchantment") {
+        Some("Enchantments")
+    } else if parent.contains("mobeffect") || parent == "effect" || parent.ends_with("effect") {
+        Some("Effects")
+    } else if parent.contains("potion") {
+        Some("Potions")
+    } else if parent.contains("fluid") {
+        Some("Fluids")
+    } else if parent.contains("projectile") || matches!(parent.as_str(),
+        "entityarrow" | "entitythrowable" | "entityfireball" | "abstractarrow"
+        | "snowball" | "thrownpotion" | "throwableitemprojectile") {
+        Some("Projectiles")
+    } else if parent.contains("structure") {
+        Some("Structures")
+    } else if parent.contains("worldgenerator") || parent.contains("worldgen")
+        || parent.contains("configuredfeature") || parent.contains("placedfeature")
+        || parent.contains("carver") || parent == "feature" {
+        Some("Worldgen")
+    } else {
+        None
+    }
+}
+
+fn resource_metadata(path: &Path, root: &Path) -> Value {
+    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+    let data = if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+        fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    } else {
+        None
+    };
+    serde_json::json!({
+        "source": relative,
+        "resource": data.unwrap_or(Value::Null),
+    })
 }
 
 pub fn scan_mod(root: &Path) -> Result<BrowserIndex> {
@@ -141,6 +268,7 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
     let languages = load_language_data(&all_files, &source_modid);
     let mut entries = Vec::<BrowserEntry>::new();
     let mut seen = HashSet::<String>::new();
+    let mut discovery_warnings = Vec::<String>::new();
 
     let mut add = |entry: BrowserEntry| {
         let key = format!("{}:{}", entry.category.to_ascii_lowercase(), entry.name.to_ascii_lowercase());
@@ -459,6 +587,208 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
         });
     }
 
+// Include resource-backed content that is not an item, block, mob, or model.
+    // These entries are browseable and retain their source JSON for inspection.
+    for path in &all_files {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        if normalized.to_ascii_lowercase().ends_with("/sounds.json") {
+            if let Ok(text) = fs::read_to_string(path) {
+                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    if let Some(events) = value.as_object() {
+                        for (event, definition) in events {
+                            if event.starts_with('_') { continue; }
+                            add(discovery_entry(
+                                "Sounds",
+                                humanize(&event.replace('.', "_")),
+                                format!("{} · sound event", path.strip_prefix(&root).unwrap_or(path).display()),
+                                serde_json::json!({ "event": event, "definition": definition }),
+                            ));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(category) = resource_discovery_category(path) else { continue; };
+        // Sound event definitions are expanded individually from sounds.json above.
+        if path.file_name().and_then(|value| value.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("sounds.json")) {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("resource");
+        let relative = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        add(discovery_entry(
+            category,
+            humanize(&stem.replace('.', "_")),
+            relative.clone(),
+            resource_metadata(path, &root),
+        ));
+    }
+
+    // Source-backed legacy registrations often have no JSON resource to list.
+    // Index their concrete Java classes by the API family they extend.
+    let class_pattern = Regex::new(
+        r"\b(?:class|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+([A-Za-z_$][A-Za-z0-9_.$/]*)"
+    ).unwrap();
+    let recipe_class_pattern = Regex::new(r"\b(?:class|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*Recipes)\b").unwrap();
+    let tab_field_pattern = Regex::new(r"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=").unwrap();
+    for path in &all_files {
+        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("java")) { continue; }
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let source = mojmodelbridge::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let relative = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        for capture in class_pattern.captures_iter(&source) {
+            let class_name = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+            let superclass = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+            let Some(category) = source_class_category(superclass) else { continue; };
+            add(discovery_entry(
+                category,
+                humanize(class_name),
+                format!("{superclass} · {relative}"),
+                serde_json::json!({ "class": class_name, "superclass": superclass, "source": relative }),
+            ));
+        }
+        for capture in recipe_class_pattern.captures_iter(&source) {
+            let class_name = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+            add(discovery_entry(
+                "Recipes",
+                humanize(class_name),
+                format!("Legacy Java recipe collection · {relative}"),
+                serde_json::json!({ "class": class_name, "source": relative }),
+            ));
+        }
+        for capture in tab_field_pattern.captures_iter(&source) {
+            let field = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+            add(discovery_entry(
+                "Creative Tabs",
+                humanize(field),
+                format!("Creative tab field · {relative}"),
+                serde_json::json!({ "field": field, "source": relative }),
+            ));
+        }
+        if tab_field_pattern.is_match(&source) == false
+            && (source.contains("new CreativeTabs") || source.contains("CreativeModeTab.builder")
+                || source.contains("CreativeTabRegistry.register"))
+        {
+            let class_name = path.file_stem().and_then(|value| value.to_str()).unwrap_or("Creative Tab");
+            add(discovery_entry(
+                "Creative Tabs",
+                humanize(class_name),
+                format!("Creative tab registration · {relative}"),
+                serde_json::json!({ "source": relative }),
+            ));
+        }
+    }
+
+    // Compiled-only legacy mods expose biome/dimension providers and registry
+    // class ancestry through bytecode even when their original Java is absent.
+    match scan_compiled_registrations(&source_roots) {
+        Ok(index) => {
+            for biome in scan_legacy_biomes(&index) {
+                add(discovery_entry(
+                    "Biomes",
+                    if biome.display_name.trim().is_empty() { humanize(&biome.slug) } else { biome.display_name.clone() },
+                    format!("{} · {}°C climate source", biome.class_name, biome.temperature),
+                    serde_json::json!({
+                        "registry": biome.slug,
+                        "class": biome.class_name,
+                        "temperature": biome.temperature,
+                        "rainfall": biome.rainfall,
+                    }),
+                ));
+            }
+            for dimension in scan_legacy_dimensions(&index) {
+                add(discovery_entry(
+                    "Dimensions",
+                    if dimension.display_name.trim().is_empty() { humanize(&dimension.slug) } else { dimension.display_name.clone() },
+                    format!("{} · {}", dimension.provider_class, dimension.slug),
+                    serde_json::json!({
+                        "registry": dimension.slug,
+                        "provider": dimension.provider_class,
+                        "skylight": dimension.has_skylight,
+                        "ceiling": dimension.has_ceiling,
+                        "natural": dimension.natural,
+                        "fixed_time": dimension.fixed_time,
+                        "chunk_generator": dimension.chunk_generator,
+                        "biome_provider": dimension.biome_provider,
+                        "biome": dimension.biome_slug,
+                        "void_terrain": dimension.void_terrain,
+                    }),
+                ));
+            }
+            for class in index.classes.values() {
+                if let Some(category) = source_class_category(&class.superclass) {
+                    add(discovery_entry(
+                        category,
+                        humanize(&class.class_name),
+                        format!("{} · {}", class.superclass, class.path.strip_prefix(&root).unwrap_or(&class.path).display()),
+                        serde_json::json!({
+                            "class": class.class_name,
+                            "superclass": class.superclass,
+                            "source": class.path.to_string_lossy(),
+                        }),
+                    ));
+                }
+            }
+            for gui in discover_compiled_block_guis(&index, &blocks.iter()
+                .map(|block| (normalize_registry(&block.registry_name), block.class_name.clone()))
+                .collect::<Vec<_>>())
+            {
+                let name = if gui.source_screen_class.is_empty() {
+                    humanize(&gui.key)
+                } else {
+                    humanize(&gui.source_screen_class)
+                };
+                add(discovery_entry(
+                    "GUIs",
+                    name,
+                    format!("{} · {} · {}", gui.key, gui.source_menu_class, gui.associated_blocks.join(", ")),
+                    serde_json::to_value(&gui).unwrap_or(Value::Null),
+                ));
+            }
+        }
+        Err(error) => {
+            discovery_warnings.push(format!("Compiled discovery index could not be built for the browser: {error}"));
+        }
+    }
+
+    // Fluids and source-backed GUI definitions have their own registration paths.
+    match discover_native_fluids(&source_roots, &blocks) {
+        Ok((fluids, fluid_warnings)) => {
+            discovery_warnings.extend(fluid_warnings);
+            for fluid in fluids {
+                add(discovery_entry(
+                    "Fluids",
+                    humanize(&fluid.registry_name),
+                    format!("{} · bucket {}", fluid.source_class, fluid.bucket_registry_name),
+                    serde_json::to_value(&fluid).unwrap_or(Value::Null),
+                ));
+            }
+        }
+        Err(error) => discovery_warnings.push(format!("Fluid discovery warning: {error}")),
+    }
+
+    let block_bindings: Vec<(String, String)> = blocks.iter()
+        .map(|block| (normalize_registry(&block.registry_name), block.class_name.clone()))
+        .collect();
+    match discover_block_guis(&source_roots, &block_bindings) {
+        Ok(guis) => {
+            for gui in guis {
+                let name = if gui.source_screen_class.is_empty() {
+                    humanize(&gui.key)
+                } else {
+                    humanize(&gui.source_screen_class)
+                };
+                add(discovery_entry(
+                    "GUIs",
+                    name,
+                    format!("{} · {} · {}", gui.key, gui.source_menu_class, gui.associated_blocks.join(", ")),
+                    serde_json::to_value(&gui).unwrap_or(Value::Null),
+                ));
+            }
+        }
+        Err(error) => discovery_warnings.push(format!("GUI discovery warning: {error}")),
+    }
+
     drop(add);
     entries.sort_by(|a, b| {
         category_order(&a.category).cmp(&category_order(&b.category))
@@ -466,6 +796,7 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
     });
 
     let mut warnings = graph.warnings;
+    warnings.extend(discovery_warnings);
     if all_files.len() >= 250_000 {
         warnings.push("The browser scan reached its 250,000-file safety limit; some assets may not be listed.".to_owned());
     }
@@ -1968,6 +2299,41 @@ mod tests {
     }
 
     #[test]
+    fn resource_browser_categories_cover_worldgen_and_data_assets() {
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/worldgen/biome/shadow_sea.json")), Some("Biomes"));
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/dimension/shadow_sea.json")), Some("Dimensions"));
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/worldgen/placed_feature/kelp.json")), Some("Worldgen"));
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/recipes/module_power.json")), Some("Recipes"));
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/loot_tables/chests/treasure.json")), Some("Loot Tables"));
+        assert_eq!(resource_discovery_category(Path::new("data/lostinfinity/advancements/enter_shadow_sea.json")), Some("Advancements"));
+        assert_eq!(resource_discovery_category(Path::new("assets/lostinfinity/particles/ember.json")), Some("Particles"));
+        assert_eq!(resource_discovery_category(Path::new("assets/lostinfinity/sounds/ember.ogg")), Some("Sounds"));
+    }
+
+    #[test]
+    fn source_browser_categories_cover_legacy_registries() {
+        assert_eq!(source_class_category("net.minecraft.world.biome.BiomeGenBase"), Some("Biomes"));
+        assert_eq!(source_class_category("net.minecraft.world.WorldProvider"), Some("Dimensions"));
+        assert_eq!(source_class_category("net.minecraft.enchantment.Enchantment"), Some("Enchantments"));
+        assert_eq!(source_class_category("net.minecraft.potion.Potion"), Some("Potions"));
+        assert_eq!(source_class_category("net.minecraft.potion.PotionEffect"), Some("Effects"));
+        assert_eq!(source_class_category("net.minecraft.util.EntityThrowable"), Some("Projectiles"));
+        assert_eq!(source_class_category("net.minecraft.world.gen.feature.WorldGenerator"), Some("Worldgen"));
+    }
+
+    #[test]
+    fn browser_categories_include_non_item_mod_content() {
+        for category in [
+            "Fluids", "Biomes", "Dimensions", "Structures", "Worldgen", "GUIs",
+            "Recipes", "Loot Tables", "Enchantments", "Effects", "Potions",
+            "Creative Tabs", "Sounds", "Particles", "Advancements", "Tags",
+            "Functions", "Predicates", "Damage Types",
+        ] {
+            assert!(CATEGORIES.contains(&category), "missing browser category {category}");
+        }
+    }
+
+    #[test]
     fn category_filter_returns_only_matching_entries_case_insensitively() {
         let index = BrowserIndex {
             entries: vec![
@@ -2092,9 +2458,12 @@ mod tests {
 
     #[test]
     fn registry_category_logic_does_not_use_texture_filename_guesses() {
-        assert_eq!(category_order("Weapons"), 2);
-        assert_eq!(category_order("Items"), 5);
+        assert_eq!(category_order("Weapons"), 3);
+        assert_eq!(category_order("Items"), 6);
+        assert_eq!(category_order("Biomes"), 9);
+        assert_eq!(category_order("Dimensions"), 10);
         assert_eq!(compact("red_ant"), "redant");
+        assert_eq!(category_order("textures/items/weapons"), usize::MAX);
     }
 
     #[test]
@@ -2604,6 +2973,7 @@ mod tests {
             flying_mob: true,
             ai_classes: vec!["EntityAIAttackMelee".to_owned()],
             warnings: Vec::new(),
+            behavior: Default::default(),
         };
         let (lore, components) = mob_component_metadata(&entity, Some(&source));
         assert!(lore.is_empty(), "mob stats must never be exposed as item lore");

@@ -1,0 +1,76 @@
+# Lost Infinity weapon parity inventory
+
+Last audited: 2026-12-10
+
+This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
+
+## Implemented (source-backed)
+
+| Weapon / family | Recovered behavior | Status |
+|---|---|---|
+| Avenger | Max-health-scaled melee true damage, lifesteal, kill rewards/cleansing | Implemented; in-game verification pending |
+| Life Reaver | Percentage/max-health melee true damage and lifesteal | Implemented; in-game verification pending |
+| Abyssal Curse | Compiled-class max-health melee attack discovery | Implemented; compiled fixture test |
+| Vitalitus | Player/target health-percentage exchange on hit | Implemented; regression test |
+| Multiversal Blade | Ghost-strike true damage against living entities | Implemented; regression test |
+| Sword of Selection | Name/group cycling, timed selection and damage behavior | Implemented; regression test |
+| Blades of Duality / Convergence | Mode switching, mode-dependent melee damage and launch effects | Implemented; launch regression coverage; in-game verification pending |
+| Cane of Venoms | Bane-mode switching, potion-scaled melee damage and right-click mode behavior | Implemented; regression tests |
+| Chain of Venoms | Right-click chain targeting and recovered damage profile | Implemented; regression test |
+| Phantom Blade | Teleport/targeting behavior and potion/effect transfer | Implemented; regression test |
+| HeadHunter | Right-click true damage and held-player tracking | Implemented; regression test |
+| Forgefire Pickaxe | Correct item identity, crystal progression/mining behavior and lava-contact transfer | Implemented across native tool-charge and item-action paths; in-game verification pending |
+| Ranged launcher family | Source-driven bow charge vs click-fire gun classification, launcher/projectile binding and projectile visual separation | Generic support implemented; per-weapon verification pending |
+| Melee potion-effect family | Source-driven potion effects applied by melee hits | Generic support implemented; per-weapon verification pending |
+| Razor of Infinity | Full-target-max-health true damage and a returning disc with item lock/reset | Implemented; focused regression test; in-game verification pending |
+| Cluster Knives | Six-knife volley, randomized four-form selection, and double-damage state | Implemented; source discovery/generation regression tests |
+| The Apex | Accumulates pierced targets and applies target-count-scaled max-health damage on block impact | Implemented; focused regression test; in-game verification pending |
+| Solar Spear | Consumes the target's Shocked effect and scales true damage by effect level and target max health | Implemented; focused regression test; in-game verification pending |
+| Hyper Knuckle | Max-health melee hit and lifesteal; offhand-gated low-health execute, teleport/heal/true damage, EXECUTE_EFFECT sound, and CLAW_MARKS particle | Source-backed adapters and compiled fixture assertions; in-game verification pending |
+| Fury of the Feared | Radius-four area damage, target-count scaling, and Particle Trojan exclusion | Core impact path implemented; the available Fury launcher source does not enable the split state (tracked separately under Flurry) |
+| Flurry of the Forbidden | Explicitly arms Fear Bomb splitting; after 15 ticks, creates 12 non-recursive child bombs with inherited thrower/trajectory and `GENERIC_POP` | 1.12.2 source-confirmed; source/compiled recovery and generated-runtime regression coverage added; in-game verification pending |
+
+## Partial / needs in-game verification
+
+- **Hyper Knuckle:** the compiled secondary right-click hook requires a Hyper Knuckle or Hypercron offhand, traces living targets within 10 blocks, requires the target below one-third health, applies a 10-tick cooldown, teleports to the target, heals to full, and deals twice the target's current health as true damage. Its `EXECUTE_EFFECT` sound (PLAYERS, volume 1.0, pitch 0.8–1.2) and eight `CLAW_MARKS` particles (4 × 1 × 4 spread, ignore-range) are now discovered and emitted with a registered NeoForge particle provider. Generated compilation and in-game behavior still need verification.
+- **Fury of the Feared:** its available launcher implementation creates and throws `EntityFearBomb` without calling `setSplitting()`. Keep its ordinary shot non-splitting; the split mode is a separate launch path, not a missing Fury trigger.
+- **Flurry of the Forbidden:** the 1.12.2 decompile now confirms `ItemFlurryOfTheForbidden` is the `setSplitting()` caller; its generated launcher arms the source-derived Fear Bomb split profile. The projectile tick waits 15 ticks, spawns 12 children with the original thrower and re-launched motion (1.5 velocity, 20 inaccuracy), plays `GENERIC_POP`, and removes the parent. Children are intentionally not armed. Focused source-pattern and generated-code regressions cover the adapter; generated-world runtime verification remains pending. Fury of the Feared shares the projectile but does not call `setSplitting()`, so its ordinary shot remains non-splitting.
+- **Infinity Trident / Infinity Trident MKII:** compiled projectile impact and return profiles exist for both variants. A new MK1 launcher regression now checks its recovered 2.0 launch velocity, zero inaccuracy, `empty_data` throw lock, return-item binding, and essence handoff. This is still code-level coverage only: the previously reported MK1 failure and both variants' item-state visuals require in-game verification.
+- **Astral Bow and other recovered bows/guns:** launcher classification and projectile binding have regression coverage, but individual charge timing, ammo, projectile models, impact effects, and sounds still need in-game checks.
+- **All entries above:** regression tests establish discovery/generation behavior, not complete gameplay parity. Check activation gates, cooldowns, target selection, damage, potion effects, animations, and multiplayer behavior.
+
+## Remaining candidates and partial adapters
+
+The seven candidates below remain on the audit list. New adapters are deliberately marked partial until their full source behavior and generated NeoForge runtime are covered:
+
+- **Sabre of the Pickle Lord** (`ItemPickleSabre`): the `IHotbarDeath` save is discovered and emitted (20-second gate, full heal, capped `PickleStacks` gain, and `MAGIC_WEAPON_14` death-save sound). The 200% max-health melee hit uses the existing damage path. A compiled-only adapter recovers the 45-block `EntityPickleMan` trace and 20-second right-click cooldown, then applies +2.5% max-health true damage per stack, +0.2 scale per stack, and one extra life per stack. The successful buff plays `GENERIC_WEAPON_1` (PLAYERS, 0.7 volume, 0.7–1.3 pitch). Pickle Man's melee follow-up now applies the recovered half-max-health damage after the natural hit when the target survives, with `GENERIC_WHACK` and `SWEEP_ATTACK` effects. Compiled fixtures and discovery/generation regressions cover these paths; runtime/multiplayer verification remains pending.
+- **World Splitter** (`ItemWorldSplitter`): a compiled-only summon/aura adapter now recovers the 40-block block trace, 22-second cooldown, and owned `EntityTotemSplitter` spawn. Its source-backed aura uses a 20-block radius every 7 ticks, refreshes 10-tick Phased, Intangible, and Ultraheavy III effects, excludes the owner and creative players, and expires after 400 ticks. The compiled tick adapter now also recovers the `INFUSER` sound at 40-tick intervals, its `BLOCKS` category, 1.5 volume, and 0.5–1.5 randomized pitch; aura and sound intervals execute independently. Compiled fixture and generation assertions cover both. No explicit particle call appears in the recovered entity tick method; generated-world runtime verification remains pending.
+- **Sniper of Selection** (`ItemSniperOfSelection`): the compiled shot adapter covers the 100-block trace, 150% max-health damage, 50-tick cooldown, and four prefix groups. The recovered `takeawayNumLives(4)` call feeds the generated selection-hit path, replaying four deaths through the shared MultiLife event handler after a qualifying hit. Compiled-only classes recover the `cycling_style` toggle, `characters_data` group, ordered patterns, five-tick held rotation, and its `GENERIC_WEAPON_3` cycle sound (MASTER, volume 1.5, pitch 0.9–1.1). Fixture tests cover discovery and generation; runtime/in-game parity remains unverified.
+- **Ray of Selection** (`ItemRayOfSelection` / `EntitySelectionLaser`): the projectile path carries the selected `characters_data` group from the item into the shot, applies the four original name-prefix patterns on impact, retains the 150% max-health hit, and disables projectile gravity. The firing cue (`LASER_WEAPON_4`, PLAYERS, volume 1.0, pitch 1.0) is recovered by the generic held-item sound scanner, including the legacy player-sound overload without an explicit category. The client trail emits four `LASER_FIZZLE` particles per tick from the source projectile bounds, using the imported texture and a registered particle provider. Source/compiled discovery and generator regression tests cover recovery; generated-world runtime verification remains pending.
+- **Blade of the Forbidden** (`ItemBladeOfTheForbidden`): a source-backed two-mode area adapter and regression test cover the 25 × 15 × 25 area. Purple sets nearby living entities to the lowest nearby health (including the wielder in the minimum); Red applies the source's missing-health-derived max-health multiplier. The tooltip's stated 200% ceiling does not line up with recovered arithmetic, so the code expression is preserved. Purple now emits `QUANTUM_MARK` (2 × 1 × 2 spread, 10 particles, ignore-range) and `GENERIC_POP`; Red emits `GENERIC_WEAPON_7`. Both sounds use PLAYERS, 0.7 volume, and 0.7–1.3 pitch. Mode input currently maps to shift-right-click; generated compilation and in-game verification remain outstanding.
+- **Incarnation of the Knife**: the language entry describes a Nonexistence boss-room unlock / knife icon, and no matching weapon class exists in the weapon package. Treat this as progression content, not an unimplemented combat weapon, unless a separate source class proves otherwise.
+- **Rapier of Revenge** (`ItemRapierOfRevenge`): the `IHotbarDeath` save remains source-backed (33-second reset, full heal, 400-tick Racing Heart, and `MAGIC_WEAPON_14` death-save sound). The melee adapter switches to 80% max-health true damage when the saved `lastUse` timestamp is within one-third of the 33-second cooldown (11 seconds); ordinary hits retain the 80% max-health damage branch. In-game verification remains outstanding.
+
+The death-save, area-mode, and Pickle Man buff adapters have focused source/generator regression tests. These remain partial gameplay ports until runtime behavior, original effects, and multiplayer interactions are checked in-game.
+
+## Recent parity commits
+
+- `a9e72ec` — recognized modern NBT boolean setters for weapon modes
+- `db49552` — preserved blade launches and Phantom Blade potion transfer
+- `f0bc014` — improved LIS ranged weapon and custom projectile parity
+- `3528b3f` — improved bow and gun parity
+- `94fcbe1` — fixed Forgefire Pickaxe identity and added melee potion abilities
+- `84cc4c7`, `5b3bd4e` — recovered Solar Spear effect consumption and Hyper Knuckle lifesteal rules
+- `d2d296d`, `1b3ba47`, `e56941a`, `811a9f1` — added projectile impact, volley, return, area, and piercing behavior coverage
+- `6e4077` — fixed projectile profile metadata declarations and compiled launcher defaults
+- `8411fa6`, `e3b92ac` — recovered inline selection-cycle toggles and fixed compiled Ray pattern-helper discovery
+- `ceacd64`, `3ef1b92`, `c458ba5`, `c0b9b97`, `4763f88` — added compiled-only Sniper cycle discovery and fixture coverage for MK1 Trident launching/return state
+- `a34f6a0`, `c537f13` — restored World Splitter periodic `INFUSER` sound playback with independent aura/sound timers and recovered sound category/volume/pitch from compiled bytecode
+- `0e5f634`, `32c1e60`, `b196152`, `af2116c`, `b793710`, `78e34e1`, `c5c5c2a`, `81fd4c1`, `d6e9bef`, `dffdb43`, `5bf5490`, `6dcc19c` — restored compiled Pickle, Hyper Knuckle, and shared legacy particle effects, with source-backed sound profiles
+- `220a074`, `9f729f5`, `3860404`, `cf706c9`, `c922f68`, `53b8906`, `8ab2261`, `0c6fda4` — restored Blade of the Forbidden mode-specific sounds and Quantum Mark particles
+- `417c8b4`, `96c52fe`, `e63aa5e` — recovered source/compiled Sniper selection-cycle sound and added generator assertions
+- `f898a75` — fixed the generated death-save sound import
+
+## Completion rule
+
+Move a candidate into **Implemented (source-backed)** only after the behavior is recovered from the compiled/decompiled/source class, emitted by the generic Rust porting path, and covered by a focused regression test. Move it to **Verified in-game** only after testing the generated NeoForge port against the original mod. Avoid item-name-specific hardcoding when the behavior can be recovered generically.

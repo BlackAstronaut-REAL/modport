@@ -432,30 +432,106 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     updates
 }
 
-fn ranged_updates(text: &str, definition: &Map<String, Value>) -> Map<String, Value> {
+fn source_shoots_during_use_tick(text: &str) -> bool {
+    let source = crate::source::java::strip_java_comments(text);
+    let Ok(method) = crate::regex_cache::cached_regex(
+        r"(?is)\b(?:onUsingTick|onUseTick|tickUsing|onItemUsingTick)\s*\([^;{}]*\)\s*\{"
+    ) else { return false };
+    let projectile_constructor = crate::regex_cache::cached_regex(
+        r"(?i)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*(?:arrow|projectile|bolt|shot|beam|bullet|rocket|missile|dart|chakram|disc|bomb|orb|pulse|grenade|fireball|shuriken)\b"
+    ).ok();
+    let spawn_tokens = [
+        "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+        "spawnprojectile", "shootprojectile", "fireprojectile", "launchprojectile",
+        "shootbullet", "firebullet",
+    ];
+    let direct_fire_tokens = [
+        "spawnprojectile", "shootprojectile", "fireprojectile", "launchprojectile",
+        "shootbullet", "firebullet",
+    ];
+
+    for matched in method.find_iter(&source) {
+        let Some(open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((body, _)) = crate::source::java::extract_balanced(&source, open, '{', '}') else {
+            continue;
+        };
+        let lower = body.to_ascii_lowercase();
+        let constructs_projectile = projectile_constructor.as_ref()
+            .is_some_and(|regex| regex.is_match(&body));
+        let spawns_entity = spawn_tokens.iter().any(|token| lower.contains(token));
+        let invokes_projectile_fire = direct_fire_tokens.iter().any(|token| lower.contains(token));
+        if (constructs_projectile && spawns_entity) || invokes_projectile_fire {
+            return true;
+        }
+    }
+    false
+}
+
+fn ranged_updates(
+    text: &str,
+    superclass: &str,
+    _definition: &Map<String, Value>,
+    force_ranged: bool,
+) -> Map<String, Value> {
     let mut updates = Map::new();
-    let is_bow = text.contains("UseAnim.BOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*BOW")
-        .is_ok_and(|regex| regex.is_match(text));
-    let is_crossbow = text.contains("UseAnim.CROSSBOW") || crate::regex_cache::cached_regex(r"(?s)getUseAnimation\s*\([^)]*\)\s*\{[^{}]*CROSSBOW")
-        .is_ok_and(|regex| regex.is_match(text));
-    if !is_bow && !is_crossbow {
+    let source = text.to_ascii_lowercase();
+    let parent = superclass.to_ascii_lowercase();
+    let is_crossbow = source.contains("useanim.crossbow")
+        || source.contains("enumaction.crossbow")
+        || parent.contains("itemcrossbow")
+        || parent.contains("crossbowitem")
+        || crate::regex_cache::cached_regex(
+            r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*CROSSBOW"
+        ).is_ok_and(|regex| regex.is_match(text));
+
+    // A ranged tool classification is not proof that an item uses the bow
+    // draw animation. Legacy guns often fire immediately from right-click.
+    // Keep the bow pose only when its use action is present or inherited from
+    // a known bow/channeling base class.
+    let inherits_bow_use_action = parent.contains("itembow")
+        || parent.contains("bowitem")
+        || parent.contains("itemchanneling");
+    let declares_bow_use_action = source.contains("useanim.bow")
+        || source.contains("enumaction.bow")
+        || crate::regex_cache::cached_regex(
+            r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*BOW"
+        ).is_ok_and(|regex| regex.is_match(text));
+    let is_bow = !is_crossbow && (inherits_bow_use_action || declares_bow_use_action);
+    if !is_bow && !is_crossbow && !force_ranged {
         return updates;
     }
 
     updates.insert("enableRanged".to_owned(), json!(true));
-    updates.insert("shootConstantly".to_owned(), json!(false));
-    updates.insert("rangedItemChargesPower".to_owned(), json!(true));
+    updates.insert("shootConstantly".to_owned(), json!(source_shoots_during_use_tick(text)));
+    updates.insert("rangedItemChargesPower".to_owned(), json!(is_bow || is_crossbow));
     updates.insert("projectileDisableAmmoCheck".to_owned(), json!(false));
-    updates.insert("animation".to_owned(), json!(if is_bow { "bow" } else { "crossbow" }));
+    updates.insert("animation".to_owned(), json!(
+        if is_crossbow { "crossbow" } else if is_bow { "bow" } else { "none" }
+    ));
     updates.insert("projectile".to_owned(), json!("Arrow"));
-    if let Some(duration) = regex_number(text, &[r"\bgetUseDuration\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;"]) {
+    if let Some(duration) = regex_number(text, &[
+        r"\b(?:getUseDuration|getMaxItemUseDuration|func_77626_a)\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;"
+    ]) {
         updates.insert("useDuration".to_owned(), json!(duration as i64));
     }
-    if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$]*(?:Arrow|Projectile|Bolt|Shot))\s*\(") {
-        if let Some(captures) = regex.captures(text) {
-            if let Some(class_name) = captures.get(1) {
-                updates.insert("mojmodelbridge_source_projectile_class".to_owned(), json!(class_name.as_str()));
-            }
+    if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") {
+        let has_entity_spawn = [
+            "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+        ].iter().any(|token| source.contains(token));
+        let projectile_tokens = [
+            "arrow", "projectile", "bolt", "shot", "beam", "bullet", "rocket",
+            "missile", "dart", "chakram", "disc", "bomb", "orb", "pulse",
+            "grenade", "fireball", "shuriken",
+        ];
+        if let Some(class_name) = regex.captures_iter(text).filter_map(|capture| capture.get(1))
+            .map(|capture| capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()))
+            .find(|name| {
+                let lower = name.to_ascii_lowercase();
+                projectile_tokens.iter().any(|token| lower.ends_with(token))
+                    || (has_entity_spawn && lower.starts_with("entity"))
+            })
+        {
+            updates.insert("mojmodelbridge_source_projectile_class".to_owned(), json!(class_name));
         }
     }
     updates
@@ -519,7 +595,7 @@ pub fn build_item_element(
         updates.insert("guiTexture".to_owned(), json!(texture));
     }
     updates.extend(food_updates(source_text, superclass));
-    updates.extend(ranged_updates(source_text, &definition));
+    updates.extend(ranged_updates(source_text, superclass, &definition, false));
     if updates.get("isFood").and_then(Value::as_bool) == Some(true) {
         updates.insert("creativeTabs".to_owned(), json!(["FOOD"]));
     }
@@ -675,6 +751,9 @@ pub fn build_tool_element(
         updates.insert("guiTexture".to_owned(), json!(texture));
     }
     warnings.push("Material-specific mining speed, repair ingredient, and special behavior were not fully reconstructed.".to_owned());
+    // Many legacy guns, launchers and channeling weapons extend Item rather than
+    // ItemBow, so they need ranged fields based on their recovered tool category.
+    updates.extend(ranged_updates(source_text, superclass, &definition, tool_type == "Bow"));
 
     let mut element = finish_element("tool", template, imported_fv, simple_class, registry, updates);
     if let Some(definition) = element.get_mut("definition").and_then(Value::as_object_mut) {
@@ -748,6 +827,71 @@ fn valid_registry(value: &str) -> bool {
         && value.len() <= 128
         && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '/'))
         && !value.replace('_', "").chars().all(|ch| ch.is_ascii_digit())
+}
+
+/// Collect registry paths which have an explicit English item display-name key.
+fn localized_item_name_keys(source_roots: &[PathBuf]) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for root in source_roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let path = entry.path();
+            let is_lang = path.extension().and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("lang"))
+                && path.file_stem().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("en_us"));
+            let is_english_json = path.file_name().and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("en_us.json"));
+            if !is_lang && !is_english_json { continue; }
+            let Ok(contents) = fs::read_to_string(path) else { continue; };
+            if is_lang {
+                for line in contents.lines() {
+                    let Some((key, _)) = line.split_once('=') else { continue; };
+                    let Some(id) = key.trim().strip_prefix("item.")
+                        .and_then(|value| value.strip_suffix(".name")) else { continue; };
+                    let normalized = normalize_registry(id);
+                    if valid_registry(&normalized) { keys.insert(normalized); }
+                }
+            } else if let Ok(value) = serde_json::from_str::<Value>(&contents) {
+                if let Some(entries) = value.as_object() {
+                    for key in entries.keys() {
+                        let Some(id) = key.strip_prefix("item.")
+                            .and_then(|value| value.strip_suffix(".name")) else { continue; };
+                        let normalized = normalize_registry(id);
+                        if valid_registry(&normalized) { keys.insert(normalized); }
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Repair a truncated alias only when the class-derived identity has an English
+/// item-name key and the shorter registered path does not.
+fn localized_registry_alias(
+    class_name: &str,
+    registered_id: &str,
+    localized_keys: &BTreeSet<String>,
+) -> Option<String> {
+    let simple = simple_java_name(class_name);
+    let stem = simple.strip_prefix("Item").unwrap_or(&simple);
+    let candidate = normalize_registry(stem);
+    let registered = normalize_registry(registered_id);
+    let compact_candidate: String = candidate.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    let compact_registered: String = registered.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    if candidate.is_empty()
+        || candidate == registered
+        || compact_candidate.len() <= compact_registered.len()
+        || !compact_candidate.starts_with(&compact_registered)
+        || localized_keys.contains(&registered)
+        || !localized_keys.contains(&candidate)
+    {
+        return None;
+    }
+    Some(candidate)
 }
 
 fn java_files(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -940,6 +1084,38 @@ fn collect_source_registries(texts: &[String]) -> BTreeMap<String, BTreeSet<Stri
     class_registries
 }
 
+/// Resolve constructor tooltip strings against each source instance's registry
+/// name, so shared base classes can expose distinct lore per item.
+fn collect_source_instance_lore(texts: &[String]) -> BTreeMap<(String, String), Vec<String>> {
+    use crate::source::java::split_top_level;
+
+    let mut result = BTreeMap::<(String, String), Vec<String>>::new();
+    for text in texts {
+        for (_field, class, raw_arguments) in source_constructor_assignments(text) {
+            let Some(registry) = registry_from_constructor_args(&raw_arguments) else { continue };
+            let arguments = split_top_level(&raw_arguments, ',');
+            if arguments.len() < 2 { continue; }
+            let lore = crate::native_lore::extract_legacy_constructor_lore(&class, &arguments[1..]);
+            let entry = result.entry((class, registry)).or_default();
+            for line in lore {
+                if !entry.contains(&line) { entry.push(line); }
+            }
+        }
+    }
+    result
+}
+
+fn append_instance_lore_source(source_text: &mut String, lore: &[String]) {
+    if lore.is_empty() { return; }
+    source_text.push_str("\n// Tooltip recovered from this registered item instance.\n");
+    source_text.push_str("void modportRecoveredInstanceTooltip(java.util.List<String> tooltip) {\n");
+    for line in lore {
+        let literal = serde_json::to_string(line).unwrap_or_else(|_| "\"\"".to_owned());
+        source_text.push_str(&format!("    tooltip.add({literal});\n"));
+    }
+    source_text.push_str("}\n");
+}
+
 fn superclass_is_item(superclass: &str, class_parents: &BTreeMap<String, String>, depth: usize) -> bool {
     if depth > 12 {
         return false;
@@ -977,14 +1153,26 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     // Legacy ranged weapons do not always use ItemBow or put "gun" in the
     // concrete class name. Look for projectile-launch behavior paired with
     // a standard item-use entry point, including SRG-era Minecraft methods.
+    let constructs_entity = crate::regex_cache::cached_regex(
+        r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
+    ).is_ok_and(|regex| regex.is_match(source_text));
+    let world_spawns_entity = [
+        "spawnentity", "func_72838_d", "addfreshentity", "addentity",
+    ].iter().any(|token| text.contains(token));
     let projectile_behavior = [
         "entityarrow", "entityprojectile", "setthrowableheading", "shootprojectile",
-        "fireprojectile", "spawnentity", "onplayerstoppedusing", "func_77615_a",
+        "fireprojectile", "onplayerstoppedusing", "func_77615_a",
         "getprojectile", "projectileitem",
-    ].iter().any(|token| text.contains(token));
+    ].iter().any(|token| text.contains(token))
+        || (constructs_entity && world_spawns_entity
+            && [
+                "gun", "launcher", "cannon", "blaster", "shooter", "rifle", "pistol",
+                "staff", "wand", "zapper", "chakram", "disc", "emitter", "raygun",
+            ].iter().any(|token| normalized_name.contains(token)));
     let ranged_item_use = [
         "onitemrightclick", "func_77659_a", "getmaxitemuseduration",
         "getitemuseaction", "onplayerstoppedusing", "func_77615_a",
+        "chargestart", "onusingtick", "releaseusing", "startusing",
     ].iter().any(|token| text.contains(token));
     if projectile_behavior && ranged_item_use {
         return Some("Bow".to_owned());
@@ -1432,6 +1620,15 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
                 abstract_classes.insert(class);
             }
         }
+        // Legacy registries commonly register a bare `new Item()` instance
+        // without declaring a custom subclass. It still needs a source anchor
+        // and an Item superclass entry so registry discovery can emit it.
+        for (_, class, _) in source_constructor_assignments(&text) {
+            if class == "Item" && !class_paths.contains_key("Item") {
+                class_paths.insert("Item".to_owned(), path.clone());
+                class_parents.insert("Item".to_owned(), "Object".to_owned());
+            }
+        }
         texts.push(text);
     }
 
@@ -1455,9 +1652,29 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
     }
 
     let mut registry_map = collect_source_registries(&texts);
+    let mut instance_lore = collect_source_instance_lore(&texts);
     for (class, registries) in &compiled.registries {
-        registry_map.entry(class.clone()).or_default().extend(registries.iter().cloned());
+        // The compiled registration is the real registry name (`registerItem(item, "OreSpawn_Acid")`); the
+        // source scan also sees unlocalized names (`func_77655_b("acid")`) as registry ids, which
+        // registered every item twice when a decompiled root was supplied next to the compiled one.
+        if !registries.is_empty() {
+            registry_map.insert(class.clone(), registries.iter().cloned().collect());
+        }
     }
+    // Static ItemInit holders often initialize several instances of a shared
+    // ItemBasicDescription class. Recover per-field registry IDs and lore from
+    // their constructors, then feed those records into ordinary item discovery.
+    for instance in crate::native_lore::extract_compiled_item_instances(&compiled) {
+        let class = simple_java_name(&instance.class_name);
+        let registry = normalize_registry(&instance.registry_name);
+        if !valid_registry(&registry) { continue; }
+        registry_map.entry(class.clone()).or_default().insert(registry.clone());
+        let entry = instance_lore.entry((class, registry)).or_default();
+        for line in instance.lore {
+            if !entry.contains(&line) { entry.push(line); }
+        }
+    }
+    let localized_item_keys = localized_item_name_keys(source_roots);
     let mut output = Vec::new();
     let mut seen = BTreeSet::<(String, String)>::new();
     for (class, registries) in registry_map {
@@ -1499,9 +1716,25 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
         }
         let Some((element_type, tool_type)) = equipment_kind(&class, superclass, &class_parents, &source_text) else { continue };
 
-        for registry in registries {
+        let has_single_registry = registries.len() == 1;
+        for source_registry in registries {
+            let registry = if has_single_registry {
+                localized_registry_alias(&class, &source_registry, &localized_item_keys)
+                    .unwrap_or_else(|| source_registry.clone())
+            } else {
+                source_registry.clone()
+            };
             if !seen.insert((class.clone(), registry.clone())) {
                 continue;
+            }
+            let mut source_text = source_text.clone();
+            if let Some(unloc) = compiled.registry_unlocalized.get(&source_registry) {
+                // Legacy icons are usually built as "<modid>:" + unlocalizedName, so the
+                // per-registration name (not the shared class) identifies the sprite.
+                source_text.push_str(&format!("\n// @icon:{unloc}\n"));
+            }
+            if let Some(lore) = instance_lore.get(&(class.clone(), source_registry.clone())) {
+                append_instance_lore_source(&mut source_text, lore);
             }
             output.push(EquipmentSource {
                 class_name: class.clone(),
@@ -1510,7 +1743,7 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
                 element_type: element_type.clone(),
                 tool_type: tool_type.clone(),
                 source_path: source_path.to_string_lossy().replace('\\', "/"),
-                source_text: source_text.clone(),
+                source_text,
             });
         }
     }
@@ -2099,6 +2332,60 @@ mod equipment_discovery_tests {
         assert!(found.iter().any(|source| source.class_name == "CrystalItem" && source.element_type == "item" && source.registry_name == "crystal"));
     }
 
+
+    #[test]
+    fn resolves_truncated_pickaxe_registry_from_its_localized_item_key() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("ModItems.java"), r#"
+            public class ModItems {
+                public static final ItemForgefirePickaxe FORGEFIRE = new ItemForgefirePickaxe();
+                public static void register() {
+                    GameRegistry.registerItem(FORGEFIRE, "forgefire");
+                }
+            }
+            public class ItemForgefirePickaxe extends ItemPickaxe { }
+        "#).unwrap();
+        let lang = root.join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(&lang, "item.forgefirepickaxe.name=Forgefire Pickaxe\n").unwrap();
+
+        let found = discover_equipment_sources(&[root.to_path_buf()]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].class_name, "ItemForgefirePickaxe");
+        assert_eq!(found[0].registry_name, "forgefirepickaxe");
+        assert_eq!(found[0].tool_type.as_deref(), Some("Pickaxe"));
+    }
+
+    #[test]
+    fn does_not_override_a_registered_id_that_already_has_its_own_localized_name() {
+        let keys = BTreeSet::from(["forgefire".to_owned(), "forgefirepickaxe".to_owned()]);
+        assert_eq!(
+            localized_registry_alias("ItemForgefirePickaxe", "forgefire", &keys),
+            None
+        );
+    }
+
+    #[test]
+    fn discovers_directly_registered_vanilla_item_instances() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("ModItems.java"), r#"
+            public class ModItems {
+                public static final Item REACTIVE_CRYSTAL = new Item();
+                public static void register() {
+                    GameRegistry.registerItem(REACTIVE_CRYSTAL, "reactive_crystal_ruby");
+                }
+            }
+        "#).unwrap();
+
+        let found = discover_equipment_sources(&[root.to_path_buf()]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].class_name, "Item");
+        assert_eq!(found[0].element_type, "item");
+        assert_eq!(found[0].registry_name, "reactive_crystal_ruby");
+    }
+
     #[test]
     fn discovers_modern_deferred_register_item_factories() {
         let temp = tempdir().unwrap();
@@ -2611,6 +2898,162 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_nonstandard_lis_projectile_names_for_ranged_weapon_families() {
+        let cases = [
+            ("LaserBeam", "laser_gun"),
+            ("InkBullet", "ink_gun"),
+            ("InkShot", "ink_shotgun"),
+            ("WormholeBolt", "wormhole_rifle"),
+            ("AstralArrow", "astral_bow"),
+            ("PrimeElementiumProjectile", "prime_elementium_bow"),
+            ("SpacePulse", "space_zapper"),
+            ("LaserPulse", "laser_zapper"),
+            ("IonicChakramProjectile", "ionic_chakram"),
+            ("KnifeBullet", "knifegun"),
+        ];
+        for (projectile_class, registry) in cases {
+            let source = format!(r#"
+                public class ItemLauncher {{
+                    public void fire(World world) {{
+                        Object shot = new {projectile_class}(world);
+                        world.spawnEntity(shot);
+                    }}
+                }}
+            "#);
+            let updates = ranged_updates(&source, "ItemCooldown", &Map::new(), true);
+            assert_eq!(
+                updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
+                Some(projectile_class),
+                "{registry} should retain its custom projectile class"
+            );
+            assert_eq!(updates.get("enableRanged").and_then(Value::as_bool), Some(true));
+        }
+    }
+
+    #[test]
+    fn identifies_chakrams_zappers_and_emitters_as_ranged_item_classes() {
+        let source = r#"
+            public class ItemIonicChakram extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, Player player) {
+                    IonicChakramProjectile shot = new IonicChakramProjectile(world);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        for class_name in ["ItemIonicChakram", "ItemSpaceZapper", "ItemLaserZapper", "ItemPlasmaEmitter"] {
+            assert_eq!(
+                custom_weapon_tool_type(class_name, source),
+                Some("Bow".to_owned()),
+                "{class_name} should be treated as a source-backed ranged weapon"
+            );
+        }
+    }
+
+    #[test]
+    fn channeling_guns_keep_their_inherited_bow_use_animation() {
+        let source = r#"
+            public class ItemLaserGun extends ItemChanneling {
+                public ActionResult<ItemStack> chargeStart(World world, EntityPlayer player) {
+                    EntityLaserGunBeam beam = new EntityLaserGunBeam(world);
+                    world.spawnEntity(beam);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        assert_eq!(custom_weapon_tool_type("ItemLaserGun", source), Some("Bow".to_owned()));
+        let (element, _) = build_tool_element(
+            None, "ItemLaserGun", "ItemChanneling", source,
+            "laser_gun", "laser_gun.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["toolType"], "Bow");
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["projectile"], "Arrow");
+        assert_eq!(element["definition"]["animation"], "bow");
+    }
+
+    #[test]
+    fn immediate_fire_guns_do_not_inherit_the_bow_draw_animation() {
+        let source = r#"
+            public class ItemInkGun extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player) {
+                    EntityInkShot shot = new EntityInkShot(world, player);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let updates = ranged_updates(source, "ItemCooldown", &Map::new(), true);
+        assert_eq!(updates.get("enableRanged").and_then(Value::as_bool), Some(true));
+        assert_eq!(updates.get("animation").and_then(Value::as_str), Some("none"));
+        assert_eq!(updates.get("rangedItemChargesPower").and_then(Value::as_bool), Some(false));
+        assert_eq!(updates.get("shootConstantly").and_then(Value::as_bool), Some(false));
+        assert_eq!(
+            updates.get("mojmodelbridge_source_projectile_class").and_then(Value::as_str),
+            Some("EntityInkShot")
+        );
+    }
+
+    #[test]
+    fn automatic_guns_fire_continuously_from_their_use_tick_hook() {
+        let source = r#"
+            public class ItemPulseRifle extends Item {
+                public void onUsingTick(ItemStack stack, World world, EntityLivingBase player, int remaining) {
+                    EntityPulseShot shot = new EntityPulseShot(world, player);
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        let (element, _) = build_tool_element(
+            None, "ItemPulseRifle", "Item", source,
+            "pulse_rifle", "pulse_rifle.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["animation"], "none");
+        assert_eq!(element["definition"]["rangedItemChargesPower"], false);
+        assert_eq!(element["definition"]["shootConstantly"], true);
+        assert_eq!(element["definition"]["mojmodelbridge_source_projectile_class"], "EntityPulseShot");
+    }
+
+    #[test]
+    fn bow_and_crossbow_base_classes_preserve_their_native_use_animations() {
+        let bow = ranged_updates("", "net.minecraft.item.ItemBow", &Map::new(), true);
+        assert_eq!(bow.get("animation").and_then(Value::as_str), Some("bow"));
+        assert_eq!(bow.get("rangedItemChargesPower").and_then(Value::as_bool), Some(true));
+
+        let crossbow = ranged_updates("", "net.minecraft.item.CrossbowItem", &Map::new(), true);
+        assert_eq!(crossbow.get("animation").and_then(Value::as_str), Some("crossbow"));
+        assert_eq!(crossbow.get("rangedItemChargesPower").and_then(Value::as_bool), Some(true));
+    }
+
+    #[test]
+    fn bow_named_items_that_fire_immediately_use_click_fire_not_draw_charge() {
+        let source = r#"
+            public class ItemAstralBow extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player) {
+                    EntityAstralShot shot = new EntityAstralShot(world, player);
+                    world.spawnEntity(shot);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let (element, _) = build_tool_element(
+            None, "ItemAstralBow", "ItemCooldown", source,
+            "astral_bow", "astral_bow.png", "Bow", None, 89
+        );
+        assert_eq!(element["definition"]["enableRanged"], true);
+        assert_eq!(element["definition"]["animation"], "none");
+        assert_eq!(element["definition"]["rangedItemChargesPower"], false);
+        assert_eq!(element["definition"]["mojmodelbridge_source_projectile_class"], "EntityAstralShot");
+    }
+
+    #[test]
+    fn crossbow_animation_is_not_overridden_by_bow_tool_fallback() {
+        let updates = ranged_updates("UseAnim.CROSSBOW", "Item", &Map::new(), true);
+        assert_eq!(updates.get("animation").and_then(Value::as_str), Some("crossbow"));
+    }
+
+    #[test]
     fn defaults_unrecovered_tool_stats_conservatively() {
         let (element, warnings) = build_tool_element(
             None,"UnknownPickaxe","Item","", "unknown_pickaxe", "", "Pickaxe", None,89
@@ -2621,4 +3064,77 @@ mod tests {
         assert_eq!(element["definition"]["enchantability"], 10);
         assert_eq!(warnings.len(), 3);
     }
+
+    #[test]
+    fn discovers_shared_description_items_from_instance_constructor_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ItemBasic.java"), r#"
+            public class ItemBasic extends Item { }
+        "#).unwrap();
+        std::fs::write(root.join("ItemBasicDescription.java"), r#"
+            public class ItemBasicDescription extends ItemBasic { }
+        "#).unwrap();
+        std::fs::write(root.join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final ItemBasicDescription SMOLDERING =
+                    new ItemBasicDescription("smoldering_ghasttear", TabsInit.TAB,
+                        TextFmt.format("&cUse a Water Bucket on a fully enraged Ghast"));
+            }
+        "#).unwrap();
+
+        let discovered = discover_equipment_sources(&[root]).unwrap();
+        let item = discovered.iter().find(|item| item.registry_name == "smoldering_ghasttear")
+            .expect("shared description instances should become registered items");
+        assert_eq!(item.class_name, "ItemBasicDescription");
+        assert!(crate::native_lore::extract_legacy_lore(&item.source_text)
+            .iter().any(|line| line == "&cUse a Water Bucket on a fully enraged Ghast"));
+    }
+
+
+    #[test]
+    fn discovers_raw_infinity_stones_as_distinct_registered_items() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ItemRawInfinityStone.java"), r#"
+            public class ItemRawInfinityStone extends Item {
+                public ItemRawInfinityStone(String registryName) {
+                    setRegistryName(registryName);
+                }
+            }
+        "#).unwrap();
+        std::fs::write(root.join("ItemIngotedStone.java"), r#"
+            public class ItemIngotedStone extends Item {
+                public ItemIngotedStone(String registryName) {
+                    setRegistryName(registryName);
+                }
+            }
+        "#).unwrap();
+        std::fs::write(root.join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final ItemRawInfinityStone DUALITY_CUBE =
+                    new ItemRawInfinityStone("cube_duality");
+                public static final ItemRawInfinityStone ASPIRATION_CUBE =
+                    new ItemRawInfinityStone("cube_aspiration");
+                public static final ItemIngotedStone DUALITY_GEM =
+                    new ItemIngotedStone("gem_duality");
+            }
+        "#).unwrap();
+
+        let discovered = discover_equipment_sources(&[root]).unwrap();
+        let raw_ids: BTreeSet<String> = discovered.iter()
+            .filter(|item| item.class_name == "ItemRawInfinityStone")
+            .map(|item| item.registry_name.clone())
+            .collect();
+        assert_eq!(raw_ids, BTreeSet::from([
+            "cube_aspiration".to_owned(),
+            "cube_duality".to_owned(),
+        ]));
+        assert!(discovered.iter().any(|item| {
+            item.class_name == "ItemIngotedStone" && item.registry_name == "gem_duality"
+        }), "contained gems must remain distinct, ordinary registered items");
+    }
+
 }

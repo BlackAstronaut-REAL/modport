@@ -139,6 +139,7 @@ fn fallback_metadata(entity_class: &str, registry: &str) -> EntityMetadata {
         flying_mob: false,
         ai_classes: Vec::new(),
         warnings: vec!["Entity metadata was not recovered; conservative default attributes were used.".to_owned()],
+        behavior: Default::default(),
     }
 }
 
@@ -623,14 +624,14 @@ mod tests {
         let registration = RendererRegistration {
             entity_class:"EntityWingBeast".into(),renderer_class:"RenderWingBeast".into(),
             model_class:"ModelWing".into(),model_args:Vec::new(),renderer_args:Vec::new(),
-            shadow_size:0.5,visual_scale:1.0,texture_refs:vec!["ModelWing.png".into()],
+            shadow_size:0.5,visual_scale:1.0,texture_refs:vec!["ModelWing.png".into()],mutation_texture_refs:Default::default(),
             source_class:"RenderRegistry".into(),source_offset:0
         };
         let metadata = EntityMetadata {
             class_name:"EntityWingBeast".into(),display_name:"Wing Beast".into(),registry_name:"wing_beast".into(),
             superclass:"EntityMob".into(),width:0.8,height:1.4,health:25.0,movement_speed:0.3,
             attack_damage:4.0,armor:0.0,follow_range:24.0,xp:20,fire_immune:false,
-            water_mob:false,flying_mob:true,ai_classes:vec!["EntityAIWander".into()],warnings:Vec::new()
+            water_mob:false,flying_mob:true,ai_classes:vec!["EntityAIWander".into()],warnings:Vec::new(), behavior: Default::default()
         };
         let graph = ModGraph {
             root:source_root.clone(),source_roots:Vec::new(),

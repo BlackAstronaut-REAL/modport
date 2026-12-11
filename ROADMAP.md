@@ -265,3 +265,139 @@ Do not switch the default product path simply because the Rust executable builds
 4. Create the desktop Cargo package around the existing CLI/library without moving conversion logic out of the core.
 
 The key constraint is simple: **one engine, multiple front ends.** The viewer and desktop app should expose the capabilities of the Rust core, not fork or duplicate them.
+
+---
+
+## 9. Lost Infinity port follow-ups
+
+**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. The mirror handler now rejects unrelated dimensions before scanning, avoids duplicate chunk work within a server session, caches source-block classification and target-block resolution per chunk, and skips redundant air writes. Live profiling and generated-world verification are still required to measure the improvement and identify remaining chunk-copy costs. Several block/model/texture and lore issues previously listed are also fixed.
+
+Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
+
+### Registered dimensions
+
+The original `xol.lostinfinity.init.DimensionInit` registers these eight dimensions:
+
+| Dimension | Registry ID | Current reported status |
+|---|---|---|
+| Nonexistence | `lostinfinity:nonexistence` | [x] Working; skipped-tile placement fixed |
+| Grandmaster Outpost | `lostinfinity:grandmasteroutpost` | [x] Working |
+| Cartographer Realm — Top | `lostinfinity:cartographerrealmtop` | [x] Working |
+| Cartographer Realm — Mid | `lostinfinity:cartographerrealmmid` | [x] Working |
+| Cartographer Realm — Bot | `lostinfinity:cartographerrealmbot` | [x] Working |
+| Celestial Void (user calls it Empty Void) | `lostinfinity:celestialvoid` | [x] Working |
+| Shadow Sea | `lostinfinity:shadowsea` | [x] Appears to work; verify in gameplay pass |
+| Infinite Murk | `lostinfinity:infinitemurk` | [x] Terrain generation works; mirror-path optimizations are committed, but live client/server performance still needs profiling. |
+
+Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate dimension.
+
+- [?] **`holodeckpiece` template:** the earlier note that this template is missing and relates to 49 Grandmaster placements is unconfirmed. Identify what the template represents and whether it is still needed before treating it as an active defect.
+
+### Special machine recipes and processing
+
+- [x] Native machine recipe extraction is connected to the NeoForge export path for source and compiled inputs; recovered recipes are linked to machine GUIs and emitted to the generated server-side inventory processor when their slot/processing rules are supported.
+- [x] Standard ordered/unordered recipes, hybrid layouts, catalyst slots, fuel-driven processing, and GUI-selected sequence recipes have dedicated runtime paths.
+- [x] Compiled-only nine-step sequence recognition now identifies the nine-input/last-entry bytecode pattern, requires the matching three-input selection GUI, consumes all nine selections, and permits compatible output stacking.
+- [ ] Audit every recovered LIS machine recipe in port-analysis.json; add dedicated adapters for declarations still marked runtime_supported: false rather than silently treating them as ordinary crafting recipes.
+- [ ] Verify each machine in a generated NeoForge world: recipe matching, ingredient consumption, fuel/progress, output stacking, GUI buttons, save/reload, and multiplayer synchronization.
+- Audit inventory and source evidence: [LIS machine recipe parity](rust/docs/LIS_MACHINE_RECIPE_PARITY.md) (31 recipes across six machine types; generated-world verification remains pending).
+
+### Blocks, fluids, and rendering
+
+- [x] Block textures render correctly when blocks are placed in the world.
+- [x] Stair, slab, and log model issues are fixed.
+- [x] Active-state block textures (mushweed, champion heat trap) are working.
+- [x] Block properties (light, hardness, sounds) are recovered from bytecode.
+- [ ] Three block/fluid outliers remain. **Empty Hivenite** is one confirmed example; identify the other two and track each separately.
+- [ ] Transparent full blocks: transparency itself works, but face visibility/mipmap behavior still needs to match the original mod. In particular, determine when the other faces/sides should be hidden based on the source block's original texture/render settings.
+- [x] Concentrated acid fluid works; removed from the outstanding fluid issues.
+
+### Items, lore, and equipment
+
+- [x] Item lore colors and formatting are fixed.
+- [x] Mob sounds, laser-field transparency, and armor head rotation are working.
+- [ ] Run an in-game equipment pass to verify armor appearance and held-item rendering across representative LIS items.
+
+### Combat, interactions, and gameplay verification
+
+- [ ] **Weapon-specific abilities — in-game testing required.** Several abilities have been recovered and generated, and are believed to be partially ported, but they should not be marked complete until tested in-game. Check activation conditions, damage, cooldowns, effects, targets, and edge cases against the original behavior.
+- [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
+- [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
+
+**Next LIS milestone:** audit and verify special machine recipes, profile and optimize Infinite Murk generation without changing its working terrain/structure output, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
+
+---
+
+
+## 10. Future target: Advent of Ascension (AoA 1.12.2) — after LIS
+
+**Status: queued, not active.** Do not begin the dedicated AoA port until the LIS follow-up milestone is complete: known LIS gameplay gaps have been verified or explicitly documented, Infinite Murk performance has been profiled, the remaining block/rendering outliers have been addressed, and the LIS gameplay regression pass has been recorded.
+
+**Approach:** use the official Advent of Ascension 1.12.2 source branch as a read-only analysis/reference target. Treat AoA as a large-mod stress test for Modport's generic 1.12.2 support. Prefer reusable source/bytecode recognizers and runtime adapters over AoA-name-specific exceptions. Preserve provenance and mark behavior partial whenever the original behavior cannot be established.
+
+### AoA port stages
+
+1. **Static content and resource baseline**
+   - [ ] Inventory the source version, registries, content counts, dependencies, and resource layout; save a baseline port-analysis report.
+   - [ ] Import ordinary items, blocks, armor, tools, food, materials, localization, sounds, textures, models, and animation metadata.
+   - [ ] Import standard recipes, loot tables, tags, and other data resources.
+   - [ ] Verify raw JAR/archive and source-folder input paths produce equivalent resource discovery.
+
+2. **Entity and mob recovery**
+   - [ ] Discover entity registrations and map each entity to its renderer, model, textures, and animation clips.
+   - [ ] Recover attributes, dimensions, spawn eggs, biome/dimension spawn rules, drops, and ordinary AI goals.
+   - [ ] Identify custom movement, flight/swimming, targeting, attacks, minions, boss phases, and death behavior; implement generic adapters where practical.
+   - [ ] Keep model/registration success separate from behavior parity in the report.
+
+3. **Weapons, projectiles, skills, and equipment behavior**
+   - [ ] Recover weapon families (including bows, archerguns, blasters, cannons, greatblades, and other specialized equipment) through generic item-use and launcher patterns.
+   - [ ] Port ammunition/energy requirements, charge/cooldown rules, projectile bindings, collision/impact behavior, damage, effects, sounds, and particles.
+   - [ ] Recover armor set bonuses, tool-specific harvesting, skill interactions, and other equipment effects.
+   - [ ] Verify projectile models, held-item rendering, and multiplayer behavior in-game.
+
+4. **Functional blocks, machines, and GUIs**
+   - [ ] Recover block states, placement, activation, neighbor behavior, harvesting, custom drops, and tile/block-entity persistence.
+   - [ ] Inventory functional blocks, altars, crafting stations, processing machines, and their recipe/input/output rules.
+   - [ ] Recreate supported inventories, fuel/progress processing, catalysts, GUI controls, and synchronization.
+   - [ ] Report unsupported custom menu logic rather than substituting ordinary crafting behavior.
+
+5. **Dimensions, biomes, terrain, and structures**
+   - [ ] Inventory every registered dimension, provider, biome, chunk generator, decorator, cave generator, and structure system.
+   - [ ] Recover dimension settings, biome effects/spawns, noise settings, terrain blocks, caves, ores, vegetation, and dimension-specific generation rules.
+   - [ ] Port structure placement, custom structure builders, and dimension-specific features with deterministic fixtures where possible.
+   - [ ] Validate each dimension's terrain and features across multiple seeds and chunk boundaries.
+
+6. **Realmstones, portals, travel, and progression**
+   - [ ] Recover Realmstone-to-destination mappings and any item, quest, environment, or progression requirements.
+   - [ ] Reconstruct portal-frame validation, activation/deactivation, portal block behavior, and destination-specific portal variants.
+   - [ ] Port teleporter destination search, safe landing/portal placement, coordinate scaling, return-location storage, and return travel.
+   - [ ] Test every dimension entrance and return path, including invalid frames, unavailable destinations, and multiplayer transfers.
+
+7. **Full generated-world validation and parity audit**
+   - [ ] Build the generated NeoForge workspace and resolve compile, registration, resource, and data-validation failures.
+   - [ ] Test representative content from every stage in a clean world; test all dimensions, portals, machines, bosses, weapons, and progression-critical interactions.
+   - [ ] Record pass/partial/fail results with reproduction steps and logs; do not equate successful export or compilation with gameplay parity.
+   - [ ] Add representative AoA fixtures and regression tests for newly generalized patterns so later mods benefit from the work.
+   - [ ] Publish a final coverage report separating imported content, recovered behavior, unsupported behavior, and in-game verified behavior.
+
+### AoA licensing and distribution gate
+
+The official 1.12.2 source repository states that its source is provided for viewing and private-use modification, and warns that redistributing the source code violates its terms. Before distributing any AoA-derived port, review the current license and asset terms and obtain any required permission. Do not assume generated source, converted assets, or a packaged mod are automatically redistributable.
+
+**Completion rule:** AoA is considered ported only when its content inventory is accounted for, unsupported behavior is explicit, generated workspaces build cleanly, and the critical gameplay systems—including dimensions and Realmstone portal travel—pass recorded in-game tests.
+
+
+## 11. OreSpawn (1.7.10) port follow-ups
+- [ ] Many broken textures.
+- [ ] No animation logic; premade head/part logic is also broken.
+- [ ] Armor issues.
+- [ ] Block issues.
+- [ ] Mob issues.
+
+- OreSpawn code-built structures: `legacy_code_structures.rs` runs each GenericDungeon/Nightmare/RubyBird `make*` builder in the mini-JVM, bakes the recorded setBlock writes to NBT (`data/<mod>/structure/code/`), and places them with `CodeStructureFeature` using chance/biomes from `OreSpawnWorld.add*`. Gaps: chest loot, OreSpawn-mob spawner ids unverified, non-overworld dimensions (Ruby, Nightmare) wait for the dimension work.
+- OreSpawn dimensions (compiled-only): `legacy_bytecode_dimensions.rs`. Flat providers (`cachedBlockIDs`, Islands) become `minecraft:flat` with the layer table read by running the provider constructor; Crystal reuses the native noise generator with its own stone/grass blocks (1.7.10 `ChunkProviderGenerate` constants). Chaos/Extreme/Utopia/Village Mania still use vanilla overworld noise (their providers are vanilla-like clones). Gaps: apple/crystal trees and crystal flowers, per-dimension structure placement (Ruby/Nightmare dungeons, MoreVillages), dimension biomes (providers use vanilla plains), sky/fog effects. `CompiledRegistryIndex.field_registry` now maps static field -> registry name.
+- OreSpawn dimension trees/flowers: provider tree builders (`ScragglyTreeWithBranches`, `TallCrystalTree`, `ScragglyCrystalTreeWithBranches`) are recorded under 6 seeds each and placed as pre-baked variant templates by `CodeStructureFeature` (flag 2, clipped to the surrounding chunks, air dropped for surface templates) to keep generation cheap; Crystal flowers become a `random_patch`. Each biome-less dimension now has its own `dim_<slug>` biome so features target only that dimension. Note: per the compiled `WorldProviderOreSpawn4`, "Islands" is a flat `cachedBlockIDs` world (Chaos is the Nether-style stone generator); a skylands/aether-style generator is not implemented.
+- OreSpawn per-dimension content: `OreSpawnWorld.generate` branches on `DimensionID`..`DimensionID6`; structures (add* methods) now generate only in the dimensions whose branch calls them (biome targets `<mod>:dim_<slug>`; mixed targets use a generated biome tag). Mobs: Extreme's `getPossibleCreatures` list (13 mobs, enable switches read as on) becomes `add_spawns` modifiers on its biome; the other dimensions defer to their biome's list, so their dim biomes carry vanilla plains spawns. Not done: the Islands dimension's floating islands are `MyIslandBlock`-spawned Island entities (`addIslands`), not terrain; King/Queen altar (Utopia) and Damsel/Spider/RedAnt (Village Mania) builders still abort in the recorder; OreSpawn mobs added to plains-like dims through `EntityRegistry.addSpawn` biome arrays are not routed to the dims.
+
+- OreSpawn mob routing: shared `BiomeGenUtopianPlains` spawn list (17 mobs) is read from its constructor, split into creature/water/ambient lists, and routed to the five biome-backed dimensions; Extreme uses its provider list.
+- OreSpawn skylands: `addIslands`/`Island.create_island` are read to confirm the Islands-dimension island generator; floating mycelium/end-stone/diamond islands are generated statically (1 per 10 chunks, 20-45 blocks above surface). The original drift of the Island entity is not ported.

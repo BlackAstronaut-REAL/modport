@@ -341,14 +341,15 @@ fn compiled_simple_class_name(class_name: &str) -> &str {
     simple.rsplit(char::from(36)).next().unwrap_or(simple)
 }
 
-fn compiled_armor_model_class(class: &crate::bytecode::ClassFile) -> Option<String> {
+fn compiled_armor_model_classes(class: &crate::bytecode::ClassFile) -> Vec<String> {
     class.constant_pool.iter().filter_map(|entry| match entry.as_ref()? {
         crate::bytecode::ConstantPoolEntry::Class { name_index } => class.utf8(*name_index),
         _ => None,
-    }).find(|name| {
+    }).filter(|name| {
         let lower = name.to_ascii_lowercase();
-        lower.contains("/model/") && lower.rsplit('/').next().is_some_and(|simple| simple.starts_with("modelarmor"))
-    }).map(str::to_owned)
+        let in_model_package = lower.split('/').any(|part| part == "model" || part == "models");
+        !lower.starts_with("net/minecraft/") && in_model_package
+    }).map(str::to_owned).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn compiled_class_exposes_wearable_armor_api(
@@ -471,7 +472,8 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
         // class. Retain that class file beside its owning armor source so the
         // native exporter can parse and generate it rather than leaving it in
         // the preview-only inventory.
-        if let Some(model_internal) = compiled_armor_model_class(&parsed) {
+        let model_internals = compiled_armor_model_classes(&parsed);
+        for model_internal in model_internals {
             let model_simple = model_internal.rsplit('/').next().unwrap_or(&model_internal);
             if let Some(model_info) = compiled.classes.get(model_simple)
                 .or_else(|| compiled.classes.values().find(|candidate| {
@@ -585,6 +587,67 @@ fn texture_matches(source_roots: &[PathBuf], stems: &[String], part: &str) -> Ve
     fallback.into_iter().map(|(_,path)| path).collect()
 }
 
+fn find_declared_armor_texture_file(
+    source_roots: &[PathBuf],
+    source: &ArmorSetSource,
+) -> Option<PathBuf> {
+    let expression = Regex::new(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
+    let mut declared = Vec::<String>::new();
+    for capture in expression.captures_iter(&source.source_text) {
+        if let Some(value) = capture.get(1) {
+            declared.push(value.as_str().replace('\\', "/"));
+        }
+    }
+    for source_path in &source.source_paths {
+        if Path::new(source_path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("java")) {
+            if let Ok(text) = fs::read_to_string(source_path) {
+                for capture in expression.captures_iter(&text) {
+                    if let Some(value) = capture.get(1) {
+                        declared.push(value.as_str().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+    }
+    declared.sort();
+    declared.dedup();
+
+    for value in declared {
+        let lower = value.to_ascii_lowercase();
+        let start = lower.find("textures/").map(|index| index + "textures/".len())
+            .or_else(|| lower.find("models/armor/"))
+            .or_else(|| lower.find("armor/"));
+        let Some(start) = start else { continue; };
+        let relative = value[start..].trim_start_matches('/');
+        let Some(end) = relative.to_ascii_lowercase().find(".png") else { continue; };
+        let relative = &relative[..end + 4];
+        let suffix = format!("/textures/{}", relative).to_ascii_lowercase();
+        let relative_path = Path::new(relative);
+        if relative_path.components().any(|part| {
+            matches!(part, std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_))
+        }) {
+            continue;
+        }
+        let mut matches = Vec::<PathBuf>::new();
+        for root in source_roots {
+            for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+                if !entry.file_type().is_file() { continue; }
+                let path = entry.path();
+                if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) { continue; }
+                let normalized = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                if normalized.ends_with(&suffix) {
+                    matches.push(path.to_path_buf());
+                }
+            }
+        }
+        matches.sort_by_key(|path| path.to_string_lossy().to_ascii_lowercase());
+        if let Some(path) = matches.into_iter().next() { return Some(path); }
+    }
+    None
+}
+
 fn armor_layer_stems(prefix: &str, layer: usize) -> Vec<String> {
     let base = snake(prefix);
     vec![
@@ -592,6 +655,7 @@ fn armor_layer_stems(prefix: &str, layer: usize) -> Vec<String> {
         format!("{base}__layer_{layer}"),
         format!("{base}_{layer}"),
         format!("{base}layer{layer}"),
+        format!("{}_{layer}", prefix.to_ascii_lowercase().replace(['_', '-', ' '], "")),
     ]
 }
 
@@ -606,7 +670,11 @@ fn armor_layer_candidates(source_roots: &[PathBuf], stems: &[String]) -> Vec<Pat
                 continue;
             }
             let full = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !full.contains("/models/armor/") && !full.contains("/textures/armor/") && !full.contains("/armor/") {
+            // Legacy mods such as OreSpawn keep `<name>_1.png` / `<name>_2.png` loose in assets/<modid>/.
+            let loose_in_namespace = path.parent().and_then(Path::parent)
+                .and_then(|assets| assets.file_name()).and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("assets"));
+            if !full.contains("/models/armor/") && !full.contains("/textures/armor/") && !full.contains("/armor/") && !loose_in_namespace {
                 continue;
             }
             let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1135,6 +1203,13 @@ pub fn export_armor_to_workspace(
         }
         candidates_one.dedup();
         candidates_two.dedup();
+        if candidates_one.is_empty() {
+            if let Some(source) = find_declared_armor_texture_file(source_roots, &set) {
+                layer_prefix = snake(source.file_stem().and_then(|value| value.to_str()).unwrap_or(&layer_prefix));
+                layer_one = Some(source.clone());
+                if candidates_two.is_empty() { layer_two = Some(source); }
+            }
+        }
         if let Some(source)=candidates_one.first() {
             let stem=source.file_stem().and_then(|value|value.to_str()).unwrap_or(&layer_prefix);
             if let Some(stripped)=stem.strip_suffix("__layer_1") {
@@ -1217,6 +1292,24 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn resolves_legacy_get_armor_texture_atlases_without_layer_suffixes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        let texture = root.join("assets/lostinfinity/textures/armor/vampyreon_armor.png");
+        fs::create_dir_all(texture.parent().unwrap()).unwrap();
+        fs::write(&texture, b"armor texture").unwrap();
+        let source = ArmorSetSource {
+            prefix: "vampyreon".into(),
+            registry_name: "vampyreon_armor".into(),
+            fields: BTreeMap::new(),
+            registered_piece_ids: BTreeMap::new(),
+            source_paths: Vec::new(),
+            source_text: r#"return "lostinfinity:textures/armor/vampyreon_armor.png";"#.into(),
+        };
+        assert_eq!(find_declared_armor_texture_file(&[root], &source), Some(texture));
+    }
+
+    #[test]
     fn recognizes_compiled_armor_equipment_slot_and_custom_model_reference() {
         use crate::bytecode::{ClassFile, ConstantPoolEntry, MemberInfo};
         use crate::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
@@ -1266,8 +1359,29 @@ mod tests {
         assert_eq!(compiled_armor_slot(&class), Some("helmet"));
         assert!(!compiled_uses_dynamic_armor_slots(&class), "Filtration Mask has a fixed equipment slot");
         assert_eq!(
-            compiled_armor_model_class(&class).as_deref(),
-            Some("xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask")
+            compiled_armor_model_classes(&class),
+            vec!["xol/lostinfinity/item/armor/model/ModelArmorFiltrationMask".to_owned()]
+        );
+        let mut differently_named_model = class.clone();
+        differently_named_model.constant_pool[7] = Some(ConstantPoolEntry::Utf8(
+            "example/armor/models/ChestplateGeometry".into()
+        ));
+        assert_eq!(
+            compiled_armor_model_classes(&differently_named_model),
+            vec!["example/armor/models/ChestplateGeometry".to_owned()],
+            "custom model classes need not use the ModelArmor prefix"
+        );
+        let mut multi_model_class = differently_named_model.clone();
+        multi_model_class.constant_pool.push(Some(ConstantPoolEntry::Utf8(
+            "example/armor/models/HelmetGeometry".into()
+        )));
+        multi_model_class.constant_pool.push(Some(ConstantPoolEntry::Class { name_index: 9 }));
+        assert_eq!(
+            compiled_armor_model_classes(&multi_model_class),
+            vec![
+                "example/armor/models/ChestplateGeometry".to_owned(),
+                "example/armor/models/HelmetGeometry".to_owned(),
+            ]
         );
         assert!(compiled_is_item_armor("ItemFiltrationMask", &compiled));
     }

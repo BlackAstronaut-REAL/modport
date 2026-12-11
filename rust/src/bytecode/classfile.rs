@@ -244,6 +244,9 @@ impl ClassFile {
             ConstantPoolEntry::Class { name_index } => self.utf8(*name_index), _ => None,
         }
     }
+    pub fn interfaces_contain(&self, simple_name: &str) -> bool {
+        self.interfaces.iter().filter_map(|i| self.class_name(*i)).any(|n| n.rsplit('/').next() == Some(simple_name))
+    }
     pub fn this_name(&self) -> Option<&str> { self.class_name(self.this_class) }
     pub fn super_name(&self) -> Option<&str> { self.class_name(self.super_class) }
 

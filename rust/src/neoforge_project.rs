@@ -73,6 +73,12 @@ pub fn create_neoforge_project(
         mod_entrypoint(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
     )));
+    files.push((format!("{java_root}/combat/LegacyParticleRegistry.java"),
+        crate::native_combat::generate_legacy_particle_registry_java(package, mod_id)));
+    files.push((format!("{java_root}/combat/LegacyClawMarksParticle.java"),
+        crate::native_combat::generate_legacy_claw_marks_particle_java(package)));
+    files.push((format!("{java_root}/combat/LegacyQuantumMarkParticle.java"),
+        crate::native_combat::generate_legacy_quantum_mark_particle_java(package)));
     files.push((format!("{java_root}/registry/ModBlocks.java"), render(
         blocks_registry(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
@@ -409,8 +415,12 @@ pub(crate) fn ensure_gradle_launcher(output_root: &Path) -> Result<()> {
 fn settings_gradle() -> &'static str {
     r#"pluginManagement {
     repositories {
-        gradlePluginPortal()
+        // Keep repositories with the actual NeoForge and Maven Central artifacts
+        // ahead of the Plugin Portal. Gradle sticks to the repository that supplied
+        // module metadata, so a portal-first order can strand transitive JAR downloads.
         maven { url = 'https://maven.neoforged.net/releases' }
+        mavenCentral()
+        gradlePluginPortal()
     }
 }
 
@@ -435,6 +445,9 @@ sourceSets.main.resources {
 }
 
 repositories {
+    // NeoForge artifacts are hosted separately from Maven Central.
+    maven { url = 'https://maven.neoforged.net/releases' }
+    mavenCentral()
 }
 
 base {
@@ -541,6 +554,7 @@ fn mod_entrypoint() -> &'static str {
     r#"package @PACKAGE@;
 
 import @PACKAGE@.registry.ModBlockEntities;
+import @PACKAGE@.combat.LegacyParticleRegistry;
 import @PACKAGE@.registry.ModBlocks;
 import @PACKAGE@.registry.ModEntities;
 import @PACKAGE@.registry.ModItems;
@@ -556,6 +570,7 @@ public final class NeoForgeMod {
         ModItems.register(modEventBus);
         ModEntities.register(modEventBus);
         ModBlockEntities.register(modEventBus);
+        LegacyParticleRegistry.register(modEventBus);
     }
 }
 "#
@@ -722,12 +737,21 @@ mod tests {
         assert!(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java").is_file());
         assert!(output.join("modport/port-status.json").is_file());
 
+        let settings = fs::read_to_string(output.join("settings.gradle")).unwrap();
+        let neoforge_repo = settings.find("https://maven.neoforged.net/releases").unwrap();
+        let maven_central = settings.find("mavenCentral()").unwrap();
+        let plugin_portal = settings.find("gradlePluginPortal()").unwrap();
+        assert!(neoforge_repo < maven_central && maven_central < plugin_portal);
+
         let build = fs::read_to_string(output.join("build.gradle")).unwrap();
         assert!(build.contains("net.neoforged.gradle.userdev"));
+        assert!(build.contains("https://maven.neoforged.net/releases"));
+        assert!(build.contains("mavenCentral()"));
         assert!(build.contains("net.neoforged:neoforge:"));
         let entrypoint = fs::read_to_string(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java")).unwrap();
         assert!(entrypoint.contains("@Mod(\"example_mod\")"));
         assert!(entrypoint.contains("ModEntities.register(modEventBus)"));
+        assert!(entrypoint.contains("LegacyParticleRegistry.register(modEventBus)"));
     }
 
     #[test]

@@ -53,6 +53,9 @@ jobs:
           $png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p3sAAAAASUVORK5CYII=")
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Items/Ruby_Gem.PNG"), $png)
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/Ruby_Ore.PNG"), $png)
+          [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_still.png"), $png)
+          [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_flow.png"), $png)
+          '{"animation":{"frametime":3}}' | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/resources/assets/smoke_mod/textures/Blocks/acid_flow.png.mcmeta")
           [IO.File]::WriteAllBytes((Join-Path $source "src/main/resources/assets/smoke_mod/textures/gui/ruby_machine.png"), $png)
 
           Set-Content -Encoding utf8 -Path (Join-Path $source "mcmod.info") -Value '{"modid":"smoke_mod","name":"Modport Smoke Test","version":"1.0","mcversion":"1.12.2"}'
@@ -91,9 +94,15 @@ jobs:
           public class ModItems {
               public static final Item RUBY = new RubyItem();
               public static final Item ROAST = new ItemFoodRoast();
+              public static final Item COMBAT_SWORD = new TestMaxHealthSword();
+              public static final Item FORGEFIRE_PICKAXE = new TestForgefirePickaxe();
+              public static final Item REACTIVE_CRYSTAL_RUBY = new Item();
               public static void register() {
                   GameRegistry.registerItem(RUBY, "ruby");
                   GameRegistry.registerItem(ROAST, "roast");
+                  GameRegistry.registerItem(COMBAT_SWORD, "combat_sword");
+                  GameRegistry.registerItem(FORGEFIRE_PICKAXE, "forgefirepickaxe");
+                  GameRegistry.registerItem(REACTIVE_CRYSTAL_RUBY, "reactive_crystal_ruby");
               }
           }
           class RubyItem extends Item {
@@ -113,18 +122,62 @@ jobs:
                   setPotionEffect(new PotionEffect(Potion.getPotionById(10), 120, 1), 0.25F);
               }
           }
+          class TestForgefirePickaxe extends ItemPickaxe {
+              public TestForgefirePickaxe() {
+                  super(ToolMaterial.IRON);
+                  setUnlocalizedName("forgefirePickaxe");
+              }
+          }
+          class TestMaxHealthSword extends ItemSword implements IMaxAttack {
+              public TestMaxHealthSword() {
+                  super(ToolMaterial.IRON);
+                  setUnlocalizedName("combatSword");
+              }
+              public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+                  CustomDamageResult result = IMaxAttack.dealMaxHealth(attacker, target, 4);
+                  return result.didSuccessfulHit();
+              }
+          }
+          interface IMaxAttack {
+              static CustomDamageResult dealMaxHealth(Entity attacker, EntityLivingBase target, int divisor) {
+                  return new CustomDamageResult();
+              }
+          }
+          class CustomDamageResult {
+              public boolean didSuccessfulHit() { return true; }
+          }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModItems.java")
+
+          @'
+          public class FluidInit {
+              public static Fluid acid = registerFluid("acid");
+              private static Fluid registerFluid(String name) {
+                  return new FluidLiquid(name,
+                      new ResourceLocation("smoke_mod", "blocks/" + name + "_still"),
+                      new ResourceLocation("smoke_mod", "blocks/" + name + "_flow"));
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/FluidInit.java")
 
           @'
           public class ModBlocks {
               public static final Block RUBY_ORE = new RubyOre();
+              public static final Block DEPLETED_ORE = new DepletedOre();
               public static final Block RUBY_MACHINE = new BlockRubyMachine();
               public static final Block FALLING_SAND = new FallingSand();
+              public static final Block ACID = new AcidFluidBlock("acid", FluidInit.acid, Material.water);
+              public static final Block PICKAXE_CHARGING_TABLE = new BlockPickaxeChargingTable();
               public static void register() {
                   GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
+                  GameRegistry.registerBlock(DEPLETED_ORE, "depleted_ore");
+                  GameRegistry.registerBlock(PICKAXE_CHARGING_TABLE, "pickaxe_charging_table");
                   GameRegistry.registerBlock(RUBY_MACHINE, "ruby_machine");
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
+                  GameRegistry.registerBlock(ACID, "acid");
               }
+          }
+          class DepletedOre extends Block {
+              public DepletedOre() { }
           }
           class RubyOre extends Block {
               public RubyOre() {
@@ -140,7 +193,24 @@ jobs:
           class FallingSand extends BlockFalling {
               public FallingSand() { setHardness(0.5F); }
           }
+          class Fluid {}
+          class FluidLiquid extends Fluid {
+              FluidLiquid(String name, ResourceLocation still, ResourceLocation flowing) {}
+          }
+          class BlockFluidClassic extends Block {}
+          class BlockFluidBase extends BlockFluidClassic {
+              BlockFluidBase(String name, Fluid fluid, Material material) { super(); }
+          }
+          class AcidFluidBlock extends BlockFluidBase {
+              AcidFluidBlock(String name, Fluid fluid, Material material) { super(name, fluid, material); }
+          }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/ModBlocks.java")
+
+          @'
+          class BlockPickaxeChargingTable extends Block {
+              ItemStack linkedPickaxe = new ItemStack(ModItems.FORGEFIRE_PICKAXE);
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/BlockPickaxeChargingTable.java")
 
           @'
           public class BlockRubyMachine extends Block {
@@ -225,19 +295,222 @@ jobs:
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/EntityRegistry.java")
 
-          .\rust\target\release\mojmodelbridge.exe port-neoforge "$output" "$source"
+          @'
+          class SmokeDamageSource extends DamageSource {
+              public SmokeDamageSource(String type) {
+                  super("smoke_mod." + type);
+              }
+          }
+          class DamageInit {
+              public static final DamageSource TEST = new SmokeDamageSource("test_damage");
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/DamageInit.java")
+
+          @'
+          class PotionInit {
+              static final Potion EXPOSED = new PotionBasic("test_exposed", false);
+              static final Potion IRON_WARD = new PotionBasic("test_iron_ward", false);
+          }
+          class CombatEffectChecks {
+              static float modifyTargetDamage(LivingEntity target, float damage) {
+                  float adjusted = damage;
+                  if (target.hasEffect(PotionInit.EXPOSED)) {
+                      int level = target.getEffect(PotionInit.EXPOSED).getAmplifier();
+                      adjusted = damage * (1.25F + 0.15F * (float)level);
+                  }
+                  if (target.hasEffect(PotionInit.IRON_WARD)) {
+                      adjusted = 0.0F;
+                  }
+                  return adjusted;
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $source "src/main/java/demo/CombatEffectChecks.java")
+
+          $shadowSeaFixture = Join-Path $env:GITHUB_WORKSPACE "rust/tests/fixtures/lost_infinity_shadow_sea"
+          Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "compiled") "*") -Destination $source -Recurse -Force
+          Copy-Item -Path (Join-Path (Join-Path $shadowSeaFixture "decompiled") "*") -Destination $source -Recurse -Force
+
+          $lisWorldgenFixture = Join-Path $env:GITHUB_WORKSPACE "rust/tests/fixtures/lis_fixed_worldgen"
+          Copy-Item -Path (Join-Path $lisWorldgenFixture "*.class") -Destination $source -Force
+          $lisStructureFixture = Join-Path $lisWorldgenFixture "assets/smoke_mod/structures"
+          Copy-Item -Path $lisStructureFixture -Destination (Join-Path $source "src/main/resources/assets/smoke_mod") -Recurse -Force
+          $lisSourceFixture = Join-Path $lisWorldgenFixture "source/xol"
+          Copy-Item -Path $lisSourceFixture -Destination $source -Recurse -Force
+
+          # Exercise the legacy chunk-load mirror path in the generated Java/Gradle smoke build.
+          $murkEventDir = Join-Path $source "xol/lostinfinity/common/events"
+          New-Item -ItemType Directory -Force -Path $murkEventDir | Out-Null
+          @'
+          package xol.lostinfinity.common.events;
+          class EventsMurk {
+              public void ChunkLoad(ChunkEvent.Load event) {
+                  World world = event.getWorld();
+                  if (world != null && !world.isRemote &&
+                      world.getMinecraftServer().getWorld(0) != null &&
+                      world.provider.getDimension() == DimensionInit.infiniteMurk) {
+                      Chunk chunk = event.getChunk();
+                      Chunk overworldChunk = world.getMinecraftServer().getWorld(0)
+                          .getChunkFromChunkCoords(chunk.x, chunk.z);
+                      for (int x = 0; x < 16; x++) {
+                          for (int z = 0; z < 16; z++) {
+                              for (int y = 0; y < 256; y++) {
+                                  chunk.setBlockState(new BlockPos(x, y, z),
+                                      getBlockToPlace(overworldChunk.getBlockState(x, y, z), y));
+                              }
+                          }
+                      }
+                  }
+              }
+              static IBlockState getBlockToPlace(IBlockState state, int y) {
+                  if (y < 25) return BlockInit.darksteelOre.getDefaultState();
+                  if (y < 65) return BlockInit.atomiteOre.getDefaultState();
+                  switch (y & 15) {
+                      case 0: return BlockInit.murksoil.getDefaultState();
+                      case 1: return BlockInit.murkdirt.getDefaultState();
+                      case 2: return BlockInit.murkcore.getDefaultState();
+                      case 3: return BlockInit.logsMurk.getDefaultState();
+                      case 4: return BlockInit.leavesMurk.getDefaultState();
+                      case 5: return BlockInit.murkglass.getDefaultState();
+                      case 6: return BlockInit.murkplanks.getDefaultState();
+                      case 7: return BlockInit.murkbricks.getDefaultState();
+                      case 8: return BlockInit.murkplankStairs.getDefaultState();
+                      case 9: return BlockInit.murkbrickStairs.getDefaultState();
+                      case 10: return BlockInit.murkplankHalf.getDefaultState();
+                      case 11: return BlockInit.murkbrickHalf.getDefaultState();
+                      case 12: return BlockInit.murkice.getDefaultState();
+                      case 13: return BlockInit.igneousMurkstone.getDefaultState();
+                      case 14: return BlockInit.multiversiteMurk.getDefaultState();
+                      default: return BlockInit.murkstone.getDefaultState();
+                  }
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $murkEventDir "EventsMurk.java")
+
+          .\\rust\\target\\release\\mojmodelbridge.exe port-neoforge "$output" "$source"
           if ($LASTEXITCODE -ne 0) { throw "The Rust port-neoforge command failed." }
+
+          $murkMirrorHandlerPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyDimensionMirrorHandler.java"
+          if (!(Test-Path $murkMirrorHandlerPath)) { throw "Infinite Murk did not emit its Overworld chunk-mirroring handler." }
+          $murkMirrorHandler = Get-Content -Raw $murkMirrorHandlerPath
+          if ($murkMirrorHandler -notmatch 'event\.isNewChunk\(\)' -or
+              $murkMirrorHandler -notmatch 'isEntirelyAir\(chunk\)' -or
+              $murkMirrorHandler -notmatch 'getChunk\(pos\.x, pos\.z\)') {
+              throw "Infinite Murk chunk mirroring did not preserve new/empty-chunk handling and Overworld copying."
+          }
+          $murkDimensionTypePath = Join-Path $output "src/main/resources/data/smoke_mod/dimension_type/infinite_murk.json"
+          if (!(Test-Path $murkDimensionTypePath)) { throw "Infinite Murk dimension type JSON was not generated." }
+          $murkDimensionType = Get-Content -Raw $murkDimensionTypePath | ConvertFrom-Json
+          if ($murkDimensionType.min_y -ne 0 -or $murkDimensionType.height -ne 256 -or $murkDimensionType.logical_height -ne 256) {
+              throw "Infinite Murk did not retain the original 0..255 world height."
+          }
+
+          $legacyNoiseGeneratorPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyNoiseChunkGenerator.java"
+          if (!(Test-Path $legacyNoiseGeneratorPath)) { throw "Lost Infinity Shadow Sea did not emit its native custom chunk generator." }
+          $shadowSeaDimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/shadow_sea.json"
+          if (!(Test-Path $shadowSeaDimensionPath)) { throw "Lost Infinity Shadow Sea dimension JSON was not generated." }
+          $shadowSeaDimension = Get-Content -Raw $shadowSeaDimensionPath | ConvertFrom-Json
+          if ($shadowSeaDimension.generator.type -ne "smoke_mod:legacy_noise") { throw "Shadow Sea did not select the recovered custom noise generator." }
+          if ($shadowSeaDimension.generator.biome_x_threshold -ne 1600) { throw "Shadow Sea/Molten Sea boundary was not preserved." }
+          if ($shadowSeaDimension.generator.west.terrain_block -ne "smoke_mod:seastone" -or $shadowSeaDimension.generator.west.top_block -ne "smoke_mod:seasand" -or $shadowSeaDimension.generator.west.filler_block -ne "smoke_mod:sandy_seastone" -or $shadowSeaDimension.generator.east.terrain_block -ne "smoke_mod:igneous_seastone" -or $shadowSeaDimension.generator.east.top_block -ne "smoke_mod:heatsand" -or $shadowSeaDimension.generator.east.filler_block -ne "smoke_mod:molten_seastone") { throw "Shadow Sea biome terrain palettes were not recovered." }
+
+          $legacyGridGeneratorPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyGridChunkGenerator.java"
+          if (!(Test-Path $legacyGridGeneratorPath)) { throw "Legacy fixed-template dimensions did not emit the native grid chunk generator." }
+          $celestialDimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/celestial_void.json"
+          if (!(Test-Path $celestialDimensionPath)) { throw "Celestial Void dimension JSON was not generated." }
+          $celestialDimension = Get-Content -Raw $celestialDimensionPath | ConvertFrom-Json
+          if ($celestialDimension.generator.type -ne "smoke_mod:legacy_grid") { throw "Celestial Void did not select the fixed-template chunk generator." }
+          if (@($celestialDimension.generator.placements).Count -ne 65) { throw "Celestial Void did not recover all 65 template placements." }
+          $outpostDimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/grandmaster_outpost.json"
+          if (!(Test-Path $outpostDimensionPath)) { throw "Grandmaster Outpost dimension JSON was not generated." }
+          $outpostDimension = Get-Content -Raw $outpostDimensionPath | ConvertFrom-Json
+          if (@($outpostDimension.generator.placements).Count -lt 50) { throw "Grandmaster Outpost static maps were not fully recovered." }
+          if (@($outpostDimension.generator.random_template_maps).Count -ne 2) { throw "Grandmaster Outpost Redlight and Hunters random arena maps were not recovered." }
+          if (@($outpostDimension.generator.random_template_maps[0].placements[0].templates).Count -ne 12) { throw "Redlight did not recover all 12 random arena variants." }
+          if (@($outpostDimension.generator.random_template_maps[1].placements[0].templates).Count -ne 7) { throw "Hunters did not recover all 7 random arena variants." }
+          if (@($outpostDimension.generator.random_template_maps[0].placements).Count -ne 4 -or @($outpostDimension.generator.random_template_maps[1].placements).Count -ne 4) { throw "Redlight/Hunters map placements or rotations are incomplete." }
+          $expectedDimensionBiomes = @{
+              "celestial_void" = "smoke_mod:celestialvoid"
+              "grandmaster_outpost" = "smoke_mod:grandmasteroutpost"
+              "infinite_murk" = "smoke_mod:infinitemurk"
+          }
+          foreach ($dimensionName in $expectedDimensionBiomes.Keys) {
+              $dimensionPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/$dimensionName.json"
+              if (!(Test-Path $dimensionPath)) { throw "LIS dimension $dimensionName was not emitted." }
+              $dimensionData = Get-Content -Raw $dimensionPath | ConvertFrom-Json
+              $actualBiome = $dimensionData.generator.biome_source.biome
+              if (!$actualBiome) { $actualBiome = $dimensionData.generator.settings.biome }
+              if ($actualBiome -ne $expectedDimensionBiomes[$dimensionName]) {
+                  throw "LIS dimension $dimensionName did not recover its original biome."
+              }
+          }
+          foreach ($cartographerLayer in @("top", "mid", "bot")) {
+              $cartographerPath = Join-Path $output "src/main/resources/data/smoke_mod/dimension/cartographer_realm_$cartographerLayer.json"
+              if (!(Test-Path $cartographerPath)) { throw "Cartographer Realm $cartographerLayer dimension JSON was not generated." }
+              $cartographer = Get-Content -Raw $cartographerPath | ConvertFrom-Json
+              if ($cartographer.generator.type -ne "smoke_mod:legacy_grid") { throw "Cartographer Realm $cartographerLayer did not select its custom room generator." }
+              if ($null -eq $cartographer.generator.cartographer) { throw "Cartographer Realm $cartographerLayer room pools were not recovered." }
+              if ($cartographer.generator.biome_source.biome -ne "smoke_mod:cartographerrealm") { throw "Cartographer Realm $cartographerLayer did not recover its registered biome." }
+              if ($cartographer.generator.cartographer.top_y -ne 20 -or $cartographer.generator.cartographer.bottom_y -ne 11) { throw "Cartographer Realm $cartographerLayer vertical room layers are incorrect." }
+              if (@($cartographer.generator.cartographer.connector_rooms).Count -ne 16) { throw "Cartographer Realm $cartographerLayer connector room pool is incomplete." }
+          }
+          $cartographerBot = Get-Content -Raw (Join-Path $output "src/main/resources/data/smoke_mod/dimension/cartographer_realm_bot.json") | ConvertFrom-Json
+          if (@($cartographerBot.generator.placements).Count -ne 4) { throw "Cartographer Realm Bot puzzle-master structures were not recovered." }
+
+          $structureTemplatePath = Join-Path $output "src/main/resources/data/smoke_mod/structure/contest/contest_welcome_p1.nbt"
+          if (!(Test-Path $structureTemplatePath)) { throw "Legacy LIS NBT structure templates were not relocated into data resources." }
 
           $statusPath = Join-Path $output "modport/port-status.json"
           if (!(Test-Path $statusPath)) { throw "The converter did not write modport/port-status.json." }
           $status = Get-Content -Raw $statusPath | ConvertFrom-Json
           if ($status.converted.items -lt 1) { throw "Smoke port did not register its sample item." }
+          if ($status.converted.tool_charge_systems -lt 1) { throw "Smoke port did not recover the crystal-charged pickaxe system." }
+          $chargeEventsPath = Join-Path $output "src/main/java/com/modport/smoke_mod/combat/ToolChargeEvents.java"
+          if (!(Test-Path $chargeEventsPath)) { throw "Crystal-charged pickaxe event runtime was not generated." }
+          $chargeEvents = Get-Content -Raw $chargeEventsPath
+          if ($chargeEvents -notmatch 'PlayerInteractEvent\.RightClickBlock' -or
+              $chargeEvents -notmatch 'BlockEvent\.BreakEvent' -or
+              $chargeEvents -notmatch 'BlockDropsEvent' -or
+              $chargeEvents -notmatch 'ItemTooltipEvent' -or
+              $chargeEvents -notmatch 'CHARGES_PER_CRYSTAL = 25' -or
+              $chargeEvents -notmatch 'MAX_CHARGES = 250' -or
+              $chargeEvents -notmatch 'ModBlocks\.BLOCK_DEPLETED_ORE' -or
+              $chargeEvents -notmatch 'level\(\)\.addFreshEntity') {
+              throw "Generated crystal-charge runtime is missing charging, gating, depleted-ore replacement, ore drops, tooltip or cap behavior."
+          }
+          $generatedBlockRegistry = Get-Content -Raw (Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java")
+          if ($generatedBlockRegistry -notmatch 'StarforgeDepletedOreBlock' -or
+              $generatedBlockRegistry -notmatch 'void randomTick\(BlockState state, ServerLevel level, BlockPos pos, RandomSource random\)' -or
+              $generatedBlockRegistry -notmatch 'BLOCK_RUBY_ORE\.get\(\)') {
+              throw "Depleted Starforge ore is missing its random-tick replenishment into a registered ore."
+          }
+          $combatRoot = Join-Path $output "src/main/java/com/modport/smoke_mod/combat"
+          $combatDamage = Join-Path $combatRoot "CombatDamage.java"
+          $equipmentDamage = Join-Path $combatRoot "EquipmentDamageReduction.java"
+          if (!(Test-Path $combatDamage) -or !(Test-Path $equipmentDamage)) {
+              throw "Named custom damage did not generate the shared combat runtime and equipment adapter."
+          }
+          if ((Get-Content -Raw $combatDamage) -notmatch 'EquipmentDamageReduction\.apply\(target, amount, result\)') {
+              throw "Max-health damage is not routed through the generated equipment mitigation adapter."
+          }
+          $maxHealthSwordPath = Join-Path $output "src/main/java/com/modport/smoke_mod/item/MaxHealthAttackCombatSword.java"
+          if (!(Test-Path $maxHealthSwordPath)) { throw "Recovered max-health weapon hit hook did not generate an executable item subclass." }
+          if ((Get-Content -Raw $maxHealthSwordPath) -notmatch 'dealMaxHealthDamage\(attacker, target, 4, 1\.0F\)') {
+              throw "Recovered weapon divisor was not wired to the generated max-health damage API."
+          }
+          if ((Get-Content -Raw (Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModItems.java")) -notmatch 'MaxHealthAttackCombatSword') {
+              throw "Recovered max-health weapon subclass was not registered as the combat sword."
+          }
+          $damagePolicyRegistry = Get-Content -Raw (Join-Path $combatRoot "DamagePolicyRegistry.java")
+          if ($damagePolicyRegistry -notmatch 'registerTargetEffectPolicy' -or $damagePolicyRegistry -notmatch 'test_exposed') {
+              throw "Source-derived effect modifiers were not wired into the generated damage policy registry."
+          }
           if ($status.converted.blocks -lt 3) { throw "Smoke port did not register its sample blocks, GUI block, and falling block." }
+          if ($status.converted.fluids -lt 1) { throw "Smoke port did not recover the registered legacy acid fluid." }
           $nativeBlocksPath = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java"
           $nativeBlocksJava = Get-Content -Raw $nativeBlocksPath
           if ($nativeBlocksJava -notmatch 'new ColoredFallingBlock\(new ColorRGBA\(0xFFFFFFFF\),') { throw "Legacy BlockFalling was not generated as a concrete native FallingBlock implementation." }
           if ($nativeBlocksJava -match 'new FallingBlock\(') { throw "Generated source attempts to instantiate abstract FallingBlock directly." }
-          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_tables/blocks/ruby_ore.json"
+          $rubyLootPath = Join-Path $output "src/main/resources/data/smoke_mod/loot_table/blocks/ruby_ore.json"
           if (!(Test-Path $rubyLootPath)) { throw "Registered item block-drop loot table was not generated." }
           $rubyLoot = Get-Content -Raw $rubyLootPath | ConvertFrom-Json
           if ($rubyLoot.pools[0].entries[0].name -ne "smoke_mod:ruby") { throw "Ruby Ore does not drop the registered Ruby item." }
@@ -259,8 +532,38 @@ jobs:
           $menusFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModMenus.java"
           $screensFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/ModScreens.java"
           $generatedBlockFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModBlocks.java"
+          $generatedFluidsFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModFluids.java"
+          $generatedFluidClientFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/ModFluidClient.java"
+          $generatedCreativeTabsFile = Join-Path $output "src/main/java/com/modport/smoke_mod/registry/ModCreativeTabs.java"
+          $fluidBucketModelFile = Join-Path $output "src/main/resources/assets/smoke_mod/models/item/acid_bucket.json"
           $generatedModelFile = Join-Path $output "src/main/java/com/modport/smoke_mod/client/model/ConvertedEntityRubyBeastModel.java"
           if (!(Test-Path $menusFile) -or !(Test-Path $screensFile)) { throw "Smoke port did not generate a linked native menu and screen." }
+          if (!(Test-Path $generatedFluidsFile) -or !(Test-Path $generatedFluidClientFile) -or !(Test-Path $fluidBucketModelFile) -or !(Test-Path $generatedCreativeTabsFile)) {
+              throw "Smoke port did not generate its source/flowing fluid, client texture extension, dynamic bucket model and creative tab assignment."
+          }
+          $generatedFluids = Get-Content -Raw $generatedFluidsFile
+          $generatedFluidClient = Get-Content -Raw $generatedFluidClientFile
+          $fluidBucketModel = Get-Content -Raw $fluidBucketModelFile | ConvertFrom-Json
+          if ($generatedFluids -notmatch 'BaseFlowingFluid\.Source' -or $generatedFluids -notmatch 'BaseFlowingFluid\.Flowing' -or $generatedFluids -notmatch 'new BucketItem' -or $generatedFluids -notmatch 'canConvertToSource\(true\)') {
+              throw "Generated native fluid is missing source/flowing variants, source creation behavior or its bucket item."
+          }
+          if ((Get-Content -Raw $generatedCreativeTabsFile) -notmatch 'ModFluids\.FLUID_BUCKET_ACID') {
+              throw "Generated fluid bucket is missing from the Ingredients creative tab."
+          }
+          if ($generatedFluidClient -notmatch 'RegisterClientExtensionsEvent' -or $generatedFluidClient -notmatch 'acid_still' -or $generatedFluidClient -notmatch 'acid_flow') {
+              throw "Fluid textures were not attached to the NeoForge client fluid type extensions."
+          }
+          if ($fluidBucketModel.loader -ne 'neoforge:fluid_container' -or $fluidBucketModel.fluid -ne 'smoke_mod:acid') {
+              throw "Fluid bucket was not given the native dynamic fluid-container item model."
+          }
+          $atlasAcidStill = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_still.png"
+          $atlasAcidFlow = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_flow.png"
+          $atlasAcidFlowMeta = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/acid_flow.png.mcmeta"
+          if (!(Test-Path $atlasAcidStill) -or !(Test-Path $atlasAcidFlow) -or !(Test-Path $atlasAcidFlowMeta)) {
+              throw "Fluid textures or their animation metadata were not migrated into the target block atlas."
+          }
+          $generatedBlocks = Get-Content -Raw $generatedBlockFile
+          if ($generatedBlocks -match 'ACID') { throw "Fluid block was also emitted as an ordinary solid block." }
           if (!(Get-Content -Raw $generatedBlockFile).Contains("serverPlayer.openMenu(provider)")) { throw "Generated machine block is not wired to its recovered GUI." }
           if (!(Test-Path $generatedModelFile)) { throw "Smoke port did not generate the mob model class." }
           $entityClass = Join-Path $output "src/main/java/com/modport/smoke_mod/entity/ConvertedEntityRubyBeast.java"
@@ -297,9 +600,14 @@ jobs:
           if (!(Test-Path $itemTextureFile) -or !(Test-Path $blockTextureFile)) { throw "Legacy mixed-case textures were not normalized into valid target paths." }
           $itemModel = Get-Content -Raw $itemModelFile | ConvertFrom-Json
           $blockModel = Get-Content -Raw $blockModelFile | ConvertFrom-Json
-          if ($itemModel.textures.layer0 -ne "smoke_mod:items/ruby_gem") { throw "Held item model texture was not remapped to its real texture." }
+          # Models must reference the flattened block/ and item/ atlas folders; the
+          # legacy items/ and blocks/ folders are not stitched into the block/item atlases.
+          if ($itemModel.textures.layer0 -ne "smoke_mod:item/ruby_gem") { throw "Held item model texture was not remapped into the item atlas folder." }
           if ($itemModel.parent -ne "minecraft:item/handheld") { throw "Held item model parent was not preserved." }
-          if ($blockModel.textures.all -ne "smoke_mod:blocks/ruby_ore") { throw "Block model texture was not remapped to its real texture." }
+          if ($blockModel.textures.all -ne "smoke_mod:block/ruby_ore") { throw "Block model texture was not remapped into the block atlas folder." }
+          $atlasItemTexture = Join-Path $output "src/main/resources/assets/smoke_mod/textures/item/ruby_gem.png"
+          $atlasBlockTexture = Join-Path $output "src/main/resources/assets/smoke_mod/textures/block/ruby_ore.png"
+          if (!(Test-Path $atlasItemTexture) -or !(Test-Path $atlasBlockTexture)) { throw "Legacy textures were not copied into the block/item atlas folders the models now reference." }
           $languageFile = Join-Path $output "src/main/resources/assets/smoke_mod/lang/en_us.json"
           if (!(Test-Path $languageFile)) { throw "Legacy .lang file was not migrated into target JSON language data." }
           $language = Get-Content -Raw $languageFile | ConvertFrom-Json

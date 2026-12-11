@@ -1,7 +1,7 @@
 //! Native NeoForge datapack recipe materialization.
 //!
 //! Converts recipe JSON resources and legacy Java recipe helper calls into
-//! Minecraft 1.21.1 recipe JSON under data/<modid>/recipes.
+//! Minecraft 1.21.1 recipe JSON and recipe-book unlock advancements.
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -10,13 +10,22 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::recipe_bridge::{java_recipe_payloads, recipe_source_files, source_field_registered_names};
+use crate::recipe_bridge::{java_brewing_recipe_payloads, java_recipe_payloads, recipe_source_files, source_field_registered_names};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeRecipeReport {
     pub generated: Vec<String>,
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
+    pub brewing: Vec<NativeBrewingRecipe>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeBrewingRecipe {
+    pub name: String,
+    pub input: String,
+    pub ingredient: String,
+    pub result: String,
 }
 
 pub fn export_native_recipes(
@@ -25,11 +34,12 @@ pub fn export_native_recipes(
     source_modid: &str,
     target_modid: &str,
 ) -> Result<NativeRecipeReport> {
-    let recipe_root = resources_root.join("data").join(target_modid).join("recipes");
+    let recipe_root = resources_root.join("data").join(target_modid).join("recipe");
     fs::create_dir_all(&recipe_root)?;
 
-    let mut report = NativeRecipeReport { generated: Vec::new(), skipped: Vec::new(), warnings: Vec::new() };
+    let mut report = NativeRecipeReport { generated: Vec::new(), skipped: Vec::new(), warnings: Vec::new(), brewing: Vec::new() };
     let mut generated_keys = BTreeSet::new();
+    let mut unlock_advancements = 0usize;
 
     for source in recipe_source_files(source_roots) {
         let Some(relative) = recipe_relative_path(&source) else {
@@ -64,11 +74,14 @@ pub fn export_native_recipes(
 
         let namespace = source_namespace(&source).unwrap_or_else(|| source_modid.to_owned());
         let migrated = migrate_recipe_payload(payload, &namespace, target_modid, &mut report.warnings);
-        let destination = recipe_root.join(&relative);
+        let destination = recipe_root.join(&key);
         write_recipe(&destination, &migrated)?;
+        if write_recipe_unlock_advancement(resources_root, target_modid, &key, &migrated)? {
+            unlock_advancements += 1;
+        }
         report.generated.push(format!(
-            "data/{target_modid}/recipes/{}",
-            relative.to_string_lossy().replace('\\', "/")
+            "data/{target_modid}/recipe/{}",
+            key.to_string_lossy().replace('\\', "/")
         ));
     }
 
@@ -87,13 +100,47 @@ pub fn export_native_recipes(
         let payload = migrate_recipe_payload(payload, source_modid, target_modid, &mut report.warnings);
         let destination = recipe_root.join(&key);
         write_recipe(&destination, &payload)?;
+        if write_recipe_unlock_advancement(resources_root, target_modid, &key, &payload)? {
+            unlock_advancements += 1;
+        }
         report.generated.push(format!(
-            "data/{target_modid}/recipes/{}",
+            "data/{target_modid}/recipe/{}",
             key.to_string_lossy().replace('\\', "/")
         ));
         report.warnings.extend(recipe.warnings.into_iter().map(|warning| format!("{}: {warning}", recipe.name)));
     }
 
+    let brewing_field_map = source_field_registered_names(source_roots, source_modid);
+    let empty_registry_map = std::collections::BTreeMap::new();
+    for recipe in java_brewing_recipe_payloads(
+        source_roots, source_modid, &brewing_field_map, &empty_registry_map
+    ) {
+        let rewritten = rewrite_java_recipe_refs(json!({
+            "input": recipe.input,
+            "ingredient": recipe.ingredient,
+            "result": recipe.result
+        }), target_modid);
+        let Some(input) = rewritten.get("input").and_then(Value::as_str) else { continue };
+        let Some(ingredient) = rewritten.get("ingredient").and_then(Value::as_str) else { continue };
+        let Some(result) = rewritten.get("result").and_then(Value::as_str) else { continue };
+        report.brewing.push(NativeBrewingRecipe {
+            name: recipe.name, input: input.to_owned(),
+            ingredient: ingredient.to_owned(), result: result.to_owned(),
+        });
+    }
+    report.brewing.sort_by(|left, right| left.name.cmp(&right.name));
+    if !report.brewing.is_empty() {
+        report.warnings.push(format!(
+            "Recovered {} legacy brewing recipe(s) for native RegisterBrewingRecipesEvent registration.",
+            report.brewing.len()
+        ));
+    }
+
+    if unlock_advancements > 0 {
+        report.warnings.push(format!(
+            "Generated {unlock_advancements} recipe-book unlock advancement(s) for recovered datapack recipes."
+        ));
+    }
     report.generated.sort();
     report.skipped.sort();
     report.warnings.sort();
@@ -114,7 +161,20 @@ fn safe_recipe_key(path: &Path) -> Option<PathBuf> {
     let mut result = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(value) => result.push(value),
+            Component::Normal(value) => {
+                let raw = value.to_string_lossy();
+                let normalized: String = raw.chars().map(|character| {
+                    if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') {
+                        character.to_ascii_lowercase()
+                    } else {
+                        '_'
+                    }
+                }).collect();
+                if normalized.is_empty() || normalized == "." || normalized == ".." {
+                    return None;
+                }
+                result.push(normalized);
+            }
             _ => return None,
         }
     }
@@ -124,13 +184,96 @@ fn safe_recipe_key(path: &Path) -> Option<PathBuf> {
     Some(result)
 }
 
+
+fn collect_recipe_unlock_ingredients(value: &Value, ingredients: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(object) => {
+            if let Some(item) = object.get("item").and_then(Value::as_str) {
+                ingredients.insert(item.to_owned());
+            }
+            if let Some(tag) = object.get("tag").and_then(Value::as_str) {
+                ingredients.insert(format!("#{tag}"));
+            }
+            if let Some(items) = object.get("items") {
+                match items {
+                    Value::String(item) => { ingredients.insert(item.clone()); }
+                    Value::Array(values) => {
+                        for value in values.iter().filter_map(Value::as_str) {
+                            ingredients.insert(value.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (key, child) in object {
+                if matches!(key.as_str(), "result" | "output" | "type" | "count" | "id") {
+                    continue;
+                }
+                collect_recipe_unlock_ingredients(child, ingredients);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                collect_recipe_unlock_ingredients(child, ingredients);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Generate the hidden advancement that unlocks a data recipe when a player
+/// obtains any ingredient. This is what makes datapack recipes discoverable in
+/// the vanilla recipe book; the recipe JSON alone does not unlock it.
+fn write_recipe_unlock_advancement(
+    resources_root: &Path,
+    target_modid: &str,
+    recipe_key: &Path,
+    recipe: &Value,
+) -> Result<bool> {
+    let mut ingredients = BTreeSet::new();
+    collect_recipe_unlock_ingredients(recipe, &mut ingredients);
+    if ingredients.is_empty() {
+        return Ok(false);
+    }
+
+    let recipe_path = recipe_key.with_extension("").to_string_lossy().replace('\\', "/");
+    let recipe_id = format!("{target_modid}:{recipe_path}");
+    let mut criteria = Map::new();
+    criteria.insert("has_the_recipe".to_owned(), json!({
+        "trigger": "minecraft:recipe_unlocked",
+        "conditions": { "recipe": recipe_id }
+    }));
+    let mut requirements = vec!["has_the_recipe".to_owned()];
+    for (index, ingredient) in ingredients.iter().enumerate() {
+        let name = format!("has_ingredient_{index}");
+        criteria.insert(name.clone(), json!({
+            "trigger": "minecraft:inventory_changed",
+            "conditions": { "items": [{ "items": ingredient }] }
+        }));
+        requirements.push(name);
+    }
+
+    let advancement = json!({
+        "parent": "minecraft:recipes/root",
+        "criteria": criteria,
+        "requirements": [requirements],
+        "rewards": { "recipes": [recipe_id] }
+    });
+    let path = resources_root.join("data").join(target_modid)
+        .join("advancement").join("recipes").join(recipe_key);
+    write_recipe(&path, &advancement)?;
+    Ok(true)
+}
+
 fn source_namespace(path: &Path) -> Option<String> {
     let components: Vec<String> = path.components()
         .filter_map(|component| match component {
             Component::Normal(value) => Some(value.to_string_lossy().to_string()),
             _ => None,
         }).collect();
-    let recipe = components.iter().position(|part| part.eq_ignore_ascii_case("recipes"))?;
+    let recipe = components.iter().position(|part| {
+        part.eq_ignore_ascii_case("recipe") || part.eq_ignore_ascii_case("recipes")
+    })?;
     if recipe >= 2 && (components[recipe - 2].eq_ignore_ascii_case("assets")
         || components[recipe - 2].eq_ignore_ascii_case("data")) {
         Some(components[recipe - 1].clone())
@@ -273,6 +416,46 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+
+
+    #[test]
+    fn resolves_namespace_from_modern_singular_recipe_directory() {
+        assert_eq!(
+            source_namespace(Path::new("/tmp/source/data/examplemod/recipe/test.json")),
+            Some("examplemod".to_owned())
+        );
+    }
+
+    #[test]
+    fn normalizes_legacy_recipe_ids_and_generates_recipe_book_unlocks() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("source");
+        fs::create_dir_all(root.join("assets/lostinfinity/recipes")).unwrap();
+        fs::write(root.join("assets/lostinfinity/recipes/RecCthulhuSpear.json"), br#"{
+            "type":"minecraft:crafting_shaped",
+            "pattern":["A"],
+            "key":{"A":{"item":"lostinfinity:etherflower"}},
+            "result":{"item":"lostinfinity:cthulhu_spear"}
+        }"#).unwrap();
+
+        let resources = temp.path().join("resources");
+        let report = export_native_recipes(
+            &[root], &resources, "lostinfinity", "converted"
+        ).unwrap();
+
+        let recipe_path = resources.join("data/converted/recipe/reccthulhuspear.json");
+        assert!(recipe_path.is_file(), "recipe resource IDs must be lowercase");
+        assert_eq!(report.generated, vec!["data/converted/recipe/reccthulhuspear.json"]);
+
+        let advancement_path = resources.join("data/converted/advancement/recipes/reccthulhuspear.json");
+        let advancement: Value = serde_json::from_slice(&fs::read(advancement_path).unwrap()).unwrap();
+        assert_eq!(advancement["parent"], "minecraft:recipes/root");
+        assert_eq!(advancement["criteria"]["has_the_recipe"]["trigger"], "minecraft:recipe_unlocked");
+        assert_eq!(advancement["criteria"]["has_the_recipe"]["conditions"]["recipe"], "converted:reccthulhuspear");
+        assert_eq!(advancement["rewards"]["recipes"][0], "converted:reccthulhuspear");
+        assert_eq!(advancement["criteria"]["has_ingredient_0"]["conditions"]["items"][0]["items"], "converted:etherflower");
+    }
+
     #[test]
     fn migrates_forge_ore_dictionary_recipe_json_and_result_schema() {
         let temp = tempdir().unwrap();
@@ -290,7 +473,7 @@ mod tests {
         ).unwrap();
         assert_eq!(report.generated.len(), 1);
         let output: Value = serde_json::from_slice(
-            &fs::read(temp.path().join("resources/data/newmod/recipes/ruby.json")).unwrap()
+            &fs::read(temp.path().join("resources/data/newmod/recipe/ruby.json")).unwrap()
         ).unwrap();
         assert_eq!(output["type"], "minecraft:crafting_shaped");
         assert_eq!(output["key"]["I"]["tag"], "c:ingots/iron");
@@ -324,7 +507,7 @@ mod tests {
         ).unwrap();
         assert_eq!(report.generated.len(), 1);
         let output: Value = serde_json::from_slice(
-            &fs::read(temp.path().join("resources/data/converted/recipes/ruby_sword_from_dust.json")).unwrap()
+            &fs::read(temp.path().join("resources/data/converted/recipe/ruby_sword_from_dust.json")).unwrap()
         ).unwrap();
         assert_eq!(output["type"], "minecraft:crafting_shapeless");
         assert_eq!(output["ingredients"][0]["item"], "converted:ruby_dust");

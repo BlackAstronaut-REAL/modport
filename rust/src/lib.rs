@@ -11,6 +11,44 @@ pub mod blockbench;
 pub mod block_model_bridge;
 pub mod bytecode;
 pub mod compiled_registry;
+pub mod compiled_block_properties;
+pub mod legacy_biome;
+pub mod legacy_biome_decoration;
+pub mod legacy_dimension;
+pub mod legacy_dimension_mirror;
+pub mod legacy_item_actions;
+pub mod legacy_held_items;
+pub mod legacy_mob_interactions;
+pub mod legacy_bytecode_dimensions;
+pub mod legacy_code_structures;
+pub mod legacy_skylands;
+pub mod data_layout_121;
+pub mod legacy_block_drops;
+pub mod legacy_mob_drops;
+pub mod legacy_spawn_rules;
+pub mod legacy_ultimate_bow;
+pub mod legacy_beaver_chop;
+pub mod legacy_chaos_dimension;
+pub mod legacy_ore_gen;
+pub mod legacy_mob_stats;
+pub mod legacy_spawn_eggs;
+pub mod legacy_projectile_hits;
+pub mod sound_aliases;
+pub mod legacy_cages;
+pub mod legacy_crystal_dungeon;
+pub mod legacy_recipes;
+pub mod legacy_enchant_on_create;
+pub mod legacy_chest_loot;
+pub mod legacy_item_models;
+pub mod legacy_vanilla_machines;
+pub mod legacy_flying;
+pub mod legacy_block_render;
+pub mod legacy_fixed_placements;
+pub mod legacy_grid_bytecode;
+pub mod legacy_grid_worldgen;
+pub mod legacy_noise_worldgen;
+pub mod legacy_spawn;
+pub mod legacy_sounds;
 pub mod discovery;
 pub mod metadata;
 pub mod neoforge_docs;
@@ -22,8 +60,18 @@ pub mod source_version;
 pub mod target_api_dictionary;
 pub mod native_recipe_bridge;
 pub mod native_block_entity;
+pub mod native_fluid;
 pub mod native_gui;
+pub mod native_health;
+pub mod native_combat;
+pub mod native_tool_charges;
+pub mod native_multilife;
+pub mod native_pickle_buff;
+pub mod native_world_splitter;
+pub mod native_life;
+pub mod native_machine_recipes;
 pub mod native_lore;
+pub mod legacy_model_motion;
 pub mod localization;
 pub mod mcreator_model;
 pub mod mcreator_entity;
@@ -55,6 +103,41 @@ pub mod mcreator_plant;
 
 pub mod mcreator_worldgen;
 
-pub mod mcreator_projectile;
+#[path = "mcreator_projectile.rs"]
+pub(crate) mod mcreator_projectile_base;
+pub mod mcreator_projectile_visuals;
+
+/// Public projectile exporter with the shared renderer/model visual pass applied.
+pub mod mcreator_projectile {
+    use std::path::Path;
+    use std::path::PathBuf;
+
+    pub use crate::mcreator_projectile_base::{
+        discover_projectile_sources, ProjectileExportRecord, ProjectileSource,
+        ProjectileWorkspaceExportReport,
+    };
+
+    pub fn export_projectiles_to_workspace(
+        source_roots: &[PathBuf],
+        workspace_root: &Path,
+        source_modid: &str,
+        imported_fv: i64,
+    ) -> anyhow::Result<ProjectileWorkspaceExportReport> {
+        let mut report = crate::mcreator_projectile_base::export_projectiles_to_workspace(
+            source_roots, workspace_root, source_modid, imported_fv,
+        )?;
+        let visuals = crate::mcreator_projectile_visuals::apply_projectile_visuals(
+            source_roots, workspace_root, source_modid,
+        )?;
+        report.warnings.extend(visuals.warnings);
+        if visuals.updated > 0 {
+            report.warnings.push(format!(
+                "Projectile visuals: {} item-sprite, {} arrow, {} custom-model, and {} custom-sprite renderer(s) updated.",
+                visuals.item_sprites, visuals.arrows, visuals.custom_models, visuals.custom_sprites,
+            ));
+        }
+        Ok(report)
+    }
+}
 pub mod mcreator_pipeline;
 pub mod gradle_bridge;

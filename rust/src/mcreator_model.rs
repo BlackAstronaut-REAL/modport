@@ -17,6 +17,7 @@ pub struct McreatorAnimationRecord {
     pub channel_count: usize,
     pub helper_count: usize,
     pub walking: bool,
+    pub looping: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +30,70 @@ pub struct ModelSourceExport {
     pub cube_count: usize,
     pub animations: Vec<McreatorAnimationRecord>,
     pub warnings: Vec<String>,
+}
+
+fn animation_name_tokens(value: &str) -> HashSet<String> {
+    let chars: Vec<char> = value.chars().collect();
+    let mut tokens = HashSet::new();
+    let mut current = String::new();
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() {
+                tokens.insert(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        let previous = index.checked_sub(1).map(|i| chars[i]);
+        let next = chars.get(index + 1).copied();
+        let camel_boundary = ch.is_ascii_uppercase()
+            && previous.is_some_and(|prev| {
+                prev.is_ascii_lowercase()
+                    || (prev.is_ascii_uppercase() && next.is_some_and(|next| next.is_ascii_lowercase()))
+            });
+        if camel_boundary && !current.is_empty() {
+            tokens.insert(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        tokens.insert(current);
+    }
+    tokens
+}
+
+fn animation_name_has_any_token(name: &str, candidates: &[&str]) -> bool {
+    let tokens = animation_name_tokens(name);
+    candidates.iter().any(|candidate| tokens.contains(*candidate))
+}
+
+fn animation_is_walking(name: &str) -> bool {
+    animation_name_has_any_token(name, &["walk", "run"])
+}
+
+fn animation_is_idle(name: &str) -> bool {
+    animation_name_has_any_token(name, &["idle", "stand", "rest", "hover", "fly", "swim", "flap"])
+}
+
+fn animation_should_loop(clip: &Value, name: &str) -> bool {
+    let explicit = match clip.get("loop") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::String(value)) => {
+            let mode = value.trim().to_ascii_lowercase();
+            if mode.is_empty() { None }
+            else { Some(matches!(mode.as_str(), "loop" | "true" | "yes")) }
+        }
+        _ => None,
+    };
+    explicit.unwrap_or_else(|| {
+        let one_shot = animation_name_has_any_token(
+            name,
+            &["attack", "hurt", "death", "die", "hit", "spawn", "bite", "swing", "interact", "cast"],
+        );
+        !one_shot && animation_name_has_any_token(
+            name,
+            &["walk", "run", "idle", "stand", "rest", "hover", "fly", "swim", "flap"],
+        )
+    })
 }
 
 fn java_identifier(value: &str, fallback: &str) -> String {
@@ -343,6 +408,31 @@ pub struct GeneratedAnimationJava {
     pub records: Vec<McreatorAnimationRecord>,
 }
 
+fn armor_name_tokens(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut previous_was_lower_or_digit = false;
+
+    for ch in value.chars() {
+        if !ch.is_ascii_alphanumeric() {
+            if !token.is_empty() {
+                tokens.push(std::mem::take(&mut token));
+            }
+            previous_was_lower_or_digit = false;
+            continue;
+        }
+        if ch.is_ascii_uppercase() && previous_was_lower_or_digit && !token.is_empty() {
+            tokens.push(std::mem::take(&mut token));
+        }
+        token.push(ch.to_ascii_lowercase());
+        previous_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+}
+
 pub fn inferred_armor_slot_for_part(
     model: &ParsedModel,
     index: usize,
@@ -353,15 +443,19 @@ pub fn inferred_armor_slot_for_part(
         return None;
     }
     let part = model.parts.get(index)?;
-    let source = format!("{} {} {}", part.variable, part.name, part.source_name).to_ascii_lowercase();
-    let has = |words: &[&str]| words.iter().any(|word| source.contains(word));
+    let tokens = [
+        armor_name_tokens(&part.variable),
+        armor_name_tokens(&part.name),
+        armor_name_tokens(&part.source_name),
+    ].concat();
+    let has = |words: &[&str]| words.iter().any(|word| tokens.iter().any(|token| token == word));
     if has(&["helmet", "headguard", "head", "helm", "mask", "visor", "goggle", "face", "crown"]) {
         return Some("HEAD");
     }
-    if has(&["boot", "foot", "feet", "shoe", "ankle", "toe"]) {
+    if has(&["boot", "boots", "foot", "feet", "shoe", "shoes", "ankle", "toe"]) {
         return Some("FEET");
     }
-    if has(&["leg", "thigh", "shin", "knee", "pants", "greave"]) {
+    if has(&["leg", "legs", "thigh", "shin", "knee", "pants", "greave"]) {
         return Some("LEGS");
     }
     if has(&["body", "torso", "chest", "breast", "arm", "shoulder", "wing", "back", "spine", "belt"]) {
@@ -370,6 +464,17 @@ pub fn inferred_armor_slot_for_part(
     part.parent.as_ref()
         .and_then(|parent| by_name.get(parent))
         .and_then(|parent| inferred_armor_slot_for_part(model, *parent, by_name, visited))
+}
+
+/// Vanilla 1.21.x HumanoidModel anchor pivots in model-part coordinates.
+fn humanoid_anchor_rest_offset(anchor: &str) -> [f64; 3] {
+    match anchor {
+        "right_arm" => [-5.0, 2.0, 0.0],
+        "left_arm" => [5.0, 2.0, 0.0],
+        "right_leg" => [-1.9, 12.0, 0.0],
+        "left_leg" => [1.9, 12.0, 0.0],
+        _ => [0.0, 0.0, 0.0],
+    }
 }
 
 /// Emit the legacy armor model with per-equipment-slot visibility groups. Model
@@ -396,7 +501,6 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
     package: &str,
     fallback_piece: Option<&str>,
 ) -> Result<NeoForgeEntityModelExport> {
-    let mut export = generate_neoforge_entity_model_sources(model, class_name, modid, package)?;
     let by_name: HashMap<String, usize> = model.parts.iter().enumerate()
         .map(|(index, part)| (part.name.clone(), index)).collect();
     let identifiers = part_identifiers(&model.parts);
@@ -448,6 +552,23 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
             _ => None,
         }
     };
+
+    // The legacy ModelBiped renderer parts already include vanilla pivots
+    // (for example rightArm=[-5,2,0]). Once they are parented under matching
+    // HumanoidModel anchors those pivots would be applied twice. Convert only
+    // those reparented roots into anchor-local coordinates, preserving any
+    // custom offset authored by the source model.
+    let mut export_model = model.clone();
+    for index in 0..model.parts.len() {
+        if let Some(anchor) = anchor_name(index) {
+            let rest = humanoid_anchor_rest_offset(anchor);
+            for axis in 0..3 {
+                export_model.parts[index].offset[axis] -= rest[axis];
+            }
+        }
+    }
+    let mut export = generate_neoforge_entity_model_sources(&export_model, class_name, modid, package)?;
+
     let anchor_variables = [
         ("head", "bridgeHeadAnchor"),
         ("hat", "bridgeHatAnchor"),
@@ -542,6 +663,12 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
     }
     export.source = export.source.replacen(reset_all, &reset_calls, 1);
 
+    // Worn armor is posed by the wearer's humanoid model (head look, limb swing). The generic
+    // mob motion would add those rotations a second time, exaggerating the head and limbs.
+    export.source = export.source.lines()
+        .filter(|line| !line.contains("Generic legacy motion") && !(line.contains("getAnyDescendantWithName(") && line.contains("ifPresent(")))
+        .collect::<Vec<_>>().join("\n") + "\n";
+
     // Preserve source-driven procedural root rotations on the custom bone.
     let mut runtime_rotations = String::new();
     for runtime in &model.render_runtime_rotations {
@@ -576,45 +703,9 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
         );
     }
 
-    let mut method = String::from("\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n");
-    for index in 0..model.parts.len() {
-        let own_slot = slots[index];
-        let mut descendant_slots = BTreeSet::<&'static str>::new();
-        for candidate in 0..model.parts.len() {
-            let mut parent = effective_parents[candidate];
-            while let Some(parent_index) = parent {
-                if parent_index == index {
-                    if let Some(slot) = slots[candidate] { descendant_slots.insert(slot); }
-                    break;
-                }
-                parent = effective_parents[parent_index];
-            }
-        }
-        if let Some(own_slot) = own_slot {
-            descendant_slots.insert(own_slot);
-            let expression = descendant_slots.iter()
-                .map(|slot| format!("equipmentSlot == EquipmentSlot.{slot}"))
-                .collect::<Vec<_>>().join(" || ");
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = {};\n\t\tthis.{}.skipDraw = equipmentSlot != EquipmentSlot.{};\n",
-                identifiers[index], expression, identifiers[index], own_slot
-            ));
-        } else if !descendant_slots.is_empty() {
-            let expression = descendant_slots.iter()
-                .map(|slot| format!("equipmentSlot == EquipmentSlot.{slot}"))
-                .collect::<Vec<_>>().join(" || ");
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = {};\n\t\tthis.{}.skipDraw = false;\n",
-                identifiers[index], expression, identifiers[index]
-            ));
-        } else {
-            method.push_str(&format!(
-                "\t\tthis.{}.visible = true;\n\t\tthis.{}.skipDraw = false;\n",
-                identifiers[index], identifiers[index]
-            ));
-        }
-    }
-    method.push_str("\t}\n");
+    let method = String::from(
+        "\n\tpublic void setArmorSlot(EquipmentSlot equipmentSlot) {\n         \t\t// HumanoidArmorLayer controls visibility on the seven vanilla anchor parts.\n         \t\t// Keep nested custom geometry visible; filtering it again here hides shared-set helmets.\n         \t}\n"
+    );
     export.source = export.source.replacen(
         "import net.minecraft.world.entity.Entity;\n",
         "import net.minecraft.world.entity.Entity;\nimport net.minecraft.world.entity.EquipmentSlot;\n",
@@ -678,11 +769,7 @@ fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> 
         if additions.is_empty() { continue; }
         let field_name = animation_field_name(&class_name, animation_name, &mut used_fields);
         let length = max_time.max(0.05);
-        let looped = match clip.get("loop") {
-            Some(Value::String(value)) => value.eq_ignore_ascii_case("loop"),
-            Some(Value::Bool(value)) => *value,
-            _ => true,
-        };
+        let looped = animation_should_loop(clip, animation_name);
         declarations.push(format!("\tpublic static final AnimationDefinition {field_name} = build{field_name}();"));
         let chunks: Vec<Vec<String>> = additions.chunks(channel_limit).map(|chunk| chunk.to_vec()).collect();
         let mut build = vec![
@@ -701,14 +788,14 @@ fn generate_animation_definition_java(model: &ParsedModel, class_name: &str) -> 
                 index + 1, chunk.join("\n")
             ));
         }
-        let lower = animation_name.to_ascii_lowercase();
         records.push(McreatorAnimationRecord {
             field: field_name,
             source_name: animation_name.to_owned(),
             length,
             channel_count: additions.len(),
             helper_count: chunks.len(),
-            walking: lower.contains("walk") || lower.contains("run"),
+            walking: animation_is_walking(animation_name),
+            looping: looped,
         });
     }
 
@@ -744,14 +831,216 @@ pub struct NeoForgeEntityModelExport {
 /// Produce a self-contained native 1.21.1 HierarchicalModel and its optional
 /// AnimationDefinition companion. This is separate from the MCreator source
 /// bridge because the NeoForge porter registers model layers and renderers itself.
+/// Split a legacy renderer name into lowercase tokens: `LLegFront2` ->
+/// `["l", "leg", "front", "2"]`, `wing_right` -> `["wing", "right"]`.
+fn motion_tokens(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for (index, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+            continue;
+        }
+        let previous = index.checked_sub(1).map(|i| chars[i]);
+        let next = chars.get(index + 1).copied();
+        let boundary = match previous {
+            Some(prev) if prev.is_ascii_alphanumeric() => {
+                (ch.is_ascii_uppercase() && prev.is_ascii_lowercase())
+                    || (ch.is_ascii_uppercase() && prev.is_ascii_uppercase() && next.is_some_and(|n| n.is_ascii_lowercase()))
+                    || (ch.is_ascii_digit() != prev.is_ascii_digit())
+            }
+            _ => false,
+        };
+        if boundary && !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() { tokens.push(current); }
+    tokens
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MotionRole { Head, Leg, Arm, Wing, Tail }
+
+fn motion_role(tokens: &[String]) -> Option<MotionRole> {
+    let has = |words: &[&str]| tokens.iter().any(|token| {
+        words.iter().any(|word| {
+            token == word || token.strip_prefix(word).is_some_and(|suffix| {
+                suffix.is_empty() || suffix == "s" || suffix.chars().all(|ch| ch.is_ascii_digit())
+            })
+        })
+    });
+    if has(&["wing"]) { Some(MotionRole::Wing) }
+    else if has(&["tail"]) { Some(MotionRole::Tail) }
+    else if has(&["leg", "thigh", "foot", "feet"]) { Some(MotionRole::Leg) }
+    else if has(&["arm", "hand", "knife"]) { Some(MotionRole::Arm) }
+    else if has(&["head", "skull", "cranium"]) { Some(MotionRole::Head) }
+    else { None }
+}
+
+fn motion_tokens_for_part(part: &Part) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for name in [&part.name, &part.variable, &part.source_name] {
+        for token in motion_tokens(name) {
+            if !tokens.contains(&token) { tokens.push(token); }
+        }
+    }
+    tokens
+}
+
+/// -1 for right, +1 for left, 0 when the name does not say.
+fn motion_side(tokens: &[String]) -> i32 {
+    if tokens.iter().any(|t| t == "right" || t == "r") { -1 }
+    else if tokens.iter().any(|t| t == "left" || t == "l") { 1 }
+    else { 0 }
+}
+
+/// Generic 1.7.10/1.12-style motion for models whose renderer formulas were not
+/// recovered as clips: head look, alternating limb swing (ModelBiped/ModelQuadruped
+/// cadence), wing flaps and tail sway. Only the outermost part of each role is
+/// driven so nested segments are not rotated twice; tail segments chain a small
+/// lagging sway. Applied on top of resetPose, so bind poses are preserved.
+fn procedural_motion_java(model: &ParsedModel, walk: bool, idle: bool) -> String {
+    let mut by_name = HashMap::<&str, &Part>::new();
+    for part in &model.parts {
+        for alias in [&part.name, &part.variable, &part.source_name] {
+            if !alias.is_empty() { by_name.entry(alias.as_str()).or_insert(part); }
+        }
+    }
+    let role_of = |part: &Part| motion_role(&motion_tokens_for_part(part));
+    let ancestor_has_role = |part: &Part, role: MotionRole| -> bool {
+        let mut parent = part.parent.as_deref();
+        let mut guard = 0;
+        while let Some(name) = parent {
+            guard += 1;
+            if guard > 64 { break; }
+            let Some(ancestor) = by_name.get(name) else { break };
+            if role_of(ancestor) == Some(role) { return true; }
+            parent = ancestor.parent.as_deref();
+        }
+        false
+    };
+    let mut lines = Vec::new();
+    let mut head_done = false;
+    let mut leg_index = 0usize;
+    let mut arm_index = 0usize;
+    let mut tail_depth = 0usize;
+    for part in &model.parts {
+        let tokens = motion_tokens_for_part(part);
+        let Some(role) = motion_role(&tokens) else { continue };
+        let side = motion_side(&tokens);
+        let target = format!("this.getAnyDescendantWithName({}).ifPresent(part -> ", java_string(&part.name));
+        match role {
+            MotionRole::Head => {
+                if head_done || ancestor_has_role(part, MotionRole::Head) { continue; }
+                head_done = true;
+                lines.push(format!("{target}{{ part.yRot += netHeadYaw * ((float) Math.PI / 180.0F); part.xRot += headPitch * ((float) Math.PI / 180.0F); }});"));
+            }
+            MotionRole::Leg | MotionRole::Arm if walk => {
+                if ancestor_has_role(part, MotionRole::Leg) || ancestor_has_role(part, MotionRole::Arm) { continue; }
+                let index = if role == MotionRole::Leg { leg_index += 1; leg_index } else { arm_index += 1; arm_index };
+                // Named sides alternate left/right; unnamed (leg1..leg4) use a
+                // diagonal trot: 1 & 4 in phase, 2 & 3 opposite.
+                let mut phase_flip = match side {
+                    1 => true,
+                    -1 => false,
+                    _ => matches!(index % 4, 2 | 3),
+                };
+                if tokens.iter().any(|t| matches!(t.as_str(), "back" | "hind" | "rear" | "b")) && side != 0 { phase_flip = !phase_flip; }
+                if role == MotionRole::Arm { phase_flip = !phase_flip; }
+                let phase = if phase_flip { " + (float) Math.PI" } else { "" };
+                let amplitude = if role == MotionRole::Leg { "1.4F" } else { "1.0F" };
+                lines.push(format!("{target}part.xRot += Mth.cos(limbSwing * 0.6662F{phase}) * {amplitude} * limbSwingAmount);"));
+            }
+            MotionRole::Wing if idle => {
+                if ancestor_has_role(part, MotionRole::Wing) { continue; }
+                let sign = if side < 0 { "-" } else { "" };
+                lines.push(format!("{target}part.zRot += {sign}Mth.sin(ageInTicks * 0.3F) * 0.35F);"));
+            }
+            MotionRole::Tail => {
+                let depth = tail_depth;
+                tail_depth += 1;
+                let lag = format!("{}.0F", depth);
+                let mut motion = String::new();
+                if idle { motion.push_str(&format!("part.yRot += Mth.sin(ageInTicks * 0.1F - {lag} * 0.5F) * 0.12F; ")); }
+                if walk && !ancestor_has_role(part, MotionRole::Tail) {
+                    motion.push_str("part.yRot += Mth.cos(limbSwing * 0.6662F) * 0.4F * limbSwingAmount; ");
+                }
+                if !motion.is_empty() { lines.push(format!("{target}{{ {motion}}});")); }
+            }
+            _ => {}
+        }
+    }
+    if lines.is_empty() { return String::new(); }
+    let mut out = String::from("\t\t// Generic legacy motion (no renderer clip recovered for these parts).\n");
+    for line in lines { out.push_str("\t\t"); out.push_str(&line); out.push('\n'); }
+    out
+}
+
 pub fn generate_neoforge_entity_model_sources(
     model: &ParsedModel,
     class_name: &str,
     modid: &str,
     package: &str,
 ) -> Result<NeoForgeEntityModelExport> {
+    generate_neoforge_entity_model_sources_with_motion(model, class_name, modid, package, None)
+}
+
+/// Produce a static native entity model with no recovered keyframe or
+/// name-inferred procedural animation. Used for entities that represent
+/// stationary visual pickups rather than living animated mobs.
+pub fn generate_neoforge_static_entity_model_sources(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+) -> Result<NeoForgeEntityModelExport> {
+    let mut static_model = model.clone();
+    static_model.blockbench_animations.clear();
+    static_model.render_runtime_rotations.clear();
+    generate_neoforge_entity_model_sources_internal(
+        &static_model, class_name, modid, package, None, false
+    )
+}
+
+/// Like [`generate_neoforge_entity_model_sources`], but when the original compiled model class is
+/// supplied its hand-written rotation code is translated and used instead of name-based guessing.
+pub fn generate_neoforge_entity_model_sources_with_motion(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+    legacy_class: Option<&crate::bytecode::ClassFile>,
+) -> Result<NeoForgeEntityModelExport> {
+    generate_neoforge_entity_model_sources_internal(
+        model, class_name, modid, package, legacy_class, true
+    )
+}
+
+fn generate_neoforge_entity_model_sources_internal(
+    model: &ParsedModel,
+    class_name: &str,
+    modid: &str,
+    package: &str,
+    legacy_class: Option<&crate::bytecode::ClassFile>,
+    animate: bool,
+) -> Result<NeoForgeEntityModelExport> {
+    let identifiers = part_identifiers(&model.parts);
+    let motion = if animate { legacy_class.and_then(|class| {
+        let by_variable: HashMap<&str, &String> = model.parts.iter().zip(identifiers.iter())
+            .flat_map(|(part, identifier)| {
+                [&part.variable, &part.name, &part.source_name].into_iter()
+                    .filter(|name| !name.is_empty())
+                    .map(move |name| (name.as_str(), identifier))
+            }).collect();
+        crate::legacy_model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
+    }) } else { None };
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
-    let generated_animation = generate_animation_definition_java(model, &class_name)?;
+    let generated_animation = if animate {
+        generate_animation_definition_java(model, &class_name)?
+    } else {
+        None
+    };
     let mut source = generate_mojmap_model_java(model, &class_name, modid)?;
     // The shared MCreator writer retains its historical imports and color
     // arguments. A native 1.21.1 HierarchicalModel uses ModelPart's
@@ -799,22 +1088,37 @@ pub fn generate_neoforge_entity_model_sources(
     if let Some(animation) = generated_animation.as_ref() {
         let animation_class = format!("{class_name}Animation");
         for record in &animation.records {
-            let lower = record.source_name.to_ascii_lowercase();
+            if !record.looping {
+                continue;
+            }
             if record.walking {
                 animation_calls.push_str(&format!(
                     "\t\tif (limbSwingAmount > 0.0001F) KeyframeAnimations.animate(this, {animation_class}.{field}, (long) (limbSwing * 50.0F), limbSwingAmount, new Vector3f());\n",
                     field = record.field
                 ));
-            } else if ["idle", "stand", "rest", "hover", "fly", "swim", "flap"].iter()
-                .any(|marker| lower.contains(marker)) {
+            } else if animation_is_idle(&record.source_name) {
                 animation_calls.push_str(&format!(
                     "\t\tKeyframeAnimations.animate(this, {animation_class}.{field}, (long) (ageInTicks * 50.0F), 1.0F, new Vector3f());\n",
                     field = record.field
                 ));
             }
-            // One-shot clips (attack, hurt, death, interact, etc.) are still
-            // emitted as AnimationDefinitions, but are intentionally not
-            // auto-played continuously. They need an entity-state trigger.
+            // Non-looping clips remain definitions for later event/state triggers.
+        }
+    }
+    let has_walk_clip = generated_animation.as_ref()
+        .is_some_and(|animation| animation.records.iter().any(|record| record.walking));
+    let has_idle_clip = generated_animation.as_ref().is_some_and(|animation| {
+        animation.records.iter().any(|record| animation_is_idle(&record.source_name))
+    });
+    if animate {
+        if let Some(motion) = motion.as_ref() {
+            // The original model's own rotation code replaces generic name-based motion.
+            animation_calls = format!(
+                "\t\tthis.root.getAllParts().forEach(ModelPart::resetPose);\n{}",
+                motion.entry_call
+            );
+        } else {
+            animation_calls.push_str(&procedural_motion_java(model, !has_walk_clip, !has_idle_clip));
         }
     }
     let old_setup = format!(
@@ -827,6 +1131,12 @@ pub fn generate_neoforge_entity_model_sources(
         bail!("Generated base model '{}' did not contain the expected setupAnim body.", class_name);
     }
     source = source.replace(&old_setup, &new_setup);
+    if let Some(motion) = motion.as_ref() {
+        let anchor = "\t@Override\n\tpublic void renderToBuffer(";
+        if let Some(position) = source.find(anchor) {
+            source.insert_str(position, &format!("{}\n", motion.members));
+        }
+    }
 
     let imports = format!(r#"package {package}.client.model;
 
@@ -844,6 +1154,7 @@ import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import org.joml.Vector3f;
 
@@ -1033,6 +1344,42 @@ mod tests {
     }
 
     #[test]
+    fn armor_slot_inference_uses_name_tokens_instead_of_substrings() {
+        let mut parsed = model();
+        parsed.parts[0].name = "charm".into();
+        parsed.parts[0].variable = "charm".into();
+        parsed.parts[0].source_name = "charm".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            None,
+            "an unrelated name containing 'arm' must not become chest armor"
+        );
+
+        parsed.parts[0].name = "leftArm".into();
+        parsed.parts[0].variable = "leftArm".into();
+        parsed.parts[0].source_name = "leftArm".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            Some("CHEST"),
+            "camel-case limb names must still be recognized"
+        );
+
+        parsed.parts[0].name = "filtrationMask".into();
+        parsed.parts[0].variable = "filtrationMask".into();
+        parsed.parts[0].source_name = "filtrationMask".into();
+        let by_name: HashMap<String, usize> = parsed.parts.iter().enumerate()
+            .map(|(index, part)| (part.name.clone(), index)).collect();
+        assert_eq!(
+            inferred_armor_slot_for_part(&parsed, 0, &by_name, &mut BTreeSet::new()),
+            Some("HEAD")
+        );
+    }
+
+    #[test]
     fn emits_mojmap_geometry_hierarchy_and_render_runtime() {
         let source = generate_mojmap_model_java(&model(), "ModelWing", "demo_mod").unwrap();
         assert!(source.contains("extends EntityModel<T>"));
@@ -1070,11 +1417,37 @@ mod tests {
         ).unwrap();
         assert!(generated.source.contains("import net.minecraft.world.entity.EquipmentSlot;"));
         assert!(generated.source.contains("public void setArmorSlot(EquipmentSlot equipmentSlot)"));
-        assert!(generated.source.contains("this.body.visible = equipmentSlot == EquipmentSlot.CHEST;"));
-        assert!(generated.source.contains("this.wing.visible = equipmentSlot == EquipmentSlot.CHEST;"));
+        assert!(generated.source.contains("HumanoidArmorLayer controls visibility on the seven vanilla anchor parts."));
+        assert!(generated.source.contains("Keep nested custom geometry visible; filtering it again here hides shared-set helmets."));
         assert!(generated.source.contains("bridgeHeadAnchor"));
         assert!(generated.source.contains("PartDefinition bridgeBodyAnchor"));
-        assert!(generated.source.contains("this.body.skipDraw = equipmentSlot != EquipmentSlot.CHEST;"));
+        assert!(!generated.source.contains("this.body.visible = equipmentSlot"));
+        assert!(!generated.source.contains("this.body.skipDraw = equipmentSlot"));
+    }
+
+    #[test]
+    fn normalizes_inherited_biped_arm_pivots_when_attaching_to_humanoid_anchors() {
+        let mut parsed = model();
+        let mut arm = parsed.parts[0].clone();
+        arm.name = "right_arm".into();
+        arm.variable = "rightArm".into();
+        arm.parent_variable = "root".into();
+        arm.parent = None;
+        arm.children.clear();
+        arm.offset = [-5.0, 3.0, 0.0];
+        arm.source_name = "right_arm".into();
+        arm.source_index = parsed.parts.len();
+        parsed.parts.push(arm);
+
+        let generated = generate_neoforge_armor_model_sources(
+            &parsed, "ConvertedArmorWithInheritedArm", "demo_mod", "demo.mod"
+        ).unwrap();
+        assert!(generated.source.contains(
+            "PartDefinition rightArm = bridgeRightArmAnchor.addOrReplaceChild(\"right_arm\""
+        ));
+        assert!(generated.source.contains(
+            "PartPose.offset(0.0F, 1.0F, 0.0F)"
+        ), "the custom +1 Y adjustment must remain after subtracting the vanilla arm pivot");
     }
 
     #[test]
@@ -1098,8 +1471,9 @@ mod tests {
 
         assert!(generated.source.contains("PartDefinition filtrationMask = bridgeHeadAnchor.addOrReplaceChild"));
         assert!(generated.source.contains("this.filtrationMask = root.getChild(\"head\").getChild(\"filtration_mask\")"));
-        assert!(generated.source.contains("this.body.visible = equipmentSlot == EquipmentSlot.CHEST;"));
-        assert!(generated.source.contains("this.filtrationMask.visible = equipmentSlot == EquipmentSlot.HEAD;"));
+        assert!(generated.source.contains("HumanoidArmorLayer controls visibility on the seven vanilla anchor parts."));
+        assert!(!generated.source.contains("this.body.visible = equipmentSlot"));
+        assert!(!generated.source.contains("this.filtrationMask.visible = equipmentSlot"));
         assert!(generated.source.contains("this.filtrationMask.resetPose();"));
         assert!(generated.source.contains("this.body.resetPose();"));
         assert!(generated.source.contains("extends HierarchicalModel<T>"));
@@ -1156,6 +1530,50 @@ mod tests {
     }
 
     #[test]
+    fn explicit_once_setting_overrides_cycle_name_and_preserves_clip() {
+        let mut model = model();
+        model.blockbench_animations[0]["loop"] = serde_json::json!(false);
+        let generated = generate_neoforge_entity_model_sources(
+            &model, "ConvertedWingModel", "demo_mod", "demo"
+        ).unwrap();
+
+        assert!(!generated.animation_source.unwrap().contains(".looping()"));
+        assert!(!generated.source.contains("KeyframeAnimations.animate(this, ConvertedWingModelAnimation.ConvertedWingModelWalk"));
+        assert!(generated.animation_records[0].walking);
+        assert!(!generated.animation_records[0].looping);
+    }
+
+    #[test]
+    fn infers_looping_for_cycle_names_but_not_one_shot_or_substring_matches() {
+        let mut model = model();
+        model.blockbench_animations[0]["name"] = serde_json::json!("animation.model.runCycle");
+        model.blockbench_animations[0].as_object_mut().unwrap().remove("loop");
+        let looped = generate_animation_definition_java(&model, "ModelWing").unwrap().unwrap();
+        assert!(looped.source.contains(".withLength(1.0F).looping()"));
+
+        model.blockbench_animations[0]["name"] = serde_json::json!("animation.model.white");
+        let not_guessed = generate_animation_definition_java(&model, "ModelWing").unwrap().unwrap();
+        assert!(!not_guessed.source.contains(".looping()"));
+    }
+
+    #[test]
+    fn generates_static_entity_model_without_any_animation_driver() {
+        let mut parsed = model();
+        parsed.render_runtime_rotations.push(serde_json::json!({
+            "axis": "Y", "degrees": true, "speed": 90.0, "parts": ["body"]
+        }));
+        let generated = generate_neoforge_static_entity_model_sources(
+            &parsed, "ConvertedPickupCube", "demo_mod", "demo"
+        ).unwrap();
+
+        assert!(generated.animation_source.is_none());
+        assert!(generated.animation_records.is_empty());
+        assert!(!generated.source.contains("KeyframeAnimations.animate"));
+        assert!(!generated.source.contains("bridgeAgeInTicks *"));
+        assert!(generated.source.contains("ModelPart::resetPose"));
+    }
+
+    #[test]
     fn emits_one_shot_animation_definitions_without_autoplaying_them() {
         let mut model = model();
         model.blockbench_animations.push(json!({
@@ -1198,5 +1616,60 @@ mod tests {
         assert!(result.model_path.is_file());
         assert_eq!(result.part_count, 1);
         assert_eq!(result.cube_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod procedural_motion_tests {
+    use super::*;
+
+    fn part(name: &str, parent: Option<&str>) -> Part {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "variable": name, "parent_variable": "", "parent": parent,
+        })).unwrap()
+    }
+
+    #[test]
+    fn tokens_and_roles_follow_legacy_naming() {
+        assert_eq!(motion_tokens("LLegFront2"), vec!["l", "leg", "front", "2"]);
+        assert_eq!(motion_role(&motion_tokens("RightWing")), Some(MotionRole::Wing));
+        assert_eq!(motion_role(&motion_tokens("armorPlate")), None);
+        assert_eq!(motion_side(&motion_tokens("RLeg")), -1);
+        assert_eq!(motion_role(&motion_tokens("Head2")), Some(MotionRole::Head));
+        assert_eq!(motion_role(&motion_tokens("RightKnife")), Some(MotionRole::Arm));
+    }
+
+    #[test]
+    fn role_detection_uses_variable_and_source_name_aliases() {
+        let mut head = part("part_0", None);
+        head.variable = "head".into();
+        head.source_name = "head_1".into();
+        let mut knife = part("part_1", Some("head"));
+        knife.variable = "knifeHandLeft".into();
+        knife.source_name = "leftKnife".into();
+        let model: ParsedModel = serde_json::from_value(serde_json::json!({
+            "class_name": "ModelTest", "texture_width": 64, "texture_height": 32,
+            "parts": [head, knife],
+        })).unwrap();
+        let java = procedural_motion_java(&model, true, false);
+        assert!(java.contains("\"part_0\"") && java.contains("netHeadYaw"), "{java}");
+        assert!(java.contains("\"part_1\"") && java.contains("limbSwing"), "{java}");
+    }
+
+    #[test]
+    fn bind_pose_models_get_generic_motion() {
+        let parts = vec![part("Head", None), part("Jaw", Some("Head")), part("HeadTop", Some("Head")),
+            part("LeftLeg", None), part("RightLeg", None), part("LeftLegLower", Some("LeftLeg")),
+            part("Tail1", None), part("Tail2", Some("Tail1")), part("LeftWing", None)];
+        let model: ParsedModel = serde_json::from_value(serde_json::json!({
+            "class_name": "ModelTest", "texture_width": 64, "texture_height": 32, "parts": parts,
+        })).unwrap();
+        let java = procedural_motion_java(&model, true, true);
+        assert_eq!(java.matches("netHeadYaw").count(), 1, "{java}");
+        assert_eq!(java.matches("limbSwing * 0.6662F").count(), 3, "two legs + root tail: {java}");
+        assert!(java.contains("\"LeftLeg\").ifPresent(part -> part.xRot += Mth.cos(limbSwing * 0.6662F + (float) Math.PI)"));
+        assert!(!java.contains("LeftLegLower"));
+        assert!(java.contains("\"Tail2\"") && java.contains("\"LeftWing\""));
+        assert!(procedural_motion_java(&model, false, false).matches("ifPresent").count() == 1, "only head look when clips cover motion");
     }
 }

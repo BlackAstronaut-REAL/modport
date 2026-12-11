@@ -32,6 +32,8 @@ pub struct RendererRegistration {
     #[serde(default)]
     pub texture_refs: Vec<String>,
     #[serde(default)]
+    pub mutation_texture_refs: BTreeMap<u32, String>,
+    #[serde(default)]
     pub source_class: String,
     #[serde(default)]
     pub source_offset: usize,
@@ -72,6 +74,84 @@ pub struct EntityMetadata {
     pub ai_classes: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Recovered AI task registrations and sound getters.
+    #[serde(default)]
+    pub behavior: EntityBehavior,
+}
+
+/// One `tasks.addTask(priority, new EntityAIX(...))` / `targetTasks.addTask(...)` call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AiTask {
+    pub target: bool,
+    pub priority: i32,
+    pub class_name: String,
+    /// Constructor arguments that were compile-time constants, as Java-ish tokens
+    /// (numbers as written, classes as simple names, `this`/unknown as `?`).
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SpawnBehavior {
+    /// The class declares its own natural-spawn predicate, even if it contains unsupported expressions.
+    #[serde(default)]
+    pub has_spawn_predicate: bool,
+    /// Legacy dimension ID from getCanSpawnHere/func_70601_bi, when it is a literal.
+    #[serde(default)]
+    pub dimension_id: Option<i32>,
+    /// The legacy predicate explicitly rejects Peaceful difficulty.
+    #[serde(default)]
+    pub reject_peaceful: bool,
+    /// A legacy nextInt(N) == 0 gate, represented as a one-in-N chance.
+    #[serde(default)]
+    pub random_chance_one_in: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SoundCue {
+    pub sound: String,
+    pub volume: f32,
+    pub pitch: f32,
+    /// Probability per trigger (per hit when `on_attack`, per tick otherwise).
+    pub chance: f32,
+    pub on_attack: bool,
+    pub requires_passenger: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct EntityBehavior {
+    pub tasks: Vec<AiTask>,
+    /// Some ancestor was `EntityTameable` (becomes `TamableAnimal`).
+    #[serde(default)]
+    pub tameable: bool,
+    /// Some ancestor was `EntityAnimal` (becomes `Animal`, enables breeding goals).
+    #[serde(default)]
+    pub breedable: bool,
+    /// (`Items.field_*`/`Blocks.field_*` token, one-in-N chance) pairs that tame the mob on right-click.
+    #[serde(default)]
+    pub taming: Vec<(String, u32)>,
+    /// Sounds the original played from inside its own logic (after attacks, or randomly while ticking).
+    #[serde(default)]
+    pub sound_cues: Vec<SoundCue>,
+    pub living_sound: Option<String>,
+    pub hurt_sound: Option<String>,
+    pub death_sound: Option<String>,
+    pub step_sound: Option<String>,
+    /// Renderer-side model scale; does not change the entity collision dimensions.
+    #[serde(default)]
+    pub render_scale: Option<f64>,
+    #[serde(default)]
+    pub pathfinding_malus: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub spawn_rules: SpawnBehavior,
+    /// Entity texture named by the mod's own renderer class (`ns:path.png` or `path.png`).
+    #[serde(default)]
+    pub texture_hint: Option<String>,
+    /// Every `.png` the entity class chain keeps as a texture constant (`getTexture()` picks one by type).
+    #[serde(default)]
+    pub texture_variants: Vec<String>,
+    /// Vanilla 1.7.10 model class the renderer uses when the mod ships none (`ModelCow`, `ModelPig`, ...).
+    #[serde(default)]
+    pub vanilla_model: Option<String>,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -80,7 +160,7 @@ fn default_speed() -> f64 { 0.3 }
 fn default_attack() -> f64 { 3.0 }
 fn default_follow() -> f64 { 16.0 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModGraph {
     pub root: PathBuf,
     #[serde(default)]
@@ -284,16 +364,18 @@ fn registry_names(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>)
             let entity = simple_name(&found[1]).to_owned();
             result.entry(entity).or_insert_with(|| found[2].to_owned());
         }
-        if text.contains(".class") && (text.contains("EntityEntryBuilder") || text.contains("registerModEntity") || text.contains("registerGlobalEntityID")) {
-            for found in old_class_first.captures_iter(&text) {
-                if !found[2].to_ascii_lowercase().ends_with(".png") && !found[2].contains('/') {
-                    result.entry(simple_name(&found[1]).to_owned()).or_insert_with(|| found[2].to_owned());
-                }
+        // Some legacy mods wrap the EntityEntryBuilder/registerModEntity call in
+        // a helper such as customEntityEntry(Class, String, ...). The caller
+        // contains the concrete class literal and registry name, not the
+        // underlying Forge API marker, so inspect entity-entry helper calls too.
+        for found in old_class_first.captures_iter(&text) {
+            if !found[2].to_ascii_lowercase().ends_with(".png") && !found[2].contains('/') {
+                result.entry(simple_name(&found[1]).to_owned()).or_insert_with(|| found[2].to_owned());
             }
-            for found in old_string_first.captures_iter(&text) {
-                if !found[1].to_ascii_lowercase().ends_with(".png") && !found[1].contains('/') {
-                    result.entry(simple_name(&found[2]).to_owned()).or_insert_with(|| found[1].to_owned());
-                }
+        }
+        for found in old_string_first.captures_iter(&text) {
+            if !found[1].to_ascii_lowercase().ends_with(".png") && !found[1].contains('/') {
+                result.entry(simple_name(&found[2]).to_owned()).or_insert_with(|| found[1].to_owned());
             }
         }
     }
@@ -370,6 +452,42 @@ fn append_unique_texture_refs(target: &mut Vec<String>, values: Vec<String>) {
     }
 }
 
+fn source_mutation_texture_references(source: &str) -> BTreeMap<u32, String> {
+    let mut output = BTreeMap::new();
+    let accessor = cached_regex(
+        r"(?s)\b(?:getEntityTexture|getEntityTextureLocation|getTextureLocation|getTextureResource|getTexture)\s*\([^)]*\)\s*\{"
+    ).expect("mutation texture accessor regex");
+    let cases = cached_regex(
+        r"(?is)\bcase\s+(\d+)\s*:\s*return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).expect("mutation texture switch case regex");
+    let fields = cached_regex(
+        r"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ResourceLocation\s*\(([^;]*?)\)\s*;"
+    ).expect("renderer texture field regex");
+    let mut field_paths = HashMap::<String, String>::new();
+    for capture in fields.captures_iter(source) {
+        let name = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+        let initializer = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+        if let Some(path) = texture_references_in_region(initializer).into_iter()
+            .find(|value| value.to_ascii_lowercase().ends_with(".png")) {
+            field_paths.insert(name.to_owned(), path);
+        }
+    }
+    for method in accessor.find_iter(source) {
+        let Some(open) = source[method.start()..method.end()].rfind('{')
+            .map(|offset| method.start() + offset) else { continue; };
+        let Ok((body, _)) = extract_balanced(source, open, '{', '}') else { continue; };
+        if !body.contains("getMutation") { continue; }
+        for capture in cases.captures_iter(&body) {
+            let stage = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok());
+            let field = capture.get(2).map(|value| value.as_str()).unwrap_or("");
+            if let (Some(stage @ 1..=3), Some(path)) = (stage, field_paths.get(field)) {
+                output.insert(stage, path.clone());
+            }
+        }
+    }
+    output
+}
+
 fn source_texture_references(source: &str) -> Vec<String> {
     let mut references = Vec::new();
     // A mob's own texture accessor is more authoritative than unrelated
@@ -388,9 +506,26 @@ fn source_texture_references(source: &str) -> Vec<String> {
     references
 }
 
-fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_texts: &HashMap<PathBuf, String>) -> (String, Vec<Value>, f64, f64, Vec<String>) {
-    let Some(path) = renderer_sources(renderer, index) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new()); };
-    let Some(text) = java_texts.get(&path) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new()); };
+fn inside_conditional_block(text: &str, pos: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut stack: Vec<bool> = Vec::new();
+    for (i, &b) in bytes[..pos.min(bytes.len())].iter().enumerate() {
+        match b {
+            b'{' => {
+                let start = bytes[..i].iter().rposition(|c| matches!(c, b';' | b'{' | b'}')).map_or(0, |v| v + 1);
+                let head = text.get(start..i).unwrap_or("").trim_start();
+                stack.push(head.starts_with("if") || head.starts_with("else") || head.starts_with("while") || head.starts_with("for"));
+            }
+            b'}' => { stack.pop(); }
+            _ => {}
+        }
+    }
+    stack.iter().any(|flag| *flag)
+}
+
+fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_texts: &HashMap<PathBuf, String>) -> (String, Vec<Value>, f64, f64, Vec<String>, BTreeMap<u32, String>) {
+    let Some(path) = renderer_sources(renderer, index) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
+    let Some(text) = java_texts.get(&path) else { return (String::new(), Vec::new(), 0.5, 1.0, Vec::new(), BTreeMap::new()); };
     let (model, args) = referenced_model(&text).unwrap_or_default();
 
     let mut shadow = 0.5;
@@ -404,9 +539,22 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
     }
     let scale_regex = cached_regex(r"(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?")
         .expect("fixed renderer scale regex");
-    let visual_scale = scale_regex.captures(&text).and_then(|captures| captures.get(1))
-        .and_then(|value| value.as_str().parse::<f64>().ok()).unwrap_or(1.0);
-    (model, args, shadow, visual_scale, source_texture_references(&text))
+    let visual_scale = scale_regex.captures_iter(&text).find(|captures| !inside_conditional_block(&text, captures.get(0).map_or(0, |m| m.start())))
+        .and_then(|captures| captures.get(1))
+        .and_then(|value| value.as_str().parse::<f64>().ok())
+        .or_else(|| {
+            let field_ref = cached_regex(r"(?is)(?:GlStateManager\.[A-Za-z0-9_$]+|glScalef|scale)\s*\(\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)")
+                .expect("renderer scale field reference regex");
+            let field = field_ref.captures(&text).and_then(|capture| capture.get(1))?.as_str();
+            let declaration = cached_regex(&format!(
+                r"(?is)\b(?:private|protected|public)?\s*(?:static\s+)?(?:float|double)\s+{}\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?",
+                regex::escape(field)
+            )).ok()?;
+            declaration.captures(&text).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f64>().ok())
+        })
+        .unwrap_or(1.0);
+    (model, args, shadow, visual_scale, source_texture_references(&text), source_mutation_texture_references(&text))
 }
 
 fn registry_field_entities(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
@@ -456,7 +604,7 @@ fn parse_registration_call(
     let renderer = factory_new.captures(factory)
         .map(|found| simple_name(&found[1]).to_owned())
         .or_else(|| method_reference.captures(factory).map(|found| simple_name(&found[1]).to_owned()))?;
-    let (model_class, model_args, mut shadow, mut scale, mut textures) = renderer_info(&renderer, index, java_texts);
+    let (model_class, model_args, mut shadow, mut scale, mut textures, mut mutation_textures) = renderer_info(&renderer, index, java_texts);
 
     // If the renderer factory explicitly constructs a model, it is a stronger
     // signal than a potentially ambiguous same-name source file.
@@ -472,9 +620,15 @@ fn parse_registration_call(
         shadow = numeric_args[numeric_args.len()-2];
         scale = numeric_args[numeric_args.len()-1];
     }
+    if numeric_args.len() >= 2 {
+        let multiplied = renderer_sources(&renderer, index).and_then(|path| java_texts.get(&path))
+            .map_or(false, |text| cached_regex(r"super\s*\([^;]*\bpar2\s*\*\s*par3\b").map_or(false, |re| re.is_match(text)));
+        if multiplied { shadow *= scale; }
+    }
     textures.extend(source_texture_references(raw_args));
     textures.sort_by_key(|value| value.to_ascii_lowercase());
     textures.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    mutation_textures.extend(source_mutation_texture_references(raw_args));
 
     Some(RendererRegistration {
         entity_class: entity,
@@ -485,6 +639,7 @@ fn parse_registration_call(
         shadow_size: shadow,
         visual_scale: scale,
         texture_refs: textures,
+        mutation_texture_refs: mutation_textures,
         source_class: java_path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_owned(),
         source_offset: offset,
     })
@@ -526,6 +681,214 @@ fn parse_entity_source_metadata(path: &Path, registry: Option<&str>) -> Result<E
     parse_entity_source_metadata_from_text(&text, path, registry)
 }
 
+
+/// Recover the SoundEvent returned by the legacy/modern living-entity sound
+/// accessors from decompiled Java. Source takes precedence over bytecode during
+/// metadata discovery, so these getters must be scanned here as well.
+fn source_entity_sound_slots(text: &str) -> [Option<String>; 3] {
+    let source = strip_java_comments(text);
+    let method_re = cached_regex(
+        r"\b(func_70639_aQ|getLivingSound|func_184639_G|getAmbientSound|func_70621_aR|getHurtSound|func_184601_bQ|getHurtSound_|func_70673_aS|getDeathSound|func_184615_bR)\s*\([^)]*\)\s*\{"
+    ).expect("fixed entity sound getter regex");
+    let return_re = cached_regex(r"\breturn\s+([^;]+)\s*;")
+        .expect("fixed entity sound return regex");
+    let mut slots: [Option<String>; 3] = [None, None, None];
+
+    for found in method_re.captures_iter(&source) {
+        let Some(name) = found.get(1).map(|value| value.as_str()) else { continue };
+        let slot = match name {
+            "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+            "func_70621_aR" | "getHurtSound" | "func_184601_bQ" | "getHurtSound_" => 1,
+            "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
+            _ => continue,
+        };
+        if slots[slot].is_some() { continue; }
+        let Some(open) = found.get(0).map(|value| value.end().saturating_sub(1)) else { continue };
+        let Ok((body, _)) = extract_balanced(&source, open, '{', '}') else { continue };
+        let Some(expression) = return_re.captures(&body).and_then(|value| value.get(1)) else { continue };
+        slots[slot] = source_sound_return_value(expression.as_str());
+    }
+    slots
+}
+
+/// Normalize a Java getter return into either a legacy sound name or a
+/// deferred field reference that can be resolved against SoundEvent fields.
+fn source_sound_return_value(expression: &str) -> Option<String> {
+    let mut value = expression.trim();
+    while value.starts_with('(') && value.ends_with(')') && value.len() > 2 {
+        value = value[1..value.len() - 1].trim();
+    }
+    if value.starts_with('"') && value.ends_with('"') {
+        return Some(unquote_java_string(value));
+    }
+    // `random.nextInt(4) == 0 ? "mod:mob_living" : null` -- the literal is the sound, the condition is gating.
+    if value.contains('?') {
+        let literal = cached_regex(r#""([^"\\]+)""#).expect("fixed sound literal regex");
+        if let Some(found) = literal.captures(value).and_then(|c| c.get(1)) {
+            return Some(found.as_str().to_owned());
+        }
+    }
+    value = value.strip_suffix(".get()").unwrap_or(value).trim();
+    value = value.strip_suffix(".value()").unwrap_or(value).trim();
+    let identifier_re = cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$")
+        .expect("fixed sound field reference regex");
+    if !identifier_re.is_match(value) { return None; }
+    let parts: Vec<&str> = value.split('.').collect();
+    if let Some(field) = parts.last() {
+        if parts.len() >= 2 {
+            let owner = simple_name(parts[parts.len() - 2]);
+            return Some(format!("@{owner}.{field}"));
+        }
+        return Some(format!("@{field}"));
+    }
+    None
+}
+
+/// Source-only counterpart to the compiled <clinit> SoundEvent field scan.
+/// Handles legacy SoundEvent fields and modern SoundEvent holders registered
+/// with a literal resource path.
+fn source_sound_event_fields(source_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
+    let field_re = cached_regex(
+        r"(?m)\b(?:(?:public|protected|private)\s+)?(?:(?:static|final|volatile|transient)\s+)*([\w$.]+(?:\s*<[^;={}]+>)?)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([^;]+);"
+    ).expect("fixed SoundEvent source field regex");
+    let literal_re = cached_regex(r#""(?:\\.|[^"\\])*""#)
+        .expect("fixed Java string literal regex");
+    let mut names = HashMap::new();
+
+    for (path, text) in source_texts {
+        let owner = simple_name(path.file_stem().and_then(|value| value.to_str()).unwrap_or(""));
+        let source = strip_java_comments(text);
+        for field in field_re.captures_iter(&source) {
+            let Some(field_type) = field.get(1).map(|value| value.as_str()) else { continue };
+            if !field_type.contains("SoundEvent") { continue; }
+            let Some(field_name) = field.get(2).map(|value| value.as_str()) else { continue };
+            let Some(initializer) = field.get(3).map(|value| value.as_str()) else { continue };
+            // For ResourceLocation(namespace, path), the final literal is the
+            // event path. For register("path", ...) it is the only literal.
+            let literals: Vec<String> = literal_re.find_iter(initializer)
+                .map(|value| unquote_java_string(value.as_str()))
+                .collect();
+            if let Some(sound_name) = literals.last() {
+                names.entry(format!("{owner}.{field_name}"))
+                    .or_insert_with(|| sound_name.clone());
+            }
+        }
+    }
+    names
+}
+
+/// Recover source-ordered goal registrations from legacy Forge and modern Mojmap entities.
+/// The parser intentionally extracts constructor arguments as simple constant tokens; expressions
+/// that cannot be represented safely are kept as "?" rather than guessed.
+fn source_ai_argument(value: &str) -> String {
+    let raw = value.trim();
+    if raw == "this" || raw == "null" { return "?".to_owned(); }
+    if raw.ends_with(".class") {
+        return simple_name(raw.trim_end_matches(".class")).to_owned();
+    }
+    if raw.starts_with('"') && raw.ends_with('"') {
+        return unquote_java_string(raw);
+    }
+    if let Some(number) = java_scalar(raw).as_f64() {
+        return if number.fract() == 0.0 { format!("{number:.1}") } else { number.to_string() };
+    }
+    if raw == "true" || raw == "false" { return raw.to_owned(); }
+    if raw.starts_with("new ") {
+        let constructor = cached_regex(r"^\s*new\s+([A-Za-z_$][A-Za-z0-9_$.]*)")
+            .expect("AI constructor class regex");
+        if let Some(class_name) = constructor.captures(raw).and_then(|capture| capture.get(1)) {
+            return simple_name(class_name.as_str()).to_owned();
+        }
+    }
+    "?".to_owned()
+}
+
+fn source_ai_priority(value: &str) -> Option<i32> {
+    let raw = value.trim().strip_prefix("(int)").unwrap_or(value.trim()).trim();
+    java_scalar(raw).as_f64().map(|number| number as i32)
+}
+
+fn source_ai_tasks(text: &str) -> Vec<AiTask> {
+    let source = strip_java_comments(text);
+    let calls = cached_regex(
+        r"\b(?:this\s*\.\s*)?(tasks|targetTasks|goalSelector|targetSelector|field_70714_bg|field_70715_bh)\s*\.\s*(?:addTask|addGoal|func_75776_a)\s*\("
+    ).expect("entity goal registration regex");
+    let constructor = cached_regex(
+        r"^\s*new\s+([A-Za-z_$][A-Za-z0-9_$.]*)(?:\s*<[^>]*>)?\s*\("
+    ).expect("entity goal constructor regex");
+    let mut tasks = Vec::new();
+
+    for found in calls.captures_iter(&source) {
+        let Some(full_call) = found.get(0) else { continue; };
+        let Some(selector) = found.get(1).map(|value| value.as_str()) else { continue; };
+        let Some(open) = full_call.as_str().rfind('(').map(|offset| full_call.start() + offset) else { continue; };
+        let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue; };
+        let arguments = split_top_level(&arguments, ',');
+        if arguments.len() != 2 { continue; }
+
+        let Some(priority) = source_ai_priority(&arguments[0]) else { continue; };
+        let Some(goal_match) = constructor.captures(&arguments[1]) else { continue; };
+        let Some(class_name) = goal_match.get(1).map(|value| simple_name(value.as_str()).to_owned()) else { continue; };
+        let Some(constructor_open) = goal_match.get(0).and_then(|value| value.as_str().rfind('('))
+            .map(|offset| goal_match.get(0).unwrap().start() + offset) else { continue; };
+        let Ok((constructor_args, _)) = extract_balanced(&arguments[1], constructor_open, '(', ')') else { continue; };
+
+        let args = if constructor_args.trim().is_empty() {
+            Vec::new()
+        } else {
+            split_top_level(&constructor_args, ',').iter()
+                .map(|argument| source_ai_argument(argument))
+                .collect()
+        };
+        tasks.push(AiTask {
+            target: selector == "targetTasks" || selector == "targetSelector" || selector == "field_70715_bh",
+            priority,
+            class_name,
+            args,
+        });
+    }
+    tasks
+}
+
+fn source_spawn_behavior(text: &str) -> SpawnBehavior {
+    let source = strip_java_comments(text);
+    let method = cached_regex(
+        r"(?s)\b(?:public|protected)\s+(?:final\s+)?boolean\s+(?:func_70601_bi|getCanSpawnHere|checkSpawnRules)\s*\([^)]*\)\s*\{"
+    ).expect("entity spawn predicate signature regex");
+    let Some(found) = method.find(&source) else { return SpawnBehavior::default(); };
+    let Some(open) = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset) else {
+        return SpawnBehavior::default();
+    };
+    let Ok((body, _)) = extract_balanced(&source, open, '{', '}') else { return SpawnBehavior::default(); };
+
+    let reject_peaceful = cached_regex(
+        r"(?is)(?:!=\s*(?:EnumDifficulty|Difficulty)\s*\.\s*PEACEFUL|(?:EnumDifficulty|Difficulty)\s*\.\s*PEACEFUL\s*!=)"
+    ).expect("peaceful spawn restriction regex").is_match(&body);
+    let dimension_id = cached_regex(
+        r"(?is)(?:getDimension|dimensionId)\s*\(\s*\)\s*==\s*(-?\d+)"
+    ).expect("legacy dimension spawn restriction regex").captures(&body)
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse::<i32>().ok());
+    let random_chance_one_in = cached_regex(
+        r"(?is)nextInt\s*\(\s*(\d+)\s*\)\s*==\s*0"
+    ).expect("legacy random spawn chance regex").captures(&body)
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| *value > 0);
+
+    SpawnBehavior { has_spawn_predicate: true, dimension_id, reject_peaceful, random_chance_one_in }
+}
+
+fn source_pathfinding_malus(text: &str) -> BTreeMap<String, f64> {
+    let source = strip_java_comments(text);
+    let pattern = cached_regex(
+        r"(?is)(?:func_184644_a|setPathfindingMalus)\s*\(\s*(?:PathNodeType|PathType)\s*\.\s*([A-Za-z0-9_]+)\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)[fFdD]?\s*\)"
+    ).expect("pathfinding malus assignment regex");
+    pattern.captures_iter(&source).filter_map(|capture| {
+        let name = capture.get(1)?.as_str().to_owned();
+        let value = capture.get(2)?.as_str().parse::<f64>().ok()?;
+        value.is_finite().then_some((name, value))
+    }).collect()
+}
+
 fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Option<&str>) -> Result<EntityMetadata> {
     let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
         .expect("fixed entity class regex");
@@ -548,11 +911,15 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         follow_range: default_follow(),
         xp: 0,
         fire_immune: text.contains("fireImmune") || text.contains("fire_immune"),
-        water_mob: ["WaterMob","Squid","Fish"].iter().any(|v| superclass.contains(v)),
-        flying_mob: ["Flying","Ambient","Bat"].iter().any(|v| superclass.contains(v)),
+        water_mob: ["watermob", "wateranimal", "watercreature", "squid", "fish"]
+            .iter().any(|v| superclass.to_ascii_lowercase().contains(v)),
+        flying_mob: ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
+            .iter().any(|v| superclass.to_ascii_lowercase().contains(v)),
         ai_classes: Vec::new(),
         warnings: Vec::new(),
-    };
+     behavior: Default::default(), };
+    metadata.behavior.taming = extract_taming_rules(text);
+    metadata.behavior.sound_cues = extract_sound_cues(text);
 
     let numbers = [
         (r"\b(?:setSize|func_70105_a)\s*\(\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*,\s*([-+]?\d+(?:\.\d*)?[fFdD]?)\s*\)", 0usize),
@@ -609,6 +976,17 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         .expect("entity AI constructor regex");
     metadata.ai_classes = ai.captures_iter(&text).map(|v| v[1].to_owned()).collect::<HashSet<_>>().into_iter().collect();
     metadata.ai_classes.sort();
+    metadata.behavior.tasks = source_ai_tasks(&text);
+    let ai_traits = metadata.ai_classes.join(" ").to_ascii_lowercase();
+    metadata.flying_mob |= ["randomfly", "flyinggoal", "floatmovehelper"].iter().any(|token| ai_traits.contains(token));
+    metadata.water_mob |= ["randomswimming", "swimminggoal", "waterbound"].iter().any(|token| ai_traits.contains(token));
+    metadata.behavior.spawn_rules = source_spawn_behavior(&text);
+    metadata.behavior.pathfinding_malus = source_pathfinding_malus(&text);
+
+    let sound_slots = source_entity_sound_slots(&text);
+    metadata.behavior.living_sound = sound_slots[0].clone();
+    metadata.behavior.hurt_sound = sound_slots[1].clone();
+    metadata.behavior.death_sound = sound_slots[2].clone();
     Ok(metadata)
 }
 
@@ -674,6 +1052,52 @@ fn compiled_constant(class: &ClassFile, instruction: &Instruction) -> Option<Com
         ConstantValue::String(value) => Some(CompiledValue::Text(value)),
         ConstantValue::Class(value) => Some(CompiledValue::Class(value)),
     }
+}
+
+fn compiled_entity_spawn_behavior(class: &ClassFile) -> SpawnBehavior {
+    let mut result = SpawnBehavior::default();
+    for method in &class.methods {
+        if !matches!(method.name.as_str(), "func_70601_bi" | "getCanSpawnHere" | "checkSpawnRules") { continue; }
+        result.has_spawn_predicate = true;
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode == 0xb2 && instruction.operands.len() >= 2 {
+                let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((owner, name, _)) = class.member_reference(member_index) {
+                    if owner.ends_with("EnumDifficulty") && name == "PEACEFUL" {
+                        result.reject_peaceful = true;
+                    }
+                }
+            }
+            if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) && instruction.operands.len() >= 2 {
+                let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let Some((_, name, _)) = class.member_reference(member_index) else { continue; };
+                if name == "nextInt" {
+                    let start = index.saturating_sub(5);
+                    for previous in instructions[start..index].iter().rev() {
+                        if let Some(CompiledValue::Number(number)) = compiled_constant(class, previous) {
+                            let chance = number as u32;
+                            if chance > 0 && (chance as f64 - number).abs() < f64::EPSILON {
+                                result.random_chance_one_in = Some(chance);
+                                break;
+                            }
+                        }
+                    }
+                } else if name == "getDimension" || name == "dimensionId" {
+                    for following in instructions.iter().skip(index + 1).take(5) {
+                        if let Some(CompiledValue::Number(number)) = compiled_constant(class, following) {
+                            if (number as f64 - number).abs() < f64::EPSILON {
+                                result.dimension_id = Some(number as i32);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
 fn compiled_local(instruction: &Instruction) -> Option<(usize, bool)> {
@@ -775,9 +1199,245 @@ fn compiled_registration_from_call(
         shadow_size,
         visual_scale,
         texture_refs: texture_refs.to_vec(),
+        mutation_texture_refs: BTreeMap::new(),
         source_class: source_class.to_owned(),
         source_offset: offset,
     })
+}
+
+/// Maps `@Owner.FIELD` sound references to the sound name each static
+/// `SoundEvent` field is registered under (`ldc "name"; ...; putstatic FIELD`).
+fn resolve_sound_event_fields(
+    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    source_texts: &HashMap<PathBuf, String>,
+    entities: &mut BTreeMap<String, EntityMetadata>,
+) {
+    let mut names: HashMap<String, String> = HashMap::new();
+    // Decompiled source can be the only available input, or can take metadata
+    // precedence over the compiled class. Recover SoundEvent holder names from
+    // source declarations too, then let compiled initializers fill any gaps.
+    for (field, name) in source_sound_event_fields(source_texts) {
+        names.entry(field).or_insert(name);
+    }
+    // class -> (superclass, [ambient, hurt, death]) for inheriting mod base classes.
+    let mut hierarchy: HashMap<String, (String, [Option<String>; 3])> = HashMap::new();
+    for class in compiled.parsed_class_paths.values() {
+        let class = class.as_ref();
+        let mut slots: [Option<String>; 3] = [None, None, None];
+        for method in &class.methods {
+            let slot = match method.name.as_str() {
+                "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+                "func_70621_aR" | "getHurtSound" | "func_184601_bQ" => 1,
+                "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
+                _ => continue,
+            };
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            slots[slot] = instructions.iter().filter(|i| i.opcode == 0xb2).find_map(|i| {
+                let (owner, field, descriptor) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n))?;
+                (descriptor == "Lnet/minecraft/util/SoundEvent;").then(|| format!("{}.{}", simple_name(&owner), field))
+            });
+        }
+        hierarchy.insert(
+            simple_name(class.this_name().unwrap_or("")).to_owned(),
+            (class.super_name().map(simple_name).unwrap_or("").to_owned(), slots),
+        );
+    }
+    // Preserve inheritance when only decompiled .java files are available.
+    // If bytecode already supplied a hierarchy entry, source only fills slots
+    // that the compiled scan could not recover.
+    let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
+        .expect("fixed source class hierarchy regex");
+    for text in source_texts.values() {
+        let source = strip_java_comments(text);
+        let Some(class_match) = class_re.captures(&source) else { continue };
+        let Some(class_name) = class_match.get(1).map(|value| value.as_str()) else { continue };
+        let parent = class_match.get(2).map(|value| simple_name(value.as_str()).to_owned()).unwrap_or_default();
+        let source_slots = source_entity_sound_slots(&source);
+        let entry = hierarchy.entry(simple_name(class_name).to_owned())
+            .or_insert((parent, [None, None, None]));
+        for (target, found) in entry.1.iter_mut().zip(source_slots) {
+            if target.is_none() { *target = found; }
+        }
+    }
+    for class in compiled.parsed_class_paths.values() {
+        let class = class.as_ref();
+        let Some(clinit) = class.methods.iter().find(|m| m.name == "<clinit>") else { continue };
+        let Some(code) = clinit.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let owner = simple_name(class.this_name().unwrap_or("")).to_owned();
+        let mut last = None;
+        for i in &instructions {
+            if matches!(i.opcode, 0x12 | 0x13) {
+                if let Some(CompiledValue::Text(t)) = compiled_constant(class, i) { last = Some(t); }
+            } else if i.opcode == 0xb3 {
+                if let Some((_, field, descriptor)) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n)) {
+                    if descriptor == "Lnet/minecraft/util/SoundEvent;" {
+                        if let Some(name) = last.take() { names.insert(format!("{owner}.{field}"), name); }
+                    }
+                }
+            }
+        }
+    }
+    for (class_name, entity) in entities.iter_mut() {
+        let mut inherited: [Option<String>; 3] = [None, None, None];
+        let mut current = hierarchy.get(simple_name(class_name)).map(|(parent, _)| parent.clone());
+        for _ in 0..8 {
+            let Some(name) = current.take() else { break };
+            let Some((parent, slots)) = hierarchy.get(&name) else { break };
+            for (target, found) in inherited.iter_mut().zip(slots) {
+                if target.is_none() { *target = found.clone(); }
+            }
+            current = Some(parent.clone());
+        }
+        let slots = [&mut entity.behavior.living_sound, &mut entity.behavior.hurt_sound, &mut entity.behavior.death_sound];
+        for (slot, inherit) in slots.into_iter().zip(inherited) {
+            if slot.is_none() { *slot = inherit.map(|r| format!("@{r}")); }
+            if let Some(reference) = slot.as_deref().and_then(|v| v.strip_prefix('@')) {
+                let by_field = || {
+                    let field = reference.rsplit('.').next().unwrap_or(reference);
+                    let mut matches = names.iter()
+                        .filter(|(key, _)| key.rsplit('.').next() == Some(field))
+                        .map(|(_, value)| value.clone());
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                };
+                *slot = names.get(reference).cloned().or_else(by_field).or_else(|| {
+                    crate::legacy_sounds::vanilla_sound_constant(&format!("@{reference}"))
+                        .map(|constant| format!("vanilla:{constant}"))
+                });
+            }
+        }
+    }
+}
+
+/// Renderer class created by an `IRenderFactory` lambda or constructor reference.
+fn lambda_renderer_class(class: &ClassFile, bootstrap_index: u16) -> Option<String> {
+    let bootstrap = class.bootstrap_methods.get(bootstrap_index as usize)?;
+    for argument in &bootstrap.arguments {
+        let Some(Some(crate::bytecode::ConstantPoolEntry::MethodHandle { reference_index, .. })) =
+            class.constant_pool.get(*argument as usize) else { continue };
+        let (owner, name, descriptor) = class.member_reference(*reference_index)?;
+        if name == "<init>" { return Some(owner); }
+        if owner != class.this_name().unwrap_or("") { continue; }
+        let method = class.methods.iter().find(|m| m.name == name && m.descriptor == descriptor)?;
+        let code = method.code.as_ref()?;
+        let instructions = decode_instructions(&code.code).ok()?;
+        return instructions.iter().find(|i| i.opcode == 0xbb)
+            .and_then(|i| compiled_u16(&i.operands, 0))
+            .and_then(|index| class.class_name(index))
+            .map(str::to_owned);
+    }
+    None
+}
+
+/// First `.png` string constant of a renderer class: the entity texture it binds.
+pub fn renderer_texture_hint(class: &ClassFile) -> Option<String> {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in &instructions {
+            if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
+            if let Some(CompiledValue::Text(text)) = compiled_constant(class, instruction) {
+                if text.to_ascii_lowercase().ends_with(".png") { return Some(text); }
+            }
+        }
+    }
+    None
+}
+
+/// Recover a renderer's explicit scale field from its constructor bytecode.
+pub fn renderer_visual_scale(class: &ClassFile) -> Option<f64> {
+    let init = class.methods.iter().find(|method| method.name == "<init>" && method.code.is_some())?;
+    let instructions = decode_instructions(&init.code.as_ref()?.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xb5 || instruction.operands.len() < 2 { continue; }
+        let member_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, field_name, _)) = class.member_reference(member_index) else { continue; };
+        if !field_name.to_ascii_lowercase().contains("scale") { continue; }
+        let start = index.saturating_sub(4);
+        for value_instruction in instructions[start..index].iter().rev() {
+            if let Some(CompiledValue::Number(value)) = compiled_constant(class, value_instruction) {
+                if value.is_finite() && value > 0.0 && value <= 16.0 { return Some(value); }
+            }
+        }
+    }
+    None
+}
+
+/// Model class and shadow size a compiled renderer constructor builds.
+pub fn renderer_model_info(class: &ClassFile) -> (Option<String>, Option<f64>) {
+    let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some()) else { return (None, None) };
+    let Ok(instructions) = decode_instructions(&init.code.as_ref().unwrap().code) else { return (None, None) };
+    let mut model = None;
+    let mut shadow = None;
+    for instruction in &instructions {
+        if instruction.opcode == 0xbb && model.is_none() {
+            if let Some(name) = compiled_u16(&instruction.operands, 0).and_then(|i| class.class_name(i)) {
+                if simple_name(name).starts_with("Model") { model = Some(simple_name(name).to_owned()); }
+            }
+        }
+        if (0x0b..=0x0d).contains(&instruction.opcode) || matches!(instruction.opcode, 0x12 | 0x13) {
+            if let Some(CompiledValue::Number(v)) = compiled_constant(class, instruction) {
+                if model.is_some() && shadow.is_none() && v > 0.0 && v < 8.0 { shadow = Some(v); }
+            }
+        }
+    }
+    (model, shadow)
+}
+
+fn compiled_mutation_texture_references(class: &ClassFile) -> BTreeMap<u32, String> {
+    let mut static_textures = HashMap::<String, String>::new();
+    if let Some(initializer) = class.methods.iter().find(|method| method.name == "<clinit>") {
+        if let Some(code) = initializer.code.as_ref() {
+            if let Ok(instructions) = decode_instructions(&code.code) {
+                for (index, instruction) in instructions.iter().enumerate() {
+                    if instruction.opcode != 0xb3 || instruction.operands.len() < 2 { continue; }
+                    let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let Some((_, field, _)) = class.member_reference(reference) else { continue; };
+                    let Some(path) = instructions[..index].iter().rev().take(14).find_map(|candidate| {
+                        if !matches!(candidate.opcode, 0x12 | 0x13) { return None; }
+                        let constant_index = if candidate.opcode == 0x12 {
+                            *candidate.operands.first()? as u16
+                        } else {
+                            u16::from_be_bytes([*candidate.operands.first()?, *candidate.operands.get(1)?])
+                        };
+                        class.string_constant(constant_index).map(str::to_owned)
+                    }) else { continue; };
+                    if path.to_ascii_lowercase().contains(".png") {
+                        static_textures.insert(field, path);
+                    }
+                }
+            }
+        }
+    }
+
+    let stage_field = cached_regex(r"(?i)(?:SUPER[_A-Z]*MUTATION|MUTATION)[A-Z_$0-9]*_([1-3])$")
+        .expect("compiled mutation texture field regex");
+    let mut output = BTreeMap::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let reads_mutation = instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0xb6..=0xb9)
+                && compiled_u16(&instruction.operands, 0)
+                    .and_then(|index| class.member_reference(index))
+                    .is_some_and(|(_, name, _)| name == "getMutation")
+        });
+        if !reads_mutation { continue; }
+        for instruction in &instructions {
+            if instruction.opcode != 0xb2 || instruction.operands.len() < 2 { continue; }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, field, _)) = class.member_reference(reference) else { continue; };
+            let Some(stage) = stage_field.captures(&field).and_then(|capture| {
+                capture.get(1)?.as_str().parse::<u32>().ok()
+            }) else { continue; };
+            if let Some(path) = static_textures.get(&field) {
+                output.insert(stage, path.clone());
+            }
+        }
+    }
+    output
 }
 
 fn class_texture_references(class: &ClassFile) -> Vec<String> {
@@ -963,7 +1623,17 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
                         .map(|descriptor| descriptor.parameters.len())
                         .unwrap_or(0);
                     let _ = compiled_pop_n(&mut stack, argument_count);
-                    stack.push(CompiledValue::Null);
+                    // 1.12 renderer factories are lambdas / `RenderX::new` handles.
+                    let renderer = class.invoke_dynamic(cp_index)
+                        .and_then(|(bootstrap, _, _)| lambda_renderer_class(class, bootstrap));
+                    match renderer {
+                        Some(name) => {
+                            let object_index = objects.len();
+                            objects.push(CompiledObject { class_name: name, arguments: Vec::new() });
+                            stack.push(CompiledValue::Object(object_index));
+                        }
+                        None => stack.push(CompiledValue::Null),
+                    }
                 }
                 0xc0 | 0xc1 => {}
                 0xac..=0xb1 | 0xbf => break,
@@ -978,15 +1648,15 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
 
 fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistryIndex) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
-    let markers = ["registerModEntity", "registerGlobalEntityID"];
+    let markers = ["registerModEntity", "registerGlobalEntityID", "EntityEntryBuilder"];
     for info in compiled.classes.values() {
         let Some(class) = compiled.parsed_class_paths.get(&info.path) else { continue };
         let class = class.as_ref();
         let has_marker = class.constant_pool.iter().flatten().any(|entry| {
             matches!(entry, crate::bytecode::ConstantPoolEntry::Utf8(value)
-                if markers.iter().any(|marker| value.as_str() == *marker))
+                if markers.iter().any(|marker| value.as_str() == *marker)
+                    || value.ends_with("/EntityEntryBuilder"))
         });
-        if !has_marker { continue; }
         for method in &class.methods {
             let Some(code) = method.code.as_ref() else { continue; };
             let Ok(instructions) = decode_instructions(&code.code) else { continue; };
@@ -1002,8 +1672,14 @@ fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistry
                 }
                 if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
                 let Some(index) = compiled_u16(&instruction.operands, 0) else { continue; };
-                let Some((_, name, _)) = class.member_reference(index) else { continue; };
-                if matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID")
+                let Some((_, name, descriptor)) = class.member_reference(index) else { continue; };
+                // 1.12 mods usually wrap EntityEntryBuilder in a helper such as
+                // customEntityEntry(Class, String, int, int): any call shaped
+                // (Class, String, ...) next to the builder registers a mob.
+                let helper_shape = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;")
+                    && ["entity", "entry", "projectile", "mob", "register"].iter()
+                        .any(|token| name.to_ascii_lowercase().contains(token));
+                if (has_marker && matches!(name.as_str(), "registerModEntity" | "registerGlobalEntityID") || helper_shape)
                     && !recent_class.is_empty()
                     && !recent_string.is_empty()
                 {
@@ -1046,7 +1722,94 @@ fn default_entity_metadata(class_name: &str, registry: Option<&str>) -> EntityMe
         flying_mob: false,
         ai_classes: Vec::new(),
         warnings: Vec::new(),
+        behavior: Default::default(),
     }
+}
+
+fn inherit_entity_behaviors(
+    entities: &mut BTreeMap<String, EntityMetadata>,
+    java_files: &BTreeMap<String, PathBuf>,
+    java_texts: &HashMap<PathBuf, String>,
+    class_files: &BTreeMap<String, PathBuf>,
+) {
+    for entity in entities.values_mut() {
+        let mut parent_name = entity.superclass.clone();
+        let mut seen = HashSet::new();
+        let mut inherited_tasks = Vec::new();
+        let mut inherited_ai = Vec::new();
+        let mut inherited_pathfinding = BTreeMap::new();
+        let mut inherited_flying = false;
+        let mut inherited_water = false;
+        let mut inherited_tameable = false;
+        let mut inherited_animal = false;
+        let mut inherited_spawn = SpawnBehavior::default();
+        let child_declares_spawn = entity.behavior.spawn_rules.has_spawn_predicate;
+
+        for _ in 0..10 {
+            let simple_parent = simple_name(&parent_name).to_owned();
+            if simple_parent.is_empty() || !seen.insert(simple_parent.clone()) { break; }
+            if simple_parent == "EntityTameable" || simple_parent == "TamableAnimal" { inherited_tameable = true; inherited_animal = true; }
+            if simple_parent == "EntityAnimal" || simple_parent == "Animal" { inherited_animal = true; }
+            let source_path = java_files.get(&simple_parent)
+                .or_else(|| java_files.iter().find(|(name, _)| compact_name(name) == compact_name(&simple_parent)).map(|(_, path)| path));
+            let bytecode_path = class_files.get(&simple_parent)
+                .or_else(|| class_files.iter().find(|(name, _)| compact_name(name) == compact_name(&simple_parent)).map(|(_, path)| path));
+            let parent_metadata = if let Some(path) = source_path {
+                java_texts.get(path).and_then(|text| {
+                    parse_entity_source_metadata_from_text(text, path, None).ok()
+                })
+            } else if let Some(path) = bytecode_path {
+                Some(parse_entity_class_metadata(path, &simple_parent, None))
+            } else {
+                None
+            };
+            let Some(parent) = parent_metadata else { break; };
+
+            inherited_flying |= parent.flying_mob;
+            inherited_water |= parent.water_mob;
+            inherited_ai.extend(parent.ai_classes.iter().cloned());
+            inherited_tasks.extend(parent.behavior.tasks.iter().cloned());
+            for (kind, malus) in &parent.behavior.pathfinding_malus {
+                inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
+            }
+            if !child_declares_spawn {
+                inherited_spawn.has_spawn_predicate |= parent.behavior.spawn_rules.has_spawn_predicate;
+                inherited_spawn.reject_peaceful |= parent.behavior.spawn_rules.reject_peaceful;
+                if inherited_spawn.dimension_id.is_none() {
+                    inherited_spawn.dimension_id = parent.behavior.spawn_rules.dimension_id;
+                }
+                if inherited_spawn.random_chance_one_in.is_none() {
+                    inherited_spawn.random_chance_one_in = parent.behavior.spawn_rules.random_chance_one_in;
+                }
+            }
+            parent_name = parent.superclass;
+        }
+
+        let local_tasks = std::mem::take(&mut entity.behavior.tasks);
+        inherited_tasks.extend(local_tasks);
+        let mut task_seen = HashSet::new();
+        inherited_tasks.retain(|task| task_seen.insert((
+            task.target, task.priority, task.class_name.clone(), task.args.clone()
+        )));
+        entity.behavior.tasks = inherited_tasks;
+        entity.ai_classes.extend(inherited_ai);
+        entity.ai_classes.sort();
+        entity.ai_classes.dedup();
+        entity.flying_mob |= inherited_flying;
+        entity.water_mob |= inherited_water;
+        entity.behavior.tameable |= inherited_tameable;
+        entity.behavior.breedable |= inherited_animal;
+        for (kind, malus) in inherited_pathfinding {
+            entity.behavior.pathfinding_malus.entry(kind).or_insert(malus);
+        }
+        if !child_declares_spawn && inherited_spawn.has_spawn_predicate {
+            entity.behavior.spawn_rules = inherited_spawn;
+        }
+    }
+}
+
+fn compact_name(value: &str) -> String {
+    value.chars().filter(|ch| ch.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 fn parse_entity_class_metadata(path: &Path, class_name: &str, registry: Option<&str>) -> EntityMetadata {
@@ -1065,12 +1828,46 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     let mut metadata = default_entity_metadata(class_name, registry);
     metadata.superclass = class.super_name().map(simple_name).unwrap_or("").to_owned();
     let superclass = metadata.superclass.to_ascii_lowercase();
-    metadata.water_mob = ["watermob", "squid", "fish"].iter().any(|token| superclass.contains(token));
-    metadata.flying_mob = ["flying", "ambient", "bat"].iter().any(|token| superclass.contains(token));
+    metadata.water_mob = ["watermob", "wateranimal", "watercreature", "squid", "fish"]
+        .iter().any(|token| superclass.contains(token));
+    metadata.flying_mob = ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
+        .iter().any(|token| superclass.contains(token));
+    metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
         _ => None,
     }).any(|value| value.contains("fireImmune") || value.contains("field_70178_ae"));
+
+    for method in &class.methods {
+        let slot = match method.name.as_str() {
+            "func_70639_aQ" | "getLivingSound" | "func_184639_G" | "getAmbientSound" => 0,
+            "func_70621_aR" | "getHurtSound" | "func_184601_bQ" | "getHurtSound_" => 1,
+            "func_70673_aS" | "getDeathSound" | "func_184615_bR" => 2,
+            _ => continue,
+        };
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let text = instructions.iter().filter(|i| matches!(i.opcode, 0x12..=0x14))
+            .find_map(|i| match compiled_constant(class, i) {
+                Some(CompiledValue::Text(t)) if !t.trim().is_empty() => Some(t),
+                _ => None,
+            })
+            .or_else(|| {
+                // 1.12: `return SoundInit.FIELD;` -- resolved after all classes are parsed.
+                instructions.iter().filter(|i| i.opcode == 0xb2).find_map(|i| {
+                    let (owner, field, descriptor) = compiled_u16(&i.operands, 0).and_then(|n| class.member_reference(n))?;
+                    (descriptor == "Lnet/minecraft/util/SoundEvent;")
+                        .then(|| format!("@{}.{}", simple_name(&owner), field))
+                })
+            });
+        if let Some(text) = text {
+            match slot {
+                0 => metadata.behavior.living_sound = Some(text),
+                1 => metadata.behavior.hurt_sound = Some(text),
+                _ => metadata.behavior.death_sound = Some(text),
+            }
+        }
+    }
 
     let mut found_attributes = HashSet::<&'static str>::new();
     let mut size_values = Vec::<(f64, f64)>::new();
@@ -1166,7 +1963,11 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                 }
                 0xb4 => {
                     let _ = compiled_pop(&mut stack);
-                    stack.push(CompiledValue::Null);
+                    let field = compiled_u16(&instruction.operands, 0)
+                        .and_then(|index| class.member_reference(index))
+                        .map(|(_, name, _)| name)
+                        .filter(|name| matches!(name.as_str(), "field_70714_bg" | "field_70715_bh" | "tasks" | "targetTasks" | "goalSelector" | "targetSelector"));
+                    stack.push(field.map(CompiledValue::Field).unwrap_or(CompiledValue::Null));
                 }
                 0xb3 => { let _ = compiled_pop(&mut stack); }
                 0xb5 => {
@@ -1195,6 +1996,23 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                             if let Some(object) = objects.get_mut(object_index) {
                                 object.class_name = owner;
                                 object.arguments = arguments;
+                            }
+                        }
+                    } else if matches!(name.as_str(), "addTask" | "addGoal" | "func_75776_a") && arguments.len() == 2 {
+                        if let (CompiledValue::Number(priority), CompiledValue::Object(object_index)) = (&arguments[0], &arguments[1]) {
+                            let target = matches!(&receiver, CompiledValue::Field(f) if f == "field_70715_bh" || f == "targetTasks" || f == "targetSelector");
+                            if let Some(object) = objects.get(*object_index) {
+                                metadata.behavior.tasks.push(AiTask {
+                                    target,
+                                    priority: *priority as i32,
+                                    class_name: simple_name(&object.class_name).to_owned(),
+                                    args: object.arguments.iter().map(|argument| match argument {
+                                        CompiledValue::Number(n) => format!("{n}"),
+                                        CompiledValue::Class(c) | CompiledValue::Field(c) => simple_name(c).to_owned(),
+                                        CompiledValue::Text(t) => format!("{t:?}"),
+                                        _ => "?".to_owned(),
+                                    }).collect(),
+                                });
                             }
                         }
                     } else if matches!(name.as_str(), "setSize" | "func_70105_a") && arguments.len() >= 2 {
@@ -1461,6 +2279,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 registration.texture_refs.extend(class_texture_references(class.as_ref()));
                 registration.texture_refs.sort_by_key(|value| value.to_ascii_lowercase());
                 registration.texture_refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                registration.mutation_texture_refs.extend(compiled_mutation_texture_references(class.as_ref()));
             }
         }
     }
@@ -1492,7 +2311,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
             let entity_registry_name = entity_registry.get(entity_name).or_else(|| registry.get(entity_name));
             let source = java_files.get(entity_name).or_else(|| java_files.get(simple_name(entity_name)));
             let compiled = class_files.get(entity_name).or_else(|| class_files.get(simple_name(entity_name)));
-            let metadata = if let Some(path) = source {
+            let metadata = if let (Some(path), true) = (source, compiled.is_none()) {
                 java_texts.get(path)
                     .map(|text| parse_entity_source_metadata_from_text(text, path, entity_registry_name.map(String::as_str)))
                     .unwrap_or_else(|| parse_entity_source_metadata(path, entity_registry_name.map(String::as_str)))
@@ -1514,10 +2333,97 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 fallback.warnings.push("Entity class source and compiled class were not found; metadata defaults remain in use.".to_owned());
                 fallback
             };
+            let mut metadata = metadata;
+            if let Some(text) = source.and_then(|path| java_texts.get(path)) {
+                if metadata.behavior.taming.is_empty() { metadata.behavior.taming = extract_taming_rules(text); }
+                if metadata.behavior.sound_cues.is_empty() { metadata.behavior.sound_cues = extract_sound_cues(text); }
+            }
             (entity_name.clone(), metadata)
         })
         .collect();
-    let entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
+    let mut entities: BTreeMap<String, EntityMetadata> = entity_results.into_iter().collect();
+    resolve_sound_event_fields(&compiled_content, &java_texts, &mut entities);
+    inherit_entity_behaviors(&mut entities, &java_files, &java_texts, &class_files);
+    // Registered "entities" that are not mobs: tile entities, fishing hooks and the LaserBall-style projectiles
+    // (their renderer draws an item sprite). They would otherwise become zombie-skinned PathfinderMobs.
+    let non_mobs: Vec<String> = entities.keys().filter(|name| {
+        let mut current = class_files.get(name.as_str()).or_else(|| class_files.get(simple_name(name))).cloned();
+        for _ in 0..10 {
+            let Some(path) = current.take() else { return false };
+            let Some(class) = compiled_content.parsed_class_paths.get(&path) else { return false };
+            let Some(sup) = class.super_name() else { return false };
+            if matches!(simple_name(sup), "TileEntity" | "EntityFishHook" | "LaserBall") { return true; }
+            current = class_files.get(simple_name(sup)).cloned();
+        }
+        false
+    }).cloned().collect();
+    for name in non_mobs { entities.remove(&name); }
+    for registration in &mut registrations {
+        let Some(path) = class_files.get(&registration.renderer_class) else { continue };
+        let Some(class) = compiled_content.parsed_class_paths.get(path) else { continue };
+        if let Some(scale) = renderer_visual_scale(class.as_ref()) {
+            if scale.is_finite() && scale > 0.0 && scale <= 16.0 {
+                registration.visual_scale = scale;
+            }
+        }
+        {
+            let header = format!("class {} ", registration.renderer_class);
+            let multiplied = java_texts.values().any(|text| text.contains(&header)
+                && cached_regex(r"super\s*\([^;]*\bpar2\s*\*\s*par3\b").map_or(false, |re| re.is_match(text)));
+            if multiplied {
+                let numbers: Vec<f64> = registration.renderer_args.iter().filter_map(|value| value.as_f64()).collect();
+                if numbers.len() >= 2 {
+                    let (base, scale) = (numbers[numbers.len() - 2], numbers[numbers.len() - 1]);
+                    registration.shadow_size = base * scale;
+                    if (registration.visual_scale - 1.0).abs() < 1e-9 { registration.visual_scale = scale; }
+                } else {
+                    registration.shadow_size *= registration.visual_scale;
+                }
+            }
+        }
+        if let (Some(model), Some(entity)) = (Some(registration.model_class.clone()).filter(|m| !m.is_empty()).or_else(|| renderer_model_info(class.as_ref()).0), entities.get_mut(&registration.entity_class)) {
+            if !class_files.contains_key(&model) && !class_files.contains_key(simple_name(&model)) {
+                entity.behavior.vanilla_model.get_or_insert(model);
+            }
+        }
+        if let Some(hint) = renderer_texture_hint(class.as_ref()) {
+            if let Some(entity) = entities.get_mut(&registration.entity_class) {
+                entity.behavior.texture_hint.get_or_insert(hint);
+            }
+        }
+    }
+    // Entities that choose their skin in `getTexture()` keep the candidates as static ResourceLocations
+    // on the entity class chain (EntityButterfly.texture5..8, Cockateil.texture1..6, ...).
+    for (name, entity) in entities.iter_mut() {
+        let mut variants: Vec<String> = Vec::new();
+        let mut current = class_files.get(name).or_else(|| class_files.get(simple_name(name))).cloned();
+        for _ in 0..8 {
+            let Some(path) = current.take() else { break };
+            let Some(class) = compiled_content.parsed_class_paths.get(&path) else { break };
+            if let Some(init) = class.methods.iter().find(|m| m.name == "<clinit>") {
+                if let Some(code) = init.code.as_ref() {
+                    if let Ok(ins) = decode_instructions(&code.code) {
+                        for instruction in &ins {
+                            if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
+                            if let Some(CompiledValue::Text(text)) = compiled_constant(class.as_ref(), instruction) {
+                                if text.to_ascii_lowercase().ends_with(".png") && !variants.contains(&text) { variants.push(text); }
+                            }
+                        }
+                    }
+                }
+            }
+            current = class.super_name().and_then(|sup| class_files.get(simple_name(sup))).cloned();
+        }
+        entity.behavior.texture_variants = variants;
+    }
+    for registration in &registrations {
+        if let Some(entity) = entities.get_mut(&registration.entity_class) {
+            if registration.visual_scale.is_finite() && registration.visual_scale > 0.0
+                && (registration.visual_scale - 1.0).abs() > 1e-6 {
+                entity.behavior.render_scale.get_or_insert(registration.visual_scale);
+            }
+        }
+    }
 
     if registrations.is_empty() {
         warnings.push("No supported source or compiled renderer registrations were found in the supplied roots.".to_owned());
@@ -1540,6 +2446,75 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::tempdir;
+
+    #[test]
+    fn recovers_mob_sound_getters_and_registered_sound_ids_from_source() {
+        let temp = tempdir().unwrap();
+        let base_path = temp.path().join("BaseLegacyMob.java");
+        let mob_path = temp.path().join("EntityCryonus.java");
+        let sounds_path = temp.path().join("SoundInit.java");
+        let base_source = r#"
+            public class BaseLegacyMob extends EntityMob {
+                protected SoundEvent func_184639_G() { return SoundInit.CRYONUS_AMBIENT; }
+                protected SoundEvent func_184601_bQ(DamageSource source) { return SoundInit.CRYONUS_HURT; }
+            }
+        "#;
+        let mob_source = r#"
+            public class EntityCryonus extends BaseLegacyMob {
+                protected SoundEvent func_184615_bR() { return SoundInit.CRYONUS_DEATH; }
+            }
+        "#;
+        let sounds_source = r#"
+            public class SoundInit {
+                public static final SoundEvent CRYONUS_AMBIENT = registerCustomSound("cryonus_ambient");
+                public static final SoundEvent CRYONUS_HURT = registerCustomSound("cryonus_hurt");
+                public static final SoundEvent CRYONUS_DEATH = registerCustomSound("cryonus_death");
+            }
+        "#;
+        let source_texts = HashMap::from([
+            (base_path, base_source.to_owned()),
+            (mob_path.clone(), mob_source.to_owned()),
+            (sounds_path, sounds_source.to_owned()),
+        ]);
+        let metadata = parse_entity_source_metadata_from_text(
+            mob_source, &mob_path, Some("cryonus")
+        ).unwrap();
+        assert_eq!(metadata.behavior.death_sound.as_deref(), Some("@SoundInit.CRYONUS_DEATH"));
+
+        let mut entities = BTreeMap::from([("EntityCryonus".to_owned(), metadata)]);
+        resolve_sound_event_fields(
+            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &source_texts,
+            &mut entities,
+        );
+        let behavior = &entities["EntityCryonus"].behavior;
+        assert_eq!(behavior.living_sound.as_deref(), Some("cryonus_ambient"));
+        assert_eq!(behavior.hurt_sound.as_deref(), Some("cryonus_hurt"));
+        assert_eq!(behavior.death_sound.as_deref(), Some("cryonus_death"));
+    }
+
+    #[test]
+    fn resolves_vanilla_sound_event_fields_from_source_getters() {
+        let path = PathBuf::from("EntityPiglin.java");
+        let source = r#"
+            public class EntityPiglin extends EntityMob {
+                protected SoundEvent func_184639_G() { return SoundEvents.field_187935_hi; }
+                protected SoundEvent func_184601_bQ(DamageSource source) { return SoundEvents.field_187938_hl; }
+                protected SoundEvent func_184615_bR() { return SoundEvents.field_187937_hk; }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(source, &path, Some("deviant_piglin")).unwrap();
+        let mut entities = BTreeMap::from([("EntityPiglin".to_owned(), metadata)]);
+        resolve_sound_event_fields(
+            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &HashMap::from([(path, source.to_owned())]),
+            &mut entities,
+        );
+        let behavior = &entities["EntityPiglin"].behavior;
+        assert_eq!(behavior.living_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_AMBIENT"));
+        assert_eq!(behavior.hurt_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_HURT"));
+        assert_eq!(behavior.death_sound.as_deref(), Some("vanilla:ENTITY_ZOMBIFIED_PIGLIN_DEATH"));
+    }
 
     #[test]
     fn recovers_compiled_legacy_registry_name_from_class_and_string_constants() {
@@ -1621,6 +2596,37 @@ mod tests {
         assert!(metadata.fire_immune);
         assert!(metadata.flying_mob);
         assert!(metadata.ai_classes.contains(&"EntityAIAttackMelee".to_owned()));
+    }
+
+    #[test]
+    fn recovers_ordered_legacy_and_modern_ai_goal_registrations_from_source() {
+        let source = r#"
+            public class MixedMob extends EntityMob {
+                protected void initEntityAI() {
+                    tasks.addTask(3, new EntityAIWander(this, 1.25D));
+                    targetTasks.addTask(1, new EntityAIHurtByTarget(this));
+                    this.goalSelector.addGoal(4, new WaterAvoidingRandomStrollGoal(this, 0.8D));
+                    this.targetSelector.addGoal(2, new HurtByTargetGoal(this));
+                }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(
+            source, Path::new("MixedMob.java"), Some("mixed_mob")
+        ).unwrap();
+
+        assert_eq!(metadata.behavior.tasks.len(), 4);
+        assert_eq!(metadata.behavior.tasks[0].class_name, "EntityAIWander");
+        assert_eq!(metadata.behavior.tasks[0].priority, 3);
+        assert!(!metadata.behavior.tasks[0].target);
+        assert_eq!(metadata.behavior.tasks[0].args, vec!["?", "1.25"]);
+        assert_eq!(metadata.behavior.tasks[1].class_name, "EntityAIHurtByTarget");
+        assert_eq!(metadata.behavior.tasks[1].priority, 1);
+        assert!(metadata.behavior.tasks[1].target);
+        assert_eq!(metadata.behavior.tasks[2].class_name, "WaterAvoidingRandomStrollGoal");
+        assert_eq!(metadata.behavior.tasks[2].priority, 4);
+        assert_eq!(metadata.behavior.tasks[2].args, vec!["?", "0.8"]);
+        assert_eq!(metadata.behavior.tasks[3].class_name, "HurtByTargetGoal");
+        assert!(metadata.behavior.tasks[3].target);
     }
 
     #[test]
@@ -1812,6 +2818,78 @@ mod tests {
     }
 
     #[test]
+    fn recovers_floating_skyworm_traits_renderer_scale_and_spawn_restrictions() {
+        let source = r#"
+            public class EntityDeviantSkyworm extends EntityFloatingDeviant {
+                public EntityDeviantSkyworm(World world) {
+                    this.func_70105_a(2.5F, 2.8F);
+                    this.func_184644_a(PathNodeType.WATER, -1.0F);
+                }
+                public boolean func_70601_bi() {
+                    return this.rand.nextInt(5) == 0
+                        && this.world.getDifficulty() != EnumDifficulty.PEACEFUL
+                        && this.world.provider.getDimension() == 0;
+                }
+            }
+        "#;
+        let entity = parse_entity_source_metadata_from_text(
+            source, Path::new("EntityDeviantSkyworm.java"), Some("deviant_skyworm")
+        ).unwrap();
+        assert!(entity.flying_mob, "floating legacy bases should be treated as flying entities");
+        assert_eq!((entity.width, entity.height), (2.5, 2.8));
+        assert!(entity.behavior.spawn_rules.has_spawn_predicate);
+        assert_eq!(entity.behavior.spawn_rules.dimension_id, Some(0));
+        assert!(entity.behavior.spawn_rules.reject_peaceful);
+        assert_eq!(entity.behavior.spawn_rules.random_chance_one_in, Some(5));
+        assert_eq!(entity.behavior.pathfinding_malus.get("WATER"), Some(&-1.0));
+    }
+
+    #[test]
+    fn inherits_base_mob_ai_goals_and_recovers_renderer_scale() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("src/main/java/demo/mob")).unwrap();
+        fs::create_dir_all(root.join("src/main/java/demo/client")).unwrap();
+        fs::write(root.join("src/main/java/demo/mob/EntityDeviantSkyworm.java"), r#"
+            public class EntityDeviantSkyworm extends EntityFloatingDeviant {
+                public EntityDeviantSkyworm(World world) { super(world); }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/mob/EntityFloatingDeviant.java"), r#"
+            public class EntityFloatingDeviant extends EntityFlyingDeviant {
+                protected void func_184651_r() {
+                    this.field_70714_bg.func_75776_a(5, new EntityAIRandomFly(this));
+                    this.field_70714_bg.func_75776_a(7, new EntityAILookAround(this));
+                    this.field_70715_bh.func_75776_a(1, new EntityAINearestAttackableTarget(this, EntityPlayer.class, false));
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderDeviantSkyworm.java"), r#"
+            public class RenderDeviantSkyworm {
+                private float scale = 3.0F;
+                public RenderDeviantSkyworm(Object manager) { new ModelDeviantSkyworm(); }
+                public void preRender() { GlStateManager.func_179152_a(this.scale, this.scale, this.scale); }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelDeviantSkyworm.java"), "public class ModelDeviantSkyworm {}").unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderRegistry.java"), r#"
+            public class RenderRegistry {
+                void register() {
+                    RenderingRegistry.registerEntityRenderingHandler(EntityDeviantSkyworm.class, new RenderDeviantSkyworm(null));
+                }
+            }
+        "#).unwrap();
+
+        let graph = scan_mod_graph(root, &[]).unwrap();
+        let entity = graph.entities.get("EntityDeviantSkyworm").unwrap();
+        assert!(entity.flying_mob);
+        assert!(entity.behavior.tasks.iter().any(|task| task.class_name == "EntityAIRandomFly"));
+        assert!(entity.behavior.tasks.iter().any(|task| task.class_name == "EntityAINearestAttackableTarget" && task.target));
+        assert_eq!(entity.behavior.render_scale, Some(3.0));
+        assert_eq!(graph.registrations[0].visual_scale, 3.0);
+    }
+
+    #[test]
     fn connects_legacy_class_literal_registration_and_registry_names() {
         let temp = tempdir().unwrap();
         let root = temp.path();
@@ -1832,4 +2910,161 @@ mod tests {
         assert_eq!(graph.registrations[0].renderer_class, "RenderRedAnt");
         assert_eq!(graph.registrations[0].model_class, "ModelRedAnt");
     }
+
+    #[test]
+    fn discovers_entities_registered_through_custom_entity_entry_helpers() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("src/main/java/demo/entity")).unwrap();
+        fs::create_dir_all(root.join("src/main/java/demo/client")).unwrap();
+        fs::write(root.join("src/main/java/demo/entity/EntityInfinityStone.java"), r#"
+            public class EntityInfinityStone extends EntityImmaterial {
+                public byte getStoneNum() { return this.stoneNum; }
+                public void setStoneNum(byte value) { this.stoneNum = value; }
+                public ItemStack getStoneItem() { return ItemInit.dualityCube; }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/entity/EntityInit.java"), r#"
+            public class EntityInit {
+                static void register() {
+                    customEntityEntry(EntityInfinityStone.class, "infinitystone", 0, 0);
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelInfinityCube.java"),
+            "public class ModelInfinityCube { public ModelInfinityCube(float scale) {} }"
+        ).unwrap();
+        fs::write(root.join("src/main/java/demo/client/RenderInfinityStone.java"), r#"
+            public class RenderInfinityStone {
+                private float scale = 0.25F;
+                public RenderInfinityStone(Object manager) { new ModelInfinityCube(0.0F); }
+                public void render(Object entity) { GlStateManager.scale(this.scale, this.scale, this.scale); }
+                public ResourceLocation getEntityTexture(Entity entity) {
+                    switch (((EntityInfinityStone) entity).getStoneNum()) {
+                        case 0: return new ResourceLocation("lostinfinity", "textures/stone/cube_duality.png");
+                        case 1: return new ResourceLocation("lostinfinity", "textures/stone/cube_aspiration.png");
+                        default: return new ResourceLocation("lostinfinity", "textures/stone/cube_duality.png");
+                    }
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("src/main/java/demo/client/ModelRegistry.java"), r#"
+            public class ModelRegistry {
+                static void register() {
+                    registerRender(EntityInfinityStone.class, manager -> new RenderInfinityStone(manager));
+                }
+            }
+        "#).unwrap();
+
+        let graph = scan_mod_graph(root, &[]).unwrap();
+        let entity = graph.entities.get("EntityInfinityStone")
+            .expect("helper-registered raw cube entity should be discovered");
+        assert_eq!(entity.registry_name, "infinitystone");
+        assert!(graph.registrations.iter().any(|registration| {
+            registration.entity_class == "EntityInfinityStone"
+                && registration.model_class == "ModelInfinityCube"
+                && registration.texture_refs.iter().any(|path| path.ends_with("cube_aspiration.png"))
+                && (registration.visual_scale - 0.25).abs() < 1e-6
+        }), "cube model, per-stone textures, and renderer scale should be recovered");
+    }
+
+    #[test]
+    fn recovers_all_three_mutation_stage_texture_switches() {
+        let source = r#"
+            public static final ResourceLocation TEXTURES_NORMAL =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/piglin.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_1 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_1.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_2 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_2.png");
+            public static final ResourceLocation TEXTURES_SUPER_MUTATION_3 =
+                new ResourceLocation("lostinfinity:textures/entity/deviant/super_piglin_3.png");
+            protected ResourceLocation getEntityTexture(EntityDeviantPiglin entity) {
+                switch (entity.getMutation()) {
+                    case 1: return TEXTURES_SUPER_MUTATION_1;
+                    case 2: return TEXTURES_SUPER_MUTATION_2;
+                    case 3: return TEXTURES_SUPER_MUTATION_3;
+                    default: return TEXTURES_NORMAL;
+                }
+            }
+        "#;
+        let textures = source_mutation_texture_references(source);
+        assert_eq!(textures.len(), 3);
+        assert!(textures[&1].ends_with("super_piglin_1.png"));
+        assert!(textures[&2].ends_with("super_piglin_2.png"));
+        assert!(textures[&3].ends_with("super_piglin_3.png"));
+    }
+
+
+}
+
+
+/// Recover `item == X ... nextInt(N) ... setTamed(true)` right-click taming rules from decompiled source.
+fn extract_taming_rules(text: &str) -> Vec<(String, u32)> {
+    let item_re = cached_regex(r"func_77973_b\(\)\s*==\s*(?:Item\.func_150898_a\(\s*)?((?:Items|Blocks)\.field_\w+)").expect("taming item regex");
+    let chance_re = cached_regex(r"nextInt\((\d+)\)\s*==\s*\d").expect("taming chance regex");
+    let mut rules: Vec<(String, u32)> = Vec::new();
+    for (pos, _) in text.match_indices("func_70903_f(true)") {
+        let mut start = pos.saturating_sub(900);
+        while !text.is_char_boundary(start) { start += 1; }
+        let window = &text[start..pos];
+        let Some(item) = item_re.captures_iter(window).last() else { continue };
+        let item_end = item.get(0).map(|m| m.end()).unwrap_or(0);
+        let chance = chance_re.captures_iter(&window[item_end..]).last()
+            .and_then(|c| c[1].parse::<u32>().ok()).unwrap_or(1).max(1);
+        let token = item[1].to_owned();
+        if !rules.iter().any(|(existing, _)| *existing == token) { rules.push((token, chance)); }
+    }
+    rules
+}
+
+/// Recover `playSoundAtEntity`/`playSound` calls made from inside mob logic: attack stings (after `attackEntityAsMob`)
+/// and random ambient sounds. Calls without a recoverable `nextInt` gate are skipped rather than guessed.
+fn extract_sound_cues(text: &str) -> Vec<SoundCue> {
+    let call_re = cached_regex(r#"func_(?:72956_a\(\s*[\w.$]+\s*,|85030_a\()\s*"([^"]+)"\s*,\s*([\d.]+)F\s*,\s*([^;]+?)\)\s*;"#).expect("sound cue regex");
+    let gate_re = cached_regex(r"nextInt\((\d+)\)\s*(==|!=)\s*\d+").expect("sound gate regex");
+    let mut cues: Vec<SoundCue> = Vec::new();
+    for caps in call_re.captures_iter(text) {
+        let whole = caps.get(0).unwrap();
+        let mut start = whole.start().saturating_sub(450);
+        while !text.is_char_boundary(start) { start += 1; }
+        let window = &text[start..whole.start()];
+        let attack_marker = ["func_70652_k(", "attackTargetEntityWithCurrentItem("].into_iter()
+            .filter_map(|m| window.rfind(m).map(|i| (i, m))).max_by_key(|(i, _)| *i).map(|(_, m)| m);
+        let on_attack = attack_marker.is_some();
+        let after_attack = match attack_marker { Some(m) => &window[window.rfind(m).unwrap_or(0)..], None => window };
+        let ticker = window.contains("sound_ticker");
+        let Some(gate) = gate_re.captures_iter(if on_attack { after_attack } else { &window[window.len().saturating_sub(220).min(window.len())..] }).last() else {
+            if on_attack {
+                cues.push(SoundCue {
+                    sound: caps[1].to_owned(), volume: caps[2].parse().unwrap_or(1.0), pitch: cue_pitch(&caps[3]),
+                    chance: if ticker { 0.34 } else { 1.0 }, on_attack: true, requires_passenger: false,
+                });
+            }
+            continue;
+        };
+        let n: f32 = gate[1].parse::<f32>().unwrap_or(1.0).max(1.0);
+        let gate_end = gate.get(0).map(|m| m.end()).unwrap_or(0);
+        let tail = {
+            let base = if on_attack { window.len() - after_attack.len() } else { window.len().saturating_sub(220).min(window.len()) };
+            &window[base + gate_end..]
+        };
+        let mut chance = if &gate[2] == "==" { 1.0 / n } else { (n - 1.0) / n };
+        if tail.contains("} else {") { chance = 1.0 - chance; }
+        cues.push(SoundCue {
+            sound: caps[1].to_owned(), volume: caps[2].parse().unwrap_or(1.0), pitch: cue_pitch(&caps[3]),
+            chance, on_attack, requires_passenger: window.contains("field_70153_n != null"),
+        });
+    }
+    for cue in &mut cues {
+        if cue.sound == "splash" { cue.sound = "random.splash".to_owned(); }
+    }
+    cues.retain(|cue| {
+        crate::legacy_sounds::vanilla_sound_constant(&cue.sound).is_some() || cue.sound.starts_with("orespawn:") || !cue.sound.contains('.')
+    });
+    cues
+}
+
+fn cue_pitch(expr: &str) -> f32 {
+    expr.trim().trim_end_matches(['F', 'f']).parse::<f32>().unwrap_or(1.0)
 }

@@ -230,9 +230,15 @@ impl ViewerScene {
 fn parse_animation(value: &Value, node_ids: &HashMap<String, usize>) -> Option<ViewerAnimation> {
     let name = value.get("name")?.as_str()?.to_owned();
     let length = value.get("length").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as f32;
-    let looping = value.get("loop").and_then(Value::as_str)
-        .map(|mode| mode.eq_ignore_ascii_case("loop") || mode.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let looping = match value.get("loop") {
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(Value::String(mode)) => {
+            mode.eq_ignore_ascii_case("loop")
+                || mode.eq_ignore_ascii_case("true")
+                || mode.eq_ignore_ascii_case("yes")
+        }
+        _ => false,
+    };
     let animators = value.get("animators")?.as_object()?;
     let mut tracks = Vec::new();
 
@@ -352,8 +358,17 @@ mod tests {
         })];
         let scene = ViewerScene::from_parsed_model(&model).unwrap();
         assert_eq!(scene.animations.len(), 1);
+        assert!(scene.animations[0].looping);
         let pose = scene.sample_pose(0, 1.0);
         assert!((pose[0].rotation[0] - 45.0f32.to_radians()).abs() < 1e-5);
         assert!((pose[0].translation[1] - 26.0).abs() < 1e-5);
+
+        model.blockbench_animations[0]["loop"] = json!(true);
+        let boolean_loop = ViewerScene::from_parsed_model(&model).unwrap();
+        assert!(boolean_loop.animations[0].looping);
+
+        model.blockbench_animations[0]["loop"] = json!(false);
+        let one_shot = ViewerScene::from_parsed_model(&model).unwrap();
+        assert!(!one_shot.animations[0].looping);
     }
 }

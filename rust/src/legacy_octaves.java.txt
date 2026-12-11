@@ -1,0 +1,166 @@
+    private static final class LegacyOctaves {
+        private final LegacyImprovedNoise[] levels;
+
+        LegacyOctaves(Random random, int count) {
+            this.levels = new LegacyImprovedNoise[count];
+            for (int i = 0; i < count; i++) this.levels[i] = new LegacyImprovedNoise(random);
+        }
+
+        double[] generate(int xOffset, int yOffset, int zOffset, int xSize, int ySize, int zSize,
+                double xScale, double yScale, double zScale) {
+            double[] values = new double[xSize * ySize * zSize];
+            double frequency = 1.0D;
+            for (LegacyImprovedNoise level : this.levels) {
+                double x = (double)xOffset * frequency * xScale;
+                double y = (double)yOffset * frequency * yScale;
+                double z = (double)zOffset * frequency * zScale;
+                long floorX = (long)Math.floor(x);
+                long floorZ = (long)Math.floor(z);
+                x = x - (double)floorX;
+                z = z - (double)floorZ;
+                floorX %= 16777216L;
+                floorZ %= 16777216L;
+                x += (double)floorX;
+                z += (double)floorZ;
+                level.add(values, x, y, z, xSize, ySize, zSize,
+                    xScale * frequency, yScale * frequency, zScale * frequency, frequency);
+                frequency /= 2.0D;
+            }
+            return values;
+        }
+    }
+
+    private static final class LegacyImprovedNoise {
+        private final int[] permutation = new int[512];
+        private final double xOffset;
+        private final double yOffset;
+        private final double zOffset;
+
+        LegacyImprovedNoise(Random random) {
+            this.xOffset = random.nextDouble() * 256.0D;
+            this.yOffset = random.nextDouble() * 256.0D;
+            this.zOffset = random.nextDouble() * 256.0D;
+            for (int i = 0; i < 256; i++) this.permutation[i] = i;
+            for (int i = 0; i < 256; i++) {
+                int selected = random.nextInt(256 - i) + i;
+                int value = this.permutation[i];
+                this.permutation[i] = this.permutation[selected];
+                this.permutation[selected] = value;
+                this.permutation[i + 256] = this.permutation[i];
+            }
+        }
+
+        void add(double[] output, double xBase, double yBase, double zBase,
+                int xSize, int ySize, int zSize, double xScale, double yScale,
+                double zScale, double noiseScale) {
+            int index = 0;
+            double amplitude = 1.0D / noiseScale;
+            if (ySize == 1) {
+                for (int xIndex = 0; xIndex < xSize; xIndex++) {
+                    double x = xBase + (double)xIndex * xScale + this.xOffset;
+                    int floorX = fastFloor(x);
+                    int latticeX = floorX & 255;
+                    x -= floorX;
+                    double fadeX = fade(x);
+                    for (int zIndex = 0; zIndex < zSize; zIndex++) {
+                        double z = zBase + (double)zIndex * zScale + this.zOffset;
+                        int floorZ = fastFloor(z);
+                        int latticeZ = floorZ & 255;
+                        z -= floorZ;
+                        double fadeZ = fade(z);
+                        int a = this.permutation[latticeX] + latticeZ;
+                        int b = this.permutation[latticeX + 1] + latticeZ;
+                        double lower = lerp(fadeX,
+                            grad2(this.permutation[a], x, z),
+                            grad(this.permutation[b], x - 1.0D, 0.0D, z));
+                        double upper = lerp(fadeX,
+                            grad(this.permutation[a + 1], x, 0.0D, z - 1.0D),
+                            grad(this.permutation[b + 1], x - 1.0D, 0.0D, z - 1.0D));
+                        output[index++] += lerp(fadeZ, lower, upper) * amplitude;
+                    }
+                }
+                return;
+            }
+
+            int cachedY = -1;
+            int xA = 0, xB = 0, xC = 0, xD = 0, xE = 0, xF = 0;
+            double n00 = 0.0D, n01 = 0.0D, n10 = 0.0D, n11 = 0.0D;
+            for (int xIndex = 0; xIndex < xSize; xIndex++) {
+                double x = xBase + (double)xIndex * xScale + this.xOffset;
+                int floorX = fastFloor(x);
+                int latticeX = floorX & 255;
+                x -= floorX;
+                double fadeX = fade(x);
+                for (int zIndex = 0; zIndex < zSize; zIndex++) {
+                    double z = zBase + (double)zIndex * zScale + this.zOffset;
+                    int floorZ = fastFloor(z);
+                    int latticeZ = floorZ & 255;
+                    z -= floorZ;
+                    double fadeZ = fade(z);
+                    for (int yIndex = 0; yIndex < ySize; yIndex++) {
+                        double y = yBase + (double)yIndex * yScale + this.yOffset;
+                        int floorY = fastFloor(y);
+                        int latticeY = floorY & 255;
+                        y -= floorY;
+                        double fadeY = fade(y);
+                        if (yIndex == 0 || latticeY != cachedY) {
+                            cachedY = latticeY;
+                            int a = this.permutation[latticeX] + latticeY;
+                            int b = this.permutation[latticeX + 1] + latticeY;
+                            xA = this.permutation[a] + latticeZ;
+                            xB = this.permutation[a + 1] + latticeZ;
+                            xC = this.permutation[b] + latticeZ;
+                            xD = this.permutation[b + 1] + latticeZ;
+                            n00 = lerp(fadeX,
+                                grad(this.permutation[xA], x, y, z),
+                                grad(this.permutation[xC], x - 1.0D, y, z));
+                            n01 = lerp(fadeX,
+                                grad(this.permutation[xB], x, y - 1.0D, z),
+                                grad(this.permutation[xD], x - 1.0D, y - 1.0D, z));
+                            n10 = lerp(fadeX,
+                                grad(this.permutation[xA + 1], x, y, z - 1.0D),
+                                grad(this.permutation[xC + 1], x - 1.0D, y, z - 1.0D));
+                            n11 = lerp(fadeX,
+                                grad(this.permutation[xB + 1], x, y - 1.0D, z - 1.0D),
+                                grad(this.permutation[xD + 1], x - 1.0D, y - 1.0D, z - 1.0D));
+                        }
+                        double lower = lerp(fadeY, n00, n01);
+                        double upper = lerp(fadeY, n10, n11);
+                        output[index++] += lerp(fadeZ, lower, upper) * amplitude;
+                    }
+                }
+            }
+        }
+
+        private static int fastFloor(double value) {
+            int integer = (int)value;
+            return value < (double)integer ? integer - 1 : integer;
+        }
+
+        private static double fade(double value) {
+            return value * value * value * (value * (value * 6.0D - 15.0D) + 10.0D);
+        }
+
+        private static double grad(int hash, double x, double y, double z) {
+            int h = hash & 15;
+            double u = h < 8 ? x : y;
+            double v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
+            return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+        }
+
+        private static double grad2(int hash, double x, double z) {
+            int h = hash & 15;
+            double gx = switch (h) {
+                case 0, 2, 4, 6, 12 -> 1.0D;
+                case 1, 3, 5, 7, 14 -> -1.0D;
+                default -> 0.0D;
+            };
+            double gz = switch (h) {
+                case 4, 5, 8, 9, 13 -> 1.0D;
+                case 6, 7, 10, 11, 15 -> -1.0D;
+                default -> 0.0D;
+            };
+            return gx * x + gz * z;
+        }
+    }
+

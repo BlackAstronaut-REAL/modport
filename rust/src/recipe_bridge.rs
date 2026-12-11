@@ -248,7 +248,8 @@ pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
             }
             let path = entry.path();
             let lower = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !lower.contains("/recipes/") || !(lower.contains("/assets/") || lower.contains("/data/")) {
+            let recipe_directory = lower.contains("/recipes/") || lower.contains("/recipe/");
+            if !recipe_directory || !(lower.contains("/assets/") || lower.contains("/data/")) {
                 continue;
             }
             let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_lowercase();
@@ -268,6 +269,74 @@ mod tests {
             ("ironingot".to_owned(), "IronIngot".to_owned()),
             ("sword".to_owned(), "IronSword".to_owned()),
         ])
+    }
+
+
+    #[test]
+    fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        let legacy = root.join("assets/legacy/recipes/old.json");
+        let modern = root.join("data/modern/recipe/new.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(modern.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "{}").unwrap();
+        std::fs::write(&modern, "{}").unwrap();
+
+        let files = recipe_source_files(&[root]);
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().any(|path| path.ends_with("old.json")));
+        assert!(files.iter().any(|path| path.ends_with("new.json")));
+    }
+
+    #[test]
+    fn resolves_legacy_armor_set_members_by_qualified_field() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path()).unwrap();
+        std::fs::write(temp.path().join("ArmorInit.java"), r#"
+            class ArmorInit {
+                static ArmorSet vampyreonPrimeSet;
+                static ArmorSet spectrosPrimeSet;
+                static {
+                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
+                    spectrosPrimeSet = new ArmorSet("Spectros_prime", ItemSpectrosPrimeArmor.class);
+                }
+            }
+        "#).unwrap();
+        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
+        assert_eq!(
+            java_recipe_item_ref("ArmorInit.vampyreonPrimeSet.helmet", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:vampyreon_prime_helmet"
+        );
+        assert_eq!(
+            java_recipe_item_ref("ArmorInit.spectrosPrimeSet.chestplate", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:spectros_prime_chestplate"
+        );
+    }
+
+    #[test]
+    fn maps_legacy_iteminit_fields_from_item_constructor_registry_names() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path()).unwrap();
+        std::fs::write(temp.path().join("ItemInit.java"), r#"
+            public class ItemInit {
+                public static final Item smolderingGhastTear =
+                    new ItemBasicDescription("smoldering_ghasttear", TabsInit.TAB_SUPERMUTATED, "Use a Water Bucket.");
+                public static Item modulePower;
+                static {
+                    modulePower = new ItemBasicDescription("module_power", TabsInit.TAB_MODULES, "A powered module.");
+                }
+            }
+        "#).unwrap();
+        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
+        assert!(fields["smolderingGhastTear"].contains("smoldering_ghasttear"));
+        assert!(fields["ItemInit.smolderingGhastTear"].contains("smoldering_ghasttear"));
+        assert!(fields["modulePower"].contains("module_power"));
+        assert!(fields["ItemInit.modulePower"].contains("module_power"));
+        assert_eq!(
+            java_recipe_item_ref("ItemInit.smolderingGhastTear", &fields, &BTreeMap::new(), "lostinfinity"),
+            "CUSTOM:smoldering_ghasttear"
+        );
     }
 
     #[test]
@@ -603,7 +672,7 @@ pub fn copy_recipe_resources(
     target_modid: &str,
 ) -> anyhow::Result<Vec<String>> {
     let target_root = workspace_root.join("src/main/resources/data")
-        .join(target_modid).join("recipes");
+        .join(target_modid).join("recipe");
     let mut outputs = Vec::new();
     for source in recipe_source_files(source_roots) {
         let Some(relative) = recipe_relative_path(&source) else { continue };
@@ -676,7 +745,7 @@ mod export_tests {
 
         let outputs = copy_recipe_resources(&[source], &workspace, "converted").unwrap();
         assert_eq!(outputs.len(), 1);
-        let target = workspace.join("src/main/resources/data/converted/recipes/tools/sword.json");
+        let target = workspace.join("src/main/resources/data/converted/recipe/tools/sword.json");
         assert!(target.is_file());
         let copied: Value = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
         assert_eq!(copied["result"]["item"], "minecraft:stone");
@@ -784,7 +853,7 @@ mod workspace_export_tests {
         assert_eq!(descriptor["mod_elements"][0]["registry_name"], "stone_from_dirt");
         assert_eq!(descriptor["mod_elements"][0]["path"], "~/demo/Recipes");
         assert!(workspace_root.join("elements/StoneFromDirtRecipe.mod.json").is_file());
-        assert!(workspace_root.join("src/main/resources/data/converted/recipes/stone_from_dirt.json").is_file());
+        assert!(workspace_root.join("src/main/resources/data/converted/recipe/stone_from_dirt.json").is_file());
     }
 }
 
@@ -795,6 +864,29 @@ pub struct JavaRecipePayload {
     pub payload: Value,
     pub warnings: Vec<String>,
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JavaBrewingRecipePayload {
+    pub name: String,
+    pub input: String,
+    pub ingredient: String,
+    pub result: String,
+}
+
+fn qualified_java_call_arguments(source: &str, receiver: &str, method: &str) -> Vec<String> {
+    use crate::source::java::{extract_balanced, strip_java_comments};
+    let source = strip_java_comments(source);
+    let pattern = crate::regex_cache::cached_regex(&format!(
+        r"\b{}\s*\.\s*{}\s*\(",
+        regex::escape(receiver),
+        regex::escape(method),
+    )).expect("qualified Java recipe call regex");
+    pattern.find_iter(&source).filter_map(|matched| {
+        let open = matched.end().saturating_sub(1);
+        extract_balanced(&source, open, '(', ')').ok().map(|(arguments, _)| arguments)
+    }).collect()
+}
+
 
 fn normalize_java_item_ref(expression: &str) -> String {
     let mut expression = expression.trim().trim_matches('"').trim_matches('\'').to_owned();
@@ -811,7 +903,14 @@ fn normalize_java_item_ref(expression: &str) -> String {
                 tail = next.to_owned();
             }
         }
-        return format!("Items.{}", tail.to_ascii_uppercase().replace('-', "_"));
+        let field = tail.to_ascii_uppercase().replace('-', "_");
+        let mapped = match field.as_str() {
+            "FIELD_151068_BN" => "POTION",
+            "FIELD_185155_BH" => "SPLASH_POTION",
+            "FIELD_185156_BI" => "LINGERING_POTION",
+            _ => field.as_str(),
+        };
+        return format!("Items.{mapped}");
     }
     if let Some(tail) = expression.strip_prefix("Blocks.").or_else(|| expression.strip_prefix("blocks.")) {
         let mut tail = tail.to_owned();
@@ -944,7 +1043,7 @@ pub fn source_field_registered_names(
     java_files.sort();
 
     let mut combined = String::new();
-    for path in java_files {
+    for path in &java_files {
         if let Ok(bytes) = fs::read(path) {
             combined.push_str(&String::from_utf8_lossy(&bytes));
             combined.push('\n');
@@ -992,6 +1091,113 @@ pub fn source_field_registered_names(
             field_map.entry(field.to_owned()).or_default().insert(registry);
         }
     }
+
+    // Legacy item initialization commonly assigns an Item subclass directly
+    // to ItemInit fields and publishes the instances through a shared list.
+    // In those cases the first constructor string is the registry name.
+    let item_constructor_assignment = crate::regex_cache::cached_regex(
+        r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
+    ).expect("static legacy item constructor assignment regex");
+    let class_name_pattern = crate::regex_cache::cached_regex(
+        r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).expect("static Java class name regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = class_name_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned())
+            .or_else(|| path.file_stem().and_then(|value| value.to_str()).map(str::to_owned))
+            .unwrap_or_default();
+        for capture in item_constructor_assignment.captures_iter(&source) {
+            let Some(field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(constructor) = capture.get(0) else { continue };
+            let open = constructor.end().saturating_sub(1);
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else { continue };
+            let Some(raw_registry) = java_string_literals(&arguments).first().cloned() else { continue };
+            let registry = if let Some((namespace, path)) = raw_registry.split_once(':') {
+                if !namespace.eq_ignore_ascii_case(source_modid) { continue; }
+                path
+            } else {
+                raw_registry.as_str()
+            };
+            let registry = snake_name(registry);
+            if !registry.is_empty() {
+                field_map.entry(field.to_owned()).or_default().insert(registry.clone());
+                if !class_name.is_empty() {
+                    field_map.entry(format!("{class_name}.{field}"))
+                        .or_default()
+                        .insert(registry);
+                }
+            }
+        }
+    }
+
+    // Legacy block initialization uses the same direct-constructor pattern,
+    // but block classes do not start with "Item". Resolve these fields too so
+    // use-on-block handlers can bind source BlockInit fields to ModBlocks.
+    let block_constructor_assignment = crate::regex_cache::cached_regex(
+        r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+Block[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
+    ).expect("static legacy block constructor assignment regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = class_name_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned())
+            .or_else(|| path.file_stem().and_then(|value| value.to_str()).map(str::to_owned))
+            .unwrap_or_default();
+        for capture in block_constructor_assignment.captures_iter(&source) {
+            let Some(field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(constructor) = capture.get(0) else { continue };
+            let open = constructor.end().saturating_sub(1);
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else { continue };
+            let Some(raw_registry) = java_string_literals(&arguments).first().cloned() else { continue };
+            let registry = if let Some((namespace, path)) = raw_registry.split_once(':') {
+                if !namespace.eq_ignore_ascii_case(source_modid) { continue; }
+                path
+            } else {
+                raw_registry.as_str()
+            };
+            let registry = snake_name(registry);
+            if !registry.is_empty() {
+                field_map.entry(field.to_owned()).or_default().insert(registry.clone());
+                if !class_name.is_empty() {
+                    field_map.entry(format!("{class_name}.{field}"))
+                        .or_default()
+                        .insert(registry);
+                }
+            }
+        }
+    }
+
+    // Legacy armor sets often register their four concrete items through
+    // registerAll(set.getArmor()) instead of registerItem(field, name).
+    // Recover the qualified ArmorSet field and its constructor name so
+    // expressions such as ArmorInit.vampyreonPrimeSet.helmet resolve uniquely.
+    let armor_set_assignment = crate::regex_cache::cached_regex(
+        r#"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ArmorSet\s*\(\s*"([^"]+)""#
+    ).expect("static legacy ArmorSet assignment regex");
+    for path in &java_files {
+        let Ok(bytes) = fs::read(path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        let class_name = class_name_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned())
+            .or_else(|| path.file_stem().and_then(|value| value.to_str()).map(str::to_owned))
+            .unwrap_or_default();
+        if class_name.is_empty() { continue; }
+        for capture in armor_set_assignment.captures_iter(&source) {
+            let Some(set_field) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(set_name) = capture.get(2).map(|value| value.as_str()) else { continue };
+            let base = snake_name(set_name);
+            if base.is_empty() { continue; }
+            for part in ["helmet", "chestplate", "leggings", "boots"] {
+                field_map.entry(format!("{class_name}.{set_field}.{part}"))
+                    .or_default().insert(format!("{base}_{part}"));
+            }
+        }
+    }
     field_map
 }
 
@@ -1037,6 +1243,18 @@ pub fn java_recipe_item_ref(
     if normalized == "AIR" {
         return "Items.AIR".to_owned();
     }
+    // Prefer a fully-qualified source field when one exists; this matters
+    // for legacy ArmorSet members whose leaf names repeat across every set.
+    if let Some(registries) = field_map.get(&normalized) {
+        for registry in registries {
+            if let Some(element) = registry_to_element.get(&compact_registry(registry)) {
+                return format!("CUSTOM:{element}");
+            }
+        }
+        if let Some(registry) = registries.iter().next() {
+            return format!("CUSTOM:{registry}");
+        }
+    }
     let parts: Vec<&str> = normalized.split('.').collect();
     if let Some(name) = parts.last().copied() {
         if !name.is_empty()
@@ -1068,6 +1286,54 @@ pub fn java_recipe_item_ref(
     }
     let _ = source_modid;
     String::new()
+}
+
+/// Recover old Forge simple BrewingRecipeRegistry.addRecipe calls.
+pub fn java_brewing_recipe_payloads(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+    field_map: &BTreeMap<String, std::collections::BTreeSet<String>>,
+    registry_to_element: &BTreeMap<String, String>,
+) -> Vec<JavaBrewingRecipePayload> {
+    let mut java_files = Vec::new();
+    for root in source_roots {
+        if !root.exists() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("java")) {
+                java_files.push(entry.into_path());
+            }
+        }
+    }
+    java_files.sort();
+    let mut combined = String::new();
+    for path in java_files {
+        if let Ok(bytes) = fs::read(path) {
+            combined.push_str(&String::from_utf8_lossy(&bytes));
+            combined.push('\n');
+        }
+    }
+
+    use crate::source::java::split_top_level;
+    let mut output = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for raw_args in qualified_java_call_arguments(&combined, "BrewingRecipeRegistry", "addRecipe") {
+        let args = split_top_level(&raw_args, ',');
+        if args.len() < 3 { continue; }
+        let input = java_recipe_item_ref(&args[0], field_map, registry_to_element, source_modid);
+        let ingredient = java_recipe_item_ref(&args[1], field_map, registry_to_element, source_modid);
+        let result = java_recipe_item_ref(&args[2], field_map, registry_to_element, source_modid);
+        if input.is_empty() || ingredient.is_empty() || result.is_empty() { continue; }
+        let ingredient_leaf = ingredient.strip_prefix("CUSTOM:")
+            .unwrap_or_else(|| ingredient.split(':').last().unwrap_or(&ingredient));
+        let result_leaf = result.strip_prefix("CUSTOM:")
+            .unwrap_or_else(|| result.split(':').last().unwrap_or(&result));
+        let name = snake_name(&format!("brewing_{ingredient_leaf}_to_{result_leaf}"));
+        if name.is_empty() || !seen.insert(name.clone()) { continue; }
+        output.push(JavaBrewingRecipePayload { name, input, ingredient, result });
+    }
+    output
 }
 
 /// Recover addShapedRecipe/addShapelessRecipe Java helper calls when recipe JSON is absent.
@@ -1104,8 +1370,31 @@ pub fn java_recipe_payloads(
     use crate::source::java::{split_top_level, unquote_java_string};
     let mut output = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for (call_name, raw_args) in java_call_arguments(&combined, &["addShapelessRecipe", "addShapedRecipe"]) {
+    for (call_name, raw_args) in java_call_arguments(&combined, &["addShapelessRecipe", "addShapedRecipe", "addSmelting"]) {
         let args = split_top_level(&raw_args, ',');
+        if call_name == "addSmelting" {
+            if args.len() < 3 { continue; }
+            let input_ref = java_recipe_item_ref(&args[0], field_map, registry_to_element, source_modid);
+            let output_ref = java_recipe_item_ref(&args[1], field_map, registry_to_element, source_modid);
+            if input_ref.is_empty() || output_ref.is_empty() { continue; }
+            let leaf = input_ref.strip_prefix("CUSTOM:").unwrap_or_else(|| input_ref.split(':').last().unwrap_or(&input_ref));
+            let name = snake_name(&format!("smelting_{leaf}"));
+            if name.is_empty() || !seen.insert(name.clone()) { continue; }
+            let experience = args[2].trim().trim_end_matches('F').trim_end_matches('f')
+                .parse::<f64>().unwrap_or(0.0);
+            output.push(JavaRecipePayload {
+                name,
+                payload: json!({
+                    "type":"minecraft:smelting",
+                    "ingredient":{"item":input_ref},
+                    "result":output_ref,
+                    "experience":experience,
+                    "cookingtime":200
+                }),
+                warnings: Vec::new(),
+            });
+            continue;
+        }
         if args.len() < 4 {
             continue;
         }
@@ -1236,6 +1525,56 @@ mod java_recipe_tests {
         assert_eq!(recovered[1].payload["type"], "minecraft:crafting_shaped");
         assert_eq!(recovered[1].payload["pattern"][0], " D ");
         assert_eq!(recovered[1].payload["key"]["D"]["item"], "Items.DIAMOND");
+    }
+
+    #[test]
+    fn recovers_legacy_smelting_calls_and_mcp_potion_aliases() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("CustomRecipes.java"), r#"
+            class CustomRecipes {
+                void register() {
+                    GameRegistry.addSmelting(ItemInit.honeyJar, new ItemStack(ItemInit.amber), 0.7F);
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("honeyJar".to_owned(), std::collections::BTreeSet::from(["honey_jar".to_owned()])),
+            ("amber".to_owned(), std::collections::BTreeSet::from(["amber".to_owned()])),
+        ]);
+        let recovered = java_recipe_payloads(&[temp.path().to_path_buf()], "demo", &fields, &BTreeMap::new());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].name, "smelting_honey_jar");
+        assert_eq!(recovered[0].payload["type"], "minecraft:smelting");
+        assert_eq!(recovered[0].payload["ingredient"]["item"], "CUSTOM:honey_jar");
+        assert_eq!(recovered[0].payload["result"], "CUSTOM:amber");
+        assert_eq!(recovered[0].payload["experience"], 0.7);
+        assert_eq!(normalize_java_item_ref("Items.field_151068_bn"), "Items.POTION");
+    }
+
+    #[test]
+    fn recovers_qualified_legacy_brewing_registry_calls() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path()).unwrap();
+        fs::write(temp.path().join("CustomBrewingRecipes.java"), r#"
+            class CustomBrewingRecipes {
+                void register() {
+                    BrewingRecipeRegistry.addRecipe(
+                        new ItemStack(Items.field_151068_bn),
+                        new ItemStack(ItemInit.explosiveSack),
+                        new ItemStack(ItemInit.firebloodSolution));
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("explosiveSack".to_owned(), std::collections::BTreeSet::from(["explosive_sack".to_owned()])),
+            ("firebloodSolution".to_owned(), std::collections::BTreeSet::from(["fireblood_solution".to_owned()])),
+        ]);
+        let recovered = java_brewing_recipe_payloads(&[temp.path().to_path_buf()], "demo", &fields, &BTreeMap::new());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].input, "Items.POTION");
+        assert_eq!(recovered[0].ingredient, "CUSTOM:explosive_sack");
+        assert_eq!(recovered[0].result, "CUSTOM:fireblood_solution");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
@@ -213,14 +213,43 @@ fn relative_texture_map(textures_root: &Path) -> BTreeMap<String, String> {
     output
 }
 
+/// Where a model texture has to live so the block/item atlas stitches it.
+///
+/// Since the 1.13 flattening the block and item atlases only load textures from
+/// `textures/block/` and `textures/item/`. Legacy 1.7-1.12 mods keep them in
+/// `blocks/` and `items/` (and sometimes in ad-hoc folders such as `3d/`); a
+/// model that points there renders as the missing-texture checkerboard even
+/// though the file was copied. Entity, armor and GUI textures are loaded by
+/// direct path rather than through the atlas, so they are unaffected.
+fn atlas_texture_path(lower_path: &str, default_dir: &str) -> String {
+    for (legacy, modern) in [("blocks/", "block/"), ("items/", "item/")] {
+        if let Some(rest) = lower_path.strip_prefix(legacy) {
+            return format!("{modern}{rest}");
+        }
+    }
+    if lower_path.starts_with("block/") || lower_path.starts_with("item/") {
+        return lower_path.to_owned();
+    }
+    format!("{default_dir}/{lower_path}")
+}
+
+/// `(texture file relative to textures/, destination relative to textures/)`
+type TextureRelocations = BTreeSet<(String, String)>;
+
 fn normalize_texture_resource(
     reference: &str,
     source_modid: &str,
     target_modid: &str,
     texture_map: &BTreeMap<String, String>,
+    default_dir: &str,
+    relocations: &mut TextureRelocations,
 ) -> Option<String> {
     if reference.trim().is_empty() || reference.trim_start().starts_with('#') { return None; }
     let reference = reference.trim().replace('\\', "/");
+    // An unprefixed texture reference means `minecraft:` to the game, but it is
+    // resolved against this mod first because legacy assets often omit the prefix
+    // for their own textures too.
+    let implicit_namespace = !reference.contains(':');
     let (namespace, raw_path) = reference.split_once(':').unwrap_or((target_modid, reference.as_str()));
     if namespace != target_modid && !namespace.eq_ignore_ascii_case(source_modid) {
         return None;
@@ -234,6 +263,19 @@ fn normalize_texture_resource(
     }
     let lower_path = path.to_ascii_lowercase();
     let mut candidates = vec![lower_path.clone()];
+    if !lower_path.contains('/') {
+        match default_dir {
+            "block" => {
+                candidates.push(format!("block/{lower_path}"));
+                candidates.push(format!("blocks/{lower_path}"));
+            }
+            "item" => {
+                candidates.push(format!("item/{lower_path}"));
+                candidates.push(format!("items/{lower_path}"));
+            }
+            _ => {}
+        }
+    }
     if let Some(rest) = lower_path.strip_prefix("items/") {
         candidates.push(format!("item/{rest}"));
     } else if let Some(rest) = lower_path.strip_prefix("item/") {
@@ -248,10 +290,22 @@ fn normalize_texture_resource(
         let key = format!("{}.png", candidate).to_ascii_lowercase();
         if let Some(actual) = texture_map.get(&key) {
             let without_extension = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
-            return Some(format!("{target_modid}:{}", without_extension.to_ascii_lowercase()));
+            let lower_actual = without_extension.to_ascii_lowercase();
+            let atlas_path = atlas_texture_path(&lower_actual, default_dir);
+            if atlas_path != lower_actual || atlas_path != without_extension {
+                relocations.insert((actual.clone(), format!("{atlas_path}.png")));
+            }
+            return Some(format!("{target_modid}:{atlas_path}"));
         }
     }
-    Some(format!("{target_modid}:{}", lower_path))
+    // No such file in this mod. An unprefixed reference into a block/item folder is
+    // a vanilla texture (e.g. `blocks/dirt`); point it at `minecraft:` in the
+    // flattened folder name instead of leaving a dangling mod-namespace reference.
+    let vanilla_like = ["blocks/", "items/", "block/", "item/"].iter().any(|prefix| lower_path.starts_with(prefix));
+    if implicit_namespace && vanilla_like {
+        return Some(format!("minecraft:{}", atlas_texture_path(&lower_path, default_dir)));
+    }
+    Some(format!("{target_modid}:{}", atlas_texture_path(&lower_path, default_dir)))
 }
 
 fn normalize_texture_values(
@@ -259,6 +313,8 @@ fn normalize_texture_values(
     source_modid: &str,
     target_modid: &str,
     texture_map: &BTreeMap<String, String>,
+    default_dir: &str,
+    relocations: &mut TextureRelocations,
 ) -> bool {
     let mut changed = false;
     match value {
@@ -268,7 +324,7 @@ fn normalize_texture_values(
                     if let Value::Object(textures) = child {
                         for texture in textures.values_mut() {
                             if let Some(reference) = texture.as_str() {
-                                if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map) {
+                                if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map, default_dir, relocations) {
                                     if normalized != reference {
                                         *texture = Value::String(normalized);
                                         changed = true;
@@ -280,7 +336,7 @@ fn normalize_texture_values(
                 } else if (key.eq_ignore_ascii_case("texture") || key.eq_ignore_ascii_case("particle"))
                     && child.is_string() {
                     if let Some(reference) = child.as_str() {
-                        if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map) {
+                        if let Some(normalized) = normalize_texture_resource(reference, source_modid, target_modid, texture_map, default_dir, relocations) {
                             if normalized != reference {
                                 *child = Value::String(normalized);
                                 changed = true;
@@ -288,11 +344,69 @@ fn normalize_texture_values(
                         }
                     }
                 }
-                changed |= normalize_texture_values(child, source_modid, target_modid, texture_map);
+                changed |= normalize_texture_values(child, source_modid, target_modid, texture_map, default_dir, relocations);
             }
         }
         Value::Array(values) => {
-            for child in values { changed |= normalize_texture_values(child, source_modid, target_modid, texture_map); }
+            for child in values { changed |= normalize_texture_values(child, source_modid, target_modid, texture_map, default_dir, relocations); }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// Legacy Forge item models may select variants using mod-registered item
+/// properties (for example `lostinfinity:mode`). Those client predicates are
+/// not registered by the converted mod. The corresponding generated runtime
+/// stores the state in the vanilla CustomModelData component, so translate
+/// source-mod predicate keys to the supported 1.21.1 item-model property.
+fn normalize_legacy_item_model_predicates(
+    value: &mut Value,
+    source_modid: &str,
+    target_modid: &str,
+) -> bool {
+    let source_modid = source_modid.trim();
+    let target_modid = target_modid.trim();
+    if source_modid.is_empty() && target_modid.is_empty() {
+        return false;
+    }
+
+    let mut changed = false;
+    match value {
+        Value::Object(values) => {
+            if let Some(Value::Array(overrides)) = values.get_mut("overrides") {
+                for entry in overrides {
+                    let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
+                        continue;
+                    };
+                    if predicate.contains_key("custom_model_data") {
+                        continue;
+                    }
+                    let custom_properties = predicate.keys().filter(|key| {
+                        let Some((namespace, _)) = key.split_once(':') else { return false; };
+                        namespace.eq_ignore_ascii_case(source_modid)
+                            || namespace.eq_ignore_ascii_case(target_modid)
+                    }).cloned().collect::<Vec<_>>();
+                    // A single legacy property maps cleanly to the one scalar
+                    // CustomModelData value supported by the 1.21.1 model predicate.
+                    if predicate.len() == 1 && custom_properties.len() == 1 {
+                        if let [legacy_property] = custom_properties.as_slice() {
+                        if let Some(threshold) = predicate.remove(legacy_property) {
+                            predicate.insert("custom_model_data".to_owned(), threshold);
+                            changed = true;
+                        }
+                        }
+                    }
+                }
+            }
+            for child in values.values_mut() {
+                changed |= normalize_legacy_item_model_predicates(child, source_modid, target_modid);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                changed |= normalize_legacy_item_model_predicates(child, source_modid, target_modid);
+            }
         }
         _ => {}
     }
@@ -311,7 +425,7 @@ pub fn normalize_model_texture_references(
     let model_root = namespace_root.join("models");
     let textures_root = namespace_root.join("textures");
     let texture_map = relative_texture_map(&textures_root);
-    if !model_root.is_dir() || texture_map.is_empty() { return Ok(0); }
+    if !model_root.is_dir() { return Ok(0); }
 
     let mut files = Vec::new();
     for entry in WalkDir::new(&model_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
@@ -341,12 +455,40 @@ pub fn normalize_model_texture_references(
         }
     }
 
+    let block_models = model_root.join("block");
+    let mut relocations = TextureRelocations::new();
     let mut rewritten = 0usize;
     for path in files {
         let Some(mut value) = read_json(&path) else { continue };
-        if normalize_texture_values(&mut value, source_modid, target_modid, &texture_map) {
+        // Textures outside block/ and item/ follow the kind of model that uses them.
+        let default_dir = if path.starts_with(&block_models) { "block" } else { "item" };
+        let mut changed = normalize_texture_values(
+            &mut value, source_modid, target_modid, &texture_map, default_dir, &mut relocations
+        );
+        if path.starts_with(model_root.join("item")) {
+            changed |= normalize_legacy_item_model_predicates(&mut value, source_modid, target_modid);
+        }
+        if changed {
             write_json(&path, &value)?;
             rewritten += 1;
+        }
+    }
+
+    // Copy (not move) textures into the atlas folders: entities, GUIs or code may
+    // still load the legacy location directly.
+    for (actual_relative, atlas_relative) in &relocations {
+        let source = textures_root.join(actual_relative);
+        let destination = textures_root.join(atlas_relative);
+        if source == destination { continue; }
+        if source.is_file() && !destination.exists() {
+            if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+            fs::copy(&source, &destination)
+                .with_context(|| format!("Relocating texture {} into atlas folder {}", source.display(), destination.display()))?;
+        }
+        let source_meta = PathBuf::from(format!("{}.mcmeta", source.to_string_lossy()));
+        let destination_meta = PathBuf::from(format!("{}.mcmeta", destination.to_string_lossy()));
+        if source_meta.is_file() && !destination_meta.exists() {
+            fs::copy(&source_meta, &destination_meta)?;
         }
     }
     Ok(rewritten)
@@ -368,12 +510,32 @@ fn rewrite_sound_json(value: Value, source_modid: &str, target_modid: &str) -> V
                     output = format!("{namespace}:sounds/{}", &path[7..].to_lowercase());
                 }
             }
+            // 1.13+ resource locations are lowercase-only; sound names are ids, not prose.
+            if !output.chars().any(char::is_whitespace) { output = output.to_lowercase(); }
             Value::String(output)
         }
         Value::Array(values) => Value::Array(values.into_iter().map(|v| rewrite_sound_json(v, source_modid, target_modid)).collect()),
-        Value::Object(values) => Value::Object(values.into_iter().map(|(k, v)| (k, rewrite_sound_json(v, source_modid, target_modid))).collect()),
+        Value::Object(values) => Value::Object(values.into_iter().map(|(k, v)| (k.to_lowercase(), rewrite_sound_json(v, source_modid, target_modid))).collect()),
         other => other,
     }
+}
+
+/// 1.7.10 `sounds.json` entries name files without a namespace; 1.21 reads those as `minecraft:`.
+fn namespace_bare_sounds(mut value: Value, target_modid: &str) -> Value {
+    let ns = target_modid.trim().to_lowercase();
+    let fix = |v: &mut Value| match v {
+        Value::String(t) if !t.contains(':') => *t = format!("{ns}:{t}"),
+        Value::Object(o) => {
+            if let Some(Value::String(t)) = o.get_mut("name") { if !t.contains(':') { *t = format!("{ns}:{t}"); } }
+        }
+        _ => {}
+    };
+    if let Value::Object(events) = &mut value {
+        for event in events.values_mut() {
+            if let Some(Value::Array(list)) = event.get_mut("sounds") { list.iter_mut().for_each(fix); }
+        }
+    }
+    value
 }
 
 fn migrate_legacy_recipe_result(value: Value) -> Value {
@@ -487,6 +649,7 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
                 }
                 if *is_sounds_json && payload.is_object() {
                     payload = rewrite_sound_json(payload, source_modid, target_modid);
+                    payload = namespace_bare_sounds(payload, target_modid);
                 }
                 write_json(destination, &payload)?;
                 return Ok(1);
@@ -506,6 +669,52 @@ fn run_resource_job(job: &ResourceJob, source_modid: &str, target_modid: &str) -
         }
         ResourceJobKind::Plain => Ok(copy_if_missing(source, destination)? as usize),
     }
+}
+
+/// Relocates legacy structure template NBT and CSV resources into modern
+/// datapack paths. NBT contents are copied byte-for-byte so the original block
+/// and block-entity identifiers remain intact; original asset copies remain
+/// available to legacy readers. The CSV layout is kept separately.
+fn migrate_legacy_structure_resources(
+    source_root: &Path,
+    output_resources: &Path,
+    source_modid: &str,
+    target_modid: &str,
+) -> Result<usize> {
+    if source_modid.trim().is_empty() || target_modid.trim().is_empty() {
+        return Ok(0);
+    }
+    let mut copied = 0usize;
+    for entry in WalkDir::new(source_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !entry.file_type().is_file() { continue; }
+        let source = entry.path();
+        let parts = relative_components(source);
+        let Some(assets_index) = parts.iter().position(|part| part.eq_ignore_ascii_case("assets")) else {
+            continue;
+        };
+        if assets_index + 2 >= parts.len()
+            || !parts[assets_index + 1].eq_ignore_ascii_case(source_modid)
+            || !parts[assets_index + 2].eq_ignore_ascii_case("structures")
+            || assets_index + 3 >= parts.len() {
+            continue;
+        }
+        let suffix = &parts[assets_index + 3..];
+        let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("");
+        let destination_relative = if extension.eq_ignore_ascii_case("nbt") {
+            let mut relative = PathBuf::from("data").join(target_modid).join("structures");
+            for part in suffix { relative.push(part); }
+            relative
+        } else if extension.eq_ignore_ascii_case("csv") {
+            let mut relative = PathBuf::from("data").join(target_modid).join("legacy_grid");
+            for part in suffix { relative.push(part); }
+            relative
+        } else {
+            continue;
+        };
+        let destination = output_resources.join(destination_relative);
+        copied += copy_if_missing(source, &destination)? as usize;
+    }
+    Ok(copied)
 }
 
 pub fn copy_source_resources(
@@ -613,6 +822,9 @@ pub fn copy_source_resources(
     let mut copied = 0usize;
     for (_, outcome) in outcomes {
         copied += outcome?;
+    }
+    for source_root in [source_root] {
+        copied += migrate_legacy_structure_resources(source_root, output_resources, source_modid, target_modid)?;
     }
     Ok(copied)
 }
@@ -781,9 +993,183 @@ mod tests {
 
         assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 1);
         let rewritten: Value = serde_json::from_slice(&fs::read(model).unwrap()).unwrap();
-        assert_eq!(rewritten["textures"]["layer0"], "newmod:items/rubysword");
+        assert_eq!(rewritten["textures"]["layer0"], "newmod:item/rubysword");
+        assert!(resources.join("assets/newmod/textures/item/rubysword.png").is_file(),
+            "legacy items/ texture must be copied into the item atlas folder");
         assert_eq!(rewritten["textures"]["particle"], "minecraft:item/diamond");
         assert!(resources.join("assets/newmod/textures/items/rubysword.png").is_file());
+    }
+
+    #[test]
+    fn converts_legacy_namespaced_item_predicates_to_custom_model_data() {
+        let mut model = json!({
+            "overrides": [
+                {
+                    "predicate": {"lostinfinity:mode": 1.0},
+                    "model": "lostinfinity:item/bladesofduality_flipped"
+                },
+                {
+                    "predicate": {"lostinfinity:characters": 0.33},
+                    "model": "lostinfinity:item/sword_of_selection_io"
+                },
+                {
+                    "predicate": {"lostinfinity:empty": 1.0},
+                    "model": "lostinfinity:item/infinity_trident_empty"
+                },
+                {
+                    "predicate": {"minecraft:pulling": 1.0},
+                    "model": "minecraft:item/bow_pulling_0"
+                },
+                {
+                    "predicate": {"lostinfinity:mode": 1.0, "minecraft:pulling": 1.0},
+                    "model": "lostinfinity:item/ambiguous"
+                }
+            ]
+        });
+        assert!(normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"));
+        let overrides = model["overrides"].as_array().unwrap();
+        assert_eq!(overrides[0]["predicate"]["custom_model_data"], 1.0);
+        assert!(overrides[0]["predicate"].get("lostinfinity:mode").is_none());
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], 0.33);
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], 1.0);
+        assert_eq!(overrides[3]["predicate"]["minecraft:pulling"], 1.0);
+        assert!(overrides[3]["predicate"].get("custom_model_data").is_none());
+        assert_eq!(overrides[4]["predicate"]["lostinfinity:mode"], 1.0);
+        assert_eq!(overrides[4]["predicate"]["minecraft:pulling"], 1.0);
+
+        assert!(!normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"),
+            "normalizing the converted model a second time must be a no-op");
+    }
+
+    #[test]
+    fn relocates_legacy_block_item_and_adhoc_textures_into_atlas_folders() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures");
+        for (path, body) in [
+            ("blocks/acid_lantern.png", "block"),
+            ("blocks/acid_lantern.png.mcmeta", "{\"animation\":{}}"),
+            ("items/abyssal_curse.png", "item"),
+            ("3d/sword_of_insanity.png", "sword"),
+            ("entity/deviant/skin.png", "entity"),
+        ] {
+            let file = textures.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, body).unwrap();
+        }
+        let write_model = |relative: &str, value: Value| {
+            let model = resources.join("assets/newmod/models").join(relative);
+            fs::create_dir_all(model.parent().unwrap()).unwrap();
+            fs::write(&model, serde_json::to_vec(&value).unwrap()).unwrap();
+            model
+        };
+        let block = write_model("block/acid_lantern.json", json!({
+            "parent":"block/cube_all","textures":{"all":"newmod:blocks/acid_lantern"}}));
+        let item = write_model("item/abyssal_curse.json", json!({
+            "parent":"item/generated","textures":{"layer0":"newmod:items/abyssal_curse"}}));
+        let adhoc = write_model("item/sword_of_insanity.json", json!({
+            "parent":"item/handheld","textures":{"layer0":"newmod:3d/sword_of_insanity"}}));
+        let already_modern = write_model("block/fine.json", json!({
+            "parent":"block/cube_all","textures":{"all":"newmod:block/fine","particle":"minecraft:block/stone"}}));
+        fs::create_dir_all(textures.join("block")).unwrap();
+        fs::write(textures.join("block/fine.png"), b"fine").unwrap();
+
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 3);
+        let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+        assert_eq!(read(&block)["textures"]["all"], "newmod:block/acid_lantern");
+        assert_eq!(read(&item)["textures"]["layer0"], "newmod:item/abyssal_curse");
+        assert_eq!(read(&adhoc)["textures"]["layer0"], "newmod:item/3d/sword_of_insanity");
+        assert_eq!(read(&already_modern)["textures"]["all"], "newmod:block/fine");
+        assert_eq!(read(&already_modern)["textures"]["particle"], "minecraft:block/stone");
+
+        // Files exist where the atlas looks, animation sidecars travel with them,
+        // and the legacy copies stay for code that loads them by direct path.
+        assert!(textures.join("block/acid_lantern.png").is_file());
+        assert!(textures.join("block/acid_lantern.png.mcmeta").is_file());
+        assert!(textures.join("item/abyssal_curse.png").is_file());
+        assert!(textures.join("item/3d/sword_of_insanity.png").is_file());
+        assert!(textures.join("blocks/acid_lantern.png").is_file());
+        assert!(textures.join("entity/deviant/skin.png").is_file());
+
+        // Idempotent: a second pass (the porter runs one after native model generation) is a no-op.
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 0);
+    }
+
+    #[test]
+    fn unprefixed_vanilla_texture_references_resolve_to_minecraft_namespace() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures/blocks");
+        fs::create_dir_all(&textures).unwrap();
+        fs::write(textures.join("own_ore.png"), b"ore").unwrap();
+        let model = resources.join("assets/newmod/models/block/mixed.json");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, serde_json::to_vec(&json!({
+            "parent":"block/cube",
+            "textures":{"down":"blocks/dirt","up":"blocks/own_ore","north":"newmod:blocks/own_ore"}
+        })).unwrap()).unwrap();
+        normalize_model_texture_references(resources, "oldmod", "newmod").unwrap();
+        let rewritten: Value = serde_json::from_slice(&fs::read(model).unwrap()).unwrap();
+        assert_eq!(rewritten["textures"]["down"], "minecraft:block/dirt");
+        assert_eq!(rewritten["textures"]["up"], "newmod:block/own_ore");
+        assert_eq!(rewritten["textures"]["north"], "newmod:block/own_ore");
+    }
+
+
+    #[test]
+    fn resolves_bare_legacy_block_texture_stems_from_plural_texture_folder() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let textures = resources.join("assets/newmod/textures/Blocks");
+        fs::create_dir_all(&textures).unwrap();
+        for name in ["EmberLeaf", "EmberVine"] {
+            fs::write(textures.join(format!("{name}.PNG")), b"plant texture").unwrap();
+        }
+
+        let block_models = resources.join("assets/newmod/models/block");
+        fs::create_dir_all(&block_models).unwrap();
+        for name in ["emberleaf", "embervine"] {
+            fs::write(
+                block_models.join(format!("{name}.json")),
+                serde_json::to_vec(&json!({
+                    "parent": "minecraft:block/cross",
+                    "textures": { "cross": name }
+                })).unwrap(),
+            ).unwrap();
+        }
+
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 2);
+        for name in ["emberleaf", "embervine"] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                block_models.join(format!("{name}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["cross"], format!("newmod:block/{name}"));
+            assert!(resources.join(format!("assets/newmod/textures/block/{name}.png")).is_file());
+        }
+        assert!(resources.join("assets/newmod/textures/Blocks/EmberLeaf.PNG").is_file());
+        assert!(resources.join("assets/newmod/textures/Blocks/EmberVine.PNG").is_file());
+    }
+
+    #[test]
+    fn migrates_legacy_nbt_and_csv_structure_resources_into_datapack_paths() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("out");
+        let structures = source.join("src/main/resources/assets/oldmod/structures");
+        fs::create_dir_all(structures.join("rooms")).unwrap();
+        fs::create_dir_all(structures.join("predefined")).unwrap();
+        let original_nbt = b"legacy-structure-template-bytes";
+        fs::write(structures.join("rooms/entry.nbt"), original_nbt).unwrap();
+        fs::write(structures.join("predefined/layout.csv"), "0entry:0:0\n").unwrap();
+
+        let copied = copy_source_resources(&source, &output, Some("oldmod"), Some("ported")).unwrap();
+        assert!(copied >= 4, "expected both original and migrated structure resources to be counted");
+        let migrated_bytes = fs::read(output.join("data/ported/structures/rooms/entry.nbt")).unwrap();
+        assert_eq!(migrated_bytes, original_nbt, "structure NBT must be copied byte-for-byte");
+        assert_eq!(fs::read_to_string(output.join("data/ported/legacy_grid/predefined/layout.csv")).unwrap(),
+            "0entry:0:0\n");
+        // Original assets are still preserved for any code that expects them.
+        assert!(output.join("assets/ported/structures/rooms/entry.nbt").is_file());
     }
 
 }

@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::bytecode::classfile::{ClassFile, ConstantPoolEntry, ConstantValue};
 use crate::bytecode::{decode_instructions, parse_method_descriptor, Instruction, JvmType};
@@ -76,6 +76,185 @@ struct ConstructorResult {
     scalar_fields: HashMap<String, f64>,
     warnings: Vec<String>,
     cube_count: usize,
+}
+
+fn legacy_model_parent_class_path(path: &Path, parent_internal_name: &str) -> Option<PathBuf> {
+    let lower = parent_internal_name.to_ascii_lowercase();
+    if lower.starts_with("java/")
+        || lower.starts_with("javax/")
+        || lower.starts_with("net/minecraft/")
+        || lower.starts_with("net/minecraftforge/")
+        || lower.starts_with("com/mojang/")
+    {
+        return None;
+    }
+    let parent_simple = parent_internal_name.rsplit('/').next()?;
+    let parent_file = format!("{parent_simple}.class");
+    let relative_path = PathBuf::from(format!("{parent_internal_name}.class"));
+    let current = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut candidates = Vec::new();
+    if let Some(directory) = path.parent() {
+        candidates.push(directory.join(&parent_file));
+        for ancestor in directory.ancestors() {
+            candidates.push(ancestor.join(&relative_path));
+        }
+    }
+    candidates.dedup();
+    candidates.into_iter().find(|candidate| {
+        candidate.is_file()
+            && candidate.canonicalize().unwrap_or_else(|_| candidate.to_path_buf()) != current
+    })
+}
+
+fn legacy_model_hierarchy_supported(
+    path: &Path,
+    class: &ClassFile,
+    visited: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(identity) {
+        return false;
+    }
+    let has_renderer_fields = class.fields.iter().any(|field| {
+        field.descriptor.ends_with("ModelRenderer;")
+            || field.descriptor.contains("ModelRenderer")
+    });
+    let super_name = class.super_name().unwrap_or_default();
+    if has_renderer_fields
+        || super_name.ends_with("ModelBase")
+        || super_name.ends_with("ModelBiped")
+        || super_name.ends_with("ModelPlayer")
+    {
+        return true;
+    }
+    let Some(parent_path) = legacy_model_parent_class_path(path, super_name) else {
+        return false;
+    };
+    let Ok(parent_bytes) = fs::read(&parent_path) else { return false; };
+    let Ok(parent_class) = ClassFile::parse(&parent_bytes) else { return false; };
+    legacy_model_hierarchy_supported(&parent_path, &parent_class, visited, depth + 1)
+}
+
+fn legacy_model_hierarchy_has_biped_base(
+    path: &Path,
+    class: &ClassFile,
+    visited: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> bool {
+    if depth > 16 { return false; }
+    let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(identity) { return false; }
+    let parent = class.super_name().unwrap_or_default();
+    if parent.ends_with("ModelBiped") || parent.ends_with("ModelPlayer") {
+        return true;
+    }
+    let Some(parent_path) = legacy_model_parent_class_path(path, parent) else { return false; };
+    let Ok(bytes) = fs::read(&parent_path) else { return false; };
+    let Ok(parent_class) = ClassFile::parse(&bytes) else { return false; };
+    legacy_model_hierarchy_has_biped_base(&parent_path, &parent_class, visited, depth + 1)
+}
+
+fn vanilla_biped_constructor_seed() -> ConstructorResult {
+    // ModelBiped's superclass constructor creates these renderer parts and their
+    // default cubes before a custom armor constructor adds its own geometry.
+    // Reuse the source parser's canonical definitions to avoid drifting pivots,
+    // UVs, mirroring, or inflation between source and compiled-class parsing.
+    let parts: Vec<LegacyPart> = crate::source::legacy_model::vanilla_biped_base_parts_for_bytecode()
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| LegacyPart {
+            name: part.variable,
+            texture_u: part.cubes.first().map(|cube| cube.uv_x).unwrap_or(0),
+            texture_v: part.cubes.first().map(|cube| cube.uv_y).unwrap_or(0),
+            offset: part.offset,
+            rotation: part.rotation,
+            mirror: part.cubes.iter().any(|cube| cube.mirror),
+            texture_prefix: String::new(),
+            cubes: part.cubes,
+            parent: part.parent,
+            source_index: index,
+        })
+        .collect();
+    let cube_count = parts.iter().map(|part| part.cubes.len()).sum();
+    ConstructorResult {
+        parts,
+        texture_width: 64,
+        texture_height: 32,
+        scalar_fields: HashMap::new(),
+        warnings: Vec::new(),
+        cube_count,
+    }
+}
+
+/// ModelBiped renderer fields by canonical part name: MCP name, 1.8.9–1.12.2 SRG
+/// name, and 1.7.10 SRG name. (`field_178723_h` is bipedRightArm and
+/// `field_178721_j` bipedRightLeg; the left-hand fields are `_i` / `_k`.)
+const BIPED_FIELD_ALIASES: &[(&str, &[&str])] = &[
+    ("head", &["bipedHead", "field_78116_c"]),
+    ("hat", &["bipedHeadwear", "field_178720_f", "field_78114_d"]),
+    ("body", &["bipedBody", "field_78115_e"]),
+    ("right_arm", &["bipedRightArm", "field_178723_h", "field_78112_f"]),
+    ("left_arm", &["bipedLeftArm", "field_178724_i", "field_78113_g"]),
+    ("right_leg", &["bipedRightLeg", "field_178721_j", "field_78123_h"]),
+    ("left_leg", &["bipedLeftLeg", "field_178722_k", "field_78124_i"]),
+];
+
+fn canonical_biped_part_name(field: &str) -> &str {
+    BIPED_FIELD_ALIASES.iter()
+        .find(|(canonical, fields)| *canonical == field || fields.contains(&field))
+        .map(|(canonical, _)| *canonical)
+        .unwrap_or(field)
+}
+
+/// Resolve a `this.<field>` renderer reference. Inherited biped parts may be
+/// stored under a different alias than the subclass bytecode uses (a parent
+/// parsed as `head` while the armor class reads `field_78116_c`).
+fn lookup_field_object(field_objects: &HashMap<String, usize>, name: &str) -> Option<usize> {
+    if let Some(index) = field_objects.get(name) { return Some(*index); }
+    let canonical = canonical_biped_part_name(name);
+    let (_, fields) = BIPED_FIELD_ALIASES.iter().find(|(c, _)| *c == canonical)?;
+    std::iter::once(canonical).chain(fields.iter().copied())
+        .find_map(|alias| field_objects.get(alias).copied())
+}
+
+fn inherited_constructor_seed(model: &ParsedModel) -> ConstructorResult {
+    // Seed with the parent's original JVM field names (`Part::variable`), not the
+    // canonical display names, so the subclass's getfield/putfield references and
+    // `cubeList.add(new ModelBox(...))` calls resolve to the inherited renderers.
+    let legacy_name = |part: &Part| -> String {
+        if part.variable.is_empty() { part.name.clone() } else { part.variable.clone() }
+    };
+    let by_display: HashMap<&str, String> = model.parts.iter()
+        .map(|part| (part.name.as_str(), legacy_name(part))).collect();
+    let parts: Vec<LegacyPart> = model.parts.iter().enumerate().map(|(index, part)| {
+        LegacyPart {
+            name: legacy_name(part),
+            texture_u: part.cubes.first().map(|cube| cube.uv_x).unwrap_or(0),
+            texture_v: part.cubes.first().map(|cube| cube.uv_y).unwrap_or(0),
+            offset: part.offset,
+            rotation: part.rotation,
+            mirror: part.cubes.iter().any(|cube| cube.mirror),
+            texture_prefix: String::new(),
+            cubes: part.cubes.clone(),
+            parent: part.parent.as_ref().map(|parent| {
+                by_display.get(parent.as_str()).cloned().unwrap_or_else(|| parent.clone())
+            }),
+            source_index: index,
+        }
+    }).collect();
+    let cube_count = parts.iter().map(|part| part.cubes.len()).sum();
+    ConstructorResult {
+        parts,
+        texture_width: model.texture_width,
+        texture_height: model.texture_height,
+        scalar_fields: model.scalar_fields.iter().map(|(name, value)| (name.clone(), *value)).collect(),
+        warnings: model.warnings.clone(),
+        cube_count,
+    }
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -188,8 +367,9 @@ fn run_constructor(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
     supplied_args: &[serde_json::Value],
+    seed: Option<&ConstructorResult>,
 ) -> Result<ConstructorResult> {
-    let code = method.code.as_ref().context("Constructor has no Code attribute")?;
+    let code = method.code.as_ref().context("Model initializer has no Code attribute")?;
     let instructions = decode_instructions(&code.code)?;
     let descriptor = parse_method_descriptor(&method.descriptor)?;
     let mut locals = HashMap::<usize, Value>::new();
@@ -222,14 +402,15 @@ fn run_constructor(
     }
 
     let mut stack = Vec::<Value>::new();
-    let mut parts = Vec::<LegacyPart>::new();
-    let mut field_objects = HashMap::<String, usize>::new();
+    let mut parts = seed.map(|state| state.parts.clone()).unwrap_or_default();
+    let mut field_objects: HashMap<String, usize> = parts.iter().enumerate()
+        .map(|(index, part)| (part.name.clone(), index)).collect();
     let mut cube_objects = Vec::<CubeData>::new();
     let mut texture_offsets = HashMap::<String, (i32, i32)>::new();
-    let mut texture_width = 64u32;
-    let mut texture_height = 32u32;
-    let mut scalar_fields = HashMap::<String, f64>::new();
-    let mut warnings = Vec::<String>::new();
+    let mut texture_width = seed.map(|state| state.texture_width).unwrap_or(64);
+    let mut texture_height = seed.map(|state| state.texture_height).unwrap_or(32);
+    let mut scalar_fields = seed.map(|state| state.scalar_fields.clone()).unwrap_or_default();
+    let mut warnings = seed.map(|state| state.warnings.clone()).unwrap_or_default();
 
     for instruction in &instructions {
         let op = instruction.opcode;
@@ -335,8 +516,8 @@ fn run_constructor(
                                     stack.push(Value::Opaque(name));
                                 }
                             }
-                            Value::This if field_objects.contains_key(&name) => {
-                                if let Some(index) = field_objects.get(&name).copied() {
+                            Value::This if lookup_field_object(&field_objects, &name).is_some() => {
+                                if let Some(index) = lookup_field_object(&field_objects, &name) {
                                     stack.push(Value::Object(index));
                                 } else {
                                     stack.push(Value::Opaque(name));
@@ -558,14 +739,22 @@ fn run_constructor(
                 }
 
                 if name == "add" && (owner_name.contains("List") || owner_name.contains("Collection")) {
-                    if let (Some(Value::CubeList(owner)),Some(Value::Cube(cube)))=(Some(receiver),args.first()) {
+                    let mut added = false;
+                    if let (Value::CubeList(owner),Some(Value::Cube(cube)))=(receiver,args.first()) {
                         if let (Some(part),Some(cube))=(parts.get_mut(owner),cube_objects.get(*cube)) {
                             let name=format!("{}_cube_{}",part.name,part.cubes.len()+1);
                             part.cubes.push(Cube {
                                 x:cube.x,y:cube.y,z:cube.z,dx:cube.dx,dy:cube.dy,dz:cube.dz,
                                 uv_x:cube.texture_u,uv_y:cube.texture_v,mirror:cube.mirror,inflate:cube.inflate,name,
                             });
+                            added = true;
                         }
+                    }
+                    // List.add / Collection.add return boolean. Preserve that
+                    // JVM stack value so a following POP cannot consume an
+                    // unrelated renderer/constructor reference.
+                    if desc.ends_with(")Z") {
+                        stack.push(Value::Boolean(added));
                     }
                     continue;
                 }
@@ -593,63 +782,177 @@ fn run_constructor(
 
     // Apply CubeList.add(ModelBox) objects after bytecode interpreted their constructors.
     // Any direct list-add above attached them at that exact call position.
-    let mut ordered = parts;
+    let mut ordered = Vec::<LegacyPart>::new();
+    let mut part_indices = HashMap::<String, usize>::new();
+    for mut part in parts {
+        if let Some(index) = part_indices.get(&part.name).copied() {
+            let existing = &mut ordered[index];
+            for cube in part.cubes.drain(..) {
+                let duplicate = existing.cubes.iter().any(|known| {
+                    known.name == cube.name
+                        && known.x == cube.x && known.y == cube.y && known.z == cube.z
+                        && known.dx == cube.dx && known.dy == cube.dy && known.dz == cube.dz
+                        && known.uv_x == cube.uv_x && known.uv_y == cube.uv_y
+                });
+                if !duplicate { existing.cubes.push(cube); }
+            }
+            if existing.parent.is_none() { existing.parent = part.parent; }
+            if existing.offset == [0.0; 3] { existing.offset = part.offset; }
+            if existing.rotation == [0.0; 3] { existing.rotation = part.rotation; }
+            existing.mirror |= part.mirror;
+        } else {
+            let index = ordered.len();
+            part_indices.insert(part.name.clone(), index);
+            ordered.push(part);
+        }
+    }
+    ordered.retain(|part| !part.cubes.is_empty() || part.parent.is_some());
     for (index, part) in ordered.iter_mut().enumerate() { part.source_index=index; }
-    let mut seen = HashSet::new();
-    ordered.retain(|part| {
-        if !seen.insert(part.name.clone()) { return false; }
-        !part.cubes.is_empty() || part.parent.is_some()
-    });
     let cube_count = ordered.iter().map(|part|part.cubes.len()).sum();
     Ok(ConstructorResult {
         parts: ordered, texture_width, texture_height, scalar_fields, warnings, cube_count,
     })
 }
 
+fn method_initializes_model_geometry(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> bool {
+    if method.name == "<init>" || method.access_flags & 0x0008 != 0 {
+        return false;
+    }
+    let Ok(descriptor) = parse_method_descriptor(&method.descriptor) else { return false; };
+    if !descriptor.parameters.is_empty() || !method.descriptor.ends_with(")V") {
+        return false;
+    }
+    let Some(code) = method.code.as_ref() else { return false; };
+    let Ok(instructions) = decode_instructions(&code.code) else { return false; };
+    instructions.iter().any(|instruction| match instruction.opcode {
+        0xbb => {
+            let index = u16_at(&instruction.operands, 0).unwrap_or(0);
+            constant_class_name(class, index).is_some_and(|name| {
+                name.ends_with("ModelRenderer") || name.ends_with("ModelBox")
+            })
+        }
+        0xb6..=0xb9 => {
+            let index = u16_at(&instruction.operands, 0).unwrap_or(0);
+            class.member_reference(index).is_some_and(|(owner, name, _)| {
+                (owner.ends_with("ModelRenderer") || owner.ends_with("ModelBox"))
+                    && matches!(name.as_str(),
+                        "addBox" | "func_78789_a" | "func_78790_a" | "func_78786_a"
+                        | "addChild" | "func_78792_a" | "setTextureOffset" | "func_78784_a"
+                        | "func_78085_a" | "setRotationPoint" | "func_78793_a")
+            })
+        }
+        _ => false,
+    })
+}
+
 /// Reconstruct the legacy ModelBase / ModelRenderer geometry directly from JVM
 /// bytes. This replaces the old javap subprocess for 1.7.10–1.12.2 class files.
 pub fn parse_legacy_class_file(path: &Path, constructor_args: &[serde_json::Value]) -> Result<ParsedModel> {
+    parse_legacy_class_file_inner(path, constructor_args, &mut BTreeSet::new())
+}
+
+fn parse_legacy_class_file_inner(
+    path: &Path,
+    constructor_args: &[serde_json::Value],
+    visited: &mut BTreeSet<PathBuf>,
+) -> Result<ParsedModel> {
+    let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(identity) {
+        bail!("Cyclic compiled model inheritance encountered at {}.", path.display());
+    }
     let bytes=fs::read(path).with_context(||format!("Reading compiled model {}",path.display()))?;
     let class=ClassFile::parse(&bytes)?;
     let class_name=class.this_name().map(|v|v.rsplit('/').next().unwrap_or(v).to_owned())
         .unwrap_or_else(||path.file_stem().and_then(|v|v.to_str()).unwrap_or("LegacyModel").to_owned());
     let super_name=class.super_name().unwrap_or_default();
-    let has_renderer_fields=class.fields.iter().any(|field| field.descriptor.ends_with("ModelRenderer;") || field.descriptor.contains("ModelRenderer"));
-    if !(super_name.ends_with("ModelBase") || super_name.ends_with("ModelBiped") || has_renderer_fields) {
+    let mut hierarchy_visited = BTreeSet::new();
+    if !legacy_model_hierarchy_supported(path, &class, &mut hierarchy_visited, 0) {
         bail!("{} does not look like a legacy ModelBase/ModelRenderer model.",path.display());
+    }
+
+    // Shared armor base classes often own the common ModelRenderer bones and
+    // cubes. Parse that parent first and seed the child interpreter with its
+    // geometry so inherited fields and their attachments remain resolvable.
+    let inherited_model = legacy_model_parent_class_path(path, super_name)
+        .and_then(|parent_path| parse_legacy_class_file_inner(&parent_path, &[], visited).ok());
+    let mut inherited_seed = inherited_model.as_ref().map(inherited_constructor_seed);
+    if inherited_seed.is_none() {
+        let mut biped_visited = BTreeSet::new();
+        if legacy_model_hierarchy_has_biped_base(path, &class, &mut biped_visited, 0) {
+            inherited_seed = Some(vanilla_biped_constructor_seed());
+        }
     }
 
     let constructors:Vec<_>=class.methods.iter().filter(|method|method.name=="<init>").collect();
     if constructors.is_empty() { bail!("No JVM constructor was found in {}.",path.display()); }
     let mut candidates=Vec::new();
     for method in constructors {
-        match run_constructor(&class,method,constructor_args) {
+        match run_constructor(&class,method,constructor_args,inherited_seed.as_ref()) {
             Ok(result)=>candidates.push((result,method.descriptor.clone())),
             Err(error)=>candidates.push((ConstructorResult {
-                parts:Vec::new(),texture_width:64,texture_height:32,scalar_fields:HashMap::new(),
-                warnings:vec![format!("Constructor {} failed: {error}",method.descriptor)],cube_count:0
+                parts:inherited_seed.as_ref().map(|seed| seed.parts.clone()).unwrap_or_default(),
+                texture_width:inherited_seed.as_ref().map(|seed| seed.texture_width).unwrap_or(64),
+                texture_height:inherited_seed.as_ref().map(|seed| seed.texture_height).unwrap_or(32),
+                scalar_fields:inherited_seed.as_ref().map(|seed| seed.scalar_fields.clone()).unwrap_or_default(),
+                warnings:vec![format!("Constructor {} failed: {error}",method.descriptor)],
+                cube_count:inherited_seed.as_ref().map(|seed| seed.cube_count).unwrap_or(0)
             },method.descriptor.clone()))
         }
     }
     candidates.sort_by(|(a,desc_a),(b,desc_b)| b.cube_count.cmp(&a.cube_count)
         .then_with(||b.parts.len().cmp(&a.parts.len()))
         .then_with(||desc_a.len().cmp(&desc_b.len())));
-    let (best,descriptor)=candidates.into_iter().next().unwrap();
-    if best.parts.is_empty() || best.cube_count==0 {
-        bail!("No ModelRenderer cubes were recovered from {}. Constructor tested: {descriptor}.",path.display());
+    let (mut best,descriptor)=candidates.into_iter().next().unwrap();
+
+    // Legacy armor classes often split mesh construction across no-argument
+    // helpers. Replay those helpers against the constructor's field state so
+    // their additional ModelRenderer boxes are included in the exported mesh.
+    for method in class.methods.iter().filter(|method| method_initializes_model_geometry(&class, method)) {
+        match run_constructor(&class, method, &[], Some(&best)) {
+            Ok(expanded) => {
+                if expanded.cube_count > best.cube_count || expanded.parts.len() > best.parts.len() {
+                    best = expanded;
+                }
+            }
+            Err(error) => best.warnings.push(format!(
+                "Model geometry helper '{}' could not be reconstructed: {error}",
+                method.name
+            )),
+        }
     }
+
+    if best.parts.is_empty() || best.cube_count == 0 {
+        bail!("No ModelRenderer cubes were recovered from {}. Constructor tested: {descriptor}; helper initializers were also inspected.",path.display());
+    }
+
     let mut parts=Vec::<Part>::new();
-    let names:HashMap<String,String>=best.parts.iter().map(|p|(p.name.clone(),p.parent.clone().unwrap_or_default())).collect();
+    let canonical_names: HashMap<String, String> = best.parts.iter()
+        .map(|part| (part.name.clone(), canonical_biped_part_name(&part.name).to_owned()))
+        .collect();
+    let names:HashMap<String,String>=best.parts.iter().map(|part| {
+        let name = canonical_names.get(&part.name).cloned().unwrap_or_else(|| part.name.clone());
+        let parent = part.parent.as_ref().map(|parent| {
+            canonical_names.get(parent).cloned().unwrap_or_else(|| parent.clone())
+        }).unwrap_or_default();
+        (name, parent)
+    }).collect();
     for (index,legacy) in best.parts.iter().enumerate() {
+        let name = canonical_names.get(&legacy.name).cloned().unwrap_or_else(|| legacy.name.clone());
+        let parent = legacy.parent.as_ref().map(|parent| {
+            canonical_names.get(parent).cloned().unwrap_or_else(|| parent.clone())
+        });
         let mut part=Part {
-            name:legacy.name.clone(),variable:legacy.name.clone(),
-            parent_variable:legacy.parent.clone().unwrap_or_else(||"root".into()),
+            name:name.clone(),variable:legacy.name.clone(),
+            parent_variable:parent.clone().unwrap_or_else(||"root".into()),
             offset:legacy.offset,rotation:legacy.rotation,cubes:legacy.cubes.clone(),
-            parent:legacy.parent.clone(),children:Vec::new(),source_index:index,source_name:legacy.name.clone(),
+            parent:parent.clone(),children:Vec::new(),source_index:index,source_name:legacy.name.clone(),
             render_instance_index:0,render_instance_spec:serde_json::Value::Null,
             origin:[0.0,24.0,0.0],group_uuid:String::new(),
         };
-        part.children=names.iter().filter(|(_,parent)|*parent==&legacy.name).map(|(name,_)|name.clone()).collect();
+        part.children=names.iter().filter(|(_,parent)|*parent==&name).map(|(name,_)|name.clone()).collect();
         parts.push(part);
     }
 
@@ -699,6 +1002,37 @@ mod position_field_tests {
         assert_eq!(model_renderer_position_axis("rotationPointY"), Some(1));
         assert_eq!(model_renderer_position_axis("rotationPointZ"), Some(2));
     }
+    #[test]
+    fn recovers_inherited_modelbiped_renderer_geometry_for_lost_infinity_armor() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let path = fixture.join(
+            "xol/lostinfinity/item/armor/model/ModelArmorBionicVeggitron.class"
+        );
+        let model = parse_legacy_class_file(&path, &[])
+            .expect("Bionic Veggitron must resolve its inherited ModelBiped renderer fields");
+        let cubes_for = |name: &str| model.parts.iter()
+            .find(|part| part.name == name)
+            .map(|part| part.cubes.len())
+            .unwrap_or(0);
+        for part in ["head", "body", "right_arm", "left_arm", "right_leg", "left_leg"] {
+            assert!(cubes_for(part) > 0, "expected inherited {part} geometry; parts: {:?}",
+                model.parts.iter().map(|part| (&part.name, part.cubes.len())).collect::<Vec<_>>());
+        }
+        // The armor class appends ModelBoxes straight onto the inherited renderers
+        // (`this.field_78116_c.cubeList.add(new ModelBox(...))`): 16 on the head,
+        // 8 on bipedRightArm (field_178723_h), 4 on each other limb. They must land
+        // on those parts in addition to ModelBiped's default box.
+        let summary = model.parts.iter().map(|part| (&part.name, part.cubes.len())).collect::<Vec<_>>();
+        assert!(cubes_for("head") >= 17, "head ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("right_arm") >= 9, "right arm ModelBoxes were dropped or mirrored: {summary:?}");
+        assert!(cubes_for("left_arm") >= 5, "left arm ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("right_leg") >= 5, "right leg ModelBoxes were dropped: {summary:?}");
+        assert!(cubes_for("left_leg") >= 5, "left leg ModelBoxes were dropped: {summary:?}");
+        let right_arm = model.parts.iter().find(|part| part.name == "right_arm").unwrap();
+        assert!(right_arm.offset[0] < 0.0, "bipedRightArm must keep the right-hand pivot: {:?}", right_arm.offset);
+    }
+
     #[test]
     fn recovers_animation_from_legacy_modelbase_class_fixture() {
         let temp = tempfile::tempdir().unwrap();

@@ -26,7 +26,7 @@ fn extract_component_lore_expression(expression: &str) -> Vec<String> {
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
         crate::regex_cache::cached_regex(
-            r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
+            r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
         ).expect("static tooltip formatting regex")
     });
 
@@ -70,13 +70,199 @@ fn extract_component_lore_expression(expression: &str) -> Vec<String> {
     result
 }
 
+fn java_registry_selector_field(source_text: &str) -> Option<String> {
+    let class_pattern = Regex::new(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let class_name = class_pattern.captures(source_text)?.get(1)?.as_str();
+    let constructor_pattern = Regex::new(&format!(
+        r"(?is)\b{}\s*\(([^)]*)\)\s*\{{",
+        regex::escape(class_name)
+    )).ok()?;
+    let assignment_pattern = Regex::new(
+        r"(?is)\bthis\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).ok()?;
+    for constructor in constructor_pattern.captures_iter(source_text) {
+        let Some(header) = constructor.get(1) else { continue; };
+        let Some(full) = constructor.get(0) else { continue; };
+        let Some(open) = full.end().checked_sub(1) else { continue; };
+        let Ok((body, _)) = crate::source::java::extract_balanced(source_text, open, '{', '}') else {
+            continue;
+        };
+        for assignment in assignment_pattern.captures_iter(&body) {
+            let (Some(field), Some(parameter)) = (assignment.get(1), assignment.get(2)) else {
+                continue;
+            };
+            let parameter_pattern = Regex::new(&format!(
+                r"(?m)\b{}\b",
+                regex::escape(parameter.as_str())
+            )).ok()?;
+            if parameter_pattern.is_match(header.as_str()) {
+                return Some(field.as_str().to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn java_switch_case_labels(body: &str) -> Vec<(usize, usize, Option<String>)> {
+    let bytes = body.as_bytes();
+    let mut labels = Vec::new();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'/' {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' { index += 1; }
+            continue;
+        }
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[index] == b'"' || bytes[index] == b'\'' {
+            let quote = bytes[index];
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index = (index + 2).min(bytes.len());
+                } else if bytes[index] == quote {
+                    index += 1;
+                    break;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if depth == 0 {
+            let is_word = |start: usize, word: &[u8]| -> bool {
+                bytes.get(start..start + word.len()) == Some(word)
+                    && (start == 0 || !((bytes[start - 1] as char).is_ascii_alphanumeric() || bytes[start - 1] == b'_'))
+                    && (start + word.len() == bytes.len()
+                        || !((bytes[start + word.len()] as char).is_ascii_alphanumeric()
+                            || bytes[start + word.len()] == b'_'))
+            };
+            if is_word(index, b"case") {
+                let start = index;
+                index += 4;
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                if index < bytes.len() && bytes[index] == b'"' {
+                    index += 1;
+                    let value_start = index;
+                    while index < bytes.len() {
+                        if bytes[index] == b'\\' {
+                            index = (index + 2).min(bytes.len());
+                        } else if bytes[index] == b'"' {
+                            break;
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    if index < bytes.len() {
+                        let value = decode_java_string(&body[value_start..index]);
+                        index += 1;
+                        while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                        if index < bytes.len() && bytes[index] == b':' {
+                            index += 1;
+                            labels.push((start, index, Some(value)));
+                            continue;
+                        }
+                    }
+                }
+            } else if is_word(index, b"default") {
+                let start = index;
+                index += 7;
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+                if index < bytes.len() && bytes[index] == b':' {
+                    index += 1;
+                    labels.push((start, index, None));
+                    continue;
+                }
+            }
+        }
+        match bytes[index] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
+    }
+    labels
+}
+
+fn legacy_registry_case_matches(case_value: &str, registry_name: &str) -> bool {
+    let case_value = case_value.rsplit(':').next().unwrap_or(case_value)
+        .trim().to_ascii_lowercase();
+    let registry_name = registry_name.rsplit(':').next().unwrap_or(registry_name)
+        .trim().to_ascii_lowercase();
+    if case_value.is_empty() || registry_name.is_empty() { return false; }
+    registry_name == case_value
+        || registry_name.strip_prefix(&case_value)
+            .is_some_and(|suffix| suffix.starts_with('_') || suffix.starts_with('-'))
+        || registry_name.strip_suffix(&case_value)
+            .is_some_and(|prefix| prefix.ends_with('_') || prefix.ends_with('-'))
+}
+
+/// Resolve a shared legacy item class's registry-specific switch branches.
+/// Many mods pass the registry name to a constructor, store it in a field,
+/// and switch on that field for variant stats and tooltip text. Return Some
+/// only when at least one matching branch was safely selected.
+pub fn filter_legacy_registry_variant(source_text: &str, registry_name: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let field = java_registry_selector_field(&source)?;
+    let registry = registry_name.rsplit(':').next().unwrap_or(registry_name).trim();
+    let switch_pattern = Regex::new(&format!(
+        r"(?is)\bswitch\s*\(\s*this\s*\.\s*{}\s*\)\s*\{{",
+        regex::escape(&field)
+    )).ok()?;
+    let mut filtered = source;
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(matched) = switch_pattern.find_at(&filtered, cursor) {
+        let open = matched.end().checked_sub(1)?;
+        let (body, end) = crate::source::java::extract_balanced(&filtered, open, '{', '}').ok()?;
+        let labels = java_switch_case_labels(&body);
+        let selected_index = labels.iter().position(|(_, _, value)| {
+            value.as_deref().is_some_and(|case_value| {
+                legacy_registry_case_matches(case_value, registry)
+            })
+        }).or_else(|| labels.iter().position(|(_, _, value)| value.is_none()));
+        let Some(selected_index) = selected_index else {
+            cursor = matched.end();
+            continue;
+        };
+        let (_, body_start, _) = labels[selected_index];
+        let body_end = labels.get(selected_index + 1).map(|label| label.0).unwrap_or(body.len());
+        let selected = body[body_start..body_end].trim();
+        let replacement = format!("{{\n{selected}\n}}");
+        filtered.replace_range(open..end, &replacement);
+        cursor = open + replacement.len();
+        changed = true;
+    }
+    changed.then_some(filtered)
+}
+
+pub fn extract_legacy_lore_for_registry(
+    source_text: &str,
+    registry_name: &str,
+) -> (Vec<String>, bool) {
+    if let Some(filtered) = filter_legacy_registry_variant(source_text, registry_name) {
+        (extract_legacy_lore(&filtered), true)
+    } else {
+        (extract_legacy_lore(source_text), false)
+    }
+}
+
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
         crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
             .expect("static tooltip add regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
-        crate::regex_cache::cached_regex(r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+        crate::regex_cache::cached_regex(r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
             .expect("static tooltip formatting regex")
     });
     let string_pattern = JAVA_STRING.get_or_init(|| {
@@ -128,6 +314,61 @@ pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     result
 }
 
+/// Parse tooltip text supplied directly to an item-description constructor.
+/// The registry belongs to the instance, so the caller associates these lines
+/// with the matching ItemInit field instead of the shared description class.
+pub fn extract_legacy_constructor_lore(class_name: &str, arguments: &[String]) -> Vec<String> {
+    let formatting_pattern = FORMATTING.get_or_init(|| {
+        crate::regex_cache::cached_regex(
+            r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
+        ).expect("static constructor tooltip formatting regex")
+    });
+    let string_pattern = JAVA_STRING.get_or_init(|| {
+        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
+            .expect("static Java string regex")
+    });
+    let class_name = class_name.to_ascii_lowercase();
+    let description_class = class_name.contains("description")
+        || class_name.contains("tooltip")
+        || class_name.contains("lore");
+    let mut result = Vec::new();
+
+    for argument in arguments {
+        let mut rewritten = String::with_capacity(argument.len());
+        let mut cursor = 0usize;
+        let mut has_format_reference = false;
+        for matched in formatting_pattern.captures_iter(argument) {
+            let Some(full) = matched.get(0) else { continue };
+            let name = matched.get(1).map(|value| value.as_str()).unwrap_or("");
+            let Some(code) = formatting_code(name) else { continue };
+            rewritten.push_str(&argument[cursor..full.start()]);
+            rewritten.push_str(&format!("\"§{code}\""));
+            cursor = full.end();
+            has_format_reference = true;
+        }
+        rewritten.push_str(&argument[cursor..]);
+
+        let mut line = String::new();
+        for matched in string_pattern.captures_iter(&rewritten) {
+            if let Some(raw) = matched.get(1) {
+                line.push_str(&decode_java_string(raw.as_str()));
+            }
+        }
+        let formatted_text = line.chars().collect::<Vec<_>>().windows(2).any(|pair| {
+            (pair[0] == '§' || pair[0] == '&')
+                && (color_name(pair[1].to_ascii_lowercase()).is_some()
+                    || matches!(pair[1].to_ascii_lowercase(), 'k' | 'l' | 'm' | 'n' | 'o' | 'r'))
+        });
+        if !line.trim().is_empty()
+            && (description_class || has_format_reference || formatted_text)
+            && !result.contains(&line)
+        {
+            result.push(line);
+        }
+    }
+    result
+}
+
 /// Recover formatted tooltip lines directly from a compiled legacy item class.
 ///
 /// Legacy mods often ship without Java source. In those builds the tooltip strings
@@ -152,11 +393,26 @@ pub fn extract_compiled_legacy_lore(class_path: &Path) -> Vec<String> {
     extract_compiled_legacy_lore_from_class(&class)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledItemInstance {
+    pub class_name: String,
+    pub registry_name: String,
+    pub lore: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledItemObject {
+    class_name: String,
+    registry_name: Option<String>,
+    lore: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 enum LoreValue {
     Text(String),
     Builder(String),
     Format(char),
+    Item(CompiledItemObject),
     Unknown,
 }
 
@@ -165,7 +421,7 @@ impl LoreValue {
         match self {
             Self::Text(value) | Self::Builder(value) => value.clone(),
             Self::Format(code) => format!("§{code}"),
-            Self::Unknown => String::new(),
+            Self::Item(_) | Self::Unknown => String::new(),
         }
     }
 
@@ -179,6 +435,7 @@ impl LoreValue {
                 *self = Self::Text(current);
             }
             Self::Unknown => *self = Self::Text(suffix),
+            Self::Item(_) => {}
         }
     }
 }
@@ -440,6 +697,279 @@ fn extract_compiled_legacy_lore_from_class(class: &crate::bytecode::ClassFile) -
     }
     result
 }
+
+fn simple_compiled_item_name(value: &str) -> String {
+    let class_name = value.rsplit('/').next().unwrap_or(value);
+    class_name.rsplit('$').next().unwrap_or(class_name).to_owned()
+}
+
+fn looks_like_registry_name(value: &str) -> bool {
+    let value = value.trim().trim_matches('"').trim_matches('\'');
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.chars().any(char::is_whitespace)
+        && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '/' | ':'))
+        && !value.to_ascii_lowercase().starts_with("assets/")
+        && !value.to_ascii_lowercase().starts_with("textures/")
+}
+
+fn item_registration_field(descriptor: &str) -> bool {
+    let lower = descriptor.to_ascii_lowercase();
+    let field_type = lower.trim_start_matches('l').trim_end_matches(';');
+    let simple = field_type.rsplit('/').next().unwrap_or(field_type);
+    simple == "item"
+        || ((simple.starts_with("item") || simple.ends_with("item")) && !simple.contains("stack"))
+}
+
+/// Walk static initializers to recover per-instance item registrations. Legacy
+/// mods commonly initialize one ItemBasicDescription instance with a registry
+/// name and tooltip, then publish that instance through a shared item list.
+pub fn extract_compiled_item_instances(
+    index: &crate::compiled_registry::CompiledRegistryIndex,
+) -> Vec<CompiledItemInstance> {
+    let mut instances = BTreeMap::<(String, String), CompiledItemInstance>::new();
+    for class in index.parsed_classes.values() {
+        for instance in extract_compiled_item_instances_from_class(class) {
+            let key = (instance.class_name.clone(), instance.registry_name.clone());
+            let entry = instances.entry(key).or_insert_with(|| instance.clone());
+            for line in instance.lore {
+                if !entry.lore.contains(&line) {
+                    entry.lore.push(line);
+                }
+            }
+        }
+    }
+    instances.into_values().collect()
+}
+
+fn extract_compiled_item_instances_from_class(
+    class: &crate::bytecode::ClassFile,
+) -> Vec<CompiledItemInstance> {
+    use crate::bytecode::{parse_method_descriptor, JvmType};
+
+    let mut found = BTreeMap::<(String, String), CompiledItemInstance>::new();
+    for method in class.methods.iter().filter(|method| method.name == "<clinit>") {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue };
+        let mut stack = Vec::<LoreValue>::new();
+        let mut locals = vec![LoreValue::Unknown; code.max_locals.max(4) as usize];
+
+        for instruction in instructions {
+            let op = instruction.opcode;
+            match op {
+                0x12 | 0x13 => stack.push(compiled_lore_string(
+                    class, &instruction.operands, op == 0x13
+                )),
+                0x01 | 0x02..=0x11 => stack.push(LoreValue::Unknown),
+                0x19 | 0x15..=0x18 => {
+                    let slot = instruction.operands.first().copied().unwrap_or_default() as usize;
+                    stack.push(locals.get(slot).cloned().unwrap_or(LoreValue::Unknown));
+                }
+                0x2a..=0x2d => {
+                    let slot = (op - 0x2a) as usize;
+                    stack.push(locals.get(slot).cloned().unwrap_or(LoreValue::Unknown));
+                }
+                0x1a..=0x29 => stack.push(LoreValue::Unknown),
+                0x3a | 0x36..=0x39 => {
+                    let slot = instruction.operands.first().copied().unwrap_or_default() as usize;
+                    let value = pop_lore_value(&mut stack);
+                    if let Some(local) = locals.get_mut(slot) { *local = value; }
+                }
+                0x4b..=0x4e => {
+                    let slot = (op - 0x4b) as usize;
+                    let value = pop_lore_value(&mut stack);
+                    if let Some(local) = locals.get_mut(slot) { *local = value; }
+                }
+                0x3b..=0x4a => { let _ = pop_lore_value(&mut stack); }
+                0x57 => { let _ = pop_lore_value(&mut stack); }
+                0x58 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0x59 => {
+                    if let Some(value) = stack.last().cloned() { stack.push(value); }
+                }
+                0x5a => {
+                    if stack.len() >= 2 {
+                        let top = pop_lore_value(&mut stack);
+                        let below = stack.len() - 1;
+                        stack.insert(below, top.clone());
+                        stack.push(top);
+                    }
+                }
+                0x5b..=0x5f => {
+                    if let Some(value) = stack.last().cloned() { stack.push(value); }
+                }
+                0xb2 if instruction.operands.len() == 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let value = if let Some((owner, field, _)) = class.member_reference(index) {
+                        let owner = owner.to_ascii_lowercase();
+                        if owner.ends_with("/textfmt")
+                            || owner.contains("textformatting")
+                            || owner.contains("enumchatformatting")
+                            || owner.contains("chatformatting")
+                            || owner.ends_with("/formatting")
+                        {
+                            formatting_code(&field).map(LoreValue::Format).unwrap_or(LoreValue::Unknown)
+                        } else {
+                            LoreValue::Unknown
+                        }
+                    } else {
+                        LoreValue::Unknown
+                    };
+                    stack.push(value);
+                }
+                0xb3 if instruction.operands.len() == 2 => {
+                    let value = pop_lore_value(&mut stack);
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if let (Some((_, _, descriptor)), LoreValue::Item(item)) =
+                        (class.member_reference(index), value)
+                    {
+                        if item_registration_field(&descriptor) {
+                            if let Some(registry_name) = item.registry_name {
+                                let key = (item.class_name.clone(), registry_name.clone());
+                                let entry = found.entry(key).or_insert_with(|| CompiledItemInstance {
+                                    class_name: simple_compiled_item_name(&item.class_name),
+                                    registry_name,
+                                    lore: Vec::new(),
+                                });
+                                for line in item.lore {
+                                    if !line.trim().is_empty() && !entry.lore.contains(&line) {
+                                        entry.lore.push(line);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                0xb4 => {
+                    let _ = pop_lore_value(&mut stack);
+                    stack.push(LoreValue::Unknown);
+                }
+                0xb5 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0xbb if instruction.operands.len() == 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let owner = match class.constant_pool.get(index as usize).and_then(Option::as_ref) {
+                        Some(crate::bytecode::ConstantPoolEntry::Class { name_index }) => {
+                            class.utf8(*name_index).unwrap_or("").to_owned()
+                        }
+                        _ => String::new(),
+                    };
+                    if owner.to_ascii_lowercase().ends_with("stringbuilder")
+                        || owner.to_ascii_lowercase().ends_with("stringbuffer")
+                    {
+                        stack.push(LoreValue::Builder(String::new()));
+                    } else {
+                        stack.push(LoreValue::Item(CompiledItemObject {
+                            class_name: owner,
+                            registry_name: None,
+                            lore: Vec::new(),
+                        }));
+                    }
+                }
+                0xb6 | 0xb7 | 0xb8 | 0xb9 if instruction.operands.len() >= 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let Some((owner, called, descriptor)) = class.member_reference(index) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let Ok(signature) = parse_method_descriptor(&descriptor) else {
+                        stack.clear();
+                        continue;
+                    };
+                    let mut arguments = Vec::with_capacity(signature.argument_value_count());
+                    for _ in 0..signature.argument_value_count() {
+                        arguments.push(pop_lore_value(&mut stack));
+                    }
+                    arguments.reverse();
+                    let is_static = op == 0xb8;
+                    let receiver = if is_static { LoreValue::Unknown } else { pop_lore_value(&mut stack) };
+                    let owner_lower = owner.to_ascii_lowercase();
+
+                    if is_static && owner_lower.ends_with("/textfmt") && called.eq_ignore_ascii_case("format") {
+                        // TextFmt.format converts ampersand codes at runtime; keep
+                        // the raw marker because native lore components accept it.
+                        stack.push(LoreValue::Text(arguments.first().map(LoreValue::render).unwrap_or_default()));
+                    } else if called == "<init>"
+                        && (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer"))
+                    {
+                        let initial = arguments.first().map(LoreValue::render).unwrap_or_default();
+                        if let Some(LoreValue::Builder(value)) = stack.last_mut() {
+                            *value = initial;
+                        }
+                    } else if called == "<init>" {
+                        if let LoreValue::Item(mut item) = receiver {
+                            let registry_position = arguments.iter().position(|argument| {
+                                matches!(argument, LoreValue::Text(value) if looks_like_registry_name(value))
+                            });
+                            if let Some(position) = registry_position {
+                                item.registry_name = arguments.get(position).map(LoreValue::render);
+                                let item_type = item.class_name.to_ascii_lowercase();
+                                let description_class = item_type.contains("description")
+                                    || item_type.contains("tooltip")
+                                    || owner_lower.contains("description")
+                                    || owner_lower.contains("tooltip");
+                                let has_format_marker = arguments.iter().skip(position + 1).any(|argument| {
+                                    let text = argument.render();
+                                    text.contains('§') || text.chars().collect::<Vec<_>>().windows(2).any(|pair| {
+                                        pair[0] == '&'
+                                            && (color_name(pair[1].to_ascii_lowercase()).is_some()
+                                                || matches!(pair[1].to_ascii_lowercase(), 'k' | 'l' | 'm' | 'n' | 'o' | 'r'))
+                                    })
+                                });
+                                if description_class || has_format_marker {
+                                    for argument in arguments.iter().skip(position + 1) {
+                                        let line = argument.render();
+                                        if !line.trim().is_empty() && !item.lore.contains(&line) {
+                                            item.lore.push(line);
+                                        }
+                                    }
+                                }
+                                // Javac keeps the duplicated uninitialized reference below
+                                // the constructor arguments. Update it with the recovered fields.
+                                if let Some(LoreValue::Item(pending)) = stack.last_mut() {
+                                    if pending.class_name == item.class_name {
+                                        *pending = item;
+                                    }
+                                } else {
+                                    stack.push(LoreValue::Item(item));
+                                }
+                            }
+                        }
+                    } else if (owner_lower.ends_with("stringbuilder") || owner_lower.ends_with("stringbuffer"))
+                        && called == "append"
+                    {
+                        let mut builder = receiver;
+                        if let Some(argument) = arguments.first() {
+                            builder.append_to(argument);
+                        }
+                        stack.push(builder);
+                    } else if (owner_lower == "java/lang/string" || owner_lower.ends_with("/string"))
+                        && called == "concat"
+                    {
+                        let mut combined = receiver;
+                        if let Some(argument) = arguments.first() {
+                            combined.append_to(argument);
+                        }
+                        stack.push(combined);
+                    } else if called == "toString" {
+                        stack.push(LoreValue::Text(receiver.render()));
+                    } else if owner_lower == "java/lang/string" && called == "valueOf" {
+                        stack.push(LoreValue::Text(arguments.first().map(LoreValue::render).unwrap_or_default()));
+                    } else if signature.return_type != JvmType::Void {
+                        stack.push(LoreValue::Unknown);
+                    }
+                }
+                0x99..=0x9e | 0xc6 | 0xc7 => { let _ = pop_lore_value(&mut stack); }
+                0x9f..=0xa6 => { let _ = pop_lore_value(&mut stack); let _ = pop_lore_value(&mut stack); }
+                0xaa | 0xab => { let _ = pop_lore_value(&mut stack); }
+                0xc0 => {}
+                0xc1 => { let _ = pop_lore_value(&mut stack); stack.push(LoreValue::Unknown); }
+                0x84 | 0x00 | 0xa7 | 0xa8 | 0xa9 | 0xb1 | 0xac..=0xb0 | 0xc8 | 0xc9 => {}
+                _ => {}
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
 fn formatting_code(name: &str) -> Option<char> {
     Some(match name.to_ascii_uppercase().as_str() {
         "BLACK" => '0',
@@ -468,7 +998,7 @@ fn formatting_code(name: &str) -> Option<char> {
     })
 }
 
-fn decode_java_string(raw: &str) -> String {
+pub(crate) fn decode_java_string(raw: &str) -> String {
     let mut output = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -766,6 +1296,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn matches_registry_names_with_shared_variant_suffixes() {
+        let source = r#"
+            class GalaxyVariant {
+                private String variant;
+                GalaxyVariant(String itemName) { this.variant = itemName; }
+                void addInformation(List<String> tooltip) {
+                    switch (this.variant) {
+                        case "novacron":
+                            tooltip.add("Purple-specific lore");
+                            break;
+                        case "aurorus":
+                            tooltip.add("Green-specific lore");
+                            break;
+                    }
+                }
+            }
+        "#;
+        let filtered = filter_legacy_registry_variant(source, "example:novacron_blade");
+        assert!(filtered.is_some());
+        let lore = extract_legacy_lore_for_registry(source, "example:novacron_blade").0;
+        assert!(lore.iter().any(|line| line.contains("Purple-specific lore")));
+        assert!(!lore.iter().any(|line| line.contains("Green-specific lore")));
+    }
+
+    #[test]
+    fn filters_constructor_selected_registry_variants_for_tooltips() {
+        let source = r#"
+            public class GalaxyWeapon {
+                private String variant = "";
+                public GalaxyWeapon(String registryName) {
+                    this.variant = registryName;
+                }
+                public void addInformation(List<String> tooltip) {
+                    tooltip.add("Shared description");
+                    switch (this.variant) {
+                        case "novacron_blade":
+                            tooltip.add(TextFormatting.LIGHT_PURPLE + "Targets below half health");
+                            break;
+                        case "aurorus_blade":
+                            tooltip.add(TextFormatting.GREEN + "Targets above half health");
+                            break;
+                        case "starfire_blade":
+                            tooltip.add(TextFormatting.YELLOW + "Attacker below one fifth health");
+                            break;
+                        case "moonglow_blade":
+                            tooltip.add(TextFormatting.AQUA + "Attacker above four fifths health");
+                            break;
+                    }
+                }
+            }
+        "#;
+        let (novacron, filtered_novacron) =
+            extract_legacy_lore_for_registry(source, "novacron_blade");
+        let (aurorus, filtered_aurorus) =
+            extract_legacy_lore_for_registry(source, "aurorus_blade");
+        let (starfire, filtered_starfire) =
+            extract_legacy_lore_for_registry(source, "starfire_blade");
+        let (moonglow, filtered_moonglow) =
+            extract_legacy_lore_for_registry(source, "moonglow_blade");
+        assert!(filtered_novacron && filtered_aurorus && filtered_starfire && filtered_moonglow);
+        assert_eq!(novacron, vec![
+            "Shared description",
+            "§dTargets below half health",
+        ]);
+        assert_eq!(aurorus, vec![
+            "Shared description",
+            "§aTargets above half health",
+        ]);
+        assert_eq!(starfire, vec![
+            "Shared description",
+            "§eAttacker below one fifth health",
+        ]);
+        assert_eq!(moonglow, vec![
+            "Shared description",
+            "§bAttacker above four fifths health",
+        ]);
+    }
+
+    #[test]
     fn extracts_legacy_tooltip_lines_and_all_vanilla_formatting_codes() {
         let source = r#"
             public void addInformation(List<String> tooltip) {
@@ -950,4 +1559,40 @@ mod tests {
         assert_eq!(lore[0], "§6Line\nOne");
         assert_eq!(lore[1], "Fallback");
     }
+
+    #[test]
+    fn extracts_shared_item_description_constructor_lore_by_registry() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/init/ItemInit.class");
+        let class = crate::bytecode::ClassFile::parse(&std::fs::read(fixture).unwrap()).unwrap();
+        let items = extract_compiled_item_instances_from_class(&class);
+
+        let smoldering = items.iter().find(|item| item.registry_name == "smoldering_ghasttear")
+            .expect("ItemInit must publish the shared description item instance");
+        assert!(smoldering.lore.iter().any(|line| {
+            line.contains("Use a Water Bucket") && line.starts_with("&c")
+        }), "TextFmt.format constructor text should preserve its raw marker: {:?}", smoldering.lore);
+
+        let supercharged = items.iter().find(|item| item.registry_name == "superchargedcell")
+            .expect("ItemInit must publish the second shared description item instance");
+        assert!(supercharged.lore.iter().any(|line| {
+            line.contains("Use Mechanical Power Cells") && line.starts_with("§2")
+        }), "TextFmt.Dark_Green constructor text should become a section code: {:?}", supercharged.lore);
+    }
+
+    #[test]
+    fn parses_textfmt_constructor_expressions_from_source() {
+        let lore = extract_legacy_constructor_lore(
+            "ItemBasicDescription",
+            &[
+                r#"TextFmt.Green + "Use deviant milk on a fully enraged Slime Strider""#.to_owned(),
+                r#"TextFmt.format("&cUse a Water Bucket on a Ghast")"#.to_owned(),
+            ],
+        );
+        assert_eq!(lore, vec![
+            "§aUse deviant milk on a fully enraged Slime Strider",
+            "&cUse a Water Bucket on a Ghast",
+        ]);
+    }
+
 }

@@ -1,0 +1,151 @@
+//! Thrown-projectile behaviour from decompiled 1.7.10 `onImpact` (`func_70184_a`) bodies.
+//!
+//! The generic port makes projectiles that look like ender pearls and do nothing on impact. This pass gives each
+//! launcher's projectile its own item (so it renders as itself), reads the rock type per rock item, and injects
+//! `onHitEntity` damage, burning, potion effects, knockback and explosions read from the original hit code.
+//! Bodies with no recoverable damage value are left alone rather than guessed.
+
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+
+use anyhow::Result;
+use regex::Regex;
+
+const POTIONS: &[(&str, &str)] = &[
+    ("field_76421_d", "slowness"), ("field_76436_u", "poison"), ("field_76437_t", "weakness"), ("field_76440_q", "blindness"),
+];
+
+fn matching_close(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, c) in text[open..].char_indices() {
+        match c { '{' => depth += 1, '}' => { depth -= 1; if depth == 0 { return Some(open + i); } } _ => {} }
+    }
+    None
+}
+
+fn body_of(text: &str, sig: &Regex) -> Option<String> {
+    let m = sig.find(text)?;
+    let open = m.end() - 1;
+    Some(text[open + 1..matching_close(text, open)?].to_owned())
+}
+
+/// Java statements applying one hit's effects to `target`; `None` when no damage value was recovered.
+fn effects(block: &str, stats: &BTreeMap<String, String>, base: Option<f32>) -> Option<String> {
+    let dmg_re = Regex::new(r"func_70097_a\([^;]*?,\s*(?:\(float\))?\s*([\d.]+)F?\)").ok()?;
+    let stat_re = Regex::new(r"func_70097_a\([^;]*?,\s*\(float\)OreSpawnMain\.(\w+)\.damage\)").ok()?;
+    let damage = if let Some(c) = dmg_re.captures(block) { c[1].parse::<f32>().ok() }
+        else if let Some(c) = stat_re.captures(block) { stats.get(&c[1]).and_then(|v| v.parse::<f32>().ok()) }
+        else { None }.or(base)?;
+    let mut code = format!("        target.hurt(this.damageSources().thrown(this, owner), {damage:?}F);\n");
+    if let Some(c) = Regex::new(r"func_70015_d\((\d+)\)").ok()?.captures(block) {
+        code.push_str(&format!("        target.igniteForSeconds({}F);\n", &c[1]));
+    }
+    let ks = Regex::new(r"double ks = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
+    let inair = Regex::new(r"double inair = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
+    if let (Some(ks), Some(inair)) = (ks, inair) {
+        code.push_str(&format!(
+            "        if (owner != null) {{\n            double angle = Math.atan2(target.getZ() - owner.getZ(), target.getX() - owner.getX());\n            target.push(Math.cos(angle) * {ks:?}D, {inair:?}D, Math.sin(angle) * {ks:?}D);\n        }}\n"
+        ));
+    }
+    let potion = Regex::new(r"Potion\.(field_\w+)\.field_76415_H,\s*(\d+)(?:\s*\+\s*\d+\s*\*\s*[^,]+)?,\s*(\d+)").ok()?;
+    for c in potion.captures_iter(block) {
+        if let Some((_, name)) = POTIONS.iter().find(|(srg, _)| *srg == &c[1]) {
+            code.push_str(&format!(
+                "        if (target instanceof net.minecraft.world.entity.LivingEntity living) living.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.{}, {}, {}));\n",
+                match *name { "slowness" => "MOVEMENT_SLOWDOWN", "poison" => "POISON", "weakness" => "WEAKNESS", _ => "BLINDNESS" }, &c[2], &c[3]
+            ));
+        }
+    }
+    if let Some(c) = Regex::new(r"func_72885_a\([^;]*?,\s*([\d.]+)F,").ok()?.captures(block) {
+        code.push_str(&format!(
+            "        this.level().explode(null, target.getX(), target.getY() + 0.25D, target.getZ(), {}F, net.minecraft.world.level.Level.ExplosionInteraction.MOB);\n", &c[1]
+        ));
+    }
+    Some(code)
+}
+
+pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
+    let package_path = package.replace('.', "/");
+    let java_root = output_root.join("src/main/java").join(&package_path);
+    let sig = Regex::new(r"void\s+func_70184_a\(MovingObjectPosition\s+\w+\)\s*\{")?;
+    let rock_if = Regex::new(r"if \(this\.rock_type == (\d+)[^{]*\{")?;
+
+    // Weapon stats (`x_stats = this.get_weaponstats(config, weapons, "Name", harvest, uses, efficiency, DAMAGE, ...)`).
+    let mut stats = BTreeMap::new();
+    if let Some(main) = java_files.get("OreSpawnMain").and_then(|p| fs::read_to_string(p).ok()) {
+        let re = Regex::new(r#"(\w+_stats)\s*=\s*this\.get_weaponstats\([^,]+,[^,]+,\s*"[^"]+",\s*\d+,\s*\d+,\s*\d+,\s*(\d+),"#)?;
+        for c in re.captures_iter(&main) { stats.insert(c[1].to_owned(), c[2].to_owned()); }
+    }
+
+    let (mut done, mut skipped) = (0usize, 0usize);
+    let entity_dir = java_root.join("entity");
+    let Ok(read_dir) = fs::read_dir(&entity_dir) else { return Ok((0, 0)) };
+    for entry in read_dir.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(class) = name.strip_prefix("ConvertedProjectile").and_then(|n| n.strip_suffix(".java")) else { continue };
+        let (Some(src_path), Ok(mut java)) = (java_files.get(class), fs::read_to_string(entry.path())) else { continue };
+        if java.contains("AbstractArrow") || java.contains("onHitEntity") || class.contains("Cage") { continue; }
+        let Ok(source) = fs::read_to_string(src_path) else { continue };
+        let Some(body) = body_of(&source, &sig) else { continue };
+
+        let hit_code = if body.contains("rock_type ==") {
+            let mut cases = String::new();
+            for c in rock_if.captures_iter(&body) {
+                let open = c.get(0).unwrap().end() - 1;
+                let Some(close) = matching_close(&body, open) else { continue };
+                if let Some(code) = effects(&body[open + 1..close], &stats, None) {
+                    cases.push_str(&format!("            case {}: {{\n{}                break;\n            }}\n", &c[1], code));
+                }
+            }
+            if cases.is_empty() { None } else { Some(format!("        switch (this.getWeaponForm()) {{\n{cases}            default: break;\n        }}\n")) }
+        } else {
+            let base = Regex::new(r"float \w+ = ([\d.]+)F;")?.captures(&body).and_then(|c| c[1].parse::<f32>().ok());
+            effects(&body, &stats, base)
+        };
+        let Some(hit_code) = hit_code else {
+            if std::env::var_os("MODPORT_PROJECTILE_DEBUG").is_some() { eprintln!("PROJECTILE-SKIP {class}"); }
+            skipped += 1;
+            continue;
+        };
+        let methods = format!(
+            "\n    @Override\n    protected void onHitEntity(net.minecraft.world.phys.EntityHitResult result) {{\n        super.onHitEntity(result);\n        if (this.level().isClientSide()) return;\n        net.minecraft.world.entity.Entity target = result.getEntity();\n        net.minecraft.world.entity.Entity owner = this.getOwner();\n        if (target == owner) return;\n{hit_code}    }}\n\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {{\n        super.onHit(result);\n        if (!this.level().isClientSide()) this.discard();\n    }}\n"
+        );
+        let Some(close) = java.rfind('}') else { continue };
+        java.insert_str(close, &methods);
+        fs::write(entry.path(), java)?;
+        done += 1;
+    }
+
+    // Launchers: render the thrown projectile as the launcher's own item; rocks carry their rock type.
+    let rock_types = rock_item_types(java_files);
+    if let Ok(read_dir) = fs::read_dir(java_root.join("item")) {
+        for entry in read_dir.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("ProjectileLauncherOrespawn") { continue; }
+            let Ok(mut java) = fs::read_to_string(entry.path()) else { continue };
+            if java.contains("projectile.setItem(") || !java.contains("projectile.shootFromRotation(") { continue; }
+            let leaf = name.trim_start_matches("ProjectileLauncherOrespawn").trim_end_matches(".java").to_ascii_lowercase();
+            let mut extra = String::from("projectile.setItem(stack.copyWithCount(1));\n                ");
+            if let Some(kind) = rock_types.get(&leaf) {
+                if java.contains("ConvertedProjectileEntityThrownRock") { extra.push_str(&format!("projectile.setWeaponForm({kind});\n                ")); }
+            }
+            java = java.replacen("projectile.shootFromRotation(", &format!("{extra}projectile.shootFromRotation("), 1);
+            fs::write(entry.path(), java)?;
+        }
+    }
+    Ok((done, skipped))
+}
+
+/// lowercased item path leaf (`redrock`) -> rock type, from `ItemRock`'s `this == OreSpawnMain.MyX` chain.
+fn rock_item_types(java_files: &BTreeMap<String, PathBuf>) -> BTreeMap<String, i64> {
+    let mut out = BTreeMap::new();
+    let (Some(rock), Some(main)) = (java_files.get("ItemRock"), java_files.get("OreSpawnMain")) else { return out };
+    let (Ok(rock), Ok(main)) = (fs::read_to_string(rock), fs::read_to_string(main)) else { return out };
+    let reg = Regex::new(r#"GameRegistry\.registerItem\((\w+),\s*"[^"]*?_?([A-Za-z0-9]+)""#).unwrap();
+    let mut leaf_of = BTreeMap::new();
+    for c in reg.captures_iter(&main) { leaf_of.insert(c[1].to_owned(), c[2].to_ascii_lowercase()); }
+    let chain = Regex::new(r"this == OreSpawnMain\.(\w+)\) \{\s*par2World\.func_72838_d\(new EntityThrownRock\([^,]+,[^,]+,\s*(\d+)\)").unwrap();
+    for c in chain.captures_iter(&rock) {
+        if let (Some(leaf), Ok(kind)) = (leaf_of.get(&c[1]), c[2].parse::<i64>()) { out.insert(leaf.clone(), kind); }
+    }
+    out
+}

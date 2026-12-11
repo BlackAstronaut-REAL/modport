@@ -1,0 +1,1232 @@
+use regex::Regex;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use walkdir::WalkDir;
+
+use crate::mcreator_equipment::EquipmentSource;
+use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyHeldItemPlan {
+    pub registry_name: String,
+    pub source_class: String,
+    pub held_sound_id: Option<String>,
+    pub held_sound_category: String,
+    pub held_sound_volume: f32,
+    pub held_sound_pitch: f32,
+    pub held_interval_ticks: u32,
+    pub use_sound_id: Option<String>,
+    pub use_sound_category: String,
+    pub use_sound_volume: f32,
+    pub use_sound_pitch: f32,
+    pub cooldown_ticks: u32,
+    /// The legacy use hook only activates while the durability bar is hidden.
+    pub use_requires_bar_hidden: bool,
+    pub effect_field: Option<String>,
+    pub effect_duration_ticks: u32,
+    pub effect_amplifier: u32,
+    /// Vanilla effect refreshed while this item is held and its NBT toggle is enabled.
+    pub held_effect_registry_id: Option<String>,
+    pub held_effect_tag: Option<String>,
+    pub held_effect_duration_ticks: u32,
+    pub held_effect_amplifier: u32,
+    pub held_effect_interval_ticks: u32,
+    /// Boolean NBT flag toggled by the item's right-click action.
+    pub use_toggle_boolean_tag: Option<String>,
+    pub use_toggle_default_value: Option<bool>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyEffectTickPlan {
+    pub effect_field: String,
+    pub refresh_interval_ticks: u32,
+    pub maximum_amplifier: u32,
+    pub burst_interval_base: u32,
+    pub burst_interval_level_scale: u32,
+    pub projectile_registry_name: String,
+    pub projectile_class_name: String,
+    pub burst_sound_id: String,
+    pub burst_sound_category: String,
+    pub burst_sound_volume: f32,
+    pub burst_pitch_base: f32,
+    pub burst_pitch_variance: f32,
+    pub burst_speed: f32,
+    pub burst_inaccuracy: f32,
+    pub warnings: Vec<String>,
+}
+
+fn method_body(source: &str, names: &[&str]) -> Option<String> {
+    for name in names {
+        let pattern = Regex::new(&format!(r"(?s)\b{}\s*\(", regex::escape(name))).ok()?;
+        for found in pattern.find_iter(source) {
+            let open_paren = source[found.start()..].find('(')? + found.start();
+            let mut depth = 0usize;
+            let mut close_paren = None;
+            for (offset, ch) in source[open_paren..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            close_paren = Some(open_paren + offset);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let close_paren = close_paren?;
+            let tail = &source[close_paren + 1..];
+            let Some(relative_open) = tail.find('{') else { continue };
+            let open_brace = close_paren + 1 + relative_open;
+            let mut braces = 0usize;
+            let mut close_brace = None;
+            for (offset, ch) in source[open_brace..].char_indices() {
+                match ch {
+                    '{' => braces += 1,
+                    '}' => {
+                        braces = braces.saturating_sub(1);
+                        if braces == 0 {
+                            close_brace = Some(open_brace + offset);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(close_brace) = close_brace {
+                return Some(source[open_brace + 1..close_brace].to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn sound_call(source: &str) -> Option<(String, String, f32, f32)> {
+    let regex = Regex::new(
+        r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
+    ).ok()?;
+    let capture = regex.captures(source)?;
+    Some((
+        capture.get(1)?.as_str().to_ascii_lowercase(),
+        capture.get(2).map(|value| value.as_str().to_owned())
+            .unwrap_or_else(|| "PLAYERS".to_owned()),
+        capture.get(3)?.as_str().parse().ok()?,
+        capture.get(4)?.as_str().parse().ok()?,
+    ))
+}
+
+fn int_return(source: &str) -> Option<u32> {
+    Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+        .captures(source)?
+        .get(1)?.as_str().parse().ok()
+}
+
+fn legacy_vanilla_effect_id(field: &str) -> Option<&'static str> {
+    match field {
+        "field_76441_p" | "INVISIBILITY" => Some("minecraft:invisibility"),
+        _ => None,
+    }
+}
+
+fn source_held_plan(
+    registry_name: &str,
+    class_name: &str,
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyHeldItemPlan> {
+    let source = crate::source::java::strip_java_comments(source);
+    if !source.contains("IHeldTick") && !source.contains("heldTick") {
+        return None;
+    }
+    let held_body = method_body(&source, &["heldTick"])?;
+    let held_sound = sound_call(&held_body);
+    let interval_match = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
+    ).ok()?.captures(&held_body).and_then(|capture| {
+        capture.get(1)?.as_str().parse::<u32>().ok()
+    });
+    let interval = interval_match.unwrap_or(60);
+
+    let use_body = method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
+        .unwrap_or_default();
+    let use_sound = sound_call(&use_body);
+    let use_requires_bar_hidden = Regex::new(
+        r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
+    ).ok()?.is_match(&use_body);
+    let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
+        .ok()?.captures(&use_body).and_then(|capture| {
+            let field = capture.get(1)?.as_str().to_owned();
+            effect_fields.contains(&field).then_some(field)
+        });
+    let (effect_duration_ticks, effect_amplifier) = if effect_field.is_some() {
+        let values = Regex::new(
+            r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)\s*,\s*(\d+)"
+        ).ok()?.captures(&use_body);
+        values.map(|capture| (
+            capture.get(1).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
+            capture.get(2).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
+        )).unwrap_or((0, 0))
+    } else { (0, 0) };
+    // Some held items refresh vanilla effects rather than mod-registered effects.
+    // Pair the heldTick's effect and NBT predicate with the right-click toggle.
+    let held_effect_field = Regex::new(r"(?is)\bMobEffects\s*\.\s*([A-Za-z0-9_$]+)")
+        .ok()?.captures(&held_body).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned());
+    let held_effect_registry_id = held_effect_field.as_deref()
+        .and_then(legacy_vanilla_effect_id).map(str::to_owned);
+    let held_effect_values = Regex::new(
+        r"(?is)new\s+PotionEffect\s*\(\s*MobEffects\s*\.\s*[A-Za-z0-9_$]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?"
+    ).ok()?.captures(&held_body);
+    let held_effect_duration_ticks = held_effect_values.as_ref()
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let held_effect_amplifier = held_effect_values.as_ref()
+        .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let held_effect_tag = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(&held_body).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned());
+    let use_toggle_boolean_tag = held_effect_tag.as_deref().and_then(|tag| {
+        let pattern = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{}"\s*\)"#,
+            regex::escape(tag), regex::escape(tag)
+        )).ok()?;
+        pattern.is_match(&use_body).then_some(tag.to_owned())
+    });
+    let use_toggle_default_value = use_toggle_boolean_tag.as_deref().and_then(|tag| {
+        let pattern = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*true\s*\)"#,
+            regex::escape(tag)
+        )).ok()?;
+        pattern.is_match(&use_body).then_some(true)
+    });
+    let cooldown_ms = method_body(&source, &["getCooldown"])
+        .as_deref().and_then(int_return).unwrap_or(0);
+    let mut warnings = Vec::new();
+    if held_sound.is_none() {
+        warnings.push("IHeldTick was detected, but its heldTick sound call was not recovered.".to_owned());
+    }
+    if interval_match.is_none() {
+        warnings.push("The heldTick sound interval was not recovered; a conservative 60-tick interval is used.".to_owned());
+    }
+    if effect_field.is_some() && effect_duration_ticks == 0 {
+        warnings.push("The use-triggered potion effect was found, but its duration/amplifier arguments were not fully recovered.".to_owned());
+    }
+    if held_effect_registry_id.is_some() && held_effect_duration_ticks == 0 {
+        warnings.push("A vanilla held-item effect was found, but its duration was not recovered.".to_owned());
+    }
+    if held_effect_registry_id.is_some() && use_toggle_boolean_tag.is_none() {
+        warnings.push("A vanilla held-item effect was found, but its enabling NBT toggle could not be linked to the right-click action.".to_owned());
+    }
+
+    Some(LegacyHeldItemPlan {
+        registry_name: registry_name.to_owned(),
+        source_class: class_name.to_owned(),
+        held_sound_id: held_sound.as_ref().map(|sound| sound.0.clone()),
+        held_sound_category: held_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
+        held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
+        held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        held_interval_ticks: interval.max(1),
+        use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
+        use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
+        use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
+        use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
+        use_requires_bar_hidden,
+        effect_field,
+        effect_duration_ticks,
+        effect_amplifier,
+        held_effect_registry_id,
+        held_effect_tag: use_toggle_boolean_tag.clone(),
+        held_effect_duration_ticks,
+        held_effect_amplifier,
+        held_effect_interval_ticks: interval.max(1),
+        use_toggle_boolean_tag,
+        use_toggle_default_value,
+        warnings,
+    })
+}
+
+fn simple_class_name(value: &str) -> &str {
+    value.rsplit('/').next().unwrap_or(value).rsplit('$').next().unwrap_or(value)
+}
+
+fn class_index(classes: &HashMap<String, Arc<ClassFile>>) -> HashMap<String, Arc<ClassFile>> {
+    let mut output = HashMap::new();
+    for class in classes.values() {
+        let name = class.this_name().unwrap_or("");
+        let simple = simple_class_name(name);
+        if !simple.is_empty() {
+            output.entry(simple.to_owned()).or_insert_with(|| Arc::clone(class));
+        }
+    }
+    output
+}
+
+fn has_held_tick_interface(class: &ClassFile, classes: &HashMap<String, Arc<ClassFile>>) -> bool {
+    let mut current = Some(class);
+    let mut seen = BTreeSet::new();
+    for _ in 0..16 {
+        let Some(candidate) = current else { break };
+        if candidate.interfaces_contain("IHeldTick") { return true; }
+        let Some(parent) = candidate.super_name().map(simple_class_name).map(str::to_owned) else { break };
+        if !seen.insert(parent.clone()) { break; }
+        current = classes.get(&parent).map(Arc::as_ref);
+    }
+    false
+}
+
+fn int_constant(class: &ClassFile, instruction: &Instruction) -> Option<i32> {
+    match instruction.opcode {
+        0x02..=0x08 => Some(instruction.opcode as i32 - 3),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn float_constant(class: &ClassFile, instruction: &Instruction) -> Option<f32> {
+    match instruction.opcode {
+        0x0b..=0x0d => Some((instruction.opcode - 0x0b) as f32),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Float(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn static_field_reference(class: &ClassFile, instruction: &Instruction) -> Option<(String, String)> {
+    if !matches!(instruction.opcode, 0xb2 | 0xb3) { return None; }
+    let index = u16::from_be_bytes([
+        *instruction.operands.first()?,
+        *instruction.operands.get(1)?,
+    ]);
+    let (owner, name, _) = class.member_reference(index)?;
+    Some((owner, name))
+}
+
+fn compiled_method<'a>(class: &'a ClassFile, names: &[&str]) -> Option<&'a crate::bytecode::MemberInfo> {
+    class.methods.iter().find(|method| names.contains(&method.name.as_str()))
+}
+
+fn compiled_method_strings(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> BTreeSet<String> {
+    let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) else {
+        return BTreeSet::new();
+    };
+    instructions.iter().filter_map(|instruction| {
+        if !matches!(instruction.opcode, 0x12 | 0x13) { return None; }
+        let index = if instruction.opcode == 0x12 {
+            *instruction.operands.first()? as u16
+        } else {
+            u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+        };
+        match class.constant(index)? {
+            ConstantValue::String(value) => Some(value),
+            _ => class.string_constant(index).map(str::to_owned),
+        }
+    }).collect()
+}
+
+fn compiled_method_names(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> BTreeSet<String> {
+    let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) else {
+        return BTreeSet::new();
+    };
+    instructions.iter().filter_map(|instruction| {
+        if !(0xb6..=0xb9).contains(&instruction.opcode) { return None; }
+        let index = u16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]);
+        class.member_reference(index).map(|(_, name, _)| name)
+    }).collect()
+}
+
+fn compiled_boolean_tag(
+    class: &ClassFile,
+    reader: &crate::bytecode::MemberInfo,
+    writer: &crate::bytecode::MemberInfo,
+) -> Option<String> {
+    let reader_names = compiled_method_names(class, reader);
+    let writer_names = compiled_method_names(class, writer);
+    if !reader_names.iter().any(|name| matches!(name.as_str(), "func_74767_n" | "getBoolean"))
+        || !writer_names.iter().any(|name| matches!(name.as_str(), "func_74757_a" | "putBoolean" | "setBoolean")) {
+        return None;
+    }
+    let read_strings = compiled_method_strings(class, reader);
+    let write_strings = compiled_method_strings(class, writer);
+    read_strings.intersection(&write_strings)
+        .find(|tag| !tag.is_empty() && tag.len() <= 64)
+        .cloned()
+}
+
+fn compiled_sound_call(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<(String, String, f32, f32)> {
+    let instructions = decode_instructions(&method.code.as_ref()?.code).ok()?;
+    let mut sound = None;
+    let mut category = None;
+    let mut floats = Vec::new();
+    for instruction in &instructions {
+        if let Some((owner, name)) = static_field_reference(class, instruction) {
+            if owner.ends_with("/SoundInit") || owner.ends_with(".SoundInit") {
+                sound = Some(name.to_ascii_lowercase());
+            } else if owner.ends_with("/SoundCategory") || owner.ends_with(".SoundCategory")
+                || owner.ends_with("/SoundSource") || owner.ends_with(".SoundSource")
+            {
+                category = Some(name);
+            }
+        }
+        if let Some(value) = float_constant(class, instruction) { floats.push(value); }
+    }
+    let sound = sound?;
+    Some((
+        sound,
+        category.unwrap_or_else(|| "PLAYERS".to_owned()),
+        floats.iter().copied().find(|value| (*value - 1.5).abs() < 0.001).unwrap_or(1.0),
+        floats.iter().copied().last().unwrap_or(1.0),
+    ))
+}
+
+fn compiled_interval(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> u32 {
+    let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) else {
+        return 60;
+    };
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode == 0x70 && index > 0 {
+            if let Some(value) = int_constant(class, &instructions[index - 1]) {
+                if (1..=1200).contains(&value) { return value as u32; }
+            }
+        }
+    }
+    60
+}
+
+fn compiled_held_plan(
+    class: &ClassFile,
+    registry_name: &str,
+    class_name: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyHeldItemPlan> {
+    let held_method = compiled_method(class, &["heldTick"])?;
+    let held_sound = compiled_sound_call(class, held_method);
+    let interval = compiled_interval(class, held_method);
+
+    let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
+    let held_instructions = held_method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
+    let held_effect_field = held_instructions.iter().find_map(|instruction| {
+        let (owner, field) = static_field_reference(class, instruction)?;
+        (owner.ends_with("/MobEffects") || owner.ends_with(".MobEffects"))
+            .then_some(field)
+    });
+    let held_effect_registry_id = held_effect_field.as_deref()
+        .and_then(legacy_vanilla_effect_id).map(str::to_owned);
+    let held_effect_tag = use_method.and_then(|writer| {
+        class.methods.iter().find_map(|reader| compiled_boolean_tag(class, reader, writer))
+    });
+    let mut held_effect_duration_ticks = held_instructions.iter()
+        .filter_map(|instruction| int_constant(class, instruction))
+        .find(|value| (20..=12000).contains(value)).unwrap_or(0) as u32;
+    if held_effect_registry_id.is_none() {
+        held_effect_duration_ticks = 0;
+    }
+    let mut effect_field = None;
+    let mut effect_duration_ticks = 0;
+    let mut effect_amplifier = 0;
+    if let Some(method) = use_method {
+        if let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) {
+            let mut ints = Vec::new();
+            for instruction in &instructions {
+                if let Some((owner, name)) = static_field_reference(class, instruction) {
+                    if owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit") {
+                        if effect_fields.contains(&name) { effect_field = Some(name); }
+                    }
+                }
+                if let Some(value) = int_constant(class, instruction) { ints.push(value); }
+            }
+            if effect_field.is_some() {
+                effect_duration_ticks = ints.iter().copied().find(|value| (20..=12000).contains(value)).unwrap_or(0) as u32;
+                effect_amplifier = ints.iter().copied().filter(|value| (0..=9).contains(value))
+                    .last().unwrap_or(0) as u32;
+            }
+        }
+    }
+    let cooldown_ticks = compiled_method(class, &["getCooldown"])
+        .and_then(|method| method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok())
+            .and_then(|instructions| instructions.iter().rev().find_map(|instruction| int_constant(class, instruction))))
+        .filter(|value| *value > 0)
+        .map(|value| ((value as u32 + 49) / 50).min(72_000))
+        .unwrap_or(0);
+    let mut warnings = Vec::new();
+    if held_sound.is_none() {
+        warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
+    }
+    Some(LegacyHeldItemPlan {
+        registry_name: registry_name.to_owned(),
+        source_class: class_name.to_owned(),
+        held_sound_id: held_sound.as_ref().map(|sound| sound.0.clone()),
+        held_sound_category: held_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
+        held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
+        held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        held_interval_ticks: interval.max(1),
+        use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
+        use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
+        use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
+        use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        cooldown_ticks,
+        use_requires_bar_hidden: false,
+        effect_field,
+        effect_duration_ticks,
+        effect_amplifier,
+        held_effect_registry_id,
+        held_effect_tag: held_effect_tag.clone(),
+        held_effect_duration_ticks,
+        held_effect_amplifier: 0,
+        held_effect_interval_ticks: interval.max(1),
+        use_toggle_boolean_tag: held_effect_tag,
+        use_toggle_default_value: None,
+        warnings,
+    })
+}
+
+pub fn scan_legacy_held_items(
+    roots: &[PathBuf],
+    equipment: &[EquipmentSource],
+    effect_fields: &BTreeSet<String>,
+) -> Vec<LegacyHeldItemPlan> {
+    let compiled = crate::compiled_registry::scan_compiled_registrations(roots).ok();
+    let classes = compiled.as_ref().map(|index| class_index(&index.parsed_classes)).unwrap_or_default();
+    let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
+
+    for item in equipment.iter().filter(|source| source.element_type == "item") {
+        if let Some(plan) = source_held_plan(
+            &item.registry_name, &item.class_name, &item.source_text, effect_fields
+        ) {
+            found.entry(item.registry_name.clone()).or_insert(plan);
+            continue;
+        }
+        let Some(class) = classes.get(&item.class_name) else { continue };
+        if !has_held_tick_interface(class, &classes) { continue; }
+        if let Some(plan) = compiled_held_plan(
+            class, &item.registry_name, &item.class_name, effect_fields
+        ) {
+            found.entry(item.registry_name.clone()).or_insert(plan);
+        }
+    }
+    found.into_values().collect()
+}
+
+fn extract_block_body(source: &str, open_brace: usize) -> Option<&str> {
+    let mut depth = 0usize;
+    for (offset, ch) in source[open_brace..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return source.get(open_brace + 1..open_brace + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn scan_legacy_effect_tick_runtime(
+    roots: &[PathBuf],
+    effect_fields: &BTreeSet<String>,
+    projectile_classes: &BTreeMap<String, String>,
+) -> Vec<LegacyEffectTickPlan> {
+    let mut discovered = BTreeMap::<String, LegacyEffectTickPlan>::new();
+    let sound_regex = Regex::new(
+        r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
+    ).unwrap();
+    let pitch_regex = Regex::new(
+        r"(?is)(-?\d+(?:\.\d+)?)[fF]?\s*\+\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*nextFloat\s*\(\s*\)\s*\*\s*(-?\d+(?:\.\d+)?)[fF]?"
+    ).unwrap();
+    let refresh_regex = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
+    ).unwrap();
+    let burst_regex = Regex::new(
+        r"(?is)%\s*\(\s*(\d+)\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\*\s*(\d+)\s*\)"
+    ).unwrap();
+    let max_level_regex = Regex::new(
+        r"(?is)Math\s*\.\s*min\s*\([^,]+,\s*(\d+)\s*\)"
+    ).unwrap();
+    let shoot_regex = Regex::new(
+        r"(?is)\bshootNoVel\s*\([^)]*?,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(-?\d+(?:\.\d+)?)[fF]?\s*\)"
+    ).unwrap();
+
+    let mut files = Vec::<PathBuf>::new();
+    for root in roots {
+        if root.is_dir() {
+            for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+                if entry.file_type().is_file()
+                    && entry.path().extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("java"))
+                {
+                    files.push(entry.into_path());
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    for path in files {
+        let Ok(raw) = fs::read_to_string(&path) else { continue };
+        let source = crate::source::java::strip_java_comments(&raw);
+        for field in effect_fields {
+            let condition = Regex::new(&format!(
+                r"(?is)if\s*\([^{{}}]*\bPotionInit\s*\.\s*{}\s*\)[^{{}}]*\{{",
+                regex::escape(field)
+            )).unwrap();
+            for capture in condition.captures_iter(&source) {
+                let Some(matched) = capture.get(0) else { continue };
+                let Some(open_brace) = source[matched.start()..matched.end()].rfind('{')
+                    .map(|offset| matched.start() + offset) else { continue };
+                let Some(body) = extract_block_body(&source, open_brace) else { continue };
+
+                let projectile_class = projectile_classes.keys()
+                    .find(|name| body.contains(&format!("new {name}(")))
+                    .cloned();
+                let Some(projectile_class_name) = projectile_class else { continue };
+                let Some(projectile_registry_name) = projectile_classes.get(&projectile_class_name).cloned() else { continue };
+                let Some(sound) = sound_regex.captures(body) else { continue };
+                let Some(burst_interval) = burst_regex.captures(body) else { continue };
+                let refresh_interval = refresh_regex.captures(body)
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|value| value.as_str().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let maximum_amplifier = max_level_regex.captures(body)
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|value| value.as_str().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let shoot = shoot_regex.captures(body);
+                let mut warnings = Vec::new();
+                if refresh_interval == 0 || maximum_amplifier == 0 || shoot.is_none() {
+                    warnings.push("Some Unleashing scaling/trajectory values were not recovered completely from its living-tick handler.".to_owned());
+                }
+                let sound_id = sound.get(1).map(|value| value.as_str().to_ascii_lowercase()).unwrap_or_default();
+                let sound_category = sound.get(2).map(|value| value.as_str().to_owned()).unwrap_or_else(|| "PLAYERS".to_owned());
+                let sound_volume = sound.get(3).and_then(|value| value.as_str().parse().ok()).unwrap_or(0.4);
+                let pitch_base = sound.get(4).and_then(|value| value.as_str().parse().ok()).unwrap_or(1.0);
+                let (pitch_base, pitch_variance) = pitch_regex.captures(body).map(|capture| (
+                    capture.get(1).and_then(|value| value.as_str().parse().ok()).unwrap_or(pitch_base),
+                    capture.get(2).and_then(|value| value.as_str().parse().ok()).unwrap_or(0.0),
+                )).unwrap_or((pitch_base, 0.0));
+                let (roll, speed, inaccuracy) = shoot.map(|capture| (
+                    capture.get(1).and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(0.0),
+                    capture.get(2).and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(2.0),
+                    capture.get(3).and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(0.0),
+                )).unwrap_or((0.0, 2.0, 0.0));
+                let _ = roll;
+                let plan = LegacyEffectTickPlan {
+                    effect_field: field.clone(),
+                    refresh_interval_ticks: refresh_interval.max(1),
+                    maximum_amplifier,
+                    burst_interval_base: burst_interval.get(1).and_then(|value| value.as_str().parse().ok()).unwrap_or(21),
+                    burst_interval_level_scale: burst_interval.get(2).and_then(|value| value.as_str().parse().ok()).unwrap_or(2),
+                    projectile_registry_name,
+                    projectile_class_name,
+                    burst_sound_id: sound_id,
+                    burst_sound_category: sound_category,
+                    burst_sound_volume: sound_volume,
+                    burst_pitch_base: pitch_base,
+                    burst_pitch_variance: pitch_variance,
+                    burst_speed: speed,
+                    burst_inaccuracy: inaccuracy,
+                    warnings,
+                };
+                discovered.entry(field.clone()).or_insert(plan);
+            }
+        }
+    }
+
+    discovered.into_values().collect()
+}
+
+fn java_field_name(raw: &str, prefix: &str) -> String {
+    let mut out = prefix.to_owned();
+    let mut separator = !prefix.is_empty();
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if separator && !out.ends_with('_') { out.push('_'); }
+            out.push(ch.to_ascii_uppercase());
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    if out.ends_with('_') { out.pop(); }
+    out
+}
+
+fn java_type_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if upper { out.push(ch.to_ascii_uppercase()); upper = false; }
+            else { out.push(ch); }
+        } else {
+            upper = true;
+        }
+    }
+    if out.is_empty() { "Unknown".to_owned() } else { out }
+}
+
+pub fn held_item_class_name(registry_name: &str) -> String {
+    format!("HeldItem{}", java_type_name(registry_name))
+}
+
+pub fn sound_field_name(sound_id: &str) -> String {
+    java_field_name(sound_id, "SND")
+}
+
+pub fn projectile_field_name(registry_name: &str) -> String {
+    java_field_name(registry_name, "PROJECTILE")
+}
+
+pub fn generate_held_item_interface_java(package: &str) -> String {
+    format!(r#"package {package}.item;
+
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+
+/** Adapter for legacy items that run behavior while kept in a hand. */
+public interface LegacyHeldItem {{
+    default void startHolding(Player player, InteractionHand hand, ItemStack stack) {{}}
+    default void heldTick(Player player, InteractionHand hand, ItemStack stack) {{}}
+    default void stopHolding(Player player, InteractionHand hand, ItemStack stack) {{}}
+}}
+"#)
+}
+
+fn java_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn lore_line_state(line: &str) -> Option<bool> {
+    let lower = line.to_ascii_lowercase();
+    let words = lower.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty()).collect::<BTreeSet<_>>();
+    let negative = words.iter().any(|word| matches!(
+        *word, "inactive" | "deactivated" | "disabled" | "off" | "false"
+            | "uncloaked" | "visible"
+    )) || (words.contains("not") && words.iter().any(|word| matches!(
+        *word, "active" | "activated" | "enabled" | "cloaking" | "cloaked"
+            | "invisible" | "on"
+    )));
+    if negative { return Some(false); }
+    let positive = words.iter().any(|word| matches!(
+        *word, "active" | "activated" | "enabled" | "on" | "true"
+            | "cloaked" | "invisible" | "hidden" | "stealth"
+    )) || (words.len() == 1 && words.contains("cloaking"));
+    positive.then_some(true)
+}
+
+fn dynamic_lore_state_pair(lore: &[String]) -> Option<(usize, usize)> {
+    const TOPICS: &[&str] = &[
+        "cloak", "cloaking", "cloaked", "invisibility", "invisible", "stealth",
+    ];
+    let states = lore.iter().enumerate()
+        .filter_map(|(index, line)| lore_line_state(line).map(|state| (index, state, line.to_ascii_lowercase())))
+        .collect::<Vec<_>>();
+    for (active_index, active_state, active_line) in &states {
+        if !*active_state { continue; }
+        for (inactive_index, inactive_state, inactive_line) in &states {
+            if *inactive_state || active_index == inactive_index { continue; }
+            let shares_topic = TOPICS.iter().any(|topic| {
+                active_line.contains(*topic) && inactive_line.contains(*topic)
+            });
+            if shares_topic {
+                return Some((*active_index, *inactive_index));
+            }
+        }
+    }
+    None
+}
+
+pub fn generate_held_item_java(
+    package: &str,
+    class_name: &str,
+    plan: &LegacyHeldItemPlan,
+    lore: &[String],
+) -> String {
+    let dynamic_lore_tag = plan.use_toggle_boolean_tag.as_ref().or(plan.held_effect_tag.as_ref());
+    let mut imports = String::new();
+    if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
+        imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
+        imports.push_str("import net.minecraft.sounds.SoundSource;\n");
+    }
+    if plan.effect_field.is_some() {
+        imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
+        imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+    }
+    if plan.held_effect_registry_id.is_some() {
+        imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+    }
+    if dynamic_lore_tag.is_some() {
+        imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
+    }
+    if !lore.is_empty() {
+        imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
+    }
+    let held_effect_call = plan.held_effect_registry_id.as_ref().filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
+        let effect = match effect_id.as_str() {
+            "minecraft:invisibility" => "INVISIBILITY",
+            _ => "INVISIBILITY",
+        };
+        let guard = plan.held_effect_tag.as_ref().map(|tag| format!(
+            "stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getBoolean({})",
+            java_string(tag)
+        )).unwrap_or_else(|| "true".to_owned());
+        format!(
+            "            if ({guard}) player.addEffect(new MobEffectInstance(MobEffects.{effect}, {duration}, {amplifier}));\n",
+            duration=plan.held_effect_duration_ticks,
+            amplifier=plan.held_effect_amplifier
+        )
+    }).unwrap_or_default();
+    let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty() {
+        let sound_call = plan.held_sound_id.as_ref().map(|sound| format!(r#"
+            if (!player.level().isClientSide()) {{
+                player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
+                    SoundSource.{category}, {volume}F, {pitch}F);
+            }}
+"#,
+            sound=sound_field_name(sound),
+            category=plan.held_sound_category,
+            volume=plan.held_sound_volume,
+            pitch=plan.held_sound_pitch
+        )).unwrap_or_default();
+        format!(r#"
+    @Override
+    public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
+        if (player.level().isClientSide() || player.tickCount % {interval} != 0) return;
+{sound_call}{held_effect_call}    }}
+"#,
+            interval=if plan.held_effect_registry_id.is_some() {
+                plan.held_effect_interval_ticks.max(1)
+            } else { plan.held_interval_ticks.max(1) },
+            sound_call=sound_call,
+            held_effect_call=held_effect_call
+        )
+    } else { String::new() };
+
+    let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
+        || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
+        || plan.use_toggle_boolean_tag.is_some();
+    let use_method = if has_use {
+        let activation_guard = if plan.use_requires_bar_hidden {
+            " && !this.isBarVisible(stack)"
+        } else {
+            ""
+        };
+        let sound_call = plan.use_sound_id.as_ref().map(|sound| format!(
+            "            level.playSound(null, player.blockPosition(), ModEntities.{}.get(), SoundSource.{}, {}F, {}F);\n",
+            sound_field_name(sound), plan.use_sound_category, plan.use_sound_volume, plan.use_sound_pitch
+        )).unwrap_or_default();
+        let effect_call = plan.effect_field.as_ref().filter(|_| plan.effect_duration_ticks > 0).map(|field| format!(
+            "            player.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+            java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
+        )).unwrap_or_default();
+        let toggle_call = plan.use_toggle_boolean_tag.as_ref().map(|tag| format!(
+            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
+            tag=java_string(tag),
+            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
+        )).unwrap_or_default();
+        format!(r#"
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
+        ItemStack stack = player.getItemInHand(hand);
+        if (!player.getCooldowns().isOnCooldown(this){activation_guard}) {{
+            player.getCooldowns().addCooldown(this, {cooldown});
+            if (!level.isClientSide()) {{
+{toggle_call}{sound_call}{effect_call}            }}
+        }}
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+    }}
+"#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard,
+        toggle_call=toggle_call, sound_call=sound_call, effect_call=effect_call)
+    } else { String::new() };
+
+    let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
+        dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
+    });
+    let lore_method = if lore.is_empty() {
+        String::new()
+    } else {
+        let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
+        let lines = lore.iter().enumerate()
+            .filter(|(index, _)| !dynamic_indices.as_ref().is_some_and(|indices| indices.contains(index)))
+            .flat_map(|(_, line)| crate::native_lore::lore_component_expressions(line))
+            .map(|value| format!("        tooltip.add({value});\n")).collect::<String>();
+        let dynamic_lines = dynamic_lore.as_ref().map(|(tag, active, inactive)| {
+            let active_components = crate::native_lore::lore_component_expressions(&lore[*active])
+                .into_iter().map(|value| format!("            tooltip.add({value});\n"))
+                .collect::<String>();
+            let inactive_components = crate::native_lore::lore_component_expressions(&lore[*inactive])
+                .into_iter().map(|value| format!("            tooltip.add({value});\n"))
+                .collect::<String>();
+            format!(
+                "        CompoundTag loreState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (loreState.getBoolean({})) {{\n{}        }} else {{\n{}        }}\n",
+                java_string(tag), active_components, inactive_components
+            )
+        }).unwrap_or_default();
+        format!(r#"
+    @Override
+    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {{
+        super.appendHoverText(stack, context, tooltip, flag);
+{lines}{dynamic_lines}    }}
+"#, lines=lines, dynamic_lines=dynamic_lines)
+    };
+
+    format!(r#"package {package}.item;
+
+{imports}
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+public final class {class_name} extends Item implements LegacyHeldItem {{
+    public {class_name}(Item.Properties properties) {{
+        super(properties);
+    }}
+{held_method}{use_method}{lore_method}}}
+"#)
+}
+
+pub fn generate_held_item_events_java(
+    package: &str,
+    held_items: &[LegacyHeldItemPlan],
+    effect_ticks: &[LegacyEffectTickPlan],
+) -> String {
+    let mut imports = String::new();
+    imports.push_str("import net.neoforged.neoforge.event.tick.EntityTickEvent;\n");
+    if !effect_ticks.is_empty() {
+        imports.push_str(&format!("import {package}.registry.ModEffects;\nimport {package}.registry.ModEntities;\n"));
+        imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\nimport net.minecraft.world.entity.LivingEntity;\nimport net.minecraft.world.level.Level;\nimport net.minecraft.sounds.SoundSource;\n");
+        for effect in effect_ticks {
+            let class_name = format!("ConvertedProjectile{}", java_type_name(&effect.projectile_class_name));
+            imports.push_str(&format!("import {package}.entity.{class_name};\n"));
+        }
+    }
+    imports.push_str("import net.neoforged.neoforge.event.tick.PlayerTickEvent;\n");
+    if !held_items.is_empty() {
+        imports.push_str("import net.minecraft.world.InteractionHand;\nimport net.minecraft.world.entity.player.Player;\nimport net.minecraft.world.item.ItemStack;\n");
+    }
+
+    let player_tick = if held_items.is_empty() {
+        "    public static void onPlayerTick(PlayerTickEvent.Pre event) {}\n".to_owned()
+    } else {
+        r#"
+    public static void onPlayerTick(PlayerTickEvent.Pre event) {
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        tickHand(player, InteractionHand.MAIN_HAND, player.getMainHandItem());
+        tickHand(player, InteractionHand.OFF_HAND, player.getOffhandItem());
+    }
+
+    private static void tickHand(Player player, InteractionHand hand, ItemStack stack) {
+        if (stack.getItem() instanceof LegacyHeldItem held) {
+            held.heldTick(player, hand, stack);
+        }
+    }
+"#.to_owned()
+    };
+
+    let entity_tick = if effect_ticks.is_empty() {
+        "    public static void onEntityTick(EntityTickEvent.Post event) {}\n".to_owned()
+    } else {
+        let mut body = String::from(r#"
+    public static void onEntityTick(EntityTickEvent.Post event) {
+        if (!(event.getEntity() instanceof LivingEntity living) || living.level().isClientSide()) return;
+"#);
+        for effect in effect_ticks {
+            let holder = java_field_name(&effect.effect_field, "EFFECT");
+            let field = projectile_field_name(&effect.projectile_registry_name);
+            let class_name = format!("ConvertedProjectile{}", java_type_name(&effect.projectile_class_name));
+            body.push_str(&format!(r#"
+        MobEffectInstance active_{holder} = living.getEffect(ModEffects.{holder});
+        if (active_{holder} != null) {{
+            int level = active_{holder}.getAmplifier();
+            if (living.tickCount % {refresh} == 0) {{
+                living.addEffect(new MobEffectInstance(ModEffects.{holder},
+                    active_{holder}.getDuration(), Math.min(level + 1, {maximum})));
+            }}
+            int interval = Math.max(1, {base} - level * {scale});
+            if (living.tickCount % interval == 0) {{
+                Level world = living.level();
+                {class_name} shot = new {class_name}(ModEntities.{field}.get(), living, world);
+                shot.shootFromRotation(living, living.getXRot(), living.getYRot(), 0.0F, {speed}F, {inaccuracy}F);
+                shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()));
+                shot.hasImpulse = true;
+                world.addFreshEntity(shot);
+                world.playSound(null, living.blockPosition(), ModEntities.{sound}.get(),
+                    SoundSource.{category}, {volume}F,
+                    {pitch}F + living.getRandom().nextFloat() * {variance}F);
+            }}
+        }}
+"#,
+                holder=holder,
+                refresh=effect.refresh_interval_ticks.max(1),
+                maximum=effect.maximum_amplifier,
+                base=effect.burst_interval_base,
+                scale=effect.burst_interval_level_scale,
+                class_name=class_name,
+                field=field,
+                speed=effect.burst_speed,
+                inaccuracy=effect.burst_inaccuracy,
+                sound=sound_field_name(&effect.burst_sound_id),
+                category=effect.burst_sound_category,
+                volume=effect.burst_sound_volume,
+                pitch=effect.burst_pitch_base,
+                variance=effect.burst_pitch_variance
+            ));
+        }
+        body.push_str("    }\n");
+        body
+    };
+
+    format!(r#"package {package}.item;
+
+{imports}
+public final class LegacyHeldItemEvents {{
+    private LegacyHeldItemEvents() {{}}
+{player_tick}{entity_tick}}}
+"#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn discovers_energetic_heart_held_sound_use_and_cooldown() {
+        let source = r#"
+            class ItemEnergeticHeart extends ItemCooldown implements IHeldTick {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    if (!this.showDurabilityBar(playerIn.func_184586_b(handIn))) {
+                        if (!worldIn.field_72995_K) {
+                            worldIn.func_184133_a((EntityPlayer)null, playerIn.func_180425_c(), SoundInit.MAGIC_WEAPON_20, SoundCategory.MASTER, 1.5F, 1.0F);
+                        }
+                        playerIn.func_70690_d(new PotionEffect(PotionInit.UNLEASHING, 400, 3));
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 30000; }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (!player.field_70170_p.field_72995_K && player.field_70173_aa % 60 == 0) {
+                        player.field_70170_p.func_184133_a((EntityPlayer)null, player.func_180425_c(), SoundInit.HEART_BEAT, SoundCategory.PLAYERS, 1.5F, 1.0F);
+                    }
+                }
+            }
+        "#;
+        let fields = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = source_held_plan("energetic_heart", "ItemEnergeticHeart", source, &fields).unwrap();
+        assert_eq!(plan.held_sound_id.as_deref(), Some("heart_beat"));
+        assert_eq!(plan.held_interval_ticks, 60);
+        assert_eq!(plan.use_sound_id.as_deref(), Some("magic_weapon_20"));
+        assert_eq!(plan.use_sound_category, "MASTER");
+        assert_eq!(plan.cooldown_ticks, 600);
+        assert_eq!(plan.effect_field.as_deref(), Some("UNLEASHING"));
+        assert_eq!(plan.effect_duration_ticks, 400);
+        assert_eq!(plan.effect_amplifier, 3);
+        assert!(plan.use_requires_bar_hidden);
+        let generated = generate_held_item_java("com.example", "HeldItemEnergeticHeart", &plan, &[]);
+        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack))"));
+        assert!(generated.contains("import com.example.registry.ModEntities;"));
+        assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
+        assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn discovers_player_sound_overload_without_explicit_category() {
+        let source = r#"
+            class ItemRayOfSelection extends ItemCooldown implements IHeldTick {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    if (!this.showDurabilityBar(stack)) {
+                        playerIn.func_184185_a(SoundInit.LASER_WEAPON_4, 1.0F, 1.0F);
+                        stack.func_77978_p().func_74772_a("lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 500; }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.field_70173_aa % 5 == 0) {
+                        player.field_70170_p.func_184133_a((EntityPlayer)null,
+                            player.func_180425_c(), SoundInit.GENERIC_WEAPON_3,
+                            SoundCategory.MASTER, 1.0F, 0.9F);
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "ray_of_selection", "ItemRayOfSelection", source, &BTreeSet::new()
+        ).unwrap();
+        assert_eq!(plan.use_sound_id.as_deref(), Some("laser_weapon_4"));
+        assert_eq!(plan.use_sound_category, "PLAYERS");
+        assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
+        assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
+        assert_eq!(plan.cooldown_ticks, 10);
+        let generated = generate_held_item_java("com.example", "HeldItemRayOfSelection", &plan, &[]);
+        assert!(generated.contains("ModEntities.SND_LASER_WEAPON_4.get()"));
+        assert!(generated.contains("SoundSource.PLAYERS, 1F, 1F"));
+    }
+
+    #[test]
+    fn discovers_compiled_ray_selection_firing_sound_without_category() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let class_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemRayOfSelection.class"
+        );
+        let bytes = fs::read(&class_path).expect("compiled Ray of Selection fixture");
+        let class = ClassFile::parse(&bytes).expect("parse compiled Ray of Selection");
+        let plan = compiled_held_plan(
+            &class, "ray_of_selection", "ItemRayOfSelection", &BTreeSet::new()
+        ).expect("compiled IHeldTick plan");
+        assert_eq!(plan.use_sound_id.as_deref(), Some("laser_weapon_4"));
+        assert_eq!(plan.use_sound_category, "PLAYERS");
+        assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
+        assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
+        assert_eq!(plan.cooldown_ticks, 10);
+    }
+
+    #[test]
+    fn recovers_toggle_gated_vanilla_invisibility_from_cloaking_device() {
+        let source = r#"
+            class ItemCloakingDevice extends ItemBasic implements IHeldTick {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74757_a("Cloaking", true);
+                    } else {
+                        stack.func_77978_p().func_74757_a("Cloaking", !stack.func_77978_p().func_74767_n("Cloaking"));
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.field_70173_aa % 10 == 0 && stack.func_77942_o()
+                            && stack.func_77978_p().func_74767_n("Cloaking")) {
+                        player.func_70690_d(new PotionEffect(MobEffects.field_76441_p, 12));
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan("cloaking_device", "ItemCloakingDevice", source, &BTreeSet::new()).unwrap();
+        assert_eq!(plan.held_effect_registry_id.as_deref(), Some("minecraft:invisibility"));
+        assert_eq!(plan.held_effect_tag.as_deref(), Some("Cloaking"));
+        assert_eq!(plan.held_effect_duration_ticks, 12);
+        assert_eq!(plan.held_effect_amplifier, 0);
+        assert_eq!(plan.held_effect_interval_ticks, 10);
+        assert_eq!(plan.use_toggle_boolean_tag.as_deref(), Some("Cloaking"));
+        assert_eq!(plan.use_toggle_default_value, Some(true));
+
+        let lore = vec![
+            "Cloaking: Active".to_owned(),
+            "Cloaking: Inactive".to_owned(),
+        ];
+        let generated = generate_held_item_java(
+            "com.example", "HeldItemCloakingDevice", &plan, &lore
+        );
+        assert!(generated.contains("MobEffects.INVISIBILITY"));
+        assert!(generated.contains("new MobEffectInstance(MobEffects.INVISIBILITY, 12, 0)"));
+        assert!(generated.contains("customData.contains(\"Cloaking\") ? !customData.getBoolean(\"Cloaking\")"));
+        assert!(generated.contains("customData.putBoolean(\"Cloaking\", enabled)"));
+        assert!(generated.contains("? !customData.getBoolean(\"Cloaking\") : true;"));
+        assert!(generated.contains("player.tickCount % 10 != 0"));
+        assert!(generated.contains("if (loreState.getBoolean(\"Cloaking\"))"));
+        assert!(generated.contains("Cloaking: Active"));
+        assert!(generated.contains("Cloaking: Inactive"));
+        assert_eq!(lore_line_state("CLOAKING"), Some(true));
+        let mut held_state_only = plan.clone();
+        held_state_only.use_toggle_boolean_tag = None;
+        let fallback = generate_held_item_java(
+            "com.example", "HeldItemCloakingDevice", &held_state_only, &lore
+        );
+        assert!(fallback.contains("if (loreState.getBoolean(\"Cloaking\"))"));
+        assert_eq!(fallback.matches("tooltip.add(Component.literal(\"Cloaking: Active\"))").count(), 1);
+        assert_eq!(fallback.matches("tooltip.add(Component.literal(\"Cloaking: Inactive\"))").count(), 1);
+        assert_eq!(dynamic_lore_state_pair(&[
+            "Cloaking: Inactive".to_owned(),
+            "Cloaking device".to_owned(),
+        ]), None);
+    }
+
+    #[test]
+    fn discovers_unleashing_energy_burst_runtime_from_event_source() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("Events.java"), r#"
+            class Events {
+                void tick(EntityLivingBase entity) {
+                    if (entity.func_70644_a(PotionInit.UNLEASHING)) {
+                        int level = entity.func_70660_b(PotionInit.UNLEASHING).func_76458_c();
+                        int duration = entity.func_70660_b(PotionInit.UNLEASHING).func_76459_b();
+                        if (!entity.field_70170_p.field_72995_K) {
+                            if (entity.field_70173_aa % 60 == 0) {
+                                entity.func_70690_d(new PotionEffect(PotionInit.UNLEASHING, duration, Math.min(level + 1, 9)));
+                            }
+                            if (entity.field_70173_aa % (21 - level * 2) == 0) {
+                                EntityEnergyBurst shot = new EntityEnergyBurst(entity.field_70170_p, entity);
+                                shot.shootNoVel(entity, entity.field_70125_A, entity.field_70177_z, 0.0F, 2.0F, 0.0F);
+                                entity.field_70170_p.func_184133_a((EntityPlayer)null, entity.func_180425_c(), SoundInit.LASER_WEAPON_7, SoundCategory.PLAYERS, 0.4F, 0.8F + entity.field_70170_p.field_73012_v.nextFloat() * 0.4F);
+                            }
+                        }
+                    }
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let projectiles = BTreeMap::from([("EntityEnergyBurst".to_owned(), "energyburst".to_owned())]);
+        let plans = scan_legacy_effect_tick_runtime(&[temp.path().to_path_buf()], &fields, &projectiles);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].effect_field, "UNLEASHING");
+        assert_eq!(plans[0].refresh_interval_ticks, 60);
+        assert_eq!(plans[0].burst_interval_base, 21);
+        assert_eq!(plans[0].burst_interval_level_scale, 2);
+        assert_eq!(plans[0].projectile_registry_name, "energyburst");
+        assert_eq!(plans[0].burst_sound_id, "laser_weapon_7");
+        assert!((plans[0].burst_pitch_variance - 0.4).abs() < 0.001);
+        assert!((plans[0].burst_speed - 2.0).abs() < 0.001);
+        let generated = generate_held_item_events_java("com.example", &[], &plans);
+        assert!(generated.contains("import com.example.registry.ModEntities;"));
+        assert!(generated.contains("ModEntities.SND_LASER_WEAPON_7.get()"));
+        assert!(generated.contains("ModEntities.PROJECTILE_ENERGYBURST.get()"));
+        assert!(generated.contains("shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()))"));
+        assert!(generated.contains("shot.hasImpulse = true"));
+    }
+}
