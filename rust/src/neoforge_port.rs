@@ -9923,6 +9923,20 @@ fn entity_sound_field(sound: &str) -> String {
     java_field_name(&sound.replace(['.', '/', '-'], "_"), "SND")
 }
 
+fn legacy_sound_event_expression(package: &str, raw: &str) -> Option<String> {
+    if let Some(constant) = crate::legacy_sounds::vanilla_sound_constant(raw) {
+        return Some(format!(
+            "{package}.registry.LegacySounds.vanilla({})",
+            java_string_literal(&constant)
+        ));
+    }
+    let sound_id = entity_sound_id(raw)?;
+    Some(format!(
+        "{package}.registry.ModEntities.{}.get()",
+        entity_sound_field(&sound_id)
+    ))
+}
+
 fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for e in entities {
@@ -10479,19 +10493,17 @@ fn generate_entity_java_with_mutation(
     };
     let ranged_before_shoot_method = supermutation_ai
         .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
-        .and_then(crate::legacy_sounds::vanilla_sound_constant)
-        .map(|constant| format!(
-            "    private void playLegacyRangedBeforeShootSound() {{\n        net.minecraft.sounds.SoundEvent beforeSound = {package}.registry.LegacySounds.vanilla({});\n        if (beforeSound != null) {{\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\n        }}\n    }}\n",
-            java_string_literal(&constant)
+        .and_then(|sound| legacy_sound_event_expression(package, sound))
+        .map(|sound_expression| format!(
+            "    private void playLegacyRangedBeforeShootSound() {{\n        net.minecraft.sounds.SoundEvent beforeSound = {sound_expression};\n        if (beforeSound != null) {{\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\n        }}\n    }}\n",
         ))
         .unwrap_or_default();
     let ranged_attack_projectile_method = if ranged_delay.is_some() {
         let shot_sound = supermutation_ai
             .and_then(|behavior| behavior.ranged_attack_sound.as_deref())
-            .and_then(crate::legacy_sounds::vanilla_sound_constant)
-            .map(|constant| format!(
-                "        net.minecraft.sounds.SoundEvent shotSound = {package}.registry.LegacySounds.vanilla({});\n        if (shotSound != null) {{\n            float shotPitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), shotSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, shotPitch);\n        }}\n",
-                java_string_literal(&constant)
+            .and_then(|sound| legacy_sound_event_expression(package, sound))
+            .map(|sound_expression| format!(
+                "        net.minecraft.sounds.SoundEvent shotSound = {sound_expression};\n        if (shotSound != null) {{\n            float shotPitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), shotSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, shotPitch);\n        }}\n",
             ))
             .unwrap_or_default();
         let factory_arguments = supermutation_ai
@@ -10600,7 +10612,7 @@ fn generate_entity_java_with_mutation(
     if let Some((base, per_mutation, default_delay)) = ranged_delay {
         let before_callback = if supermutation_ai
             .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
-            .and_then(crate::legacy_sounds::vanilla_sound_constant)
+            .and_then(|sound| legacy_sound_event_expression(package, sound))
             .is_some() {
                 "this::playLegacyRangedBeforeShootSound"
             } else {
