@@ -368,6 +368,8 @@ pub struct NativeDamageRedirectRule {
     pub is_mount: bool,
     pub is_relay: bool,
     pub relay_target_class: Option<String>,
+    #[serde(default)]
+    pub relay_target_registry_name: Option<String>,
     pub driver_cancels_hit: bool,
     pub driver_consumes_life: bool,
     pub driver_maximum_lives: u32,
@@ -2958,6 +2960,13 @@ pub fn discover_damage_redirect_rules(
                 entity.class_name
             ));
         }
+        let relay_target_registry_name = relay_target_class.as_deref().and_then(|target_class| {
+            entities.iter().find(|candidate| {
+                candidate.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&candidate.class_name)
+                    == target_class
+            }).map(|candidate| candidate.registry_name.rsplit(':').next()
+                .unwrap_or(&candidate.registry_name).trim().to_ascii_lowercase())
+        });
         rules.push(NativeDamageRedirectRule {
             registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
                 .trim().to_ascii_lowercase(),
@@ -2966,6 +2975,7 @@ pub fn discover_damage_redirect_rules(
             is_mount,
             is_relay,
             relay_target_class,
+            relay_target_registry_name,
             driver_cancels_hit,
             driver_consumes_life,
             driver_maximum_lives,
@@ -9098,7 +9108,10 @@ pub fn generate_legacy_damage_routing_java(
         java_string_literal(&rule.entity_class),
         rule.is_mount,
         rule.is_relay,
-        rule.relay_target_class.as_deref().map(java_string_literal).unwrap_or_else(|| "null".to_owned()),
+        rule.relay_target_registry_name.as_deref().map(|id| format!(
+            "ResourceLocation.fromNamespaceAndPath({}, {})",
+            java_string_literal(mod_id), java_string_literal(id)
+        )).unwrap_or_else(|| "null".to_owned()),
         rule.driver_cancels_hit,
         rule.driver_consumes_life,
         rule.driver_maximum_lives
@@ -9110,6 +9123,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import {package}.NeoForgeMod;
 
@@ -9121,7 +9135,7 @@ public final class LegacyDamageRouting {{
 {entries}
     );
     private record Rule(ResourceLocation entity, String entityClass, boolean mount, boolean relay,
-        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{}}
+        ResourceLocation relayTarget, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{}}
 
     private LegacyDamageRouting() {{}}
 
@@ -9150,6 +9164,24 @@ public final class LegacyDamageRouting {{
                 if (linked instanceof LivingEntity living) {{
                     result.redirectTarget(living);
                     return living;
+                }}
+            }}
+            Rule relayRule = RULES.stream().filter(rule -> rule.relay()
+                && rule.entity().equals(BuiltInRegistries.ENTITY_TYPE.getKey(target.getType())))
+                .findFirst().orElse(null);
+            if (relayRule != null && relayRule.relayTarget() != null) {{
+                EntityType<?> targetType = BuiltInRegistries.ENTITY_TYPE.get(relayRule.relayTarget());
+                if (targetType != null) {{
+                    LivingEntity controller = target.level().getEntitiesOfClass(
+                        LivingEntity.class, target.getBoundingBox().inflate(256.0D),
+                        candidate -> candidate != target && candidate.getType() == targetType
+                    ).stream().min(java.util.Comparator.comparingDouble(candidate ->
+                        candidate.distanceToSqr(target)
+                    )).orElse(null);
+                    if (controller != null) {{
+                        result.redirectTarget(controller);
+                        return controller;
+                    }}
                 }}
             }}
         }}
