@@ -11153,13 +11153,19 @@ public final class CombatDamage {{
     ) {{
         if (target != null && attacker != null
             && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
-            boolean sameOwner = false;
-            if (target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
-                sameOwner = target.getPersistentData()
-                    .getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID());
-            }} else {{
-                sameOwner = target.getPassengers().contains(attacker);
+            if (!target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                for (Entity passenger : target.getPassengers()) {{
+                    if (passenger instanceof Player) {{
+                        target.getPersistentData().putUUID(
+                            "modport_legacy_conditional_owner", passenger.getUUID()
+                        );
+                        break;
+                    }}
+                }}
             }}
+            boolean sameOwner = target.getPersistentData().hasUUID("modport_legacy_conditional_owner")
+                ? target.getPersistentData().getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID())
+                : target.getPassengers().contains(attacker);
             if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
                 result.markMissed();
                 return result;
