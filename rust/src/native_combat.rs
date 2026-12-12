@@ -11334,7 +11334,7 @@ mod tests {
         assert_eq!(cooldowns[0].cooldown_items[0].registry_name, "cool_blade");
         assert_eq!(cooldowns[0].cooldown_items[0].cooldown_millis, 4000);
         let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
-        assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"cool_blade\\"), 4000L, false)"));
+        assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"cool_blade\"), 4000L, false)"));
         assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
         assert!(warnings.is_empty());
     }
