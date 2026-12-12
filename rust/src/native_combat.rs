@@ -3056,8 +3056,10 @@ pub fn discover_hotbar_minion_target_reactions(
                 .collect::<Vec<_>>()).unwrap_or_default();
         let reactive_mode = enum_constants.iter().position(|constant| constant == "REACTIVE")
             .map(|value| value as i32).unwrap_or(1);
-        let unwrap_projectile_owner = (body.contains("EntityThrowable") && body.contains("func_85052_h"))
-            || (body.contains("EntityArrow") && body.contains("field_70250_c"));
+        let unwrap_projectile_owner = (body.contains("EntityThrowable")
+                && (body.contains("func_85052_h") || body.contains("getThrower")))
+            || (body.contains("EntityArrow")
+                && (body.contains("field_70250_c") || body.contains("shootingEntity")));
         if !unwrap_projectile_owner {
             warnings.push(format!("{} IHotbarHit does not expose a recognized projectile-shooter unwrap path.", item.class_name));
             continue;
