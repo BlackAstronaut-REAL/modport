@@ -1349,7 +1349,7 @@ fn compiled_owner_predicate(class: &ClassFile) -> Option<bool> {
     None
 }
 
-fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
+fn compiled_combat_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
     match instruction.opcode {
         0x0b => Some(0.0),
         0x0c => Some(1.0),
