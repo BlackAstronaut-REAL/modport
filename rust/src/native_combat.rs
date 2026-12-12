@@ -2886,11 +2886,12 @@ pub fn discover_hotbar_minion_target_reactions(
             warnings.push(format!("{} implements IHotbarHit but its callback is not a recovered minion target-selection hook.", item.class_name));
             continue;
         }
-        let entity_class = target_entity.captures(&body).and_then(|capture| capture.get(1))
-            .map(|value| value.as_str().to_owned());
-        let Some(entity_class) = entity_class else { continue; };
-        let Some(minion) = minions.iter().find(|minion| minion.entity_class == entity_class) else {
-            warnings.push(format!("{} IHotbarHit targets '{}', which has no recovered minion registration.", item.class_name, entity_class));
+        let minion = target_entity.captures_iter(&body).filter_map(|capture| {
+            let class_name = capture.get(1)?.as_str();
+            minions.iter().find(|minion| minion.entity_class == class_name)
+        }).next();
+        let Some(minion) = minion else {
+            warnings.push(format!("{} IHotbarHit target type does not match a recovered registered minion.", item.class_name));
             continue;
         };
         let item_methods = source_method_bodies(&source);
@@ -9713,7 +9714,8 @@ pub fn write_native_combat(
     fs::write(
         java_root.join("LegacyMinionHooks.java"),
         generate_owner_reactive_minion_hooks_java(
-            package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules
+            package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules,
+            &plan.hotbar_minion_target_reactions
         ),
     )?;
     fs::write(
@@ -10749,6 +10751,7 @@ public final class CombatDamage {{
         }}
         if (target instanceof Player player) {{
             LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount);
+            LegacyMinionHooks.onMaxHealthHit(player, attacker);
         }}
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
@@ -11809,6 +11812,112 @@ mod tests {
         assert!(java.contains("Math.max(0, currentLives - 1)"));
         assert!(java.contains("ModEntities.ENTITY_AURA_OF_ALLEGIANCE.get()"));
         assert!(java.contains("itemData.putLong(\"lastUse\", now)"));
+    }
+
+    #[test]
+    fn recovers_lost_blades_hotbar_reactive_target_and_six_minion_summon() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "lost_blade".to_owned(),
+            class_name: "EntityLostBlade".to_owned(),
+            source_text: r#"
+                class EntityLostBlade extends EntityMinion {
+                    private static final double VELOCITY = 2.0F;
+                    private static final double ATTACK_COOLDOWN = 400.0F;
+                    protected void livingUpdate() {
+                        BladeMode bladeMode = this.getMode(this.trackedItemStack);
+                        if (bladeMode == BladeMode.STANDBY) { this.setLocation(); return; }
+                        switch (bladeMode) {
+                            case GENOCIDE: this.findClosestTarget(); break;
+                            case TARGET: this.target = owner.getLastAttackedEntity(); break;
+                        }
+                    }
+                    private BladeMode getMode(ItemStack stack) {
+                        return BladeMode.values()[stack.getTagCompound().getInteger("blade_mode")];
+                    }
+                    protected void func_82167_n(Entity entityIn) {
+                        if (entityIn instanceof EntityLivingBase) {
+                            IMaxAttack.dealMaxHealth(this.getOwner(), (EntityLivingBase)entityIn, 5, Arrays.asList("Aquatic"));
+                        }
+                    }
+                    private void findClosestTarget() {
+                        world.getEntitiesWithinAABB(EntityLivingBase.class, owner.getEntityBoundingBox().grow(24.0F));
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lost_blades_of_infinity".to_owned(),
+            class_name: "ItemLostBladesOfInfinity".to_owned(),
+            source_text: r#"
+                class ItemLostBladesOfInfinity extends ItemCooldown implements IModeSelect, IHotbarHit, ISummon {
+                    public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        ItemStack stack = player.getHeldItem(hand);
+                        if (!world.isRemote) {
+                            this.despawnPrevious(player);
+                            for (int i = 0; i < 6; ++i) {
+                                EntityLostBlade blade = new EntityLostBlade(world);
+                                blade.setOwner(player);
+                                blade.setHand(hand);
+                                blade.setLastSlot(player.inventory.currentItem);
+                                blade.setPose(i);
+                                blade.setTrackedItemStack(stack);
+                                world.spawnEntity(blade);
+                            }
+                        }
+                        this.startCooldown(stack);
+                        return super.onItemRightClick(world, player, hand);
+                    }
+                    public void hitReaction(EntityPlayer player, Entity attacker, CustomDamageResult result, ItemStack stack) {
+                        if (this.getMode(stack) == BladeMode.REACTIVE) {
+                            if (attacker instanceof EntityThrowable) attacker = ((EntityThrowable)attacker).getThrower();
+                            if (attacker instanceof EntityArrow) attacker = ((EntityArrow)attacker).shootingEntity;
+                            if (attacker instanceof EntityLivingBase) {
+                                EntityLivingBase living = (EntityLivingBase)attacker;
+                                for (EntityMinion minion : this.getCurrentMinion(player)) {
+                                    if (minion instanceof EntityLostBlade) ((EntityLostBlade)minion).setTarget(living);
+                                }
+                            }
+                        }
+                    }
+                    private BladeMode getMode(ItemStack stack) { return BladeMode.values()[stack.getTagCompound().getInteger("blade_mode")]; }
+                    public enum BladeMode { STANDBY, REACTIVE, TARGET, GENOCIDE; }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &items);
+        assert_eq!(minions.len(), 1);
+        assert!(!minions[0].owner_reactive);
+        assert_eq!(minions[0].mode_tag.as_deref(), Some("blade_mode"));
+        assert_eq!(minions[0].attack_divisor, 5);
+        assert_eq!(minions[0].attack_cooldown_millis, 400);
+        assert_eq!(minions[0].attack_speed, 2.0);
+        assert_eq!(minions[0].genocide_radius, 24.0);
+        assert_eq!(summons.len(), 1);
+        assert_eq!(summons[0].spawn_count, 6);
+        assert!(summons[0].sets_pose);
+        assert!(summons[0].tracks_item_stack);
+        assert!(summons[0].sets_hand);
+        assert!(summons[0].sets_last_slot);
+
+        let (targets, target_warnings) = discover_hotbar_minion_target_reactions(&items, &minions);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].item_registry_name, "lost_blades_of_infinity");
+        assert_eq!(targets[0].minion_registry_name, "lost_blade");
+        assert_eq!(targets[0].mode_tag, "blade_mode");
+        assert_eq!(targets[0].reactive_mode, 1);
+        assert!(targets[0].unwrap_projectile_owner);
+        assert!(warnings.is_empty());
+        assert!(target_warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "ported", &minions, &summons, &targets
+        );
+        assert!(java.contains("spawnIndex < 6"));
+        assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
+        assert!(java.contains("tickCommandMinion(owner, minion, rule)"));
+        assert!(java.contains("projectile.getOwner()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
+        assert!(java.contains("itemData.getInt(rule.modeTag()) == rule.reactiveMode()"));
     }
 
     #[test]
