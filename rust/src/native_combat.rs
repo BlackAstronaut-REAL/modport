@@ -9121,7 +9121,7 @@ public final class LegacyDamageRouting {{
 {entries}
     );
     private record Rule(ResourceLocation entity, String entityClass, boolean mount, boolean relay,
-        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{} }
+        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{}}
 
     private LegacyDamageRouting() {{}}
 
