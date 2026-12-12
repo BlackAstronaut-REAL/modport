@@ -2650,10 +2650,6 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
     }
 }
 
-fn compiled_class_simple_name(class: &ClassFile) -> Option<&str> {
-    class.this_name().map(|name| name.rsplit('/').next().unwrap_or(name))
-}
-
 fn compiled_class_implements(
     class_name: &str,
     interface_name: &str,
@@ -65483,7 +65479,7 @@ mod hotbar_death_save_regression_tests {
                     owner_reactive: true_reactive,
                     max_health_reactive,
                     maximum_lives,
-                    initial_lives: maximum_lives,
+                    initial_lives: 1,
                     follows_owner: false,
                     mode_tag: None,
                     standby_mode: 0,
