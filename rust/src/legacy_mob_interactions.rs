@@ -74,6 +74,59 @@ pub struct LegacySupermutationAiBehavior {
     pub movement_speed_per_mutation: Option<f64>,
     pub ranged_attack_delay_base: Option<f64>,
     pub ranged_attack_delay_per_mutation: Option<f64>,
+    #[serde(default)]
+    pub ranged_attack_delay_default: Option<f64>,
+    #[serde(default)]
+    pub ranged_projectile_class: Option<String>,
+    #[serde(default)]
+    pub ranged_projectile_explosion_power: Option<i32>,
+    #[serde(default)]
+    pub ranged_projectile_damage_divisor: Option<i32>,
+    /// Exact Java argument expressions captured from the source projectile factory.
+    #[serde(default)]
+    pub ranged_projectile_factory_arguments: Vec<String>,
+    /// SoundEvents/SoundInit expression played when the ranged goal fires.
+    #[serde(default)]
+    pub ranged_attack_sound: Option<String>,
+    /// Optional pre-shot warning cue from EntityAIFloatAttack.
+    #[serde(default)]
+    pub ranged_before_shoot_sound: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacySpecialHarvest {
+    pub registry_name: String,
+    pub block_class: String,
+    pub source_path: String,
+    pub required_item: Option<String>,
+    pub output_item: Option<String>,
+    pub replacement_block: Option<String>,
+    pub always_harvestable: bool,
+    /// The legacy metadata value required by isHarvestable, when detected.
+    pub required_metadata: Option<i32>,
+    /// Native block-state property corresponding to a recovered legacy metadata gate.
+    #[serde(default)]
+    pub required_state_property: Option<String>,
+    #[serde(default)]
+    pub required_state_value: Option<bool>,
+    /// Chance applied to the recovered worldHarvestEffect replacement.
+    #[serde(default = "legacy_harvest_default_denominator")]
+    pub replacement_chance_denominator: u32,
+    #[serde(default = "legacy_harvest_default_numerator")]
+    pub replacement_chance_numerator: u32,
+    /// True only when all source hooks can be represented by the generated event adapter.
+    pub runtime_supported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyMaxAttackEntityHooks {
+    pub entity_class: String,
+    pub hit_effect_multiplier: Option<f32>,
+    pub knockback_resistance: Option<f32>,
+    /// Some(true): only the owner can damage this entity.
+    /// Some(false): the owner is specifically protected from damaging it.
+    #[serde(default)]
+    pub conditional_damage_owner_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -90,6 +143,15 @@ pub struct LegacySpecificBlockInteraction {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyProjectileBlockDrop {
+    pub projectile_class: String,
+    pub projectile_registry_name: String,
+    pub required_block_registry_name: String,
+    pub drop_item_registry_name: String,
+    pub removes_block: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacyDeviantEntityInput {
     pub entity_class: String,
     pub input_item: String,
@@ -103,6 +165,14 @@ pub struct LegacyMobInteractionReport {
     pub analyzers: Vec<LegacyMobAnalyzerAction>,
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
+    pub special_harvests: Vec<LegacySpecialHarvest>,
+    #[serde(default)]
+    pub projectile_block_drops: Vec<LegacyProjectileBlockDrop>,
+    /// Generated entities that IMaxAttack must reject (EntityImmaterial or a
+    /// source-backed IConditionalDamage implementation that always denies hits).
+    pub imax_attack_immune_entity_classes: Vec<String>,
+    pub conditional_damage_immune_entity_classes: Vec<String>,
+    pub max_attack_entity_hooks: Vec<LegacyMaxAttackEntityHooks>,
     pub deviant_entity_classes: Vec<String>,
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
@@ -117,6 +187,11 @@ impl LegacyMobInteractionReport {
             && self.analyzers.is_empty()
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
+            && self.special_harvests.is_empty()
+            && self.projectile_block_drops.is_empty()
+            && self.imax_attack_immune_entity_classes.is_empty()
+            && self.conditional_damage_immune_entity_classes.is_empty()
+            && self.max_attack_entity_hooks.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
     }
@@ -128,7 +203,10 @@ impl LegacyMobInteractionReport {
     }
 
     pub fn needs_event_handlers(&self) -> bool {
-        self.needs_mob_event_handlers() || !self.block_interactions.is_empty()
+        self.needs_mob_event_handlers()
+            || !self.block_interactions.is_empty()
+            || !self.projectile_block_drops.is_empty()
+            || self.special_harvests.iter().any(|harvest| harvest.runtime_supported)
     }
 }
 
@@ -274,6 +352,102 @@ fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
     (base.is_finite() && scale.is_finite()).then_some((base, scale))
 }
 
+#[derive(Debug, Clone)]
+struct LegacyRangedProjectileFactory {
+    class_name: String,
+    explosion_power: Option<i32>,
+    damage_divisor: Option<i32>,
+    arguments: Vec<String>,
+}
+
+fn legacy_float_attack_factory(source: &str) -> Option<LegacyRangedProjectileFactory> {
+    let constructor = Regex::new(
+        r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
+    ).ok()?;
+    for body in method_bodies(source, "createShootAI") {
+        for capture in constructor.captures_iter(&body) {
+            let class_name = capture.get(1)?.as_str().rsplit('.').next()?.to_owned();
+            if class_name == "EntityAIFloatAttack" {
+                continue;
+            }
+            let call = capture.get(0)?;
+            let open = call.end().checked_sub(1)?;
+            let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+            let arguments = crate::source::java::split_top_level(&arguments, ',')
+                .into_iter().map(|argument| argument.trim().to_owned()).collect::<Vec<_>>();
+            let numeric_tail = arguments.iter().skip(5).filter_map(|argument| {
+                let value = argument.trim()
+                    .trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'));
+                value.parse::<f64>().ok()
+                    .filter(|value| value.is_finite() && (0.0..=1024.0).contains(value))
+                    .map(|value| value.round() as i32)
+            }).collect::<Vec<_>>();
+            let damage_divisor = (numeric_tail.len() >= 2)
+                .then(|| numeric_tail[numeric_tail.len() - 2])
+                .filter(|value| *value > 0);
+            let explosion_power = numeric_tail.last().copied()
+                .filter(|value| (0..=16).contains(value));
+            return Some(LegacyRangedProjectileFactory {
+                class_name, explosion_power, damage_divisor, arguments,
+            });
+        }
+    }
+    None
+}
+
+fn legacy_float_attack_sound_profile(source: &str) -> (Option<String>, Option<String>) {
+    let constructor = Regex::new(
+        r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
+    ).ok();
+    let Some(constructor) = constructor else { return (None, None); };
+    for body in method_bodies(source, "createShootAI") {
+        let Some(call) = constructor.find(&body) else { continue; };
+        let Some(open) = call.end().checked_sub(1) else { continue; };
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let sound = |index: usize| -> Option<String> {
+            let value = arguments.get(index)?.trim();
+            (value.contains("SoundEvents.") || value.contains("SoundInit."))
+                .then(|| value.to_owned())
+        };
+        // The six-argument overload is (mob, factory, delay, distance, pre-shot, shot).
+        // The common four-argument overload is (mob, factory, shot, delay).
+        return match arguments.len() {
+            6.. => (sound(4), sound(5)),
+            5 => (None, sound(4)),
+            4 | 3 => (None, sound(2)),
+            2 => (
+                Some("SoundEvents.field_187559_bL".to_owned()),
+                Some("SoundEvents.field_187557_bK".to_owned())
+            ),
+            _ => (None, None),
+        };
+    }
+    (None, None)
+}
+fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
+    let constructor = Regex::new(
+        r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
+    ).ok()?;
+    for body in method_bodies(source, "createShootAI") {
+        let Some(call) = constructor.find(&body) else { continue };
+        let open = call.end().checked_sub(1)?;
+        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let delay = match arguments.len() {
+            0..=3 => "20",
+            4 => arguments.get(3)?.trim(),
+            _ => arguments.get(2)?.trim(),
+        };
+        let value = delay.trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+            .trim().parse::<f64>().ok()?;
+        if value.is_finite() && (1.0..=1200.0).contains(&value) {
+            return Some(value);
+        }
+    }
+    None
+}
+
 fn supermutation_ai_behavior(
     entity_class: &str,
     source: &str,
@@ -292,12 +466,22 @@ fn supermutation_ai_behavior(
     if movement_speed.is_none() && attack_delay.is_none() {
         return None;
     }
+    let ranged_projectile_factory = legacy_float_attack_factory(source);
+    let (ranged_before_shoot_sound, ranged_attack_sound) =
+        legacy_float_attack_sound_profile(source);
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
         movement_speed_per_mutation: movement_speed.map(|value| value.1),
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+        ranged_attack_delay_default: attack_delay.and_then(|_| legacy_float_attack_delay_default(source)),
+        ranged_projectile_class: ranged_projectile_factory.as_ref().map(|factory| factory.class_name.clone()),
+        ranged_projectile_explosion_power: ranged_projectile_factory.as_ref().and_then(|factory| factory.explosion_power),
+        ranged_projectile_damage_divisor: ranged_projectile_factory.as_ref().and_then(|factory| factory.damage_divisor),
+        ranged_projectile_factory_arguments: ranged_projectile_factory.map(|factory| factory.arguments).unwrap_or_default(),
+        ranged_attack_sound,
+        ranged_before_shoot_sound,
     })
 }
 
@@ -555,11 +739,159 @@ fn compiled_linear_mutation_expression(
     (base.is_finite() && magnitude.is_finite()).then_some((base, sign * magnitude))
 }
 
+fn compiled_string_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 => u16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]),
+        _ => return None,
+    };
+    class.string_constant(index).map(str::to_owned)
+}
+
+fn compiled_sound_field_names(compiled: &HashMap<String, ClassFile>) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    for class in compiled.values() {
+        for method in class.methods.iter().filter(|method| method.name == "<clinit>") {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            for (index, instruction) in instructions.iter().enumerate() {
+                if instruction.opcode != 0xb3 { continue; }
+                let Some(bytes) = instruction.operands.get(0..2) else { continue; };
+                let Some((owner, field, descriptor)) =
+                    class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                else { continue; };
+                if !descriptor.contains("SoundEvent") { continue; }
+                let Some(sound_name) = instructions[..index].iter().rev().take(16)
+                    .find_map(|candidate| compiled_string_constant(class, candidate))
+                else { continue; };
+                if sound_name.trim().is_empty() || sound_name.len() > 160 { continue; }
+                names.insert(format!("{}.{}", simple_class_name(&owner), field), sound_name);
+            }
+        }
+    }
+    names
+}
+
+fn source_sound_field_names(classes: &BTreeMap<String, JavaClassSource>) -> HashMap<String, String> {
+    let pattern = Regex::new(
+        r#"(?is)\b(?:SoundEvent|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:registerCustomSound|registerSound)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let mut names = HashMap::new();
+    for class in classes.values() {
+        for capture in pattern.captures_iter(&class.source) {
+            if let (Some(field), Some(sound)) = (capture.get(1), capture.get(2)) {
+                names.insert(format!("SoundInit.{}", field.as_str()), sound.as_str().to_owned());
+            }
+        }
+    }
+    names
+}
+
+fn normalize_recovered_sound(
+    value: Option<String>,
+    custom_sound_names: &HashMap<String, String>,
+) -> Option<String> {
+    let value = value?;
+    let field = value.trim().trim_start_matches('@');
+    if let Some(name) = custom_sound_names.get(field) {
+        return Some(name.clone());
+    }
+    if field.starts_with("SoundInit.") {
+        return None;
+    }
+    Some(value)
+}
+
+fn descriptor_parameter_count(descriptor: &str) -> Option<usize> {
+    let bytes = descriptor.as_bytes();
+    if bytes.first() != Some(&b'(') { return None; }
+    let mut index = 1;
+    let mut count = 0;
+    while index < bytes.len() && bytes[index] != b')' {
+        while bytes.get(index) == Some(&b'[') { index += 1; }
+        match *bytes.get(index)? {
+            b'L' => {
+                index = bytes[index..].iter().position(|byte| *byte == b';')? + index + 1;
+            }
+            b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => index += 1,
+            _ => return None,
+        }
+        count += 1;
+    }
+    (bytes.get(index) == Some(&b')')).then_some(count)
+}
+
+fn compiled_float_attack_sounds(
+    class: &ClassFile,
+    custom_sound_names: &HashMap<String, String>,
+) -> (Option<String>, Option<String>) {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb7 { continue; }
+            let Some(bytes) = instruction.operands.get(0..2) else { continue; };
+            let Some((owner, name, descriptor)) =
+                class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+            else { continue; };
+            if simple_class_name(&owner) != "EntityAIFloatAttack" || name != "<init>" {
+                continue;
+            }
+            let count = descriptor_parameter_count(&descriptor).unwrap_or(0);
+            let mut fields = instructions[..index].iter().rev().take(24).filter_map(|candidate| {
+                if candidate.opcode != 0xb2 { return None; }
+                let bytes = candidate.operands.get(0..2)?;
+                let (owner, field, descriptor) =
+                    class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))?;
+                descriptor.contains("SoundEvent").then_some(format!("{}.{}", simple_class_name(&owner), field))
+            }).collect::<Vec<_>>();
+            fields.reverse();
+            let sound = |field: Option<&String>| -> Option<String> {
+                let field = field?;
+                if field.starts_with("SoundEvents.") {
+                    Some(field.clone())
+                } else {
+                    custom_sound_names.get(field).cloned()
+                }
+            };
+            return match count {
+                6.. => (
+                    sound(fields.get(fields.len().saturating_sub(2))),
+                    sound(fields.last()),
+                ),
+                5 => (None, sound(fields.last())),
+                4 | 3 => (None, sound(fields.last())),
+                2 => (
+                    Some("SoundEvents.field_187559_bL".to_owned()),
+                    Some("SoundEvents.field_187557_bK".to_owned()),
+                ),
+                _ => (None, None),
+            };
+        }
+    }
+    (None, None)
+}
+
 fn compiled_supermutation_ai_behavior(
     entity_class: &str,
     class: &ClassFile,
+    compiled: &HashMap<String, ClassFile>,
+    custom_sound_names: &HashMap<String, String>,
 ) -> Option<LegacySupermutationAiBehavior> {
-    let method = class.methods.iter().find(|method| method.name == "updateSupermutationAI")?;
+    let mut lineage = Vec::<&ClassFile>::new();
+    let mut current = class;
+    for _ in 0..16 {
+        lineage.push(current);
+        let Some(parent) = current.super_name().map(simple_class_name) else { break; };
+        let Some(parent_class) = compiled.get(parent) else { break; };
+        current = parent_class;
+    }
+    let (update_class, method) = lineage.iter().find_map(|candidate| {
+        candidate.methods.iter().find(|method| method.name == "updateSupermutationAI")
+            .map(|method| (*candidate, method))
+    })?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
     let mut movement_speed = None;
@@ -568,9 +900,9 @@ fn compiled_supermutation_ai_behavior(
         if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
         let Some(reference) = instruction.operands.get(0..2) else { continue; };
         let reference = u16::from_be_bytes([reference[0], reference[1]]);
-        let Some((_, name, _)) = class.member_reference(reference) else { continue; };
+        let Some((_, name, _)) = update_class.member_reference(reference) else { continue; };
         if name != "setBaseValue" && name != "func_111128_a" && name != "updateDelay" { continue; }
-        let Some(expression) = compiled_linear_mutation_expression(class, &instructions, index) else { continue; };
+        let Some(expression) = compiled_linear_mutation_expression(update_class, &instructions, index) else { continue; };
         if name == "updateDelay" {
             attack_delay = Some(expression);
         } else {
@@ -578,12 +910,24 @@ fn compiled_supermutation_ai_behavior(
         }
     }
     if movement_speed.is_none() && attack_delay.is_none() { return None; }
+    let (ranged_before_shoot_sound, ranged_attack_sound) = lineage.iter()
+        .find_map(|candidate| {
+            let sounds = compiled_float_attack_sounds(candidate, custom_sound_names);
+            (sounds.0.is_some() || sounds.1.is_some()).then_some(sounds)
+        }).unwrap_or((None, None));
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
         movement_speed_per_mutation: movement_speed.map(|value| value.1),
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
+        ranged_attack_delay_default: None,
+        ranged_projectile_class: None,
+        ranged_projectile_explosion_power: None,
+        ranged_projectile_damage_divisor: None,
+        ranged_projectile_factory_arguments: Vec::new(),
+        ranged_attack_sound,
+        ranged_before_shoot_sound,
     })
 }
 
@@ -787,6 +1131,135 @@ pub fn scan_legacy_specific_block_interactions(
     (interactions, warnings)
 }
 
+
+fn legacy_harvest_default_denominator() -> u32 { 1 }
+fn legacy_harvest_default_numerator() -> u32 { 1 }
+
+/// Recover the ISpecialHarvest contract used by tool-gated legacy blocks.
+/// Only unconditional harvest predicates and empty/simple replacement hooks are
+/// emitted as executable behavior; metadata predicates and opaque side effects
+/// remain visible in the report rather than being silently widened.
+pub fn scan_legacy_special_harvests(
+    blocks: &[BlockSource],
+    source_fields: &RegistryFields,
+) -> (Vec<LegacySpecialHarvest>, Vec<String>) {
+    let implements_contract = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bISpecialHarvest\b"
+    ).unwrap();
+    let returns_field = |source: &str, method: &str, registry: &str| -> Option<String> {
+        let body = first_method_body(source, &[method])?;
+        let pattern = Regex::new(&format!(
+            r"(?is)\breturn\s+{}\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
+            regex::escape(registry)
+        )).ok()?;
+        let field = pattern.captures(&body)?.get(1)?.as_str();
+        registry_id(source_fields, field)
+    };
+    let metadata_pattern = Regex::new(
+        r"(?is)(?:func_176201_c|getMetaFromState)\s*\((?:[^()]|\([^()]*\))*\)\s*==\s*(\d+)"
+    ).unwrap();
+    let replacement_call = Regex::new(
+        r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
+    ).unwrap();
+    let random_chance = Regex::new(
+        r"(?is)(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*==\s*0"
+    ).unwrap();
+    let empty_if = Regex::new(r"(?is)\bif\s*\(\s*\)\s*\{\s*\}").unwrap();
+    let mut results = Vec::new();
+    let mut warnings = Vec::new();
+    for block in blocks {
+        let source = crate::source::java::strip_java_comments(&block.source_text);
+        if !implements_contract.is_match(&source) { continue; }
+
+        let required_item = returns_field(&source, "getToolNeeded", "ItemInit");
+        let output_item = returns_field(&source, "getHarvestResult", "ItemInit");
+        let harvest_body = first_method_body(&source, &["isHarvestable"]).unwrap_or_default();
+        let always_harvestable = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$")
+            .unwrap().is_match(&harvest_body);
+        let required_metadata = metadata_pattern.captures(&harvest_body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<i32>().ok());
+
+        let success_body = first_method_body(&source, &["worldHarvestEffect"]).unwrap_or_default();
+        let failure_body = first_method_body(&source, &["failedHarvest"]).unwrap_or_default();
+        let mut replacement_block = None;
+        let mut replacement_chance_denominator = 1;
+        let replacement_chance_numerator = 1;
+        let mut success_effect_supported = success_body.trim().is_empty();
+        if let Some(capture) = replacement_call.captures(&success_body) {
+            if let Some(field) = capture.get(1) {
+                let mut remaining = replacement_call.replace(&success_body, "").to_string();
+                if remaining.trim().is_empty() {
+                    replacement_block = registry_id(source_fields, field.as_str());
+                    success_effect_supported = replacement_block.is_some();
+                } else if let Some(chance) = random_chance.captures(&remaining) {
+                    replacement_chance_denominator = chance.get(1)
+                        .and_then(|value| value.as_str().parse::<u32>().ok())
+                        .filter(|value| (1..=1_000_000).contains(value)).unwrap_or(0);
+                    remaining = random_chance.replace(&remaining, "").to_string();
+                    remaining = empty_if.replace_all(&remaining, "").to_string();
+                    if remaining.trim().is_empty() && replacement_chance_denominator > 0 {
+                        replacement_block = registry_id(source_fields, field.as_str());
+                        success_effect_supported = replacement_block.is_some();
+                    }
+                }
+            }
+        }
+        let boolean_state_metadata = block.superclass.rsplit('.').next()
+            .is_some_and(|name| name == "BlockBasicBoolState");
+        let (required_state_property, required_state_value) =
+            if boolean_state_metadata {
+                match required_metadata {
+                    Some(0) => (Some("active".to_owned()), Some(false)),
+                    Some(1) => (Some("active".to_owned()), Some(true)),
+                    _ => (None, None),
+                }
+            } else { (None, None) };
+        let harvest_predicate_supported = always_harvestable || required_state_property.is_some();
+        let failure_effect_supported = failure_body.trim().is_empty();
+        let runtime_supported = required_item.is_some()
+            && output_item.is_some()
+            && harvest_predicate_supported
+            && success_effect_supported
+            && failure_effect_supported;
+
+        if !runtime_supported {
+            let mut gaps = Vec::new();
+            if required_item.is_none() { gaps.push("required tool"); }
+            if output_item.is_none() { gaps.push("harvest result"); }
+            if !harvest_predicate_supported {
+                gaps.push(if required_metadata.is_some() { "unsupported metadata-gated harvest predicate" } else { "harvest predicate" });
+            }
+            if !success_effect_supported { gaps.push("successful-harvest callback"); }
+            if !failure_effect_supported { gaps.push("failed-harvest callback"); }
+            warnings.push(format!(
+                "{} implements ISpecialHarvest, but {} could not yet be translated into the native harvest event.",
+                block.registry_name, gaps.join(", ")
+            ));
+        }
+        results.push(LegacySpecialHarvest {
+            registry_name: block.registry_name.clone(),
+            block_class: block.class_name.clone(),
+            source_path: block.source_path.clone(),
+            required_item,
+            output_item,
+            replacement_block,
+            always_harvestable,
+            required_metadata,
+            required_state_property,
+            required_state_value,
+            replacement_chance_denominator,
+            replacement_chance_numerator,
+            runtime_supported,
+        });
+    }
+    results.sort_by(|a, b| a.registry_name.cmp(&b.registry_name));
+    results.dedup_by(|a, b| a.registry_name == b.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (results, warnings)
+}
+
 /// Recover deviator rods, multi-mob analyzers, and input/output trades on
 /// mutation-capable entities from the Java source tree.
 pub fn scan_legacy_mob_interactions(
@@ -796,6 +1269,199 @@ pub fn scan_legacy_mob_interactions(
     entities: &[EntityMetadata],
 ) -> LegacyMobInteractionReport {
     scan_legacy_mob_interactions_with_compiled(roots, equipment, source_fields, entities, &BTreeMap::new())
+}
+
+
+fn compiled_implements_interface(
+    class_name: &str,
+    interface_name: &str,
+    compiled: &HashMap<String, ClassFile>,
+) -> bool {
+    let simple = simple_class_name(class_name);
+    let Some(class) = compiled.get(simple) else { return false; };
+    if class.interfaces.iter().filter_map(|index| class.class_name(*index))
+        .any(|name| simple_class_name(name) == interface_name)
+    {
+        return true;
+    }
+    class.super_name().is_some_and(|parent| {
+        compiled_implements_interface(parent, interface_name, compiled)
+    })
+}
+
+fn compiled_boolean_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<bool> {
+    match instruction.opcode {
+        0x03 => Some(false),
+        0x04 => Some(true),
+        0x10 => instruction.operands.first().map(|value| *value as i8 != 0),
+        0x11 if instruction.operands.len() >= 2 => Some(
+            i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) != 0
+        ),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value != 0),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_owner_predicate(class: &ClassFile) -> Option<bool> {
+    let method = class.methods.iter().find(|method| method.name == "canBeDamaged")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let owner_field_loaded = instructions.iter().enumerate().any(|(index, instruction)| {
+        instruction.opcode == 0xb4 && instruction.operands.get(0..2).is_some_and(|bytes| {
+            class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                .is_some_and(|(_, field, _)| field == "owner")
+        }) && instructions.iter().skip(index + 1).take(6).any(|candidate| {
+            matches!(candidate.opcode, 0xa5 | 0xa6)
+        })
+    });
+    if !owner_field_loaded { return None; }
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xa5 | 0xa6) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let branch = i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32;
+        let target = (instruction.offset as i32).checked_add(branch)?;
+        let equality_offset = if instruction.opcode == 0xa5 {
+            target
+        } else {
+            (instruction.offset + 3) as i32
+        };
+        let start = instructions.iter().position(|candidate| candidate.offset as i32 == equality_offset)?;
+        for return_index in start..instructions.len().min(start + 10) {
+            if instructions[return_index].opcode == 0xac {
+                if return_index == 0 { return None; }
+                return compiled_boolean_constant(class, &instructions[return_index - 1]);
+            }
+            if matches!(instructions[return_index].opcode, 0xa7 | 0xaa | 0xab) { break; }
+        }
+        if index + 1 >= instructions.len() { break; }
+    }
+    None
+}
+
+fn compiled_combat_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
+    match instruction.opcode {
+        0x0b => Some(0.0),
+        0x0c => Some(1.0),
+        0x0d => Some(2.0),
+        0x0e => Some(0.0),
+        0x0f => Some(1.0),
+        0x10 => Some(*instruction.operands.first()? as i8 as f32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as f32),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Float(value) => Some(value),
+            ConstantValue::Double(value) => Some(value as f32),
+            ConstantValue::Integer(value) => Some(value as f32),
+            _ => None,
+        },
+        0x13 if instruction.operands.len() >= 2 => match class.constant(
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+        )? {
+            ConstantValue::Float(value) => Some(value),
+            ConstantValue::Double(value) => Some(value as f32),
+            ConstantValue::Integer(value) => Some(value as f32),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
+    let method = class.methods.iter().find(|method| method.name == method_name)?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xae | 0xaf) || index == 0 { continue; }
+        let preceding = &instructions[index - 1];
+        if matches!(preceding.opcode, 0x6a | 0x6b) && index >= 2 {
+            let constant = compiled_combat_numeric_constant(class, &instructions[index - 2])?;
+            return match preceding.opcode {
+                0x6a | 0x6b => Some(constant),
+                _ => None,
+            };
+        }
+        if let Some(value) = compiled_combat_numeric_constant(class, preceding) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
+    let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) || index == 0 {
+            continue;
+        }
+        let constant = compiled_combat_numeric_constant(class, &instructions[index - 1])?;
+        if !constant.is_finite() { return None; }
+        return match instruction.opcode {
+            0x6a | 0x6b => Some(constant),
+            0x6e | 0x6f if constant.abs() > f32::EPSILON => Some(1.0 / constant),
+            _ => None,
+        };
+    }
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x0b) 
+    }) && instructions.last().is_some_and(|instruction| instruction.opcode == 0xae) {
+        return Some(0.0);
+    }
+    None
+}
+
+
+fn discover_projectile_block_drop(
+    entity: &EntityMetadata,
+    classes: &BTreeMap<String, JavaClassSource>,
+    source_fields: &RegistryFields,
+) -> Option<LegacyProjectileBlockDrop> {
+    let source = classes.get(simple_class_name(&entity.class_name))?.source.as_str();
+    let body = first_method_body(source, &["onImpact", "func_70184_a"])?;
+    if !body.contains("Type.BLOCK") && !body.contains("field_72313_a") {
+        return None;
+    }
+    let block_field = Regex::new(
+        r"(?is)(?:==|equals\s*\()\s*Blocks\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().to_owned();
+    let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
+    let block_name = vanilla_fields.lines().find_map(|line| {
+        let (field, name) = line.split_once(',')?;
+        (field == block_field).then_some(name)
+    })?;
+    let drop_field = Regex::new(
+        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body)?.get(1)?.as_str();
+    let drop_item_registry_name = registry_id(source_fields, drop_field)?;
+    let removes_block = Regex::new(
+        r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\s*\("
+    ).ok()?.is_match(&body);
+    let spawns_drop = Regex::new(
+        r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
+    ).ok()?.is_match(&body);
+    if !removes_block || !spawns_drop || !body.contains("EntityItem") {
+        return None;
+    }
+    Some(LegacyProjectileBlockDrop {
+        projectile_class: simple_class_name(&entity.class_name).to_owned(),
+        projectile_registry_name: entity.registry_name.rsplit(':').next()
+            .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+        required_block_registry_name: format!("minecraft:{}", block_name),
+        drop_item_registry_name,
+        removes_block,
+    })
 }
 
 pub fn scan_legacy_mob_interactions_with_compiled(
@@ -813,9 +1479,15 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         Some((name, class))
     }).collect();
     let entity_map = entity_metadata_map(entities);
+    let custom_sound_names = source_sound_field_names(&classes)
+        .into_iter().chain(compiled_sound_field_names(&compiled))
+        .collect::<HashMap<_, _>>();
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
+        if let Some(rule) = discover_projectile_block_drop(entity, &classes, source_fields) {
+            report.projectile_block_drops.push(rule);
+        }
         if class_is_a(&entity.class_name, "EntityDeviantMob", &parents)
             || compiled_class_is_a(&entity.class_name, "EntityDeviantMob", &compiled)
             || entity.superclass == "EntityDeviantMob"
@@ -833,6 +1505,183 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
+    report.projectile_block_drops.sort_by(|left, right| {
+        left.projectile_registry_name.cmp(&right.projectile_registry_name)
+    });
+    report.projectile_block_drops.dedup_by(|left, right| {
+        left.projectile_registry_name == right.projectile_registry_name
+    });
+
+    let conditional_damage_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIConditionalDamage\b"
+    ).unwrap();
+    let entity_reactive_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIEntityReactive\b"
+    ).unwrap();
+    let knockback_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIKnockbackImmunity\b"
+    ).unwrap();
+    let owner_reactive_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
+    ).unwrap();
+    let unconditional_deny = Regex::new(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
+    let unconditional_allow = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
+    let owner_conditional = Regex::new(
+        r"(?is)^\s*return\s+[A-Za-z_$][A-Za-z0-9_$]*\s*([!=]=)\s*(?:this\s*\.\s*)?owner\s*;\s*$"
+    ).unwrap();
+    let literal = r"(-?(?:\d+(?:\.\d*)?|\.\d+)[fFdD]?)";
+    let hit_effect_parameter = Regex::new(
+        r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    for entity in entities {
+        let immaterial = class_is_a(&entity.class_name, "EntityImmaterial", &parents)
+            || compiled_class_is_a(&entity.class_name, "EntityImmaterial", &compiled)
+            || entity.superclass == "EntityImmaterial"
+            || entity.superclass.ends_with("/EntityImmaterial");
+        let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
+        let compiled_class = compiled.get(simple_class_name(&entity.class_name));
+        let conditional_implements = source.is_some_and(|source| conditional_damage_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IConditionalDamage", &compiled);
+        let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
+        let source_owner_only = conditional_body.as_ref().and_then(|body| {
+            owner_conditional.captures(body).and_then(|capture| {
+                capture.get(1).map(|operator| operator.as_str() == "==")
+            })
+        });
+        let compiled_owner_only = compiled_class.and_then(compiled_owner_predicate);
+        let conditional_damage_owner_only = source_owner_only.or(compiled_owner_only);
+        let conditionally_immune = conditional_implements && (
+            conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body))
+                || compiled_owner_only == Some(false)
+        );
+        if immaterial {
+            report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
+        }
+        if conditionally_immune {
+            report.conditional_damage_immune_entity_classes.push(entity.class_name.clone());
+        } else if conditional_implements && conditional_damage_owner_only.is_none()
+            && !conditional_body.as_ref().is_some_and(|body| unconditional_allow.is_match(body))
+            && compiled_owner_only.is_none()
+        {
+            report.warnings.push(format!(
+                "{} implements IConditionalDamage, but its canBeDamaged predicate is not a recovered constant or owner comparison.",
+                entity.class_name
+            ));
+        }
+
+        let entity_reactive_implements = source.is_some_and(|source| entity_reactive_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IEntityReactive", &compiled);
+        let mut hit_effect_multiplier = None;
+        if entity_reactive_implements {
+            if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
+                if let Some(body) = first_method_body(source, &["hitEffect"]) {
+                    if let Some(parameter) = hit_effect_parameter.captures(source)
+                        .and_then(|capture| capture.get(1))
+                        .map(|value| value.as_str())
+                    {
+                        let multiply = Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
+                            regex::escape(parameter), literal
+                        )).unwrap();
+                        let divide = Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
+                            regex::escape(parameter), literal
+                        )).unwrap();
+                        if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
+                            hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                        } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
+                            let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                            hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
+                        } else if Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
+                        )).unwrap().is_match(&body) {
+                            hit_effect_multiplier = Some(1.0);
+                        } else if Regex::new(r"(?is)^\s*return\s+0(?:\.0*)?[fFdD]?\s*;\s*$")
+                            .unwrap().is_match(&body)
+                        {
+                            hit_effect_multiplier = Some(0.0);
+                        }
+                    }
+                }
+            }
+            if hit_effect_multiplier.is_none() {
+                hit_effect_multiplier = compiled_class.and_then(compiled_hit_effect_multiplier);
+            }
+            if hit_effect_multiplier.is_none() {
+                report.warnings.push(format!(
+                    "{} implements IEntityReactive; its hitEffect callback was not recovered as a scalar damage transform.",
+                    entity.class_name
+                ));
+            }
+        }
+
+        let knockback_implements = source.is_some_and(|source| knockback_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IKnockbackImmunity", &compiled);
+        let mut knockback_resistance = None;
+        if knockback_implements {
+            if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
+                if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
+                    let expression = Regex::new(&format!(r"(?is)^\s*return\s+{}\s*;\s*$", literal)).unwrap();
+                    knockback_resistance = expression.captures(&body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok())
+                        .filter(|value| value.is_finite());
+                }
+            }
+            if knockback_resistance.is_none() {
+                knockback_resistance = compiled_class
+                    .and_then(|class| compiled_scalar_return(class, "getKnockbackResistance"));
+            }
+            if knockback_resistance.is_none() {
+                report.warnings.push(format!(
+                    "{} implements IKnockbackImmunity; its getKnockbackResistance method is not a recoverable scalar constant.",
+                    entity.class_name
+                ));
+            }
+        }
+
+        let owner_reactive_implements = source.is_some_and(|source| owner_reactive_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IOwnerReactive", &compiled);
+        if owner_reactive_implements {
+            let source_callbacks = source.map(|source| {
+                ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
+                    first_method_body(source, &[name]).is_some_and(|body| {
+                        !body.trim().is_empty()
+                            && !(body.contains("setHitMissed") || body.contains("markMissed"))
+                    })
+                })
+            }).unwrap_or(false);
+            let compiled_callbacks = compiled_class.is_some_and(|class| {
+                ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
+                    class.methods.iter().any(|method| method.name == name
+                        && method.code.as_ref().is_some_and(|code| !code.code.is_empty()))
+                        && !compiled_class_calls(class, "setHitMissed")
+                        && !compiled_class_calls(class, "markMissed")
+                })
+            });
+            if source_callbacks || compiled_callbacks {
+                report.warnings.push(format!(
+                    "{} implements IOwnerReactive; at least one owner damage callback remains outside the generic life-consuming reaction adapter.",
+                    entity.class_name
+                ));
+            }
+        }
+        if hit_effect_multiplier.is_some() || knockback_resistance.is_some()
+            || conditional_damage_owner_only.is_some()
+        {
+            report.max_attack_entity_hooks.push(LegacyMaxAttackEntityHooks {
+                entity_class: entity.class_name.clone(),
+                hit_effect_multiplier,
+                knockback_resistance,
+                conditional_damage_owner_only,
+            });
+        }
+    }
+    report.imax_attack_immune_entity_classes.sort();
+    report.imax_attack_immune_entity_classes.dedup();
+    report.conditional_damage_immune_entity_classes.sort();
+    report.conditional_damage_immune_entity_classes.dedup();
+    report.max_attack_entity_hooks.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
     let prime_classes: BTreeSet<String> = report.prime_entity_classes.iter().cloned().collect();
     report.deviant_entity_classes.retain(|class| !prime_classes.contains(class));
 
@@ -913,11 +1762,19 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             let source_behavior = classes.get(class_name)
                 .and_then(|class_source| supermutation_ai_behavior(class_name, &class_source.source));
             let compiled_behavior = compiled.get(class_name)
-                .and_then(|class| compiled_supermutation_ai_behavior(class_name, class));
-            if let Some(behavior) = source_behavior.or(compiled_behavior) {
+                .and_then(|class| compiled_supermutation_ai_behavior(
+                    class_name, class, &compiled, &custom_sound_names
+                ));
+            if let Some(mut behavior) = source_behavior.or(compiled_behavior) {
+                behavior.ranged_attack_sound = normalize_recovered_sound(
+                    behavior.ranged_attack_sound.take(), &custom_sound_names
+                );
+                behavior.ranged_before_shoot_sound = normalize_recovered_sound(
+                    behavior.ranged_before_shoot_sound.take(), &custom_sound_names
+                );
                 if behavior.ranged_attack_delay_base.is_some() {
                     report.warnings.push(format!(
-                        "{} changes a legacy floating-projectile attack delay during supermutation; the mutation level is preserved, but that custom goal delay has no equivalent mutable NeoForge adapter yet.",
+                        "{} has a mutation-scaled floating-projectile delay; a mutable NeoForge goal adapter will preserve the recovered tick cadence, while source-specific projectile effects remain subject to separate recovery.",
                         class_name
                     ));
                 }
@@ -1015,6 +1872,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn resolves_source_registered_custom_sound_fields() {
+        let classes = BTreeMap::from([(
+            "SoundInit".to_owned(),
+            JavaClassSource {
+                path: "SoundInit.java".to_owned(),
+                source: r#"
+                    class SoundInit {
+                        static SoundEvent STARFORGE_SCREACHER_ATTACK =
+                            registerCustomSound("starforge_screacher_attack");
+                    }
+                "#.to_owned(),
+            },
+        )]);
+        let sound_names = source_sound_field_names(&classes);
+        assert_eq!(
+            sound_names.get("SoundInit.STARFORGE_SCREACHER_ATTACK")
+                .map(String::as_str),
+            Some("starforge_screacher_attack")
+        );
+        assert_eq!(
+            normalize_recovered_sound(
+                Some("@SoundInit.STARFORGE_SCREACHER_ATTACK".to_owned()),
+                &sound_names
+            ).as_deref(),
+            Some("starforge_screacher_attack")
+        );
+    }
+
     fn entity(class_name: &str, registry_name: &str, superclass: &str) -> EntityMetadata {
         EntityMetadata {
             class_name: class_name.to_owned(),
@@ -1036,6 +1922,42 @@ mod tests {
             warnings: Vec::new(),
             behavior: Default::default(),
         }
+    }
+
+    #[test]
+    fn recovers_deviant_fireball_iron_ore_special_drop() {
+        let fireball = entity(
+            "EntityDeviantFireball", "deviant_fireball", "EntityFireball"
+        );
+        let classes = BTreeMap::from([(
+            "EntityDeviantFireball".to_owned(),
+            JavaClassSource {
+                path: "EntityDeviantFireball.java".to_owned(),
+                source: r#"
+                    class EntityDeviantFireball {
+                        void onImpact(RayTraceResult result) {
+                            if (result.field_72313_a == Type.BLOCK
+                                && world.getBlockState(result.func_178782_a()).getBlock()
+                                    == Blocks.field_150366_p) {
+                                EntityItem drop = new EntityItem(world, 0, 0, 0,
+                                    new ItemStack(ItemInit.superheatedIngot));
+                                world.func_72838_d(drop);
+                                world.func_175698_g(result.func_178782_a());
+                            }
+                        }
+                    }
+                "#.to_owned(),
+            },
+        )]);
+        let fields = BTreeMap::from([(
+            "superheatedIngot".to_owned(),
+            BTreeSet::from(["superheated_ingot".to_owned()]),
+        )]);
+        let rule = discover_projectile_block_drop(&fireball, &classes, &fields).unwrap();
+        assert_eq!(rule.projectile_registry_name, "deviant_fireball");
+        assert_eq!(rule.required_block_registry_name, "minecraft:iron_ore");
+        assert_eq!(rule.drop_item_registry_name, "superheated_ingot");
+        assert!(rule.removes_block);
     }
 
     #[test]
@@ -1139,6 +2061,11 @@ mod tests {
         "#).unwrap();
         fs::write(temp.path().join("EntityDeviantGhast.java"), r#"
             class EntityDeviantGhast extends EntityDeviantMob {
+                protected EntityAIFloatAttack createShootAI() {
+                    return new EntityAIFloatAttack(this,
+                        (world, parent, x, y, z, strength) -> new EntityDeviantFireball(world, parent, x, y, z, 8, 4.0F),
+                        SoundEvents.GHAST_SHOOT, 8);
+                }
                 public void updateSupermutationAI() {
                     ((EntityAIFloatAttack) ai).updateDelay(10 - 2 * this.getMutation());
                 }
@@ -1166,7 +2093,11 @@ mod tests {
         let ghast = report.supermutation_ai.iter().find(|entry| entry.entity_class == "EntityDeviantGhast").unwrap();
         assert_eq!(ghast.ranged_attack_delay_base, Some(10.0));
         assert_eq!(ghast.ranged_attack_delay_per_mutation, Some(-2.0));
-        assert!(report.warnings.iter().any(|warning| warning.contains("EntityDeviantGhast")));
+        assert_eq!(ghast.ranged_attack_delay_default, Some(8.0));
+        assert_eq!(ghast.ranged_projectile_class.as_deref(), Some("EntityDeviantFireball"));
+        assert_eq!(ghast.ranged_projectile_explosion_power, Some(4));
+        assert_eq!(ghast.ranged_projectile_damage_divisor, Some(8));
+        assert!(report.warnings.iter().any(|warning| warning.contains("mutable NeoForge goal adapter")));
     }
 
     #[test]
@@ -1302,6 +2233,50 @@ mod tests {
         assert_eq!(warnings.len(), 1);
     }
 
+
+    #[test]
+    fn recovers_bool_state_special_harvest_with_randomized_replacement() {
+        let block = BlockSource {
+            class_name: "BlockAtomiteOre".to_owned(),
+            superclass: "BlockBasicBoolState".to_owned(),
+            registry_name: "atomite_ore".to_owned(),
+            source_path: "BlockAtomiteOre.java".to_owned(),
+            source_text: r#"
+                class BlockAtomiteOre extends BlockBasicBoolState implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) {
+                        return this.func_176201_c(world.getBlockState(pos)) == 1;
+                    }
+                    Item getToolNeeded() { return ItemInit.nightmarePickaxe; }
+                    Item getHarvestResult() { return ItemInit.atomiteFragments; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {
+                        if (world.rand.nextInt(10) == 0) {
+                            world.setBlockState(pos, BlockInit.murkstone.defaultBlockState());
+                        }
+                    }
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("nightmarePickaxe".to_owned(), BTreeSet::from(["nightmare_pickaxe".to_owned()])),
+            ("atomiteFragments".to_owned(), BTreeSet::from(["atomite_fragments".to_owned()])),
+            ("murkstone".to_owned(), BTreeSet::from(["murkstone".to_owned()])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(harvests.len(), 1);
+        let harvest = &harvests[0];
+        assert!(harvest.runtime_supported);
+        assert!(!harvest.always_harvestable);
+        assert_eq!(harvest.required_metadata, Some(1));
+        assert_eq!(harvest.required_state_property.as_deref(), Some("active"));
+        assert_eq!(harvest.required_state_value, Some(true));
+        assert_eq!(harvest.required_item.as_deref(), Some("nightmare_pickaxe"));
+        assert_eq!(harvest.output_item.as_deref(), Some("atomite_fragments"));
+        assert_eq!(harvest.replacement_block.as_deref(), Some("murkstone"));
+        assert_eq!(harvest.replacement_chance_denominator, 10);
+        assert_eq!(harvest.replacement_chance_numerator, 1);
+    }
 
     #[test]
     fn recovers_deviant_attack_divisor_that_decreases_with_mutation() {

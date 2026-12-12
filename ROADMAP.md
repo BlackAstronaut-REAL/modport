@@ -270,7 +270,7 @@ The key constraint is simple: **one engine, multiple front ends.** The viewer an
 
 ## 9. Lost Infinity port follow-ups
 
-**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. The mirror handler now rejects unrelated dimensions before scanning, avoids duplicate chunk work within a server session, caches source-block classification and target-block resolution per chunk, and skips redundant air writes. Live profiling and generated-world verification are still required to measure the improvement and identify remaining chunk-copy costs. Several block/model/texture and lore issues previously listed are also fixed.
+**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. The mirror handler now rejects unrelated dimensions before scanning, avoids duplicate chunk work within a server session, caches source-block classification, target-block resolution, and deterministic source-state conversions per chunk, and skips redundant air writes. Height-based bedrock/ore rolls remain per block so the original distribution is preserved. Live profiling and generated-world verification are still required to measure the improvement and identify remaining chunk-copy costs. Several block/model/texture and lore issues previously listed are also fixed.
 
 Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
 
@@ -309,7 +309,7 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [x] Active-state block textures (mushweed, champion heat trap) are working.
 - [x] Block properties (light, hardness, sounds) are recovered from bytecode.
 - [ ] Three block/fluid outliers remain. **Empty Hivenite** is one confirmed example; identify the other two and track each separately.
-- [ ] Transparent full blocks: transparency itself works, but face visibility/mipmap behavior still needs to match the original mod. In particular, determine when the other faces/sides should be hidden based on the source block's original texture/render settings.
+- [ ] Transparent full blocks: source/compiled `BlockRenderLayer` overrides now preserve `CUTOUT_MIPPED`, `CUTOUT`, and `TRANSLUCENT` as the matching NeoForge chunk render types. In-game face visibility/culling still needs comparison against the original mod.
 - [x] Concentrated acid fluid works; removed from the outstanding fluid issues.
 
 ### Items, lore, and equipment
@@ -321,6 +321,11 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 ### Combat, interactions, and gameplay verification
 
 - [ ] **Weapon-specific abilities — in-game testing required.** Several abilities have been recovered and generated, and are believed to be partially ported, but they should not be marked complete until tested in-game. Check activation conditions, damage, cooldowns, effects, targets, and edge cases against the original behavior.
+- [x] **Supermutation movement scaling:** the recovered mutation-based movement speed now returns to its source baseline when mutation is cleared; the previous runtime left the accelerated speed in place at mutation level zero.
+- [x] **Supermutation ranged attack cadence:** generated entities now use a mutable `LegacyMutableRangedAttackGoal` that evaluates the recovered delay from current mutation each tick and preserves the legacy range/line-of-sight gate and post-shot `-2 × delay` cooldown. Source `createShootAI` constructor delays are retained for the pre-supermutation state.
+- [x] **Supermutation projectile factory recovery:** source `createShootAI()` factories now identify fireball subclasses, emit them as registered NeoForge `LargeFireball` descendants, and instantiate that generated entity from the mutation-scaled ranged goal using the recovered launch power.
+- [x] **Supermutation fireball impact baseline:** source-backed fireball entities now persist the recovered explosion power and max-health divisor; when a divisor is recovered, entity hits apply the legacy 0.5 direct hit plus Modport max-health damage, followed by a no-block-damage explosion. Inputs with no recovered divisor keep the vanilla fireball impact fallback.
+- [ ] **Supermutation fireball full parity:** port `IMaxAttack` protections/reactions, source-specific special block drops, and pre-shot/on-shot audio; verify impact damage and explosion behavior in-game. The current max-health call uses Modport's shared combat runtime and is not a complete reproduction of every LIS `IMaxAttack` side effect.
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 

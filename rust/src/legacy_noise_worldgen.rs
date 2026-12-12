@@ -204,7 +204,7 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     // BiomeGenBase defaults are inherited by legacy biome subclasses unless
     // their constructors explicitly mutate the protected terrain fields.
     let biome_base_height = numeric_field(source, "biomeBaseHeight").unwrap_or(0.1);
-    let biome_height_variation = numeric_field(source, "biomeHeightVariation").unwrap_or(0.2);
+    let biome_height_variation = numeric_field(source, "biomeHeightVariation").unwrap_or(0.3);
     let sea_level = Regex::new(r"func_181544_b\s*\(\s*(-?\d+)\s*\)")
         .ok()
         .and_then(|re| re.captures(source))
@@ -871,7 +871,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
             Codec.DOUBLE.optionalFieldOf("lower_limit_scale", 512.0D).forGetter(LegacyNoiseProfile::lowerLimitScale),
             Codec.DOUBLE.optionalFieldOf("upper_limit_scale", 512.0D).forGetter(LegacyNoiseProfile::upperLimitScale),
             Codec.DOUBLE.optionalFieldOf("biome_base_height", 0.1D).forGetter(LegacyNoiseProfile::biomeBaseHeight),
-            Codec.DOUBLE.optionalFieldOf("biome_height_variation", 0.2D).forGetter(LegacyNoiseProfile::biomeHeightVariation)
+            Codec.DOUBLE.optionalFieldOf("biome_height_variation", 0.3D).forGetter(LegacyNoiseProfile::biomeHeightVariation)
         ).apply(instance, LegacyNoiseProfile::new));
     }
 
@@ -1016,10 +1016,12 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
             for (int localZ = 0; localZ < 16; localZ++) {
                 int worldZ = chunkPos.getMinBlockZ() + localZ;
                 for (int y = minBuildY; y < maxBuildY; y++) {
-                    if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D
-                            || y < this.seaLevel) {
+                    if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D) {
                         position.set(worldX, y, worldZ);
                         chunk.setBlockState(position, terrain, false);
+                    } else if (y < this.seaLevel) {
+                        position.set(worldX, y, worldZ);
+                        chunk.setBlockState(position, Blocks.WATER.defaultBlockState(), false);
                     }
                 }
             }
@@ -1070,9 +1072,10 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
         Arrays.fill(states, Blocks.AIR.defaultBlockState());
         int maxTerrainY = Math.min(this.minY + this.worldHeight, maxBuildY);
         for (int y = Math.max(this.minY, minBuildY); y < maxTerrainY; y++) {
-            if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D
-                    || y < this.seaLevel) {
+            if (this.densityAt(heightMap, localX, y - this.minY, localZ) > 0.0D) {
                 states[y - minBuildY] = terrain;
+            } else if (y < this.seaLevel) {
+                states[y - minBuildY] = Blocks.WATER.defaultBlockState();
             }
         }
 
@@ -1173,7 +1176,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                 float accumulatedWeight = 0.0F;
                 for (int dx = -2; dx <= 2; dx++) {
                     for (int dz = -2; dz <= 2; dz++) {
-                        float heightVariation = 1.0F + biomeVariation * 20.0F;
+                        float heightVariation = biomeVariation;
                         float weight = 10.0F / (float)Math.sqrt((double)(dx * dx + dz * dz) + 0.2D);
                         weight /= baseHeight + 2.0F;
                         accumulatedVariation += heightVariation * weight;

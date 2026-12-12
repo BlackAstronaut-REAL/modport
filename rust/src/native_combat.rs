@@ -53,6 +53,18 @@ pub struct NativeCombatPlan {
     pub mining_bonus_drops: Vec<NativeMiningBonusDropRule>,
     #[serde(default)]
     pub melee_potion_effect_items: Vec<NativeMeleePotionEffectRule>,
+    #[serde(default)]
+    pub projectile_ward_hit_reactions: Vec<NativeProjectileWardHitReactionRule>,
+    #[serde(default)]
+    pub cooldown_acceleration_hit_reactions: Vec<NativeCooldownAccelerationHitReactionRule>,
+    #[serde(default)]
+    pub owner_reactive_minions: Vec<NativeOwnerReactiveMinionRule>,
+    #[serde(default)]
+    pub minion_summon_rules: Vec<NativeMinionSummonRule>,
+    #[serde(default)]
+    pub hotbar_minion_target_reactions: Vec<NativeHotbarMinionTargetRule>,
+    #[serde(default)]
+    pub damage_redirect_rules: Vec<NativeDamageRedirectRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -260,6 +272,110 @@ pub struct NativeMeleePotionEffectRule {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NativeProjectileWardHitReactionRule {
+    pub registry_name: String,
+    pub paired_item_registry_name: String,
+    pub mode_tag: String,
+    pub required_mode: i32,
+    pub radius_x: f64,
+    pub radius_y: f64,
+    pub radius_z: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeCooldownItemRule {
+    pub registry_name: String,
+    pub cooldown_millis: u64,
+    pub complex_cooldown: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeCooldownAccelerationHitReactionRule {
+    pub registry_name: String,
+    pub acceleration_fraction: f32,
+    pub cooldown_items: Vec<NativeCooldownItemRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeOwnerReactiveMinionRule {
+    pub registry_name: String,
+    pub entity_class: String,
+    pub owner_reactive: bool,
+    /// Whether maxHealthDamageEffect consumes a minion life and cancels the owner's hit.
+    #[serde(default)]
+    pub max_health_reactive: bool,
+    pub maximum_lives: u32,
+    pub initial_lives: u32,
+    pub follows_owner: bool,
+    #[serde(default)]
+    pub mode_tag: Option<String>,
+    #[serde(default)]
+    pub standby_mode: i32,
+    #[serde(default)]
+    pub reactive_mode: i32,
+    #[serde(default)]
+    pub target_mode: i32,
+    #[serde(default)]
+    pub genocide_mode: i32,
+    #[serde(default)]
+    pub pose_count: u32,
+    #[serde(default)]
+    pub attack_divisor: u32,
+    #[serde(default)]
+    pub attack_cooldown_millis: u64,
+    #[serde(default)]
+    pub attack_speed: f64,
+    #[serde(default)]
+    pub genocide_radius: f64,
+    #[serde(default)]
+    pub attack_damage_classes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeMinionSummonRule {
+    pub item_registry_name: String,
+    pub entity_registry_name: String,
+    pub maximum_lives: u32,
+    pub initial_lives: u32,
+    pub added_lives: u32,
+    pub cooldown_millis: u64,
+    pub despawn_previous: bool,
+    #[serde(default)]
+    pub spawn_count: u32,
+    #[serde(default)]
+    pub sets_pose: bool,
+    #[serde(default)]
+    pub tracks_item_stack: bool,
+    #[serde(default)]
+    pub sets_hand: bool,
+    #[serde(default)]
+    pub sets_last_slot: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHotbarMinionTargetRule {
+    pub item_registry_name: String,
+    pub minion_registry_name: String,
+    pub mode_tag: String,
+    pub reactive_mode: i32,
+    pub unwrap_projectile_owner: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeDamageRedirectRule {
+    pub registry_name: String,
+    pub entity_class: String,
+    pub is_mount: bool,
+    pub is_relay: bool,
+    pub relay_target_class: Option<String>,
+    #[serde(default)]
+    pub relay_target_registry_name: Option<String>,
+    pub driver_cancels_hit: bool,
+    pub driver_consumes_life: bool,
+    pub driver_maximum_lives: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeMiningBonusDropRule {
     pub tool_registry_name: String,
     pub block_registry_names: Vec<String>,
@@ -439,6 +555,10 @@ pub struct NativeEquipmentReductionPlan {
     #[serde(default)]
     pub held_item_reactions: Vec<NativeHeldItemReactionRule>,
     #[serde(default)]
+    pub nullable_projectile_reactions: Vec<NativeNullableProjectileReactionRule>,
+    #[serde(default)]
+    pub bound_target_restrictions: Vec<NativeBoundTargetDamageRestrictionRule>,
+    #[serde(default)]
     pub armor_set_auras: Vec<NativeArmorSetAuraRule>,
 }
 
@@ -468,7 +588,33 @@ pub struct NativeArmorSetAuraInput {
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeHeldItemReactionRule {
     pub registry_name: String,
+    /// Radius used by IMaxNullable.nullableReaction on max-health damage.
     pub reflected_damage_radius: f32,
+    /// Radius used by IMaxNullable.trueNullableReaction on true damage.
+    #[serde(default)]
+    pub true_damage_reflected_damage_radius: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeNullableProjectileReactionRule {
+    pub registry_name: String,
+    pub projectile_registry_name: String,
+    pub radius: f32,
+    pub velocity_scale: f32,
+    pub vertical_velocity: f32,
+    pub angle_step: f32,
+    pub maximum_angle: f32,
+    pub spawn_y_offset: f32,
+    pub cooldown_tag: String,
+    pub cooldown_millis: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeBoundTargetDamageRestrictionRule {
+    pub registry_name: String,
+    pub entity_id_tags: Vec<String>,
+    pub timestamp_tags: Vec<String>,
+    pub expiry_millis: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -492,6 +638,9 @@ pub struct NativeHeldItemReductionRule {
     pub charge_other_target_divisor: u32,
     #[serde(default)]
     pub charge_multiplier_divisor: u32,
+    /// Additional reduction applied only on the IMaxAttack true-damage pass.
+    #[serde(default)]
+    pub true_damage_reduction: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -758,6 +907,12 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
                 melee_potion_effect_items: Vec::new(),
+                projectile_ward_hit_reactions: Vec::new(),
+                cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -797,6 +952,12 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
                 melee_potion_effect_items: Vec::new(),
+                projectile_ward_hit_reactions: Vec::new(),
+                cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         })
     }
@@ -1075,6 +1236,12 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
                 melee_potion_effect_items: Vec::new(),
+                projectile_ward_hit_reactions: Vec::new(),
+                cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         }));
     }
@@ -1108,6 +1275,12 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
                 melee_potion_effect_items: Vec::new(),
+                projectile_ward_hit_reactions: Vec::new(),
+                cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         })
     } else {
@@ -1671,7 +1844,7 @@ pub fn discover_hotbar_damage_charge_items(
                     r"(?is)(?:setHealth|func_70606_j)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\("
                 ).unwrap();
                 let radius_pattern = Regex::new(
-                    r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
+                    r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
                 ).unwrap();
                 let bind_target_write = Regex::new(
                     r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID|func_110124_au)\s*\(\s*\)\s*\)"#
@@ -2450,6 +2623,694 @@ fn source_right_click_true_damage_rule(
 }
 
 
+
+/// Recover owner-registered minion callbacks and ISummon right-click handlers.
+/// The runtime uses persistent owner UUIDs and life counters rather than depending
+/// on the legacy CommonMinionHandler singleton or entity data-parameter IDs.
+pub fn discover_owner_reactive_minions(
+    entities: &[NativeHeldItemReductionInput],
+    items: &[NativeHeldItemReductionInput],
+) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
+    let owner_reactive = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
+    ).unwrap();
+    let entity_minion = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMinion\b"
+    ).unwrap();
+    let summon_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bISummon\b"
+    ).unwrap();
+    let maximum_lives_pattern = Regex::new(
+        r"(?is)\bMAX_LIVES\s*=\s*(\d+)"
+    ).unwrap();
+    let initial_lives_pattern = Regex::new(
+        r"(?is)(?:func_187214_a|define|set)\s*\(\s*LIVES\s*,\s*(\d+)\s*\)"
+    ).unwrap();
+    let remove_one_life = Regex::new(
+        r"(?is)\bremoveLives\s*\(\s*1\s*\)"
+    ).unwrap();
+    let life_depleted = Regex::new(
+        r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0"
+    ).unwrap();
+    let set_hit_missed = Regex::new(
+        r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)"
+    ).unwrap();
+    let discard = Regex::new(
+        r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)"
+    ).unwrap();
+    let new_entity = Regex::new(
+        r"(?is)\bnew\s+(Entity[A-Za-z0-9_$]*)\s*\("
+    ).unwrap();
+    let spawn_entity = Regex::new(
+        r"(?is)(?:func_72838_d|addFreshEntity|spawnEntity)\s*\("
+    ).unwrap();
+    let set_lives_pattern = Regex::new(
+        r"(?is)\.setLives\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
+    let add_lives_pattern = Regex::new(
+        r"(?is)\.addLives\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
+    let cooldown_pattern = Regex::new(
+        r"(?is)\breturn\s+(\d+)\s*;"
+    ).unwrap();
+    let mode_tag_pattern = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let spawn_count_pattern = Regex::new(
+        r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).unwrap();
+    let pose_loop_pattern = Regex::new(
+        r"(?is)\.setPose\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).unwrap();
+    let deal_max_health = Regex::new(r"(?is)\bdealMaxHealth\s*\(").unwrap();
+    let attack_cooldown_pattern = Regex::new(
+        r"(?is)\bATTACK_COOLDOWN\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let attack_speed_pattern = Regex::new(
+        r"(?is)\bVELOCITY\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let genocide_radius_pattern = Regex::new(
+        r"(?is)(?:func_186662_g|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+
+    let mut minion_rules = Vec::new();
+    let mut warnings = Vec::new();
+    for entity in entities {
+        let source = crate::source::java::strip_java_comments(&entity.source_text);
+        let is_owner_reactive = owner_reactive.is_match(&source);
+        if !is_owner_reactive && !entity_minion.is_match(&source) { continue; }
+        let methods = source_method_bodies(&source);
+        let true_body = methods.iter().find(|(name, _)| name == "trueDamageEffect")
+            .map(|(_, body)| body.as_str());
+        let owner_reaction_supported = is_owner_reactive && true_body.is_some_and(|body| {
+            set_hit_missed.is_match(body)
+                && remove_one_life.is_match(body)
+                && life_depleted.is_match(body)
+                && discard.is_match(body)
+        });
+        let max_health_body = methods.iter().find(|(name, _)| name == "maxHealthDamageEffect")
+            .map(|(_, body)| body.as_str());
+        let max_health_reaction_supported = is_owner_reactive && max_health_body.is_some_and(|body| {
+            set_hit_missed.is_match(body)
+                && remove_one_life.is_match(body)
+                && life_depleted.is_match(body)
+                && discard.is_match(body)
+        });
+        if is_owner_reactive && true_body.is_some_and(|body| !body.trim().is_empty())
+            && !owner_reaction_supported
+        {
+            warnings.push(format!(
+                "{} implements IOwnerReactive, but its trueDamageEffect is not the generic life-consuming cancellation pattern.",
+                entity.class_name
+            ));
+        }
+        if is_owner_reactive && max_health_body.is_some_and(|body| !body.trim().is_empty())
+            && !max_health_reaction_supported
+        {
+            warnings.push(format!(
+                "{} implements IOwnerReactive, but its maxHealthDamageEffect is not the generic life-consuming cancellation pattern.",
+                entity.class_name
+            ));
+        }
+        let maximum_lives = maximum_lives_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0 && *value <= 128)
+            .unwrap_or(1);
+        let initial_lives = initial_lives_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1)
+            .min(maximum_lives);
+        let living_update = methods.iter().find(|(name, _)| name == "livingUpdate")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let position_update = methods.iter().find(|(name, _)| name == "updatePosition")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let follows_owner = living_update.contains("updatePosition")
+            && position_update.contains("owner")
+            && (position_update.contains("field_70165_t") || position_update.contains("posX") || position_update.contains("getX"))
+            && (position_update.contains("field_70163_u") || position_update.contains("posY") || position_update.contains("getY"))
+            && (position_update.contains("field_70161_v") || position_update.contains("posZ") || position_update.contains("getZ"));
+        let mode_tag = methods.iter().find(|(name, _)| name == "getMode")
+            .and_then(|(_, body)| mode_tag_pattern.captures(body))
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+        let attack_body = methods.iter()
+            .find(|(name, _)| matches!(name.as_str(), "func_82167_n" | "applyEntityCollision" | "onCollision"))
+            .map(|(_, body)| body.as_str()).unwrap_or(&source);
+        let mut attack_divisor = 0;
+        let mut attack_damage_classes = Vec::new();
+        for call in deal_max_health.find_iter(attack_body) {
+            let Some(open) = call.end().checked_sub(1) else { continue; };
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(attack_body, open, '(', ')') else { continue; };
+            let args = crate::source::java::split_top_level(&arguments, ',');
+            if let Some(divisor) = args.get(2).and_then(|value| value.trim().parse::<u32>().ok()).filter(|value| *value > 0) {
+                attack_divisor = divisor;
+                if let Some(classes) = args.iter().find(|value| value.contains("Arrays.asList") || value.contains("List.of")) {
+                    if let Ok(regex) = Regex::new(r#""([^"]+)""#) {
+                        attack_damage_classes.extend(regex.captures_iter(classes)
+                            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+                    }
+                }
+                break;
+            }
+        }
+        let attack_cooldown_millis = attack_cooldown_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| value.round() as u64).unwrap_or(0);
+        let attack_speed = attack_speed_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0).unwrap_or(0.0);
+        let genocide_radius = genocide_radius_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0).unwrap_or(0.0);
+        minion_rules.push(NativeOwnerReactiveMinionRule {
+            registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_class: entity.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&entity.class_name).to_owned(),
+            owner_reactive: owner_reaction_supported,
+            max_health_reactive: max_health_reaction_supported,
+            maximum_lives,
+            initial_lives,
+            follows_owner,
+            mode_tag,
+            standby_mode: 0,
+            reactive_mode: 1,
+            target_mode: 2,
+            genocide_mode: 3,
+            pose_count: 0,
+            attack_divisor,
+            attack_cooldown_millis,
+            attack_speed,
+            genocide_radius,
+            attack_damage_classes,
+        });
+    }
+    minion_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    minion_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+
+    let mut summon_rules = Vec::new();
+    for item in items {
+        let source = crate::source::java::strip_java_comments(
+            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+                .unwrap_or_else(|| item.source_text.clone())
+        );
+        if !summon_interface.is_match(&source) { continue; }
+        let methods = source_method_bodies(&source);
+        let use_body = methods.iter()
+            .find(|(name, _)| matches!(name.as_str(), "func_77659_a" | "onItemRightClick" | "use" | "useItem"))
+            .map(|(_, body)| body.as_str());
+        let has_right_click_method = Regex::new(
+            r"(?is)\b(?:func_77659_a|onItemRightClick|use|useItem)\s*\("
+        ).unwrap().is_match(&source);
+        if !has_right_click_method {
+            warnings.push(format!(
+                "{} implements ISummon but has no recoverable right-click summon method.",
+                item.class_name
+            ));
+            continue;
+        }
+        let body = use_body.unwrap_or(&source);
+        if !body.contains("setOwner") || !spawn_entity.is_match(body) {
+            continue;
+        }
+        let Some(entity_class) = new_entity.captures(body)
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned())
+        else { continue; };
+        let Some(minion_index) = minion_rules.iter().position(|rule| rule.entity_class == entity_class) else {
+            continue;
+        };
+        let spawn_count = spawn_count_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1).clamp(1, 64);
+        let sets_pose = pose_loop_pattern.is_match(body);
+        let tracks_item_stack = body.contains("setTrackedItemStack");
+        let sets_hand = body.contains("setHand");
+        let sets_last_slot = body.contains("setLastSlot");
+        let initial_lives = set_lives_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(minion_rules[minion_index].initial_lives)
+            .min(minion_rules[minion_index].maximum_lives);
+        let added_lives = add_lives_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(minion_rules[minion_index].maximum_lives);
+        let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
+            .and_then(|(_, method)| cooldown_pattern.captures(method))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u64>().ok())
+            .unwrap_or(5_000);
+        let enum_body = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}")
+            .ok().and_then(|pattern| pattern.captures(&source))
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+        if let Some(enum_body) = enum_body {
+            let constants = enum_body.split([';', ',']).filter_map(|part| {
+                Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                    .captures(part).and_then(|capture| capture.get(1))
+                    .map(|value| value.as_str().to_owned())
+            }).collect::<Vec<_>>();
+            let ordinal = |name: &str| constants.iter().position(|value| value == name).map(|value| value as i32);
+            if let Some(mode) = minion_rules[minion_index].mode_tag.as_ref() {
+                let _ = mode;
+            }
+            if !constants.is_empty() {
+                minion_rules[minion_index].standby_mode = ordinal("STANDBY").unwrap_or(0);
+                minion_rules[minion_index].reactive_mode = ordinal("REACTIVE").unwrap_or(1);
+                minion_rules[minion_index].target_mode = ordinal("TARGET").unwrap_or(2);
+                minion_rules[minion_index].genocide_mode = ordinal("GENOCIDE").unwrap_or(3);
+            }
+        }
+        minion_rules[minion_index].pose_count = minion_rules[minion_index].pose_count.max(spawn_count);
+        summon_rules.push(NativeMinionSummonRule {
+            item_registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_registry_name: minion_rules[minion_index].registry_name.clone(),
+            maximum_lives: minion_rules[minion_index].maximum_lives,
+            initial_lives,
+            added_lives,
+            cooldown_millis,
+            despawn_previous: body.contains("despawnPrevious"),
+            spawn_count,
+            sets_pose,
+            tracks_item_stack,
+            sets_hand,
+            sets_last_slot,
+        });
+    }
+    summon_rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
+    summon_rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
+    for rule in &minion_rules {
+        if rule.owner_reactive && !summon_rules.iter().any(|summon| summon.entity_registry_name == rule.registry_name) {
+            warnings.push(format!(
+                "Owner-reactive minion '{}' was recovered, but no registered ISummon item creates it; owner UUID binding remains unavailable.",
+                rule.registry_name
+            ));
+        }
+    }
+    warnings.sort();
+    warnings.dedup();
+    (minion_rules, summon_rules, warnings)
+}
+
+
+/// Recover multiple-life relay and mount routing contracts from registered entities.
+pub fn discover_damage_redirect_rules(
+    entities: &[NativeHeldItemReductionInput],
+) -> (Vec<NativeDamageRedirectRule>, Vec<String>) {
+    let mount_parent = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesMount\b"
+    ).unwrap();
+    let relay_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIRelay\b"
+    ).unwrap();
+    let relay_parent = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesRelay\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let relay_return = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$.]*)\s+getRelay\s*\(\s*\)"
+    ).unwrap();
+    let remove_one_life = Regex::new(r"(?is)\bremoveLives\s*\(\s*1\s*\)").unwrap();
+    let life_depleted = Regex::new(r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0").unwrap();
+    let discard = Regex::new(r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)").unwrap();
+    let hit_missed = Regex::new(r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)").unwrap();
+    let mut rules = Vec::new();
+    let mut warnings = Vec::new();
+    for entity in entities {
+        let source = crate::source::java::strip_java_comments(&entity.source_text);
+        if source.trim().is_empty() { continue; }
+        let is_mount = mount_parent.is_match(&source);
+        let is_relay = relay_interface.is_match(&source) || relay_parent.is_match(&source);
+        if !is_mount && !is_relay { continue; }
+        let methods = source_method_bodies(&source);
+        let relay_target_class = relay_parent.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .or_else(|| methods.iter().find(|(name, _)| name == "getRelay")
+                .and_then(|_| relay_return.captures(&source).and_then(|capture| capture.get(1))))
+            .map(|value| value.as_str().rsplit(['.', '/', '$']).next().unwrap_or(value.as_str()).to_owned());
+        let driver_body = methods.iter().find(|(name, _)| name == "onDriverDamaged")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let driver_cancels_hit = hit_missed.is_match(driver_body);
+        let driver_consumes_life = remove_one_life.is_match(driver_body)
+            && life_depleted.is_match(driver_body) && discard.is_match(driver_body);
+        let driver_maximum_lives = Regex::new(r"(?is)\bMAX_LIVES\s*=\s*(\d+)")
+            .ok().and_then(|pattern| pattern.captures(&source))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .or_else(|| Regex::new(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{[^}]*\breturn\s+(\d+)\s*;")
+                .ok().and_then(|pattern| pattern.captures(&source))
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok()))
+            .filter(|value| *value > 0 && *value <= 128).unwrap_or(1);
+        if is_relay && relay_target_class.is_none() {
+            warnings.push(format!(
+                "{} implements IRelay but its relay target class could not be recovered.",
+                entity.class_name
+            ));
+        }
+        if is_mount && !driver_body.trim().is_empty() && !driver_cancels_hit && !driver_consumes_life {
+            warnings.push(format!(
+                "{} overrides onDriverDamaged with behavior outside the currently recovered hit-cancel/life-consumption patterns.",
+                entity.class_name
+            ));
+        }
+        let relay_target_registry_name = relay_target_class.as_deref().and_then(|target_class| {
+            entities.iter().find(|candidate| {
+                candidate.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&candidate.class_name)
+                    == target_class
+            }).map(|candidate| candidate.registry_name.rsplit(':').next()
+                .unwrap_or(&candidate.registry_name).trim().to_ascii_lowercase())
+        });
+        rules.push(NativeDamageRedirectRule {
+            registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_class: entity.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&entity.class_name).to_owned(),
+            is_mount,
+            is_relay,
+            relay_target_class,
+            relay_target_registry_name,
+            driver_cancels_hit,
+            driver_consumes_life,
+            driver_maximum_lives,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (rules, warnings)
+}
+
+/// Recover IHotbarHit callbacks that retarget a player's owned summon minions
+/// from the entity that just damaged them. Projectile shooter resolution is
+/// preserved, as in the legacy EntityThrowable / EntityArrow callback.
+pub fn discover_hotbar_minion_target_reactions(
+    items: &[NativeHeldItemReductionInput],
+    minions: &[NativeOwnerReactiveMinionRule],
+) -> (Vec<NativeHotbarMinionTargetRule>, Vec<String>) {
+    let hotbar_interface = Regex::new(r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b").unwrap();
+    let target_entity = Regex::new(r"(?is)\binstanceof\s+(Entity[A-Za-z0-9_$]*)").unwrap();
+    let mode_tag = Regex::new(r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
+    let enum_decl = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}").unwrap();
+    let mut rules = Vec::new();
+    let mut warnings = Vec::new();
+    for item in items {
+        let source = crate::source::java::strip_java_comments(
+            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+                .unwrap_or_else(|| item.source_text.clone())
+        );
+        if !hotbar_interface.is_match(&source) { continue; }
+        let callback = source_method_bodies(&source).into_iter()
+            .find(|(name, _)| name == "hitReaction");
+        let has_hit_reaction = Regex::new(r"(?is)\bhitReaction\s*\(")
+            .unwrap().is_match(&source);
+        if !has_hit_reaction {
+            warnings.push(format!("{} implements IHotbarHit but its hitReaction callback could not be located.", item.class_name));
+            continue;
+        }
+        let body = callback.as_ref().map(|(_, body)| body.as_str()).unwrap_or(&source);
+        if !body.contains("getCurrentMinion") || !body.contains("setTarget") {
+            warnings.push(format!("{} implements IHotbarHit but its callback is not a recovered minion target-selection hook.", item.class_name));
+            continue;
+        }
+        let minion = target_entity.captures_iter(&body).filter_map(|capture| {
+            let class_name = capture.get(1)?.as_str();
+            minions.iter().find(|minion| minion.entity_class == class_name)
+        }).next();
+        let Some(minion) = minion else {
+            warnings.push(format!("{} IHotbarHit target type does not match a recovered registered minion.", item.class_name));
+            continue;
+        };
+        let item_methods = source_method_bodies(&source);
+        let mode_getter = item_methods.iter().find(|(name, _)| name == "getMode")
+            .map(|(_, getter)| getter.as_str()).unwrap_or(&source);
+        let Some(tag) = mode_tag.captures(mode_getter).or_else(|| mode_tag.captures(&source))
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned()) else {
+            warnings.push(format!("{} IHotbarHit mode check has no readable mode NBT tag.", item.class_name));
+            continue;
+        };
+        let enum_constants = enum_decl.captures(&source)
+            .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().split([';', ','])
+                .filter_map(|part| Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                    .captures(part).and_then(|capture| capture.get(1))
+                    .map(|capture| capture.as_str().to_owned()))
+                .collect::<Vec<_>>()).unwrap_or_default();
+        let reactive_mode = enum_constants.iter().position(|constant| constant == "REACTIVE")
+            .map(|value| value as i32).unwrap_or(1);
+        let unwrap_projectile_owner = (
+            (body.contains("EntityThrowable") || source.contains("EntityThrowable"))
+                && (body.contains("func_85052_h") || body.contains("getThrower")
+                    || source.contains("func_85052_h") || source.contains("getThrower"))
+        ) || (
+            (body.contains("EntityArrow") || source.contains("EntityArrow"))
+                && (body.contains("field_70250_c") || body.contains("shootingEntity")
+                    || source.contains("field_70250_c") || source.contains("shootingEntity"))
+        );
+        if !unwrap_projectile_owner {
+            warnings.push(format!("{} IHotbarHit does not expose a recognized projectile-shooter unwrap path.", item.class_name));
+            continue;
+        }
+        rules.push(NativeHotbarMinionTargetRule {
+            item_registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            minion_registry_name: minion.registry_name.clone(),
+            mode_tag: tag,
+            reactive_mode,
+            unwrap_projectile_owner,
+        });
+    }
+    rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
+    rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (rules, warnings)
+}
+
+/// Recover source-backed IHitReactive handlers whose effects can be represented
+/// generically by the NeoForge runtime. Unsupported callback bodies are surfaced
+/// as warnings instead of being silently treated as complete.
+pub fn discover_max_attack_item_hit_reactions(
+    items: &[NativeHeldItemReductionInput],
+) -> (
+    Vec<NativeProjectileWardHitReactionRule>,
+    Vec<NativeCooldownAccelerationHitReactionRule>,
+    Vec<String>,
+) {
+    let implements_hit_reactive = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIHitReactive\b"
+    ).unwrap();
+    let implements_hotbar_hit = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b"
+    ).unwrap();
+    let implements_cooldown = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bICooldown\b"
+    ).unwrap();
+    let class_parent = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let projectile_bounds = Regex::new(
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+    ).unwrap();
+    let mode_tag_pattern = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let mode_value_pattern = Regex::new(
+        r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)"
+    ).unwrap();
+    let paired_class_pattern = Regex::new(
+        r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    let cooldown_factor_pattern = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*\boriginalCD\s*\*\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let cooldown_duration_pattern = Regex::new(
+        r"(?is)\breturn\s+(\d+)\s*;"
+    ).unwrap();
+    let mut projectile_rules = Vec::new();
+    let mut cooldown_rules = Vec::new();
+    let mut warnings = Vec::new();
+
+    // Build an input-independent ICooldown class closure from interface and base
+    // class contracts. This also finds registered subclasses of ItemCooldown.
+    let mut cooldown_classes = BTreeSet::from(["ItemCooldown".to_owned()]);
+    for item in items {
+        let source = crate::source::java::strip_java_comments(&item.source_text);
+        if implements_cooldown.is_match(&source) {
+            cooldown_classes.insert(item.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&item.class_name).to_owned());
+        }
+    }
+    loop {
+        let before = cooldown_classes.len();
+        for item in items {
+            let source = crate::source::java::strip_java_comments(&item.source_text);
+            if let Some(parent) = class_parent.captures(&source).and_then(|capture| capture.get(1)) {
+                let parent = parent.as_str().rsplit(['.', '/', '$']).next().unwrap_or(parent.as_str());
+                if cooldown_classes.contains(parent) {
+                    cooldown_classes.insert(item.class_name.rsplit(['.', '/', '$']).next()
+                        .unwrap_or(&item.class_name).to_owned());
+                }
+            }
+        }
+        if cooldown_classes.len() == before { break; }
+    }
+
+    let mut cooldown_item_rules = Vec::new();
+    for item in items {
+        let class_name = item.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&item.class_name);
+        if !cooldown_classes.contains(class_name) { continue; }
+        let source = crate::source::java::strip_java_comments(&item.source_text);
+        let methods = source_method_bodies(&source);
+        let complex = methods.iter().find(|(name, _)| name == "hasSimpleCooldown")
+            .is_some_and(|(_, body)| Regex::new(r"(?is)\breturn\s+false\s*;")
+                .unwrap().is_match(body));
+        let duration = if complex {
+            Some(0)
+        } else {
+            methods.iter().find(|(name, _)| name == "getCooldown")
+                .and_then(|(_, body)| cooldown_duration_pattern.captures(body))
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u64>().ok())
+                .or(Some(5_000))
+        };
+        if let Some(cooldown_millis) = duration {
+            cooldown_item_rules.push(NativeCooldownItemRule {
+                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                    .trim().to_ascii_lowercase(),
+                cooldown_millis,
+                complex_cooldown: complex,
+            });
+        }
+    }
+    cooldown_item_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    cooldown_item_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+
+    for item in items {
+        let filtered = crate::native_lore::filter_legacy_registry_variant(
+            &item.source_text, &item.registry_name
+        ).unwrap_or_else(|| item.source_text.clone());
+        let source = crate::source::java::strip_java_comments(&filtered);
+        if source.trim().is_empty() { continue; }
+        let methods = source_method_bodies(&source);
+        let is_hit_reactive = implements_hit_reactive.is_match(&source);
+        let is_hotbar_hit = implements_hotbar_hit.is_match(&source);
+        if !is_hit_reactive && !is_hotbar_hit { continue; }
+
+        let hit_body = methods.iter().find(|(name, _)| name == "hitReaction")
+            .map(|(_, body)| body.as_str());
+        let mut recovered_any = false;
+        if is_hit_reactive {
+            if let Some(body) = hit_body {
+                let projectile_helper = methods.iter().find(|(name, _)| name == "isProjectile")
+                    .map(|(_, body)| body.as_str()).unwrap_or("");
+                let removes_projectiles = (projectile_helper.contains("EntityThrowable")
+                    || projectile_helper.contains("EntityArrow")
+                    || projectile_helper.contains("EntityFireball")
+                    || projectile_helper.contains("EntityShulkerBullet"))
+                    && (body.contains("func_70106_y") || body.contains(".discard("))
+                    && (body.contains("getEntities") || body.contains("func_72872_a"));
+                if removes_projectiles {
+                    let bounds = projectile_bounds.captures(body);
+                    let mode_tag = methods.iter().find(|(name, _)| name == "getMode")
+                        .and_then(|(_, getter)| mode_tag_pattern.captures(getter))
+                        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+                    let required_mode = mode_value_pattern.captures(body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<i32>().ok());
+                    let paired_class = methods.iter().find(|(name, _)| name == "isPaired")
+                        .and_then(|(_, paired)| paired_class_pattern.captures(paired))
+                        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+                    let paired_item = paired_class.as_deref().and_then(|class| {
+                        items.iter().find(|candidate| {
+                            candidate.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&candidate.class_name) == class
+                        })
+                    });
+                    let radii = bounds.and_then(|capture| Some((
+                        capture.get(1)?.as_str().parse::<f64>().ok()?,
+                        capture.get(2)?.as_str().parse::<f64>().ok()?,
+                        capture.get(3)?.as_str().parse::<f64>().ok()?,
+                    )));
+                    if let (Some(mode_tag), Some(required_mode), Some(paired_item), Some((radius_x, radius_y, radius_z))) =
+                        (mode_tag, required_mode, paired_item, radii)
+                    {
+                        if (radius_x.is_finite() && radius_y.is_finite() && radius_z.is_finite()
+                            && radius_x > 0.0 && radius_y > 0.0 && radius_z > 0.0
+                            && radius_x <= 256.0 && radius_y <= 256.0 && radius_z <= 256.0)
+                            && (body.contains("OFF_HAND") || body.contains("getHeldItemOffhand") || body.contains("getOffhandItem"))
+                            && body.contains("== stack")
+                            && body.contains("isPaired")
+                        {
+                            projectile_rules.push(NativeProjectileWardHitReactionRule {
+                                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                                    .trim().to_ascii_lowercase(),
+                                paired_item_registry_name: paired_item.registry_name.rsplit(':').next()
+                                    .unwrap_or(&paired_item.registry_name).trim().to_ascii_lowercase(),
+                                mode_tag,
+                                required_mode,
+                                radius_x,
+                                radius_y,
+                                radius_z,
+                            });
+                            recovered_any = true;
+                        }
+                    }
+                }
+
+                // Recover the ICooldown "advance every hotbar cooldown" reaction:
+                // the source derives the cooldown length from lastUse/bar progress,
+                // then moves the timestamp backwards by a fixed fraction.
+                let advances_cooldowns = body.contains("ICooldown")
+                    && body.contains("getDurabilityForDisplay")
+                    && body.contains("lastUse")
+                    && (body.contains("putLong") || body.contains("func_74772_a"));
+                if advances_cooldowns {
+                    if let Some(factor) = cooldown_factor_pattern.captures(body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0)
+                    {
+                        if !cooldown_item_rules.is_empty() {
+                            cooldown_rules.push(NativeCooldownAccelerationHitReactionRule {
+                                registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                                    .trim().to_ascii_lowercase(),
+                                acceleration_fraction: factor,
+                                cooldown_items: cooldown_item_rules.clone(),
+                            });
+                            recovered_any = true;
+                        }
+                    }
+                }
+            }
+            if !recovered_any {
+                warnings.push(format!(
+                    "{} implements IHitReactive, but its hitReaction is not a recognized generic projectile-ward or hotbar-cooldown callback.",
+                    item.class_name
+                ));
+            }
+        }
+        if is_hotbar_hit {
+            warnings.push(format!(
+                "{} implements IHotbarHit; its callback requires owner/minion target state and remains unsupported by this adapter.",
+                item.class_name
+            ));
+        }
+    }
+    projectile_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    projectile_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    cooldown_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    cooldown_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (projectile_rules, cooldown_rules, warnings)
+}
 
 /// Recover potion effects applied directly by registered melee item hit hooks.
 /// This remains separate from max-health attacks because ordinary melee weapons
@@ -4790,7 +5651,7 @@ fn source_forbidden_blade_area_rule(
     }
 
     let radius = Regex::new(
-        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
     ).ok()?.captures(hit_body)?;
     let radius_x = radius.get(1)?.as_str().parse::<f32>().ok()?;
     let radius_y = radius.get(2)?.as_str().parse::<f32>().ok()?;
@@ -4952,7 +5813,7 @@ fn source_mode_switch_melee_rule(
         let toggle_called = source_mode_switch_tag(&source, body).is_some();
         if !toggle_called { continue; }
         let radius_pattern = Regex::new(
-            r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+            r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
         ).ok()?;
         let area_radius = radius_pattern.captures(body).and_then(|capture| {
             let x = capture.get(1)?.as_str().parse::<f32>().ok()?;
@@ -5365,6 +6226,20 @@ pub fn discover_held_item_reductions(
             charge_player_target_divisor: charge.as_ref().map(|profile| profile.player_target_divisor).unwrap_or(0),
             charge_other_target_divisor: charge.as_ref().map(|profile| profile.other_target_divisor).unwrap_or(0),
             charge_multiplier_divisor: charge.as_ref().map(|profile| profile.multiplier_divisor).unwrap_or(0),
+            true_damage_reduction: bodies.iter()
+                .find(|(name, _)| name == "trueReduceMaxDamage")
+                .and_then(|(_, body)| {
+                    let values = reduction.captures_iter(body)
+                        .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+                        .collect::<Vec<_>>();
+                    (values.len() == 1
+                        && body.matches("return").count() == 1
+                        && !body.contains("if")
+                        && !body.contains("getTagCompound")
+                        && !body.contains("lastUse"))
+                        .then_some(values[0])
+                }),
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -5374,17 +6249,16 @@ pub fn discover_held_item_reductions(
 
 /// Keep held-item rules even when the source mod has no recoverable custom armor set.
 /// Some combat systems derive mitigation entirely from the items a player is holding.
-/// Detect IMaxNullable hooks whose only recoverable behavior is reflecting
-/// the mitigated portion of damage to nearby living entities. Stateful hooks
-/// are deliberately excluded until their state transitions can be translated.
+/// Recover the source-backed reflection pattern independently for the normal and
+/// true-damage IMaxNullable callbacks. More stateful callback bodies remain excluded.
 pub fn discover_held_item_reactions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeHeldItemReactionRule> {
     let implements_nullable = Regex::new(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\bimplements\b[^{]*\bIMaxNullable\b"
     ).unwrap();
-    let radius = Regex::new(
-        r"(?is)(?:func_72314_b\s*\(\s*(?:\(double\)\s*)?|inflate\s*\(\s*)(\d+(?:\.\d+)?)"
+    let radius_pattern = Regex::new(
+        r"(?is)(?:func_72314_?b\s*\(\s*(?:\(double\)\s*)?|inflate\s*\(\s*)(\d+(?:\.\d+)?)"
     ).unwrap();
     let delta = Regex::new(
         r"(?is)\b(?:float|double)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*originalDamage\s*-\s*newDamage"
@@ -5400,31 +6274,38 @@ pub fn discover_held_item_reactions(
         r"(?is)\bdealTrueDamage\s*\([^,]+,\s*[A-Za-z_$][A-Za-z0-9_$]*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).unwrap();
 
-    let mut rules = Vec::new();
-    for item in items {
-        if item.source_text.is_empty() || !implements_nullable.is_match(&item.source_text) {
-            continue;
-        }
-        let Some((_, body)) = source_method_bodies(&item.source_text).into_iter()
-            .find(|(name, _)| name == "nullableReaction")
-        else { continue; };
+    let reflected_radius = |source: &str, method_name: &str| -> Option<f32> {
+        let (_, body) = source_method_bodies(source).into_iter()
+            .find(|(name, _)| name == method_name)?;
         if !delta.is_match(&body)
             || !excludes_self.is_match(&body)
             || !living_entities.is_match(&body)
             || !returns_new_damage.is_match(&body)
             || !reflection_call.is_match(&body)
-        { continue; }
-        let Some(radius) = radius.captures(&body)
+        {
+            return None;
+        }
+        let value = radius_pattern.captures(&body)
             .and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<f32>().ok())
-        else { continue; };
-        if !radius.is_finite() || radius <= 0.0 || radius > 256.0 {
+            .and_then(|value| value.as_str().parse::<f32>().ok())?;
+        (value.is_finite() && value > 0.0 && value <= 256.0).then_some(value)
+    };
+
+    let mut rules = Vec::new();
+    for item in items {
+        if item.source_text.is_empty() || !implements_nullable.is_match(&item.source_text) {
+            continue;
+        }
+        let normal_radius = reflected_radius(&item.source_text, "nullableReaction");
+        let true_radius = reflected_radius(&item.source_text, "trueNullableReaction");
+        if normal_radius.is_none() && true_radius.is_none() {
             continue;
         }
         rules.push(NativeHeldItemReactionRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
-            reflected_damage_radius: radius,
+            reflected_damage_radius: normal_radius.unwrap_or(0.0),
+            true_damage_reflected_damage_radius: true_radius,
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
@@ -5443,6 +6324,87 @@ pub fn merge_held_item_reactions(
     plan.held_item_reactions.append(&mut rules);
     plan.held_item_reactions.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     plan.held_item_reactions.dedup_by(|left, right| left.registry_name == right.registry_name);
+    Some(plan)
+}
+
+/// Recover expiring entity bindings stored on held items and used by custom
+/// max-health damage to reject attacks from a bound attacker. The source must
+/// show entity-id capture, timestamp capture, and a matching expiry comparison.
+pub fn discover_bound_target_damage_restrictions(
+    items: &[NativeHeldItemReductionInput],
+) -> Vec<NativeBoundTargetDamageRestrictionRule> {
+    let entity_id_local = Regex::new(
+        r"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_145782_y|getId)\s*\(\s*\)\s*;"
+    ).unwrap();
+    let id_write = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt)\s*\(\s*["']([^"']+)["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"#
+    ).unwrap();
+    let time_write = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong)\s*\(\s*["']([^"']+)["']\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#
+    ).unwrap();
+    let expiry_check = Regex::new(
+        r#"(?is)System\.currentTimeMillis\s*\(\s*\)\s*<\s*[A-Za-z_$][A-Za-z0-9_$]*\.(?:func_74763_f|getLong)\s*\(\s*["']([^"']+)["']\s*\)\s*\+\s*(\d+)(?:L|l)?"#
+    ).unwrap();
+
+    let mut rules = Vec::new();
+    for item in items {
+        let source = item.source_text.as_str();
+        if source.trim().is_empty() { continue; }
+        let id_locals = entity_id_local.captures_iter(source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        if id_locals.is_empty() { continue; }
+        let id_tags = id_write.captures_iter(source)
+            .filter(|capture| capture.get(2).is_some_and(|value| id_locals.contains(value.as_str())))
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        let time_tags = time_write.captures_iter(source)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        let expiries = expiry_check.captures_iter(source)
+            .filter_map(|capture| Some((
+                capture.get(1)?.as_str().to_owned(),
+                capture.get(2)?.as_str().parse::<u64>().ok()?,
+            )))
+            .collect::<BTreeMap<_, _>>();
+        let mut paired_ids = Vec::new();
+        let mut paired_times = Vec::new();
+        for id_tag in id_tags {
+            let Some(suffix) = id_tag.strip_prefix("id") else { continue; };
+            let time_tag = format!("time{suffix}");
+            if time_tags.contains(&time_tag) {
+                paired_ids.push(id_tag);
+                paired_times.push(time_tag);
+            }
+        }
+        let windows = expiries.iter()
+            .filter(|(tag, _)| time_tags.contains(*tag))
+            .map(|(_, window)| *window)
+            .collect::<BTreeSet<_>>();
+        if paired_ids.is_empty() || windows.len() != 1 { continue; }
+        let Some(expiry_millis) = windows.first().copied().filter(|value| *value > 0) else { continue; };
+        rules.push(NativeBoundTargetDamageRestrictionRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_id_tags: paired_ids,
+            timestamp_tags: paired_times,
+            expiry_millis,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
+pub fn merge_bound_target_damage_restrictions(
+    plan: Option<NativeEquipmentReductionPlan>,
+    mut rules: Vec<NativeBoundTargetDamageRestrictionRule>,
+) -> Option<NativeEquipmentReductionPlan> {
+    if rules.is_empty() { return plan; }
+    let mut plan = plan.unwrap_or_default();
+    plan.bound_target_restrictions.append(&mut rules);
+    plan.bound_target_restrictions.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    plan.bound_target_restrictions.dedup_by(|left, right| left.registry_name == right.registry_name);
     Some(plan)
 }
 
@@ -5726,6 +6688,8 @@ pub fn discover_equipment_damage_reduction(
         armor_sets,
         held_item_reductions: Vec::new(),
         held_item_reactions: Vec::new(),
+        nullable_projectile_reactions: Vec::new(),
+        bound_target_restrictions: Vec::new(),
         armor_set_auras: Vec::new(),
     })
 }
@@ -5759,7 +6723,7 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
     let source = crate::source::java::strip_java_comments(source);
     let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
     let radius = Regex::new(
-        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).ok()?;
     let threshold = Regex::new(
         r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
@@ -5883,10 +6847,36 @@ pub fn generate_equipment_damage_reduction_java(
         .map(|id| format!("        {}", item_location(id)))
         .collect::<Vec<_>>().join(",\n");
     let reaction_rules = plan.held_item_reactions.iter().map(|rule| {
+        let true_radius = rule.true_damage_reflected_damage_radius
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         format!(
-            "        new ReactionRule({}, {})",
+            "        new ReactionRule({}, {}, {})",
             item_location(&rule.registry_name),
-            java_float_literal(rule.reflected_damage_radius)
+            java_float_literal(rule.reflected_damage_radius),
+            true_radius
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let nullable_projectile_rules = plan.nullable_projectile_reactions.iter().map(|rule| format!(
+        "        new NullableProjectileRule({}, {}, {}D, {}D, {}D, {}D, {}D, {}D, {}, {}L)",
+        item_location(&rule.registry_name),
+        item_location(&rule.projectile_registry_name),
+        rule.radius,
+        rule.velocity_scale,
+        rule.vertical_velocity,
+        rule.angle_step,
+        rule.maximum_angle,
+        rule.spawn_y_offset,
+        java_string_literal(&rule.cooldown_tag),
+        rule.cooldown_millis
+    )).collect::<Vec<_>>().join(",\n");
+    let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
+        let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        let timestamp_tags = rule.timestamp_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new BoundTargetRule({}, List.of({}), List.of({}), {}L)",
+            item_location(&rule.registry_name), id_tags, timestamp_tags, rule.expiry_millis
         )
     }).collect::<Vec<_>>().join(",\n");
     let held_rules = plan.held_item_reductions.iter().map(|rule| {
@@ -5894,8 +6884,10 @@ pub fn generate_equipment_damage_reduction_java(
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         let charge_tag = rule.charge_tag.as_deref()
             .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
+        let true_damage_reduction = rule.true_damage_reduction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         format!(
-            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {})",
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {})",
             item_location(&rule.registry_name),
             threshold,
             java_float_literal(rule.above_threshold_reduction),
@@ -5906,7 +6898,8 @@ pub fn generate_equipment_damage_reduction_java(
             rule.charge_attack_threshold,
             rule.charge_player_target_divisor,
             rule.charge_other_target_divisor,
-            rule.charge_multiplier_divisor
+            rule.charge_multiplier_divisor,
+            true_damage_reduction
         )
     }).collect::<Vec<_>>().join(",\n");
     let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
@@ -5957,6 +6950,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -5983,8 +6977,16 @@ public final class EquipmentDamageReduction {{
     private static final List<HeldRule> HELD_ITEM_RULES = List.of(
 {held_rules}
     );
+    private static final List<HeldRule> TRUE_HELD_ITEM_RULES = HELD_ITEM_RULES.stream()
+        .filter(rule -> rule.trueDamageReduction() >= 0.0F).toList();
     private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
 {reaction_rules}
+    );
+    private static final List<NullableProjectileRule> NULLABLE_PROJECTILE_REACTIONS = List.of(
+{nullable_projectile_rules}
+    );
+    private static final List<BoundTargetRule> BOUND_TARGET_RESTRICTIONS = List.of(
+{bound_target_rules}
     );
     private static final List<AuraRule> ARMOR_AURAS = List.of(
 {aura_rules}
@@ -5993,8 +6995,14 @@ public final class EquipmentDamageReduction {{
     private record SetRule(Set<ResourceLocation> pieces) {{}}
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
         String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
-        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor) {{}}
-    private record ReactionRule(ResourceLocation item, float radius) {{}}
+        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
+        float trueDamageReduction) {{}}
+    private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
+    private record NullableProjectileRule(ResourceLocation item, ResourceLocation projectile,
+        double radius, double velocityScale, double verticalVelocity, double angleStep,
+        double maximumAngle, double spawnYOffset, String cooldownTag, long cooldownMillis) {{}}
+    private record BoundTargetRule(ResourceLocation item, List<String> idTags,
+        List<String> timestampTags, long windowMillis) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
         float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
@@ -6061,9 +7069,34 @@ public final class EquipmentDamageReduction {{
     }}
 
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
+        return apply(target, result == null ? null : result.getAttacker(), damage, result);
+    }}
+
+    public static float apply(LivingEntity target, Entity attacker, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
-            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) {{
+            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
+                && HELD_ITEM_REACTIONS.isEmpty() && NULLABLE_PROJECTILE_REACTIONS.isEmpty()
+                && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
             return damage;
+        }}
+        if (attacker != null && !BOUND_TARGET_RESTRICTIONS.isEmpty()) {{
+            long now = System.currentTimeMillis();
+            for (BoundTargetRule rule : BOUND_TARGET_RESTRICTIONS) {{
+                for (ItemStack stack : player.getInventory().items) {{
+                    if (stack.isEmpty()) continue;
+                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    if (!rule.item().equals(id)) continue;
+                    CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    int pairCount = Math.min(rule.idTags().size(), rule.timestampTags().size());
+                    for (int pair = 0; pair < pairCount; pair++) {{
+                        if (data.getInt(rule.idTags().get(pair)) == attacker.getId()
+                            && now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()) {{
+                            result.markInvalid();
+                            return 0.0F;
+                        }}
+                    }}
+                }}
+            }}
         }}
         float multiplier = 1.0F;
         Set<ResourceLocation> worn = new HashSet<>();
@@ -6107,11 +7140,32 @@ public final class EquipmentDamageReduction {{
         float adjusted = damage * multiplier;
         float reduced = damage - adjusted;
         if (reduced > 0.0F) result.addReduction(reduced);
-        applyHeldItemReactions(player, damage, adjusted);
-        return adjusted;
+        applyHeldItemReactions(player, damage, adjusted, false);
+        return applyNullableProjectileReactions(player, adjusted, result);
     }}
 
-    private static void applyHeldItemReactions(Player player, float originalDamage, float adjustedDamage) {{
+    public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
+        if (!(target instanceof Player player) || damage <= 0.0F ||
+            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty()
+                && NULLABLE_PROJECTILE_REACTIONS.isEmpty())) return damage;
+        float multiplier = 1.0F;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : TRUE_HELD_ITEM_RULES) {{
+                if (heldId.equals(rule.item())) multiplier -= rule.trueDamageReduction();
+            }}
+        }}
+        multiplier = Math.max(Math.max(0.2F, MINIMUM_MULTIPLIER), multiplier);
+        float adjusted = damage * multiplier;
+        if (damage > adjusted) result.addReduction(damage - adjusted);
+        applyHeldItemReactions(player, damage, adjusted, true);
+        return applyNullableProjectileReactions(player, adjusted, result);
+    }}
+
+    private static void applyHeldItemReactions(
+        Player player, float originalDamage, float adjustedDamage, boolean trueDamage
+    ) {{
         if (HELD_ITEM_REACTIONS.isEmpty() || player.level().isClientSide) return;
         float mitigatedDamage = originalDamage - adjustedDamage;
         if (mitigatedDamage <= 0.0F) return;
@@ -6120,13 +7174,65 @@ public final class EquipmentDamageReduction {{
             ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
             for (ReactionRule rule : HELD_ITEM_REACTIONS) {{
                 if (!heldId.equals(rule.item())) continue;
-                for (LivingEntity nearby : player.level().getEntitiesOfClass(
-                    LivingEntity.class, player.getBoundingBox().inflate(rule.radius())
-                )) {{
-                    if (nearby != player) {{
-                        CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
-                    }}
+                if (trueDamage && rule.trueDamageRadius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.trueDamageRadius());
                 }}
+                // IMaxAttack.performTrueReduction invokes both trueNullableReaction
+                // and nullableReaction for true damage; normal max-health damage
+                // invokes nullableReaction only.
+                if (rule.radius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.radius());
+                }}
+            }}
+        }}
+    }}
+
+    private static float applyNullableProjectileReactions(Player player, float damage, DamageResult result) {{
+        if (NULLABLE_PROJECTILE_REACTIONS.isEmpty() || player.level().isClientSide()) return damage;
+        long now = System.currentTimeMillis();
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (NullableProjectileRule rule : NULLABLE_PROJECTILE_REACTIONS) {{
+                if (!rule.item().equals(heldId)) continue;
+                CompoundTag data = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                long lastUse = data.getLong(rule.cooldownTag());
+                if (lastUse > 0L && now - lastUse < rule.cooldownMillis()) continue;
+                Entity created = BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                if (!(created instanceof Projectile projectile)) continue;
+                projectile.setOwner(player);
+                int spawned = 0;
+                for (double angle = 0.0D; angle <= rule.maximumAngle() + 1.0E-8D; angle += rule.angleStep()) {{
+                    Entity shotEntity = angle == 0.0D ? projectile
+                        : BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                    if (!(shotEntity instanceof Projectile shot)) continue;
+                    shot.setOwner(player);
+                    shot.setPos(player.getX(), player.getY() + rule.spawnYOffset(), player.getZ());
+                    shot.setDeltaMovement(
+                        Math.cos(angle) * rule.radius() * rule.velocityScale(),
+                        rule.verticalVelocity(),
+                        Math.sin(angle) * rule.radius() * rule.velocityScale()
+                    );
+                    player.level().addFreshEntity(shot);
+                    spawned++;
+                }}
+                if (spawned > 0) {{
+                    data.putLong(rule.cooldownTag(), now);
+                    held.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                    result.markMissed();
+                    return 0.0F;
+                }}
+            }}
+        }}
+        return damage;
+    }}
+
+    private static void reflectMitigatedDamage(Player player, float mitigatedDamage, float radius) {{
+        for (LivingEntity nearby : player.level().getEntitiesOfClass(
+            LivingEntity.class, player.getBoundingBox().inflate(radius)
+        )) {{
+            if (nearby != player) {{
+                CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
             }}
         }}
     }}
@@ -6141,6 +7247,10 @@ public final class EquipmentDamageReduction {{
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
         held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
         reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
+        nullable_projectile_rules=if nullable_projectile_rules.is_empty() {
+            "        // No source-backed radial IMaxNullable projectile callbacks were identified.".to_owned()
+        } else { nullable_projectile_rules },
+        bound_target_rules=if bound_target_rules.is_empty() { "        // No expiring held-item entity bindings were identified.".to_owned() } else { bound_target_rules },
         aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
 }
@@ -7968,6 +9078,642 @@ public final class MeleeMaxHealthAbility {{
 
 /// Generate a normal damage side-effect adapter for effects applied by legacy
 /// item hit hooks, without requiring IMaxAttack or a special weapon identifier.
+pub fn generate_max_attack_item_hit_reactions_java(
+    package: &str,
+    mod_id: &str,
+    projectile_rules: &[NativeProjectileWardHitReactionRule],
+    cooldown_rules: &[NativeCooldownAccelerationHitReactionRule],
+) -> String {
+    let item_location = |id: &str| format!(
+        "ResourceLocation.fromNamespaceAndPath({}, {})",
+        java_string_literal(mod_id), java_string_literal(id)
+    );
+    let projectile_entries = projectile_rules.iter().map(|rule| format!(
+        "        new ProjectileWardRule({}, {}, {}, {}, {}D, {}D, {}D)",
+        item_location(&rule.registry_name),
+        item_location(&rule.paired_item_registry_name),
+        java_string_literal(&rule.mode_tag),
+        rule.required_mode,
+        rule.radius_x, rule.radius_y, rule.radius_z
+    )).collect::<Vec<_>>().join(",\n");
+    let cooldown_entries = cooldown_rules.iter().map(|rule| {
+        let cooldown_items = rule.cooldown_items.iter().map(|item| format!(
+            "            new CooldownItemRule({}, {}L, {})",
+            item_location(&item.registry_name), item.cooldown_millis, item.complex_cooldown
+        )).collect::<Vec<_>>().join(",\n");
+        format!(
+            "        new CooldownAccelerationRule({}, {}, List.of(\n{}\n        ))",
+            item_location(&rule.registry_name), java_float_literal(rule.acceleration_fraction),
+            if cooldown_items.is_empty() { "            // No ICooldown items were recovered.".to_owned() } else { cooldown_items }
+        )
+    }).collect::<Vec<_>>().join(",\n");
+
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import {package}.NeoForgeMod;
+
+/** Source-backed IHitReactive behavior recovered from legacy held items. */
+public final class LegacyMaxAttackCallbacks {{
+    private static final List<ProjectileWardRule> PROJECTILE_WARDS = List.of(
+{projectile_entries}
+    );
+    private static final List<CooldownAccelerationRule> COOLDOWN_ACCELERATIONS = List.of(
+{cooldown_entries}
+    );
+
+    private record ProjectileWardRule(ResourceLocation item, ResourceLocation pairedItem,
+        String modeTag, int requiredMode, double radiusX, double radiusY, double radiusZ) {{}}
+    private record CooldownItemRule(ResourceLocation item, long cooldownMillis, boolean complexCooldown) {{}}
+    private record CooldownAccelerationRule(ResourceLocation item, float fraction,
+        List<CooldownItemRule> cooldownItems) {{}}
+
+    private LegacyMaxAttackCallbacks() {{}}
+
+    public static void onMaxHealthHit(Player player, Entity attacker, float damage) {{
+        if (player == null || player.level().isClientSide || damage <= 0.0F) return;
+        ItemStack main = player.getMainHandItem();
+        ItemStack off = player.getOffhandItem();
+        ResourceLocation mainId = main.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(main.getItem());
+        ResourceLocation offId = off.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(off.getItem());
+
+        for (ProjectileWardRule rule : PROJECTILE_WARDS) {{
+            if (!rule.item().equals(offId) || !rule.pairedItem().equals(mainId)) continue;
+            CompoundTag data = off.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (data.getInt(rule.modeTag()) != rule.requiredMode()) continue;
+            for (Projectile projectile : player.level().getEntitiesOfClass(
+                Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())
+            )) {{
+                if (projectile != attacker) projectile.discard();
+            }}
+        }}
+
+        if (COOLDOWN_ACCELERATIONS.isEmpty()) return;
+        List<ItemStack> hotbar = player.getInventory().items;
+        long now = System.currentTimeMillis();
+        for (CooldownAccelerationRule rule : COOLDOWN_ACCELERATIONS) {{
+            if (!rule.item().equals(mainId) && !rule.item().equals(offId)) continue;
+            for (int slot = 0; slot < Math.min(9, hotbar.size()); slot++) {{
+                ItemStack cooldownStack = hotbar.get(slot);
+                if (cooldownStack.isEmpty()) continue;
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(cooldownStack.getItem());
+                for (CooldownItemRule cooldown : rule.cooldownItems()) {{
+                    if (!cooldown.item().equals(id)) continue;
+                    CompoundTag data = cooldownStack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    if (!data.contains("lastUse")) break;
+                    long maxDelay = cooldown.complexCooldown()
+                        ? data.getInt("ComplexCooldown") : cooldown.cooldownMillis();
+                    long storedTime = data.getLong("lastUse");
+                    long passedTime = now - storedTime;
+                    if (maxDelay <= 0L || passedTime <= 0L || passedTime > maxDelay) break;
+                    long cooldownReduction = (long)Math.floor(maxDelay * (double)rule.fraction());
+                    if (cooldownReduction <= 0L) break;
+                    data.putLong("lastUse", storedTime - cooldownReduction);
+                    cooldownStack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                    break;
+                }}
+            }}
+        }}
+    }}
+}}
+"#,
+        projectile_entries=if projectile_entries.is_empty() {
+            "        // No source-backed projectile ward callback was identified.".to_owned()
+        } else { projectile_entries },
+        cooldown_entries=if cooldown_entries.is_empty() {
+            "        // No source-backed hotbar cooldown acceleration callback was identified.".to_owned()
+        } else { cooldown_entries },
+    )
+}
+
+pub fn generate_legacy_damage_routing_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeDamageRedirectRule],
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {})",
+        java_string_literal(mod_id),
+        java_string_literal(&rule.registry_name),
+        java_string_literal(&rule.entity_class),
+        rule.is_mount,
+        rule.is_relay,
+        rule.relay_target_registry_name.as_deref().map(|id| format!(
+            "ResourceLocation.fromNamespaceAndPath({}, {})",
+            java_string_literal(mod_id), java_string_literal(id)
+        )).unwrap_or_else(|| "null".to_owned()),
+        rule.driver_cancels_hit,
+        rule.driver_consumes_life,
+        rule.driver_maximum_lives
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import {package}.NeoForgeMod;
+
+/** Relay and mount damage routing recovered from legacy IMaxAttack. */
+public final class LegacyDamageRouting {{
+    private static final String RELAY_TARGET_TAG = "modport_legacy_relay_target";
+    private static final String LIVES_USED_TAG = "modport_lives_used";
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation entity, String entityClass, boolean mount, boolean relay,
+        ResourceLocation relayTarget, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{}}
+
+    private LegacyDamageRouting() {{}}
+
+    /** Generated multipart/controller adapters can bind a relay part to its true damage target. */
+    public static void bindRelay(Entity part, Entity controller) {{
+        if (part == null || controller == null || part.level() != controller.level()) return;
+        part.getPersistentData().putUUID(RELAY_TARGET_TAG, controller.getUUID());
+    }}
+
+    public static LivingEntity redirectTarget(LivingEntity target, DamageResult result) {{
+        if (target == null) return null;
+        Entity vehicle = target.getVehicle();
+        if (vehicle instanceof LivingEntity mount && isMount(mount)) {{
+            result.redirectTarget(mount);
+            invokeDriverDamage(mount, target, result);
+            return mount;
+        }}
+        if (isRelay(target)) {{
+            CompoundTag data = target.getPersistentData();
+            if (data.hasUUID(RELAY_TARGET_TAG)) {{
+                java.util.UUID relayId = data.getUUID(RELAY_TARGET_TAG);
+                Entity linked = target.level().getEntitiesOfClass(
+                    Entity.class, target.getBoundingBox().inflate(256.0D),
+                    candidate -> candidate.getUUID().equals(relayId)
+                ).stream().findFirst().orElse(null);
+                if (linked instanceof LivingEntity living) {{
+                    result.redirectTarget(living);
+                    return living;
+                }}
+            }}
+            Rule relayRule = RULES.stream().filter(rule -> rule.relay()
+                && rule.entity().equals(BuiltInRegistries.ENTITY_TYPE.getKey(target.getType())))
+                .findFirst().orElse(null);
+            if (relayRule != null && relayRule.relayTarget() != null) {{
+                EntityType<?> targetType = BuiltInRegistries.ENTITY_TYPE.get(relayRule.relayTarget());
+                if (targetType != null) {{
+                    LivingEntity controller = target.level().getEntitiesOfClass(
+                        LivingEntity.class, target.getBoundingBox().inflate(256.0D),
+                        candidate -> candidate != target && candidate.getType() == targetType
+                    ).stream().min(java.util.Comparator.comparingDouble(candidate ->
+                        candidate.distanceToSqr(target)
+                    )).orElse(null);
+                    if (controller != null) {{
+                        result.redirectTarget(controller);
+                        return controller;
+                    }}
+                }}
+            }}
+        }}
+        return target;
+    }}
+
+    private static boolean isMount(Entity entity) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return RULES.stream().anyMatch(rule -> rule.mount() && rule.entity().equals(id));
+    }}
+
+    private static boolean isRelay(Entity entity) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return RULES.stream().anyMatch(rule -> rule.relay() && rule.entity().equals(id));
+    }}
+
+    private static void invokeDriverDamage(LivingEntity mount, Entity driver, DamageResult result) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(mount.getType());
+        for (Rule rule : RULES) {{
+            if (!rule.mount() || !rule.entity().equals(id)) continue;
+            if (rule.driverConsumesLife()) {{
+                CompoundTag data = mount.getPersistentData();
+                int livesUsed = data.getInt(LIVES_USED_TAG) + 1;
+                data.putInt(LIVES_USED_TAG, livesUsed);
+                if (livesUsed >= rule.driverMaximumLives()) mount.discard();
+                result.markMissed();
+            }} else if (rule.driverCancels()) {{
+                result.markMissed();
+            }}
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed IRelay or EntityMultipleLivesMount registrations were identified.".to_owned()
+        } else { entries }
+    )
+}
+
+pub fn generate_owner_reactive_minion_hooks_java(
+    package: &str,
+    mod_id: &str,
+    minion_rules: &[NativeOwnerReactiveMinionRule],
+    summon_rules: &[NativeMinionSummonRule],
+    hotbar_target_rules: &[NativeHotbarMinionTargetRule],
+) -> String {
+    let item_location = |id: &str| format!(
+        "ResourceLocation.fromNamespaceAndPath({}, {})",
+        java_string_literal(mod_id), java_string_literal(id)
+    );
+    let entity_field = |id: &str| {
+        let mut field = String::from("ENTITY_");
+        let mut separator = false;
+        for ch in id.rsplit(':').next().unwrap_or(id).chars() {
+            if ch.is_ascii_alphanumeric() {
+                if separator && !field.ends_with('_') { field.push('_'); }
+                field.push(ch.to_ascii_uppercase());
+                separator = false;
+            } else {
+                separator = true;
+            }
+        }
+        field.trim_end_matches('_').to_owned()
+    };
+    let owner_entries = minion_rules.iter().map(|rule| {
+        let mode_tag = rule.mode_tag.as_deref().map(java_string_literal)
+            .unwrap_or_else(|| "null".to_owned());
+        let damage_classes = rule.attack_damage_classes.iter().map(|value| java_string_literal(value))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new OwnerRule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}L, {}D, {}D, List.of({}))",
+            item_location(&rule.registry_name),
+            java_string_literal(&rule.entity_class),
+            rule.owner_reactive,
+            rule.max_health_reactive,
+            rule.maximum_lives,
+            rule.initial_lives,
+            rule.follows_owner,
+            mode_tag,
+            rule.standby_mode,
+            rule.reactive_mode,
+            rule.target_mode,
+            rule.genocide_mode,
+            rule.pose_count,
+            rule.attack_divisor,
+            rule.attack_cooldown_millis,
+            rule.attack_speed,
+            rule.genocide_radius,
+            damage_classes
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let summon_entries = summon_rules.iter().map(|rule| format!(
+        "        new SummonRule({}, ModEntities.{}.get(), {}, {}, {}, {}L, {}, {}, {}, {}, {}, {})",
+        item_location(&rule.item_registry_name),
+        entity_field(&rule.entity_registry_name),
+        rule.maximum_lives,
+        rule.initial_lives,
+        rule.added_lives,
+        rule.cooldown_millis,
+        rule.despawn_previous,
+        rule.spawn_count,
+        rule.sets_pose,
+        rule.tracks_item_stack,
+        rule.sets_hand,
+        rule.sets_last_slot
+    )).collect::<Vec<_>>().join(",\n");
+    let target_entries = hotbar_target_rules.iter().map(|rule| format!(
+        "        new HotbarTargetRule({}, {}, {}, {}, {})",
+        item_location(&rule.item_registry_name),
+        item_location(&rule.minion_registry_name),
+        java_string_literal(&rule.mode_tag),
+        rule.reactive_mode,
+        rule.unwrap_projectile_owner
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.Vec3;
+import {package}.NeoForgeMod;
+import {package}.registry.ModEntities;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class LegacyMinionHooks {{
+    private static final String OWNER_TAG = "modport_legacy_minion_owner";
+    private static final String LIVES_TAG = "modport_legacy_minion_lives";
+    private static final String TRACKED_ITEM_TAG = "modport_legacy_minion_item";
+    private static final String TRACKED_SLOT_TAG = "modport_legacy_minion_slot";
+    private static final String POSE_TAG = "modport_legacy_minion_pose";
+    private static final String TARGET_TAG = "modport_legacy_minion_target";
+    private static final String LAST_ATTACK_TAG = "modport_legacy_minion_last_attack";
+    private static final List<OwnerRule> OWNER_RULES = List.of(
+{owner_entries}
+    );
+    private static final List<SummonRule> SUMMON_RULES = List.of(
+{summon_entries}
+    );
+    private static final List<HotbarTargetRule> HOTBAR_TARGET_RULES = List.of(
+{target_entries}
+    );
+
+    private record OwnerRule(ResourceLocation entity, String entityClass, boolean ownerReactive,
+        boolean maxHealthReactive, int maximumLives, int initialLives, boolean followsOwner, String modeTag,
+        int standbyMode, int reactiveMode, int targetMode, int genocideMode, int poseCount,
+        int attackDivisor, long attackCooldownMillis, double attackSpeed, double genocideRadius,
+        List<String> damageClasses) {{}}
+    private record SummonRule(ResourceLocation item, EntityType<? extends Entity> entityType,
+        int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious,
+        int spawnCount, boolean setsPose, boolean tracksItemStack, boolean setsHand, boolean setsLastSlot) {{}}
+    private record HotbarTargetRule(ResourceLocation item, ResourceLocation minion,
+        String modeTag, int reactiveMode, boolean unwrapProjectileOwner) {{}}
+
+    private LegacyMinionHooks() {{}}
+
+    @SubscribeEvent
+    public static void onSummonItemUse(PlayerInteractEvent.RightClickItem event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (itemId == null) return;
+        for (SummonRule rule : SUMMON_RULES) {{
+            if (!rule.item().equals(itemId)) continue;
+            event.setCanceled(true);
+            long now = System.currentTimeMillis();
+            CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) return;
+
+            List<Entity> owned = ownedMinions(player);
+            if (rule.despawnPrevious()) {{
+                for (Entity previous : owned) previous.discard();
+                owned.clear();
+            }}
+            Entity existing = null;
+            if (rule.spawnCount() <= 1 && !rule.despawnPrevious()) {{
+                for (Entity minion : owned) {{
+                    if (minion.getType() == rule.entityType()) {{
+                        existing = minion;
+                        break;
+                    }}
+                }}
+            }}
+            if (existing != null) {{
+                CompoundTag minionData = existing.getPersistentData();
+                int lives = minionData.contains(LIVES_TAG) ? minionData.getInt(LIVES_TAG) : rule.initialLives();
+                minionData.putInt(LIVES_TAG, Math.min(rule.maximumLives(), lives + rule.addedLives()));
+            }} else {{
+                int spawnCount = Math.max(1, rule.spawnCount());
+                for (int spawnIndex = 0; spawnIndex < spawnCount; spawnIndex++) {{
+                    Entity minion = rule.entityType().create(player.level());
+                    if (minion == null) continue;
+                    minion.setPos(player.getX(), player.getY(), player.getZ());
+                    CompoundTag minionData = minion.getPersistentData();
+                    minionData.putUUID(OWNER_TAG, player.getUUID());
+                    minionData.putInt(LIVES_TAG, rule.initialLives());
+                    if (rule.tracksItemStack()) minionData.putString(TRACKED_ITEM_TAG, itemId.toString());
+                    if (rule.setsLastSlot()) minionData.putInt(TRACKED_SLOT_TAG, player.getInventory().selected);
+                    if (rule.setsHand()) minionData.putInt("modport_legacy_minion_hand", event.getHand().ordinal());
+                    if (rule.setsPose()) minionData.putInt(POSE_TAG, spawnIndex);
+                    player.level().addFreshEntity(minion);
+                }}
+            }}
+            itemData.putLong("lastUse", now);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(itemData));
+            return;
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onOwnerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                if (rule.modeTag() != null && rule.poseCount() > 1 && rule.attackDivisor() > 0) {{
+                    tickCommandMinion(player, minion, rule);
+                }} else if (rule.followsOwner()) {{
+                    minion.setPos(player.getX(), player.getY() + 1.0D, player.getZ());
+                    minion.setYRot(0.0F);
+                    minion.setXRot(0.0F);
+                }}
+            }}
+        }}
+    }}
+
+    private static ItemStack findTrackedStack(Player player, Entity minion) {{
+        CompoundTag data = minion.getPersistentData();
+        if (!data.contains(TRACKED_ITEM_TAG)) return ItemStack.EMPTY;
+        String tracked = data.getString(TRACKED_ITEM_TAG);
+        int rememberedSlot = data.getInt(TRACKED_SLOT_TAG);
+        if (rememberedSlot >= 0 && rememberedSlot < player.getInventory().items.size()) {{
+            ItemStack candidate = player.getInventory().items.get(rememberedSlot);
+            if (!candidate.isEmpty() && tracked.equals(BuiltInRegistries.ITEM.getKey(candidate.getItem()).toString())) return candidate;
+        }}
+        for (ItemStack candidate : player.getInventory().items) {{
+            if (!candidate.isEmpty() && tracked.equals(BuiltInRegistries.ITEM.getKey(candidate.getItem()).toString())) return candidate;
+        }}
+        for (ItemStack candidate : player.getInventory().offhand) {{
+            if (!candidate.isEmpty() && tracked.equals(BuiltInRegistries.ITEM.getKey(candidate.getItem()).toString())) return candidate;
+        }}
+        return ItemStack.EMPTY;
+    }}
+
+    private static void tickCommandMinion(Player owner, Entity minion, OwnerRule rule) {{
+        ItemStack tracked = findTrackedStack(owner, minion);
+        if (tracked.isEmpty()) {{
+            minion.discard();
+            return;
+        }}
+        CompoundTag stackData = tracked.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        CompoundTag minionData = minion.getPersistentData();
+        int mode = stackData.getInt(rule.modeTag());
+        int pose = Math.floorMod(minionData.getInt(POSE_TAG), Math.max(1, rule.poseCount()));
+        LivingEntity target = null;
+
+        if (mode == rule.standbyMode()) {{
+            minionData.remove(TARGET_TAG);
+            positionAtPose(owner, minion, pose);
+            minion.setDeltaMovement(Vec3.ZERO);
+            return;
+        }}
+        if (mode == rule.targetMode() && owner.tickCount % 20 == 0) {{
+            LivingEntity ownerTarget = owner.getLastHurtMob();
+            if (ownerTarget != null && ownerTarget.isAlive()) minionData.putUUID(TARGET_TAG, ownerTarget.getUUID());
+            else minionData.remove(TARGET_TAG);
+        }}
+        if (mode == rule.genocideMode() && owner.tickCount % 20 == 0) {{
+            LivingEntity nearest = owner.level().getEntitiesOfClass(
+                LivingEntity.class, owner.getBoundingBox().inflate(rule.genocideRadius()),
+                candidate -> isValidMinionTarget(owner, candidate)
+            ).stream().min((left, right) -> Double.compare(
+                left.distanceToSqr(owner), right.distanceToSqr(owner)
+            )).orElse(null);
+            if (nearest != null) minionData.putUUID(TARGET_TAG, nearest.getUUID());
+            else minionData.remove(TARGET_TAG);
+        }}
+        if (minionData.hasUUID(TARGET_TAG)) {{
+            java.util.UUID targetId = minionData.getUUID(TARGET_TAG);
+            target = owner.level().getEntitiesOfClass(
+                LivingEntity.class, owner.getBoundingBox().inflate(128.0D),
+                candidate -> candidate.getUUID().equals(targetId)
+            ).stream().findFirst().orElse(null);
+        }}
+        if (!isValidMinionTarget(owner, target)) {{
+            minionData.remove(TARGET_TAG);
+            positionAtPose(owner, minion, pose);
+            minion.setDeltaMovement(Vec3.ZERO);
+            return;
+        }}
+
+        Vec3 destination = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ());
+        Vec3 motion = destination.subtract(minion.position());
+        if (motion.lengthSqr() > 0.0001D) {{
+            minion.setDeltaMovement(motion.normalize().scale(rule.attackSpeed()));
+            minion.hasImpulse = true;
+        }}
+        if (minion.getBoundingBox().inflate(0.35D).intersects(target.getBoundingBox())) {{
+            long now = System.currentTimeMillis();
+            long previous = minionData.getLong(LAST_ATTACK_TAG);
+            if (now - previous >= rule.attackCooldownMillis()) {{
+                Vec3 targetMotion = target.getDeltaMovement();
+                var hit = CombatDamage.dealMaxHealthDamage(
+                    owner, target, rule.attackDivisor(), 1.0F, rule.damageClasses()
+                );
+                if (hit.didSuccessfulHit() && hit.targetHealthChanged()) {{
+                    target.setDeltaMovement(targetMotion);
+                }}
+                minionData.putLong(LAST_ATTACK_TAG, now);
+            }}
+        }}
+    }}
+
+    private static boolean isValidMinionTarget(Player owner, LivingEntity candidate) {{
+        if (candidate == null || candidate == owner || !candidate.isAlive() || candidate.isRemoved()) return false;
+        if (candidate instanceof Player player && (player.isCreative() || player.isSpectator())) return false;
+        CompoundTag data = candidate.getPersistentData();
+        return !data.hasUUID(OWNER_TAG);
+    }}
+
+    private static void positionAtPose(Player owner, Entity minion, int pose) {{
+        double[][] offsets = {{
+            {{0.25D, 1.0D, -0.5D}}, {{0.5D, 1.1D, -0.55D}}, {{0.75D, 1.2D, -0.6D}},
+            {{-0.25D, 1.0D, -0.5D}}, {{-0.5D, 1.1D, -0.55D}}, {{-0.75D, 1.2D, -0.6D}}
+        }};
+        double[] offset = offsets[Math.floorMod(pose, offsets.length)];
+        float yaw = owner.getYRot();
+        double radians = Math.toRadians(yaw);
+        double x = offset[0] * Math.cos(radians) - offset[2] * Math.sin(radians);
+        double z = offset[0] * Math.sin(radians) + offset[2] * Math.cos(radians);
+        minion.setPos(owner.getX() + x, owner.getY() + offset[1], owner.getZ() + z);
+        minion.setYRot(yaw);
+        minion.setXRot(0.0F);
+    }}
+
+    public static void onMaxHealthHit(Player player, Entity attacker) {{
+        if (player == null || player.level().isClientSide || attacker == null || HOTBAR_TARGET_RULES.isEmpty()) return;
+        Entity resolved = attacker;
+        if (resolved instanceof Projectile projectile && projectile.getOwner() != null) resolved = projectile.getOwner();
+        if (!(resolved instanceof LivingEntity livingAttacker)) return;
+        for (HotbarTargetRule rule : HOTBAR_TARGET_RULES) {{
+            boolean modeActive = false;
+            for (int slot = 0; slot < Math.min(9, player.getInventory().items.size()); slot++) {{
+                ItemStack stack = player.getInventory().items.get(slot);
+                if (stack.isEmpty() || !rule.item().equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) continue;
+                CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                if (itemData.getInt(rule.modeTag()) == rule.reactiveMode()) modeActive = true;
+                if (modeActive) break;
+            }}
+            if (!modeActive) continue;
+            for (Entity minion : ownedMinions(player)) {{
+                if (rule.minion().equals(BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()))) {{
+                    minion.getPersistentData().putUUID(TARGET_TAG, livingAttacker.getUUID());
+                }}
+            }}
+        }}
+    }}
+
+    public static void applyMaxHealthOwnerReactions(Player player, DamageResult result) {{
+        if (player == null || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            if (!rule.maxHealthReactive()) continue;
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                CompoundTag data = minion.getPersistentData();
+                int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
+                int remainingLives = Math.max(0, currentLives - 1);
+                data.putInt(LIVES_TAG, remainingLives);
+                result.markMissed();
+                if (remainingLives <= 0) minion.discard();
+            }}
+        }}
+    }}
+
+    public static void applyTrueDamageOwnerReactions(LivingEntity target, DamageResult result) {{
+        if (!(target instanceof Player player) || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            if (!rule.ownerReactive()) continue;
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                CompoundTag data = minion.getPersistentData();
+                int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
+                int remainingLives = Math.max(0, currentLives - 1);
+                data.putInt(LIVES_TAG, remainingLives);
+                result.markMissed();
+                if (remainingLives <= 0) minion.discard();
+            }}
+        }}
+    }}
+
+    private static List<Entity> ownedMinions(Player player) {{
+        List<Entity> owned = new ArrayList<>();
+        for (Entity candidate : player.level().getEntitiesOfClass(
+            Entity.class, player.getBoundingBox().inflate(128.0D)
+        )) {{
+            CompoundTag data = candidate.getPersistentData();
+            if (data.hasUUID(OWNER_TAG) && player.getUUID().equals(data.getUUID(OWNER_TAG))) {{
+                owned.add(candidate);
+            }}
+        }}
+        return owned;
+    }}
+}}
+"#,
+        owner_entries=if owner_entries.is_empty() {
+            "        // No source-backed owner-linked minions were identified.".to_owned()
+        } else { owner_entries },
+        summon_entries=if summon_entries.is_empty() {
+            "        // No source-backed ISummon item creates a minion.".to_owned()
+        } else { summon_entries },
+        target_entries=if target_entries.is_empty() {
+            "        // No source-backed IHotbarHit minion target callbacks were identified.".to_owned()
+        } else { target_entries },
+    )
+}
+
+
 pub fn generate_melee_potion_effects_java(
     package: &str,
     mod_id: &str,
@@ -8341,6 +10087,24 @@ pub fn write_native_combat(
         java_root.join("HotbarDeathSave.java"),
         generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
     )?;
+    fs::write(
+        java_root.join("LegacyMinionHooks.java"),
+        generate_owner_reactive_minion_hooks_java(
+            package, mod_id, &plan.owner_reactive_minions, &plan.minion_summon_rules,
+            &plan.hotbar_minion_target_reactions
+        ),
+    )?;
+    fs::write(
+        java_root.join("LegacyDamageRouting.java"),
+        generate_legacy_damage_routing_java(package, mod_id, &plan.damage_redirect_rules),
+    )?;
+    fs::write(
+        java_root.join("LegacyMaxAttackCallbacks.java"),
+        generate_max_attack_item_hit_reactions_java(
+            package, mod_id, &plan.projectile_ward_hit_reactions,
+            &plan.cooldown_acceleration_hit_reactions
+        ),
+    )?;
 
     fs::write(
         java_root.join("RightClickMaxHealth.java"),
@@ -8415,6 +10179,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HyperKnuckleExecuteAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDeathSave.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/LegacyMaxAttackCallbacks.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ModeSwitchMelee.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/NameSelectionAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
@@ -8431,6 +10196,8 @@ pub fn write_native_combat(
     if !plan.melee_potion_effect_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
     }
+    generated_java.push(format!("src/main/java/{}/combat/LegacyMinionHooks.java", package.replace('.', "/")));
+    generated_java.push(format!("src/main/java/{}/combat/LegacyDamageRouting.java", package.replace('.', "/")));
     if !plan.melee_true_damage_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
     }
@@ -9328,13 +11095,39 @@ public final class CombatDamage {{
         Entity attacker, LivingEntity target, int divisor, float multiplier, Collection<String> damageClasses
     ) {{
         if (divisor <= 0) throw new IllegalArgumentException("divisor must be positive");
-        if (target == null || target.isRemoved()) {{
+        if (target == null || target.isRemoved() || !target.isAlive()
+            || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
+            || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             DamageResult invalid = new DamageResult(attacker, target, 0.0F, damageClasses);
             invalid.markInvalid();
             return invalid;
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
+        if (attacker != null && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
+            if (!target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                for (Entity passenger : target.getPassengers()) {{
+                    if (passenger instanceof Player) {{
+                        target.getPersistentData().putUUID(
+                            "modport_legacy_conditional_owner", passenger.getUUID()
+                        );
+                        break;
+                    }}
+                }}
+            }}
+            boolean sameOwner = target.getPersistentData().hasUUID("modport_legacy_conditional_owner")
+                ? target.getPersistentData().getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID())
+                : target.getPassengers().contains(attacker);
+            if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
+                result.markMissed();
+                return result;
+            }}
+        }}
+        if (target.level().isClientSide) return result;
+        if (target instanceof Player player) {{
+            LegacyMinionHooks.applyMaxHealthOwnerReactions(player, result);
+            if (result.wasHitMissed()) return result;
+        }}
         if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
             attacker.level(), attacker.blockPosition(), damageClasses
         )) {{
@@ -9342,6 +11135,7 @@ public final class CombatDamage {{
             return result;
         }}
         amount = EquipmentDamageReduction.apply(target, amount, result);
+        if (!result.wasHitValid()) return result;
         amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
         float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
         if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
@@ -9354,6 +11148,15 @@ public final class CombatDamage {{
             return result;
         }}
         amount = effects.amount();
+        if (attacker != null) {{
+            net.minecraft.sounds.SoundEvent hitSound =
+                {package}.registry.LegacySounds.vanilla("ENTITY_PLAYER_ATTACK_CRIT");
+            if (hitSound != null) attacker.playSound(hitSound, 2.0F, 3.0F);
+        }}
+        if (target instanceof Player player) {{
+            LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount);
+            LegacyMinionHooks.onMaxHealthHit(player, attacker);
+        }}
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
             return result;
@@ -9386,7 +11189,31 @@ public final class CombatDamage {{
     private static DamageResult dealTrueDamage(
         DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
-        if (target == null || target.isRemoved() || target.level().isClientSide || amount <= 0.0F) {{
+        if (target != null && attacker != null
+            && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
+            if (!target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                for (Entity passenger : target.getPassengers()) {{
+                    if (passenger instanceof Player) {{
+                        target.getPersistentData().putUUID(
+                            "modport_legacy_conditional_owner", passenger.getUUID()
+                        );
+                        break;
+                    }}
+                }}
+            }}
+            boolean sameOwner = target.getPersistentData().hasUUID("modport_legacy_conditional_owner")
+                ? target.getPersistentData().getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID())
+                : target.getPassengers().contains(attacker);
+            if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
+                result.markMissed();
+                return result;
+            }}
+        }}
+        if (target == null || target.isRemoved() || !target.isAlive()
+            || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
+            || (attacker != null && target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune"))
+            || target.level().isClientSide || amount <= 0.0F
+            || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
             return result;
         }}
@@ -9401,14 +11228,39 @@ public final class CombatDamage {{
             return result;
         }}
         amount = decision.amount();
+        if (attacker instanceof LivingEntity
+            && target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")) {{
+            float beforeReaction = amount;
+            amount *= target.getPersistentData().getFloat("modport_legacy_hit_effect_multiplier");
+            if (amount < beforeReaction) result.addReduction(beforeReaction - amount);
+            else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
+        }}
+        amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
+        target = LegacyDamageRouting.redirectTarget(target, result);
+        LegacyMinionHooks.applyTrueDamageOwnerReactions(target, result);
+        if (result.wasHitMissed() || amount <= 0.0F) {{
+            result.markMissed();
+            return result;
+        }}
 
         Holder<DamageType> type = target.level().registryAccess()
             .registryOrThrow(Registries.DAMAGE_TYPE)
             .getHolderOrThrow(TRUE_DAMAGE);
         DamageSource source = new DamageSource(type, attacker, attacker);
         float before = target.getHealth();
+        net.minecraft.world.phys.Vec3 movementBefore = target.getDeltaMovement();
         boolean accepted = target.hurt(source, amount);
         result.finish(before, target.getHealth(), accepted, amount);
+        if (attacker != null && result.didSuccessfulHit() && result.targetHealthChanged()) {{
+            net.minecraft.world.phys.Vec3 attackerMovement = attacker.getDeltaMovement();
+            double resistance = target.getPersistentData().contains("modport_legacy_knockback_resistance")
+                ? target.getPersistentData().getFloat("modport_legacy_knockback_resistance") : 0.0D;
+            double x = Math.max(-0.1D, Math.min(0.1D, attackerMovement.x * 0.5D)) * (1.0D - resistance);
+            double y = 0.1D * (1.0D - resistance);
+            double z = Math.max(-0.1D, Math.min(0.1D, attackerMovement.z * 0.5D)) * (1.0D - resistance);
+            target.setDeltaMovement(x, y, z);
+            target.hasImpulse = true;
+        }}
         return result;
     }}
 
@@ -9484,14 +11336,15 @@ import net.minecraft.world.entity.LivingEntity;
 
 /** A compact, inspectable result record for a custom damage application. */
 public final class DamageResult {{
-    private final LivingEntity target;
+    private LivingEntity target;
     private final Entity attacker;
     private final float intendedDamage;
-    private final float initialTargetHealth;
-    private final int initialLivesUsed;
+    private float initialTargetHealth;
+    private int initialLivesUsed;
     private float postTargetHealth;
     private float damageDealt;
     private boolean validHit = true;
+    private boolean missedHit;
     private boolean successfulHit;
     private boolean targetLifeTaken;
     private boolean targetKilled;
@@ -9510,7 +11363,13 @@ public final class DamageResult {{
     }}
 
     public void markInvalid() {{ this.validHit = false; }}
-    public void markMissed() {{ this.successfulHit = false; }}
+    public void markMissed() {{ this.missedHit = true; this.successfulHit = false; }}
+    public void redirectTarget(LivingEntity target) {{
+        this.target = target;
+        this.initialTargetHealth = target == null ? 0.0F : target.getHealth();
+        this.initialLivesUsed = target == null ? 0 : target.getPersistentData().getInt("modport_lives_used");
+        this.postTargetHealth = this.initialTargetHealth;
+    }}
     public void addReduction(float amount) {{ this.damageReductions.add(amount); }}
     public void addAmplification(float amount) {{ this.damageAmplifications.add(amount); }}
 
@@ -9521,7 +11380,8 @@ public final class DamageResult {{
         this.damageDealt = !accepted ? 0.0F : consumedLife
             ? Math.max(0.0F, Math.min(appliedAmount, before))
             : Math.max(0.0F, before - after);
-        this.successfulHit = this.validHit && accepted && (this.damageDealt > 0.0F || consumedLife);
+        this.successfulHit = this.validHit && !this.missedHit && accepted
+            && (this.damageDealt > 0.0F || consumedLife);
         this.targetLifeTaken = consumedLife || (before > 0.0F && after <= 0.0F);
         // A final multi-life death also advances the counter; the zero-health
         // state, not the counter delta, distinguishes it from a revived life.
@@ -9532,6 +11392,7 @@ public final class DamageResult {{
     public Entity getAttacker() {{ return this.attacker; }}
     public boolean didSuccessfulHit() {{ return this.successfulHit && this.validHit; }}
     public boolean wasHitValid() {{ return this.validHit; }}
+    public boolean wasHitMissed() {{ return this.missedHit; }}
     public boolean hitBlockedOrDodged() {{ return this.validHit && !this.didSuccessfulHit(); }}
     public boolean didTargetLoseLife() {{ return this.targetLifeTaken; }}
     public boolean wasTargetKilled() {{ return this.targetKilled; }}
@@ -9703,6 +11564,12 @@ mod tests {
                 phantom_blade_items: Vec::new(),
                 mining_bonus_drops: Vec::new(),
                 melee_potion_effect_items: Vec::new(),
+                projectile_ward_hit_reactions: Vec::new(),
+                cooldown_acceleration_hit_reactions: Vec::new(),
+                owner_reactive_minions: Vec::new(),
+                minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
@@ -10031,6 +11898,9 @@ mod tests {
                         public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
                             return reductionMultiplier - 0.3F;
                         }
+                        public float trueReduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            return reductionMultiplier - 0.15F;
+                        }
                     }
                 "#.into(),
             },
@@ -10059,6 +11929,7 @@ mod tests {
         let tower = rules.iter().find(|rule| rule.registry_name == "iron_tower").unwrap();
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
+        assert!((tower.true_damage_reduction.unwrap() - 0.15).abs() < 0.00001);
         assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
     }
 
@@ -10107,9 +11978,422 @@ mod tests {
             "com.example.ported", "ported", Some(&plan)
         );
         assert!(java.contains("ReactionRule"));
-        assert!(java.contains("applyHeldItemReactions(player, damage, adjusted)"));
-        assert!(java.contains("player.getBoundingBox().inflate(rule.radius())"));
+        assert!(java.contains("applyHeldItemReactions(player, damage, adjusted, false)"));
+        assert!(java.contains("applyHeldItemReactions(player, damage, adjusted, true)"));
+        assert!(java.contains("player.getBoundingBox().inflate(radius)"));
         assert!(java.contains("CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage)"));
+        assert!(java.contains("public static float applyTrueDamage"));
+    }
+
+    #[test]
+    fn recovers_true_nullable_reflection_as_a_separate_true_damage_callback() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "true_reflector".to_owned(),
+            class_name: "ItemTrueReflector".to_owned(),
+            source_text: r#"
+                class ItemTrueReflector extends Item implements IMaxNullable {
+                    public float trueNullableReaction(Player player, boolean isMainHand,
+                        float originalDamage, float newDamage, ItemStack stack, DamageResult result) {
+                        float mitigated = originalDamage - newDamage;
+                        for (LivingEntity nearby : player.level().getEntitiesOfClass(
+                            LivingEntity.class, player.getBoundingBox().inflate(12.0D))) {
+                            if (!nearby.getUUID().equals(player.getUUID())) {
+                                CombatDamage.dealTrueDamage(player, nearby, mitigated);
+                            }
+                        }
+                        return newDamage;
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let rules = discover_held_item_reactions(&items);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "true_reflector");
+        assert_eq!(rules[0].reflected_damage_radius, 0.0);
+        assert_eq!(rules[0].true_damage_reflected_damage_radius, Some(12.0));
+
+        let plan = merge_held_item_reactions(None, rules).unwrap();
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("new ReactionRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"true_reflector\"), 0.0F, 12.0F)"));
+        assert!(java.contains("rule.trueDamageRadius()"));
+        assert!(java.contains("if (trueDamage && rule.trueDamageRadius() > 0.0F)"));
+        assert!(java.contains("if (rule.radius() > 0.0F)"));
+        assert!(java.contains("reflectMitigatedDamage(player, mitigatedDamage, rule.radius())"));
+        assert!(java.contains("applyHeldItemReactions(player, damage, adjusted, true)"));
+    }
+
+    #[test]
+    fn discovers_expiring_bound_attacker_restrictions_from_item_storage() {
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:bound_seal".to_owned(),
+            class_name: "ItemBoundSeal".to_owned(),
+            source_text: r#"
+                class ItemBoundSeal extends Item {
+                    void onKill(Entity killed) {
+                        int killedId = killed.func_145782_y();
+                    }
+                    void bind(Entity entity, ItemStack stack) {
+                        int id = entity.func_145782_y();
+                        NBTTagCompound compound = stack.getTag();
+                        compound.func_74768_a("id1", id);
+                        compound.func_74772_a("time1", System.currentTimeMillis());
+                        compound.func_74768_a("id2", id);
+                        compound.func_74772_a("time2", System.currentTimeMillis());
+                        compound.func_74768_a("id3", id);
+                        compound.func_74772_a("time3", System.currentTimeMillis());
+                    }
+                    boolean blocks(Entity attacker, NBTTagCompound compound) {
+                        int attackerId = attacker.func_145782_y();
+                        return attackerId == compound.func_74762_e("id1")
+                            && System.currentTimeMillis() < compound.func_74763_f("time1") + 30000L;
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let rules = discover_bound_target_damage_restrictions(&items);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].registry_name, "bound_seal");
+        assert_eq!(rules[0].entity_id_tags, vec!["id1", "id2", "id3"]);
+        assert_eq!(rules[0].timestamp_tags, vec!["time1", "time2", "time3"]);
+        assert_eq!(rules[0].expiry_millis, 30_000);
+
+        let plan = merge_bound_target_damage_restrictions(None, rules).unwrap();
+        let java = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", Some(&plan)
+        );
+        assert!(java.contains("BOUND_TARGET_RESTRICTIONS = List.of("));
+        assert!(java.contains("attacker.getId()"));
+        assert!(java.contains("now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()"));
+        assert!(java.contains("result.markInvalid()"));
+    }
+
+    #[test]
+    fn recovers_dusk_style_offhand_paired_projectile_ward_from_i_hit_reactive() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "dusk_of_eternity".to_owned(),
+                class_name: "ItemDuskOfEternity".to_owned(),
+                source_text: r#"
+                    class ItemDuskOfEternity extends Item implements IHitReactive {
+                        void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+                            if (!player.world.isRemote) {
+                                if (player.getHeldItemOffhand() == stack) {
+                                    if (this.getMode(stack) == 1) {
+                                        if (this.isPaired(player, EnumHand.MAIN_HAND)) {
+                                            for (Entity entity : player.world.getEntities(
+                                                Entity.class, player.getBoundingBox().grow(10.0D, 5.0D, 10.0D))) {
+                                                if (this.isProjectile(entity) && entity != attacker) entity.func_70106_y();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        int getMode(ItemStack stack) { return stack.getTagCompound().getInteger("mode_data"); }
+                        boolean isProjectile(Entity entity) {
+                            return entity instanceof EntityThrowable || entity instanceof EntityArrow
+                                || entity instanceof EntityFireball || entity instanceof EntityShulkerBullet;
+                        }
+                        boolean isPaired(EntityLivingBase player, EnumHand other) {
+                            return player.getHeldItem(other).getItem() instanceof ItemDawnOfEternity;
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "dawn_of_eternity".to_owned(),
+                class_name: "ItemDawnOfEternity".to_owned(),
+                source_text: "class ItemDawnOfEternity extends Item {}".to_owned(),
+            },
+        ];
+        let (projectiles, cooldowns, warnings) = discover_max_attack_item_hit_reactions(&items);
+        assert_eq!(projectiles.len(), 1);
+        assert_eq!(projectiles[0].registry_name, "dusk_of_eternity");
+        assert_eq!(projectiles[0].paired_item_registry_name, "dawn_of_eternity");
+        assert_eq!(projectiles[0].mode_tag, "mode_data");
+        assert_eq!(projectiles[0].required_mode, 1);
+        assert_eq!((projectiles[0].radius_x, projectiles[0].radius_y, projectiles[0].radius_z), (10.0, 5.0, 10.0));
+        let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
+        assert!(java.contains("player.getOffhandItem()"));
+        assert!(java.contains("player.getMainHandItem()"));
+        assert!(java.contains("new ProjectileWardRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"dusk_of_eternity\"), ResourceLocation.fromNamespaceAndPath(\"ported\", \"dawn_of_eternity\"), \"mode_data\", 1, 10D, 5D, 10D)"));
+        assert!(java.contains("Projectile.class, player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ())"));
+        assert!(java.contains("projectile != attacker"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn recovers_iron_tower_style_hotbar_cooldown_acceleration() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "iron_tower".to_owned(),
+                class_name: "ItemIronTower".to_owned(),
+                source_text: r#"
+                    class ItemIronTower extends Item implements IHitReactive {
+                        void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+                            if (damage > 0.0F) {
+                                for (int i = 0; i <= 8; ++i) {
+                                    ItemStack hotbar = player.inventory.getStackInSlot(i);
+                                    if (hotbar.getItem() instanceof ICooldown) {
+                                        Item item = hotbar.getItem();
+                                        if (item.showDurabilityBar(hotbar)) {
+                                            long storedTime = hotbar.getTagCompound().getLong("lastUse");
+                                            long currentTime = System.currentTimeMillis();
+                                            double barProgress = 1.0F - item.getDurabilityForDisplay(hotbar);
+                                            long passedTime = currentTime - storedTime;
+                                            int originalCD = (int)((double)passedTime / barProgress);
+                                            int cooldownReduction = (int)((double)originalCD * 0.3);
+                                            long replaceLong = storedTime - (long)cooldownReduction;
+                                            hotbar.getTagCompound().putLong("lastUse", replaceLong);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                "#.to_owned(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "cool_blade".to_owned(),
+                class_name: "CoolBlade".to_owned(),
+                source_text: r#"
+                    class CoolBlade extends ItemCooldown {
+                        protected int getCooldown() { return 4000; }
+                    }
+                "#.to_owned(),
+            },
+        ];
+        let (projectiles, cooldowns, warnings) = discover_max_attack_item_hit_reactions(&items);
+        assert!(projectiles.is_empty());
+        assert_eq!(cooldowns.len(), 1);
+        assert_eq!(cooldowns[0].registry_name, "iron_tower");
+        assert_eq!(cooldowns[0].acceleration_fraction, 0.3f32);
+        assert_eq!(cooldowns[0].cooldown_items.len(), 1);
+        assert_eq!(cooldowns[0].cooldown_items[0].registry_name, "cool_blade");
+        assert_eq!(cooldowns[0].cooldown_items[0].cooldown_millis, 4000);
+        let java = generate_max_attack_item_hit_reactions_java("com.example", "ported", &projectiles, &cooldowns);
+        assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"cool_blade\"), 4000L, false)"));
+        assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn recovers_separate_max_health_owner_reactive_life_callback() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "owner_guard".to_owned(),
+            class_name: "EntityOwnerGuard".to_owned(),
+            source_text: r#"
+                class EntityOwnerGuard extends EntityMinion implements IOwnerReactive {
+                    private static final int MAX_LIVES = 4;
+                    public void maxHealthDamageEffect(Entity attacker, CustomDamageResult result) {
+                        result.setHitMissed();
+                        this.removeLives(1);
+                        if (this.getLives() <= 0) this.setDead();
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &[]);
+        assert_eq!(minions.len(), 1);
+        assert!(!minions[0].owner_reactive);
+        assert!(minions[0].max_health_reactive);
+        assert_eq!(minions[0].maximum_lives, 4);
+        assert!(summons.is_empty());
+        assert!(warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "ported", &minions, &summons, &[]
+        );
+        assert!(java.contains("boolean maxHealthReactive"));
+        assert!(java.contains("rule.maxHealthReactive()"));
+        assert!(java.contains("applyMaxHealthOwnerReactions"));
+        assert!(java.contains("result.markMissed()"));
+    }
+
+    #[test]
+    fn owner_reactive_minion_loses_a_life_and_cancels_true_damage() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "aura_of_allegiance".to_owned(),
+            class_name: "EntityAuraOfAllegiance".to_owned(),
+            source_text: r#"
+                class EntityAuraOfAllegiance extends EntityMinion implements IOwnerReactive {
+                    private static final int MAX_LIVES = 6;
+                    protected void livingUpdate() {
+                        EntityPlayer owner = this.getOwner();
+                        if (owner != null) this.updatePosition();
+                    }
+                    protected void updatePosition() {
+                        this.setLocationAndAngles(this.owner.posX, this.owner.posY + 1.0F, this.owner.posZ, 0.0F, 0.0F);
+                    }
+                    public void setLives(int lives) { this.data.set(LIVES, MathHelper.clamp(lives, 0, 6)); }
+                    public int getLives() { return this.data.get(LIVES); }
+                    public void removeLives(int lives) { this.setLives(this.getLives() - lives); }
+                    public void trueDamageEffect(Entity attacker, CustomDamageResult result) {
+                        result.setHitMissed();
+                        this.removeLives(1);
+                        if (this.getLives() <= 0) this.setDead();
+                    }
+                    protected void entityInit() { this.data.set(LIVES, 1); }
+                }
+            "#.to_owned(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "aura_of_allegiance".to_owned(),
+            class_name: "ItemAuraOfAllegiance".to_owned(),
+            source_text: r#"
+                class ItemAuraOfAllegiance extends ItemCooldown implements ISummon {
+                    public ActionResult<ItemStack> onItemRightClick(World worldIn, EntityPlayer playerIn,
+                        EnumHand handIn) {
+                        ItemStack stack = playerIn.getHeldItem(handIn);
+                        if (!worldIn.isRemote) {
+                            EntityAuraOfAllegiance aura = new EntityAuraOfAllegiance(worldIn);
+                            aura.setOwner(playerIn);
+                            aura.setLives(2);
+                            worldIn.spawnEntity(aura);
+                        }
+                        this.startCooldown(stack);
+                        return super.onItemRightClick(worldIn, playerIn, handIn);
+                    }
+                    protected int getCooldown() { return 4000; }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &items);
+        assert_eq!(minions.len(), 1);
+        assert_eq!(minions[0].maximum_lives, 6);
+        assert_eq!(minions[0].initial_lives, 1);
+        assert!(minions[0].follows_owner);
+        assert_eq!(summons.len(), 1);
+        assert_eq!(summons[0].entity_registry_name, "aura_of_allegiance");
+        assert_eq!(summons[0].initial_lives, 2);
+        assert_eq!(summons[0].cooldown_millis, 4000);
+        assert!(warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java("com.example", "ported", &minions, &summons, &[]);
+        assert!(java.contains("modport_legacy_minion_owner"));
+        assert!(java.contains("result.markMissed()"));
+        assert!(java.contains("Math.max(0, currentLives - 1)"));
+        assert!(java.contains("ModEntities.ENTITY_AURA_OF_ALLEGIANCE.get()"));
+        assert!(java.contains("itemData.putLong(\"lastUse\", now)"));
+    }
+
+    #[test]
+    fn recovers_lost_blades_hotbar_reactive_target_and_six_minion_summon() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "lost_blade".to_owned(),
+            class_name: "EntityLostBlade".to_owned(),
+            source_text: r#"
+                class EntityLostBlade extends EntityMinion {
+                    private static final double VELOCITY = 2.0F;
+                    private static final double ATTACK_COOLDOWN = 400.0F;
+                    protected void livingUpdate() {
+                        BladeMode bladeMode = this.getMode(this.trackedItemStack);
+                        if (bladeMode == BladeMode.STANDBY) { this.setLocation(); return; }
+                        switch (bladeMode) {
+                            case GENOCIDE: this.findClosestTarget(); break;
+                            case TARGET: this.target = owner.getLastAttackedEntity(); break;
+                        }
+                    }
+                    private BladeMode getMode(ItemStack stack) {
+                        return BladeMode.values()[stack.getTagCompound().getInteger("blade_mode")];
+                    }
+                    protected void func_82167_n(Entity entityIn) {
+                        if (entityIn instanceof EntityLivingBase) {
+                            IMaxAttack.dealMaxHealth(this.getOwner(), (EntityLivingBase)entityIn, 5, Arrays.asList("Aquatic"));
+                        }
+                    }
+                    private void findClosestTarget() {
+                        world.getEntitiesWithinAABB(EntityLivingBase.class, owner.getEntityBoundingBox().grow(24.0F));
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "lost_blades_of_infinity".to_owned(),
+            class_name: "ItemLostBladesOfInfinity".to_owned(),
+            source_text: r#"
+                class ItemLostBladesOfInfinity extends ItemCooldown implements IModeSelect, IHotbarHit, ISummon {
+                    public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        ItemStack stack = player.getHeldItem(hand);
+                        if (!world.isRemote) {
+                            this.despawnPrevious(player);
+                            for (int i = 0; i < 6; ++i) {
+                                EntityLostBlade blade = new EntityLostBlade(world);
+                                blade.setOwner(player);
+                                blade.setHand(hand);
+                                blade.setLastSlot(player.inventory.currentItem);
+                                blade.setPose(i);
+                                blade.setTrackedItemStack(stack);
+                                world.spawnEntity(blade);
+                            }
+                        }
+                        this.startCooldown(stack);
+                        return super.onItemRightClick(world, player, hand);
+                    }
+                    public void hitReaction(EntityPlayer player, Entity attacker, CustomDamageResult result, ItemStack stack) {
+                        if (this.getMode(stack) == BladeMode.REACTIVE) {
+                            if (attacker instanceof EntityThrowable) attacker = ((EntityThrowable)attacker).getThrower();
+                            if (attacker instanceof EntityArrow) attacker = ((EntityArrow)attacker).shootingEntity;
+                            if (attacker instanceof EntityLivingBase) {
+                                EntityLivingBase living = (EntityLivingBase)attacker;
+                                for (EntityMinion minion : this.getCurrentMinion(player)) {
+                                    if (minion instanceof EntityLostBlade) ((EntityLostBlade)minion).setTarget(living);
+                                }
+                            }
+                        }
+                    }
+                    private BladeMode getMode(ItemStack stack) { return BladeMode.values()[stack.getTagCompound().getInteger("blade_mode")]; }
+                    public enum BladeMode { STANDBY, REACTIVE, TARGET, GENOCIDE; }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &items);
+        assert_eq!(minions.len(), 1);
+        assert!(!minions[0].owner_reactive);
+        assert_eq!(minions[0].mode_tag.as_deref(), Some("blade_mode"));
+        assert_eq!(minions[0].attack_divisor, 5);
+        assert_eq!(minions[0].attack_cooldown_millis, 400);
+        assert_eq!(minions[0].attack_speed, 2.0);
+        assert_eq!(minions[0].genocide_radius, 24.0);
+        assert_eq!(summons.len(), 1);
+        assert_eq!(summons[0].spawn_count, 6);
+        assert!(summons[0].sets_pose);
+        assert!(summons[0].tracks_item_stack);
+        assert!(summons[0].sets_hand);
+        assert!(summons[0].sets_last_slot);
+
+        let (targets, target_warnings) = discover_hotbar_minion_target_reactions(&items, &minions);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].item_registry_name, "lost_blades_of_infinity");
+        assert_eq!(targets[0].minion_registry_name, "lost_blade");
+        assert_eq!(targets[0].mode_tag, "blade_mode");
+        assert_eq!(targets[0].reactive_mode, 1);
+        assert!(targets[0].unwrap_projectile_owner);
+        assert!(warnings.is_empty());
+        assert!(target_warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "ported", &minions, &summons, &targets
+        );
+        assert!(java.contains("int spawnCount = Math.max(1, rule.spawnCount());"));
+        assert!(java.contains("spawnIndex < spawnCount"));
+        assert!(java.contains(", true, 6, true, true, true, true)"));
+        assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
+        assert!(java.contains("tickCommandMinion(owner, minion, rule)"));
+        assert!(java.contains("projectile.getOwner()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
+        assert!(java.contains("itemData.getInt(rule.modeTag()) == rule.reactiveMode()"));
+    }
+
+    #[test]
+    fn missed_damage_callback_remains_missed_after_damage_finalization() {
+        let java = generate_damage_result_java("com.example");
+        assert!(java.contains("private boolean missedHit;"));
+        assert!(java.contains("this.missedHit = true;"));
+        assert!(java.contains("this.validHit && !this.missedHit && accepted"));
+        assert!(java.contains("public boolean wasHitMissed()"));
     }
 
     #[test]
@@ -11015,6 +13299,7 @@ mod tests {
             charge_player_target_divisor: 0,
             charge_other_target_divisor: 0,
             charge_multiplier_divisor: 0,
+            true_damage_reduction: Some(0.15),
         };
         let plan = merge_held_item_reductions(None, vec![rule])
             .expect("held-item mitigation must create an equipment adapter by itself");
@@ -11028,6 +13313,8 @@ mod tests {
         assert!(java.contains("HELD_ITEM_RULES = List.of("));
         assert!(java.contains("fractional_guard"));
         assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
+        assert!(java.contains("applyTrueDamage"));
+        assert!(java.contains("TRUE_HELD_ITEM_RULES"));
     }
 
 
@@ -11785,6 +14072,11 @@ mod tests {
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
         assert!(java.contains("EquipmentDamageReduction.apply(target, amount, result)"));
+        let reduction = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", None
+        );
+        assert!(reduction.contains("return apply(target, result == null ? null : result.getAttacker(), damage, result);"));
+        assert!(java.contains("if (!result.wasHitValid()) return result;"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
         let result = generate_damage_result_java("com.example.ported");
