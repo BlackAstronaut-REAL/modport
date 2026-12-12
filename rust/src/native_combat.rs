@@ -63,6 +63,8 @@ pub struct NativeCombatPlan {
     pub minion_summon_rules: Vec<NativeMinionSummonRule>,
     #[serde(default)]
     pub hotbar_minion_target_reactions: Vec<NativeHotbarMinionTargetRule>,
+    #[serde(default)]
+    pub damage_redirect_rules: Vec<NativeDamageRedirectRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -354,6 +356,18 @@ pub struct NativeHotbarMinionTargetRule {
     pub mode_tag: String,
     pub reactive_mode: i32,
     pub unwrap_projectile_owner: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeDamageRedirectRule {
+    pub registry_name: String,
+    pub entity_class: String,
+    pub is_mount: bool,
+    pub is_relay: bool,
+    pub relay_target_class: Option<String>,
+    pub driver_cancels_hit: bool,
+    pub driver_consumes_life: bool,
+    pub driver_maximum_lives: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -877,6 +891,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -921,6 +936,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         })
     }
@@ -1204,6 +1220,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         }));
     }
@@ -1242,6 +1259,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
         })
     } else {
@@ -2857,6 +2875,82 @@ pub fn discover_owner_reactive_minions(
     (minion_rules, summon_rules, warnings)
 }
 
+
+/// Recover multiple-life relay and mount routing contracts from registered entities.
+pub fn discover_damage_redirect_rules(
+    entities: &[NativeHeldItemReductionInput],
+) -> (Vec<NativeDamageRedirectRule>, Vec<String>) {
+    let mount_parent = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesMount\b"
+    ).unwrap();
+    let relay_interface = Regex::new(
+        r"(?is)\bimplements\b[^;{]*\bIRelay\b"
+    ).unwrap();
+    let relay_parent = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesRelay\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let relay_return = Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$.]*)\s+getRelay\s*\(\s*\)"
+    ).unwrap();
+    let remove_one_life = Regex::new(r"(?is)\bremoveLives\s*\(\s*1\s*\)").unwrap();
+    let life_depleted = Regex::new(r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0").unwrap();
+    let discard = Regex::new(r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)").unwrap();
+    let hit_missed = Regex::new(r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)").unwrap();
+    let mut rules = Vec::new();
+    let mut warnings = Vec::new();
+    for entity in entities {
+        let source = crate::source::java::strip_java_comments(&entity.source_text);
+        if source.trim().is_empty() { continue; }
+        let is_mount = mount_parent.is_match(&source);
+        let is_relay = relay_interface.is_match(&source) || relay_parent.is_match(&source);
+        if !is_mount && !is_relay { continue; }
+        let methods = source_method_bodies(&source);
+        let relay_target_class = relay_parent.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .or_else(|| methods.iter().find(|(name, _)| name == "getRelay")
+                .and_then(|_| relay_return.captures(&source).and_then(|capture| capture.get(1))))
+            .map(|value| value.as_str().rsplit(['.', '/', '$']).next().unwrap_or(value.as_str()).to_owned());
+        let driver_body = methods.iter().find(|(name, _)| name == "onDriverDamaged")
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let driver_cancels_hit = hit_missed.is_match(driver_body);
+        let driver_consumes_life = remove_one_life.is_match(driver_body)
+            && life_depleted.is_match(driver_body) && discard.is_match(driver_body);
+        let driver_maximum_lives = Regex::new(r"(?is)\bMAX_LIVES\s*=\s*(\d+)")
+            .ok().and_then(|pattern| pattern.captures(&source))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0 && *value <= 128).unwrap_or(1);
+        if is_relay && relay_target_class.is_none() {
+            warnings.push(format!(
+                "{} implements IRelay but its relay target class could not be recovered.",
+                entity.class_name
+            ));
+        }
+        if is_mount && !driver_body.trim().is_empty() && !driver_cancels_hit && !driver_consumes_life {
+            warnings.push(format!(
+                "{} overrides onDriverDamaged with behavior outside the currently recovered hit-cancel/life-consumption patterns.",
+                entity.class_name
+            ));
+        }
+        rules.push(NativeDamageRedirectRule {
+            registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+                .trim().to_ascii_lowercase(),
+            entity_class: entity.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&entity.class_name).to_owned(),
+            is_mount,
+            is_relay,
+            relay_target_class,
+            driver_cancels_hit,
+            driver_consumes_life,
+            driver_maximum_lives,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (rules, warnings)
+}
 
 /// Recover IHotbarHit callbacks that retarget a player's owned summon minions
 /// from the entity that just damaged them. Projectile shooter resolution is
@@ -8962,6 +9056,111 @@ public final class LegacyMaxAttackCallbacks {{
     )
 }
 
+pub fn generate_legacy_damage_routing_java(
+    package: &str,
+    mod_id: &str,
+    rules: &[NativeDamageRedirectRule],
+) -> String {
+    let entries = rules.iter().map(|rule| format!(
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {})",
+        java_string_literal(mod_id),
+        java_string_literal(&rule.registry_name),
+        java_string_literal(&rule.entity_class),
+        rule.is_mount,
+        rule.is_relay,
+        rule.relay_target_class.as_deref().map(java_string_literal).unwrap_or_else(|| "null".to_owned()),
+        rule.driver_cancels_hit,
+        rule.driver_consumes_life
+    )).collect::<Vec<_>>().join(",\n");
+    format!(r#"package {package}.combat;
+
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import {package}.NeoForgeMod;
+
+/** Relay and mount damage routing recovered from legacy IMaxAttack. */
+public final class LegacyDamageRouting {{
+    private static final String RELAY_TARGET_TAG = "modport_legacy_relay_target";
+    private static final String MOUNT_LIVES_TAG = "modport_legacy_mount_lives";
+    private static final List<Rule> RULES = List.of(
+{entries}
+    );
+    private record Rule(ResourceLocation entity, String entityClass, boolean mount, boolean relay,
+        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife) {{}}
+
+    private LegacyDamageRouting() {{}}
+
+    /** Generated multipart/controller adapters can bind a relay part to its true damage target. */
+    public static void bindRelay(Entity part, Entity controller) {{
+        if (part == null || controller == null || part.level() != controller.level()) return;
+        part.getPersistentData().putUUID(RELAY_TARGET_TAG, controller.getUUID());
+    }}
+
+    public static LivingEntity redirectTarget(LivingEntity target, DamageResult result) {{
+        if (target == null) return null;
+        Entity vehicle = target.getVehicle();
+        if (vehicle instanceof LivingEntity mount && isMount(mount)) {{
+            invokeDriverDamage(mount, target, result);
+            result.redirectTarget(mount);
+            return mount;
+        }}
+        if (isRelay(target)) {{
+            CompoundTag data = target.getPersistentData();
+            if (data.hasUUID(RELAY_TARGET_TAG)) {{
+                java.util.UUID relayId = data.getUUID(RELAY_TARGET_TAG);
+                Entity linked = target.level().getEntitiesOfClass(
+                    Entity.class, target.getBoundingBox().inflate(256.0D),
+                    candidate -> candidate.getUUID().equals(relayId)
+                ).stream().findFirst().orElse(null);
+                if (linked instanceof LivingEntity living) {{
+                    result.redirectTarget(living);
+                    return living;
+                }}
+            }}
+        }}
+        return target;
+    }}
+
+    private static boolean isMount(Entity entity) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return RULES.stream().anyMatch(rule -> rule.mount() && rule.entity().equals(id));
+    }}
+
+    private static boolean isRelay(Entity entity) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return RULES.stream().anyMatch(rule -> rule.relay() && rule.entity().equals(id));
+    }}
+
+    private static void invokeDriverDamage(LivingEntity mount, Entity driver, DamageResult result) {{
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(mount.getType());
+        for (Rule rule : RULES) {{
+            if (!rule.mount() || !rule.entity().equals(id)) continue;
+            if (rule.driverConsumesLife()) {{
+                CompoundTag data = mount.getPersistentData();
+                int maximum = data.contains(MOUNT_LIVES_TAG + "_max")
+                    ? data.getInt(MOUNT_LIVES_TAG + "_max") : 1;
+                int lives = data.contains(MOUNT_LIVES_TAG) ? data.getInt(MOUNT_LIVES_TAG) : maximum;
+                lives = Math.max(0, lives - 1);
+                data.putInt(MOUNT_LIVES_TAG, lives);
+                if (lives <= 0) mount.discard();
+                result.markMissed();
+            }} else if (rule.driverCancels()) {{
+                result.markMissed();
+            }}
+        }}
+    }}
+}}
+"#,
+        entries=if entries.is_empty() {
+            "        // No source-backed IRelay or EntityMultipleLivesMount registrations were identified.".to_owned()
+        } else { entries }
+    )
+}
+
 pub fn generate_owner_reactive_minion_hooks_java(
     package: &str,
     mod_id: &str,
@@ -9719,6 +9918,10 @@ pub fn write_native_combat(
         ),
     )?;
     fs::write(
+        java_root.join("LegacyDamageRouting.java"),
+        generate_legacy_damage_routing_java(package, mod_id, &plan.damage_redirect_rules),
+    )?;
+    fs::write(
         java_root.join("LegacyMaxAttackCallbacks.java"),
         generate_max_attack_item_hit_reactions_java(
             package, mod_id, &plan.projectile_ward_hit_reactions,
@@ -9817,6 +10020,7 @@ pub fn write_native_combat(
         generated_java.push(format!("src/main/java/{}/combat/MeleePotionEffects.java", package.replace('.', "/")));
     }
     generated_java.push(format!("src/main/java/{}/combat/LegacyMinionHooks.java", package.replace('.', "/")));
+    generated_java.push(format!("src/main/java/{}/combat/LegacyDamageRouting.java", package.replace('.', "/")));
     if !plan.melee_true_damage_items.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/MeleeTrueDamageAbility.java", package.replace('.', "/")));
     }
@@ -10812,6 +11016,7 @@ public final class CombatDamage {{
             else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
         }}
         amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
+        target = LegacyDamageRouting.redirectTarget(target, result);
         LegacyMinionHooks.applyTrueDamageOwnerReactions(target, result);
         if (result.wasHitMissed() || amount <= 0.0F) {{
             result.markMissed();
@@ -10911,11 +11116,11 @@ import net.minecraft.world.entity.LivingEntity;
 
 /** A compact, inspectable result record for a custom damage application. */
 public final class DamageResult {{
-    private final LivingEntity target;
+    private LivingEntity target;
     private final Entity attacker;
     private final float intendedDamage;
-    private final float initialTargetHealth;
-    private final int initialLivesUsed;
+    private float initialTargetHealth;
+    private int initialLivesUsed;
     private float postTargetHealth;
     private float damageDealt;
     private boolean validHit = true;
@@ -10939,6 +11144,12 @@ public final class DamageResult {{
 
     public void markInvalid() {{ this.validHit = false; }}
     public void markMissed() {{ this.missedHit = true; this.successfulHit = false; }}
+    public void redirectTarget(LivingEntity target) {{
+        this.target = target;
+        this.initialTargetHealth = target == null ? 0.0F : target.getHealth();
+        this.initialLivesUsed = target == null ? 0 : target.getPersistentData().getInt("modport_lives_used");
+        this.postTargetHealth = this.initialTargetHealth;
+    }}
     public void addReduction(float amount) {{ this.damageReductions.add(amount); }}
     public void addAmplification(float amount) {{ this.damageAmplifications.add(amount); }}
 
@@ -11138,6 +11349,7 @@ mod tests {
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
+                damage_redirect_rules: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
