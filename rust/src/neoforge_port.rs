@@ -2858,6 +2858,11 @@ pub fn port_to_neoforge(
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
                 }
+                match crate::legacy_translucent_mobs::write(output_root, &target_package) {
+                    Ok(0) => {}
+                    Ok(count) => warnings.push(format!("Translucent mobs: {count} mob textures with semi-transparent pixels now use the translucent render layer.")),
+                    Err(error) => warnings.push(format!("Could not apply mob texture transparency: {error:#}")),
+                }
                 match crate::legacy_sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(count) => warnings.push(format!("Sword hits: {count} swords now apply their original on-hit effects.")),
