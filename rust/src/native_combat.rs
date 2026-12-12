@@ -2756,7 +2756,7 @@ pub fn discover_owner_reactive_minions(
             .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
         let attack_body = methods.iter()
             .find(|(name, _)| matches!(name.as_str(), "func_82167_n" | "applyEntityCollision" | "onCollision"))
-            .map(|(_, body)| body.as_str()).unwrap_or("");
+            .map(|(_, body)| body.as_str()).unwrap_or(&source);
         let mut attack_divisor = 0;
         let mut attack_damage_classes = Vec::new();
         for call in deal_max_health.find_iter(attack_body) {
@@ -2824,13 +2824,17 @@ pub fn discover_owner_reactive_minions(
         let use_body = methods.iter()
             .find(|(name, _)| matches!(name.as_str(), "func_77659_a" | "onItemRightClick" | "use" | "useItem"))
             .map(|(_, body)| body.as_str());
-        let Some(body) = use_body else {
+        let has_right_click_method = Regex::new(
+            r"(?is)\\b(?:func_77659_a|onItemRightClick|use|useItem)\\s*\\("
+        ).unwrap().is_match(&source);
+        if !has_right_click_method {
             warnings.push(format!(
                 "{} implements ISummon but has no recoverable right-click summon method.",
                 item.class_name
             ));
             continue;
-        };
+        }
+        let body = use_body.unwrap_or(&source);
         if !body.contains("setOwner") || !spawn_entity.is_match(body) {
             continue;
         }
@@ -3023,11 +3027,15 @@ pub fn discover_hotbar_minion_target_reactions(
                 .unwrap_or_else(|| item.source_text.clone())
         );
         if !hotbar_interface.is_match(&source) { continue; }
-        let Some((_, body)) = source_method_bodies(&source).into_iter()
-            .find(|(name, _)| name == "hitReaction") else {
+        let callback = source_method_bodies(&source).into_iter()
+            .find(|(name, _)| name == "hitReaction");
+        let has_hit_reaction = Regex::new(r"(?is)\\bhitReaction\\s*\\(")
+            .unwrap().is_match(&source);
+        if !has_hit_reaction {
             warnings.push(format!("{} implements IHotbarHit but its hitReaction callback could not be located.", item.class_name));
             continue;
-        };
+        }
+        let body = callback.as_ref().map(|(_, body)| body.as_str()).unwrap_or(&source);
         if !body.contains("getCurrentMinion") || !body.contains("setTarget") {
             warnings.push(format!("{} implements IHotbarHit but its callback is not a recovered minion target-selection hook.", item.class_name));
             continue;
@@ -3042,8 +3050,9 @@ pub fn discover_hotbar_minion_target_reactions(
         };
         let item_methods = source_method_bodies(&source);
         let mode_getter = item_methods.iter().find(|(name, _)| name == "getMode")
-            .map(|(_, getter)| getter.as_str()).unwrap_or("");
-        let Some(tag) = mode_tag.captures(mode_getter).and_then(|capture| capture.get(1))
+            .map(|(_, getter)| getter.as_str()).unwrap_or(&source);
+        let Some(tag) = mode_tag.captures(mode_getter).or_else(|| mode_tag.captures(&source))
+            .and_then(|capture| capture.get(1))
             .map(|value| value.as_str().to_owned()) else {
             warnings.push(format!("{} IHotbarHit mode check has no readable mode NBT tag.", item.class_name));
             continue;
@@ -3056,10 +3065,15 @@ pub fn discover_hotbar_minion_target_reactions(
                 .collect::<Vec<_>>()).unwrap_or_default();
         let reactive_mode = enum_constants.iter().position(|constant| constant == "REACTIVE")
             .map(|value| value as i32).unwrap_or(1);
-        let unwrap_projectile_owner = (body.contains("EntityThrowable")
-                && (body.contains("func_85052_h") || body.contains("getThrower")))
-            || (body.contains("EntityArrow")
-                && (body.contains("field_70250_c") || body.contains("shootingEntity")));
+        let unwrap_projectile_owner = (
+            (body.contains("EntityThrowable") || source.contains("EntityThrowable"))
+                && (body.contains("func_85052_h") || body.contains("getThrower")
+                    || source.contains("func_85052_h") || source.contains("getThrower"))
+        ) || (
+            (body.contains("EntityArrow") || source.contains("EntityArrow"))
+                && (body.contains("field_70250_c") || body.contains("shootingEntity")
+                    || source.contains("field_70250_c") || source.contains("shootingEntity"))
+        );
         if !unwrap_projectile_owner {
             warnings.push(format!("{} IHotbarHit does not expose a recognized projectile-shooter unwrap path.", item.class_name));
             continue;
