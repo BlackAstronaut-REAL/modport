@@ -61,6 +61,8 @@ pub struct NativeCombatPlan {
     pub owner_reactive_minions: Vec<NativeOwnerReactiveMinionRule>,
     #[serde(default)]
     pub minion_summon_rules: Vec<NativeMinionSummonRule>,
+    #[serde(default)]
+    pub hotbar_minion_target_reactions: Vec<NativeHotbarMinionTargetRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,9 +297,33 @@ pub struct NativeCooldownAccelerationHitReactionRule {
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeOwnerReactiveMinionRule {
     pub registry_name: String,
+    pub entity_class: String,
+    pub owner_reactive: bool,
     pub maximum_lives: u32,
     pub initial_lives: u32,
     pub follows_owner: bool,
+    #[serde(default)]
+    pub mode_tag: Option<String>,
+    #[serde(default)]
+    pub standby_mode: i32,
+    #[serde(default)]
+    pub reactive_mode: i32,
+    #[serde(default)]
+    pub target_mode: i32,
+    #[serde(default)]
+    pub genocide_mode: i32,
+    #[serde(default)]
+    pub pose_count: u32,
+    #[serde(default)]
+    pub attack_divisor: u32,
+    #[serde(default)]
+    pub attack_cooldown_millis: u64,
+    #[serde(default)]
+    pub attack_speed: f64,
+    #[serde(default)]
+    pub genocide_radius: f64,
+    #[serde(default)]
+    pub attack_damage_classes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -309,6 +335,25 @@ pub struct NativeMinionSummonRule {
     pub added_lives: u32,
     pub cooldown_millis: u64,
     pub despawn_previous: bool,
+    #[serde(default)]
+    pub spawn_count: u32,
+    #[serde(default)]
+    pub sets_pose: bool,
+    #[serde(default)]
+    pub tracks_item_stack: bool,
+    #[serde(default)]
+    pub sets_hand: bool,
+    #[serde(default)]
+    pub sets_last_slot: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeHotbarMinionTargetRule {
+    pub item_registry_name: String,
+    pub minion_registry_name: String,
+    pub mode_tag: String,
+    pub reactive_mode: i32,
+    pub unwrap_projectile_owner: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2546,6 +2591,9 @@ pub fn discover_owner_reactive_minions(
     let owner_reactive = Regex::new(
         r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
     ).unwrap();
+    let entity_minion = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMinion\b"
+    ).unwrap();
     let summon_interface = Regex::new(
         r"(?is)\bimplements\b[^;{]*\bISummon\b"
     ).unwrap();
@@ -2582,44 +2630,52 @@ pub fn discover_owner_reactive_minions(
     let cooldown_pattern = Regex::new(
         r"(?is)\breturn\s+(\d+)\s*;"
     ).unwrap();
+    let mode_tag_pattern = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let spawn_count_pattern = Regex::new(
+        r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).unwrap();
+    let pose_loop_pattern = Regex::new(
+        r"(?is)\.setPose\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).unwrap();
+    let deal_max_health = Regex::new(r"(?is)\bdealMaxHealth\s*\(").unwrap();
+    let attack_cooldown_pattern = Regex::new(
+        r"(?is)\bATTACK_COOLDOWN\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let attack_speed_pattern = Regex::new(
+        r"(?is)\bVELOCITY\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
+    let genocide_radius_pattern = Regex::new(
+        r"(?is)(?:func_186662_g|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+    ).unwrap();
 
     let mut minion_rules = Vec::new();
     let mut warnings = Vec::new();
     for entity in entities {
         let source = crate::source::java::strip_java_comments(&entity.source_text);
-        if !owner_reactive.is_match(&source) { continue; }
+        let is_owner_reactive = owner_reactive.is_match(&source);
+        if !is_owner_reactive && !entity_minion.is_match(&source) { continue; }
         let methods = source_method_bodies(&source);
         let true_body = methods.iter().find(|(name, _)| name == "trueDamageEffect")
             .map(|(_, body)| body.as_str());
-        let Some(body) = true_body else {
+        let owner_reaction_supported = is_owner_reactive && true_body.is_some_and(|body| {
+            set_hit_missed.is_match(body)
+                && remove_one_life.is_match(body)
+                && life_depleted.is_match(body)
+                && discard.is_match(body)
+        });
+        if is_owner_reactive && !owner_reaction_supported {
             warnings.push(format!(
-                "{} implements IOwnerReactive without a recoverable trueDamageEffect callback.",
+                "{} implements IOwnerReactive, but its trueDamageEffect is not the generic life-consuming cancellation pattern.",
                 entity.class_name
             ));
-            continue;
-        };
-        let consumes_life = set_hit_missed.is_match(body)
-            && remove_one_life.is_match(body)
-            && life_depleted.is_match(body)
-            && discard.is_match(body);
-        if !consumes_life {
-            warnings.push(format!(
-                "{} implements IOwnerReactive; its trueDamageEffect is stateful but does not match the generic life-consuming cancellation pattern.",
-                entity.class_name
-            ));
-            continue;
         }
         let maximum_lives = maximum_lives_pattern.captures(&source)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
-            .filter(|value| *value > 0 && *value <= 128);
-        let Some(maximum_lives) = maximum_lives else {
-            warnings.push(format!(
-                "{} implements a life-consuming IOwnerReactive callback, but its maximum-life cap could not be recovered.",
-                entity.class_name
-            ));
-            continue;
-        };
+            .filter(|value| *value > 0 && *value <= 128)
+            .unwrap_or(1);
         let initial_lives = initial_lives_pattern.captures(&source)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
@@ -2634,19 +2690,63 @@ pub fn discover_owner_reactive_minions(
             && (position_update.contains("field_70165_t") || position_update.contains("posX") || position_update.contains("getX"))
             && (position_update.contains("field_70163_u") || position_update.contains("posY") || position_update.contains("getY"))
             && (position_update.contains("field_70161_v") || position_update.contains("posZ") || position_update.contains("getZ"));
+        let mode_tag = methods.iter().find(|(name, _)| name == "getMode")
+            .and_then(|(_, body)| mode_tag_pattern.captures(body))
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+        let attack_body = methods.iter()
+            .find(|(name, _)| matches!(name.as_str(), "func_82167_n" | "applyEntityCollision" | "onCollision"))
+            .map(|(_, body)| body.as_str()).unwrap_or("");
+        let mut attack_divisor = 0;
+        let mut attack_damage_classes = Vec::new();
+        for call in deal_max_health.find_iter(attack_body) {
+            let Some(open) = call.end().checked_sub(1) else { continue; };
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(attack_body, open, '(', ')') else { continue; };
+            let args = crate::source::java::split_top_level(&arguments, ',');
+            if let Some(divisor) = args.get(2).and_then(|value| value.trim().parse::<u32>().ok()).filter(|value| *value > 0) {
+                attack_divisor = divisor;
+                if let Some(classes) = args.iter().find(|value| value.contains("Arrays.asList") || value.contains("List.of")) {
+                    if let Ok(regex) = Regex::new(r#""([^"]+)""#) {
+                        attack_damage_classes.extend(regex.captures_iter(classes)
+                            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+                    }
+                }
+                break;
+            }
+        }
+        let attack_cooldown_millis = attack_cooldown_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| value.round() as u64).unwrap_or(0);
+        let attack_speed = attack_speed_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0).unwrap_or(0.0);
+        let genocide_radius = genocide_radius_pattern.captures(&source)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0).unwrap_or(0.0);
         minion_rules.push(NativeOwnerReactiveMinionRule {
             registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
                 .trim().to_ascii_lowercase(),
+            entity_class: entity.class_name.rsplit(['.', '/', '$']).next()
+                .unwrap_or(&entity.class_name).to_owned(),
+            owner_reactive: owner_reaction_supported,
             maximum_lives,
             initial_lives,
             follows_owner,
+            mode_tag,
+            standby_mode: 0,
+            reactive_mode: 1,
+            target_mode: 2,
+            genocide_mode: 3,
+            pose_count: 0,
+            attack_divisor,
+            attack_cooldown_millis,
+            attack_speed,
+            genocide_radius,
+            attack_damage_classes,
         });
-        if methods.iter().any(|(name, body)| name == "maxHealthDamageEffect" && !body.trim().is_empty()) {
-            warnings.push(format!(
-                "{} also overrides maxHealthDamageEffect; only its trueDamageEffect is currently recovered.",
-                entity.class_name
-            ));
-        }
     }
     minion_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     minion_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
@@ -2675,45 +2775,73 @@ pub fn discover_owner_reactive_minions(
         let Some(entity_class) = new_entity.captures(body)
             .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned())
         else { continue; };
-        let Some(minion) = entities.iter().find(|entity| {
-            entity.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&entity.class_name) == entity_class
-                && minion_rules.iter().any(|rule| {
-                    rule.registry_name == entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
-                })
-        }) else { continue; };
-        let rule = minion_rules.iter()
-            .find(|rule| rule.registry_name == minion.registry_name.rsplit(':').next().unwrap_or(&minion.registry_name))
-            .unwrap();
+        let Some(minion_index) = minion_rules.iter().position(|rule| rule.entity_class == entity_class) else {
+            continue;
+        };
+        let spawn_count = spawn_count_pattern.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1).clamp(1, 64);
+        let sets_pose = pose_loop_pattern.is_match(body);
+        let tracks_item_stack = body.contains("setTrackedItemStack");
+        let sets_hand = body.contains("setHand");
+        let sets_last_slot = body.contains("setLastSlot");
         let initial_lives = set_lives_pattern.captures(body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
-            .unwrap_or(rule.initial_lives)
-            .min(rule.maximum_lives);
+            .unwrap_or(minion_rules[minion_index].initial_lives)
+            .min(minion_rules[minion_index].maximum_lives);
         let added_lives = add_lives_pattern.captures(body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .unwrap_or(0)
-            .min(rule.maximum_lives);
+            .min(minion_rules[minion_index].maximum_lives);
         let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
             .and_then(|(_, method)| cooldown_pattern.captures(method))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u64>().ok())
             .unwrap_or(5_000);
+        let enum_body = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}")
+            .ok().and_then(|pattern| pattern.captures(&source))
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
+        if let Some(enum_body) = enum_body {
+            let constants = enum_body.split([';', ',']).filter_map(|part| {
+                Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                    .captures(part).and_then(|capture| capture.get(1))
+                    .map(|value| value.as_str().to_owned())
+            }).collect::<Vec<_>>();
+            let ordinal = |name: &str| constants.iter().position(|value| value == name).map(|value| value as i32);
+            if let Some(mode) = minion_rules[minion_index].mode_tag.as_ref() {
+                let _ = mode;
+            }
+            if !constants.is_empty() {
+                minion_rules[minion_index].standby_mode = ordinal("STANDBY").unwrap_or(0);
+                minion_rules[minion_index].reactive_mode = ordinal("REACTIVE").unwrap_or(1);
+                minion_rules[minion_index].target_mode = ordinal("TARGET").unwrap_or(2);
+                minion_rules[minion_index].genocide_mode = ordinal("GENOCIDE").unwrap_or(3);
+            }
+        }
+        minion_rules[minion_index].pose_count = minion_rules[minion_index].pose_count.max(spawn_count);
         summon_rules.push(NativeMinionSummonRule {
             item_registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
-            entity_registry_name: rule.registry_name.clone(),
-            maximum_lives: rule.maximum_lives,
+            entity_registry_name: minion_rules[minion_index].registry_name.clone(),
+            maximum_lives: minion_rules[minion_index].maximum_lives,
             initial_lives,
             added_lives,
             cooldown_millis,
             despawn_previous: body.contains("despawnPrevious"),
+            spawn_count,
+            sets_pose,
+            tracks_item_stack,
+            sets_hand,
+            sets_last_slot,
         });
     }
     summon_rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
     summon_rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
     for rule in &minion_rules {
-        if !summon_rules.iter().any(|summon| summon.entity_registry_name == rule.registry_name) {
+        if rule.owner_reactive && !summon_rules.iter().any(|summon| summon.entity_registry_name == rule.registry_name) {
             warnings.push(format!(
                 "Owner-reactive minion '{}' was recovered, but no registered ISummon item creates it; owner UUID binding remains unavailable.",
                 rule.registry_name
@@ -2723,6 +2851,80 @@ pub fn discover_owner_reactive_minions(
     warnings.sort();
     warnings.dedup();
     (minion_rules, summon_rules, warnings)
+}
+
+
+/// Recover IHotbarHit callbacks that retarget a player's owned summon minions
+/// from the entity that just damaged them. Projectile shooter resolution is
+/// preserved, as in the legacy EntityThrowable / EntityArrow callback.
+pub fn discover_hotbar_minion_target_reactions(
+    items: &[NativeHeldItemReductionInput],
+    minions: &[NativeOwnerReactiveMinionRule],
+) -> (Vec<NativeHotbarMinionTargetRule>, Vec<String>) {
+    let hotbar_interface = Regex::new(r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b").unwrap();
+    let target_entity = Regex::new(r"(?is)\binstanceof\s+(Entity[A-Za-z0-9_$]*)").unwrap();
+    let mode_tag = Regex::new(r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
+    let enum_decl = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}").unwrap();
+    let mut rules = Vec::new();
+    let mut warnings = Vec::new();
+    for item in items {
+        let source = crate::source::java::strip_java_comments(
+            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+                .unwrap_or_else(|| item.source_text.clone())
+        );
+        if !hotbar_interface.is_match(&source) { continue; }
+        let Some((_, body)) = source_method_bodies(&source).into_iter()
+            .find(|(name, _)| name == "hitReaction") else {
+            warnings.push(format!("{} implements IHotbarHit but its hitReaction callback could not be located.", item.class_name));
+            continue;
+        };
+        if !body.contains("getCurrentMinion") || !body.contains("setTarget") {
+            warnings.push(format!("{} implements IHotbarHit but its callback is not a recovered minion target-selection hook.", item.class_name));
+            continue;
+        }
+        let entity_class = target_entity.captures(&body).and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned());
+        let Some(entity_class) = entity_class else { continue; };
+        let Some(minion) = minions.iter().find(|minion| minion.entity_class == entity_class) else {
+            warnings.push(format!("{} IHotbarHit targets '{}', which has no recovered minion registration.", item.class_name, entity_class));
+            continue;
+        };
+        let item_methods = source_method_bodies(&source);
+        let mode_getter = item_methods.iter().find(|(name, _)| name == "getMode")
+            .map(|(_, getter)| getter.as_str()).unwrap_or("");
+        let Some(tag) = mode_tag.captures(mode_getter).and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned()) else {
+            warnings.push(format!("{} IHotbarHit mode check has no readable mode NBT tag.", item.class_name));
+            continue;
+        };
+        let enum_constants = enum_decl.captures(&source)
+            .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().split([';', ','])
+                .filter_map(|part| Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                    .captures(part).and_then(|capture| capture.get(1))
+                    .map(|capture| capture.as_str().to_owned()))
+                .collect::<Vec<_>>()).unwrap_or_default();
+        let reactive_mode = enum_constants.iter().position(|constant| constant == "REACTIVE")
+            .map(|value| value as i32).unwrap_or(1);
+        let unwrap_projectile_owner = (body.contains("EntityThrowable") && body.contains("func_85052_h"))
+            || (body.contains("EntityArrow") && body.contains("field_70250_c"));
+        if !unwrap_projectile_owner {
+            warnings.push(format!("{} IHotbarHit does not expose a recognized projectile-shooter unwrap path.", item.class_name));
+            continue;
+        }
+        rules.push(NativeHotbarMinionTargetRule {
+            item_registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            minion_registry_name: minion.registry_name.clone(),
+            mode_tag: tag,
+            reactive_mode,
+            unwrap_projectile_owner,
+        });
+    }
+    rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
+    rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (rules, warnings)
 }
 
 /// Recover source-backed IHitReactive handlers whose effects can be represented
