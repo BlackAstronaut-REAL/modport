@@ -876,6 +876,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 cooldown_acceleration_hit_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -919,6 +920,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 cooldown_acceleration_hit_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
 
         })
     }
@@ -1201,6 +1203,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 cooldown_acceleration_hit_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
 
         }));
     }
@@ -1238,6 +1241,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 cooldown_acceleration_hit_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
 
         })
     } else {
@@ -10929,6 +10933,7 @@ mod tests {
                 cooldown_acceleration_hit_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
+                hotbar_minion_target_reactions: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
