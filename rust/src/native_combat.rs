@@ -12377,7 +12377,9 @@ mod tests {
         let java = generate_owner_reactive_minion_hooks_java(
             "com.example", "ported", &minions, &summons, &targets
         );
-        assert!(java.contains("spawnIndex < 6"));
+        assert!(java.contains("int spawnCount = Math.max(1, rule.spawnCount());"));
+        assert!(java.contains("spawnIndex < spawnCount"));
+        assert!(java.contains(", true, 6, true, true, true, true)"));
         assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
         assert!(java.contains("tickCommandMinion(owner, minion, rule)"));
         assert!(java.contains("projectile.getOwner()"));
