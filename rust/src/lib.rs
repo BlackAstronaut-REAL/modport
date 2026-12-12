@@ -31,6 +31,7 @@ pub mod legacy_beaver_chop;
 pub mod legacy_food_effects;
 pub mod legacy_sword_hits;
 pub mod legacy_translucent_mobs;
+pub mod legacy_block_transparency;
 pub mod legacy_chaos_dimension;
 pub mod legacy_ore_gen;
 pub mod legacy_mob_stats;
