@@ -9334,7 +9334,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
         let damage_classes = rule.attack_damage_classes.iter().map(|value| java_string_literal(value))
             .collect::<Vec<_>>().join(", ");
         format!(
-            "        new OwnerRule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}L, {}D, {}D, List.of({}))",
+            "        new OwnerRule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}L, {}D, {}D, List.of({}))",
             item_location(&rule.registry_name),
             java_string_literal(&rule.entity_class),
             rule.owner_reactive,
@@ -9348,6 +9348,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
             rule.target_mode,
             rule.genocide_mode,
             rule.pose_count,
+            rule.attack_divisor,
             rule.attack_cooldown_millis,
             rule.attack_speed,
             rule.genocide_radius,
@@ -9422,7 +9423,7 @@ public final class LegacyMinionHooks {{
     private record OwnerRule(ResourceLocation entity, String entityClass, boolean ownerReactive,
         boolean maxHealthReactive, int maximumLives, int initialLives, boolean followsOwner, String modeTag,
         int standbyMode, int reactiveMode, int targetMode, int genocideMode, int poseCount,
-        long attackCooldownMillis, double attackSpeed, double genocideRadius,
+        int attackDivisor, long attackCooldownMillis, double attackSpeed, double genocideRadius,
         List<String> damageClasses) {{}}
     private record SummonRule(ResourceLocation item, EntityType<? extends Entity> entityType,
         int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious,
@@ -12151,7 +12152,7 @@ mod tests {
         assert!(projectiles.is_empty());
         assert_eq!(cooldowns.len(), 1);
         assert_eq!(cooldowns[0].registry_name, "iron_tower");
-        assert_eq!(cooldowns[0].acceleration_fraction, 0.3F32);
+        assert_eq!(cooldowns[0].acceleration_fraction, 0.3f32);
         assert_eq!(cooldowns[0].cooldown_items.len(), 1);
         assert_eq!(cooldowns[0].cooldown_items[0].registry_name, "cool_blade");
         assert_eq!(cooldowns[0].cooldown_items[0].cooldown_millis, 4000);

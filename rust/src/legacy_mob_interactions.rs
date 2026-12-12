@@ -1950,11 +1950,8 @@ mod tests {
             },
         )]);
         let fields = BTreeMap::from([(
-            "ItemInit".to_owned(),
-            BTreeSet::from([(
-                "superheatedIngot".to_owned(),
-                "superheated_ingot".to_owned(),
-            )]),
+            "superheatedIngot".to_owned(),
+            BTreeSet::from(["superheated_ingot".to_owned()]),
         )]);
         let rule = discover_projectile_block_drop(&fireball, &classes, &fields).unwrap();
         assert_eq!(rule.projectile_registry_name, "deviant_fireball");
@@ -2261,13 +2258,9 @@ mod tests {
             "#.to_owned(),
         };
         let fields = BTreeMap::from([
-            ("ItemInit".to_owned(), BTreeSet::from([
-                ("nightmarePickaxe".to_owned(), "nightmare_pickaxe".to_owned()),
-                ("atomiteFragments".to_owned(), "atomite_fragments".to_owned()),
-            ])),
-            ("BlockInit".to_owned(), BTreeSet::from([
-                ("murkstone".to_owned(), "murkstone".to_owned()),
-            ])),
+            ("nightmarePickaxe".to_owned(), BTreeSet::from(["nightmare_pickaxe".to_owned()])),
+            ("atomiteFragments".to_owned(), BTreeSet::from(["atomite_fragments".to_owned()])),
+            ("murkstone".to_owned(), BTreeSet::from(["murkstone".to_owned()])),
         ]);
         let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
         assert!(warnings.is_empty(), "{warnings:?}");

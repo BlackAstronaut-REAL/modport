@@ -18162,6 +18162,7 @@ mod legacy_mob_attack_event_regression_tests {
             entity_class: "EntityDeviantHusk".into(),
             hit_effect_multiplier: Some(0.65),
             knockback_resistance: Some(0.4),
+            conditional_damage_owner_only: None,
         };
         let java = generate_entity_java_with_mutation(
             "com.example", &entity, None, None, true, false, true, Some(&hooks), Some(&attack), None, None
