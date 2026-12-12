@@ -6850,7 +6850,7 @@ pub fn generate_equipment_damage_reduction_java(
         rule.spawn_y_offset,
         java_string_literal(&rule.cooldown_tag),
         rule.cooldown_millis
-    )).collect::<Vec<_>>().join(",\\n");
+    )).collect::<Vec<_>>().join(",\n");
     let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
         let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
             .collect::<Vec<_>>().join(", ");
