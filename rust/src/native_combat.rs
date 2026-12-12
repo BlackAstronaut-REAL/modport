@@ -2825,7 +2825,7 @@ pub fn discover_owner_reactive_minions(
             .find(|(name, _)| matches!(name.as_str(), "func_77659_a" | "onItemRightClick" | "use" | "useItem"))
             .map(|(_, body)| body.as_str());
         let has_right_click_method = Regex::new(
-            r"(?is)\\b(?:func_77659_a|onItemRightClick|use|useItem)\\s*\\("
+            r"(?is)\b(?:func_77659_a|onItemRightClick|use|useItem)\s*\("
         ).unwrap().is_match(&source);
         if !has_right_click_method {
             warnings.push(format!(
@@ -3029,7 +3029,7 @@ pub fn discover_hotbar_minion_target_reactions(
         if !hotbar_interface.is_match(&source) { continue; }
         let callback = source_method_bodies(&source).into_iter()
             .find(|(name, _)| name == "hitReaction");
-        let has_hit_reaction = Regex::new(r"(?is)\\bhitReaction\\s*\\(")
+        let has_hit_reaction = Regex::new(r"(?is)\bhitReaction\s*\(")
             .unwrap().is_match(&source);
         if !has_hit_reaction {
             warnings.push(format!("{} implements IHotbarHit but its hitReaction callback could not be located.", item.class_name));
