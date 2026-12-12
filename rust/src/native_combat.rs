@@ -12100,7 +12100,7 @@ mod tests {
         assert_eq!(summons[0].cooldown_millis, 4000);
         assert!(warnings.is_empty());
 
-        let java = generate_owner_reactive_minion_hooks_java("com.example", "ported", &minions, &summons);
+        let java = generate_owner_reactive_minion_hooks_java("com.example", "ported", &minions, &summons, &[]);
         assert!(java.contains("modport_legacy_minion_owner"));
         assert!(java.contains("result.markMissed()"));
         assert!(java.contains("Math.max(0, currentLives - 1)"));
