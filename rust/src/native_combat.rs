@@ -1844,7 +1844,7 @@ pub fn discover_hotbar_damage_charge_items(
                     r"(?is)(?:setHealth|func_70606_j)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\("
                 ).unwrap();
                 let radius_pattern = Regex::new(
-                    r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
+                    r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
                 ).unwrap();
                 let bind_target_write = Regex::new(
                     r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID|func_110124_au)\s*\(\s*\)\s*\)"#
@@ -2690,7 +2690,7 @@ pub fn discover_owner_reactive_minions(
         r"(?is)\bVELOCITY\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
     let genocide_radius_pattern = Regex::new(
-        r"(?is)(?:func_186662_g|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
+        r"(?is)(?:func_186662_g|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
 
     let mut minion_rules = Vec::new();
@@ -3101,7 +3101,7 @@ pub fn discover_max_attack_item_hit_reactions(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     let projectile_bounds = Regex::new(
-        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).unwrap();
     let mode_tag_pattern = Regex::new(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
@@ -3228,7 +3228,8 @@ pub fn discover_max_attack_item_hit_reactions(
                         if (radius_x.is_finite() && radius_y.is_finite() && radius_z.is_finite()
                             && radius_x > 0.0 && radius_y > 0.0 && radius_z > 0.0
                             && radius_x <= 256.0 && radius_y <= 256.0 && radius_z <= 256.0)
-                            && body.contains("OFF_HAND") && body.contains("== stack")
+                            && (body.contains("OFF_HAND") || body.contains("getHeldItemOffhand") || body.contains("getOffhandItem"))
+                            && body.contains("== stack")
                             && body.contains("isPaired")
                         {
                             projectile_rules.push(NativeProjectileWardHitReactionRule {
@@ -5634,7 +5635,7 @@ fn source_forbidden_blade_area_rule(
     }
 
     let radius = Regex::new(
-        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
     ).ok()?.captures(hit_body)?;
     let radius_x = radius.get(1)?.as_str().parse::<f32>().ok()?;
     let radius_y = radius.get(2)?.as_str().parse::<f32>().ok()?;
@@ -5796,7 +5797,7 @@ fn source_mode_switch_melee_rule(
         let toggle_called = source_mode_switch_tag(&source, body).is_some();
         if !toggle_called { continue; }
         let radius_pattern = Regex::new(
-            r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+            r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
         ).ok()?;
         let area_radius = radius_pattern.captures(body).and_then(|capture| {
             let x = capture.get(1)?.as_str().parse::<f32>().ok()?;
@@ -6352,18 +6353,18 @@ pub fn discover_bound_target_damage_restrictions(
             .collect::<BTreeMap<_, _>>();
         let mut paired_ids = Vec::new();
         let mut paired_times = Vec::new();
-        let mut windows = BTreeSet::new();
         for id_tag in id_tags {
             let Some(suffix) = id_tag.strip_prefix("id") else { continue; };
             let time_tag = format!("time{suffix}");
             if time_tags.contains(&time_tag) {
-                if let Some(window) = expiries.get(&time_tag) {
-                    paired_ids.push(id_tag);
-                    paired_times.push(time_tag);
-                    windows.insert(*window);
-                }
+                paired_ids.push(id_tag);
+                paired_times.push(time_tag);
             }
         }
+        let windows = expiries.iter()
+            .filter(|(tag, _)| time_tags.contains(*tag))
+            .map(|(_, window)| *window)
+            .collect::<BTreeSet<_>>();
         if paired_ids.is_empty() || windows.len() != 1 { continue; }
         let Some(expiry_millis) = windows.first().copied().filter(|value| *value > 0) else { continue; };
         rules.push(NativeBoundTargetDamageRestrictionRule {
@@ -6706,7 +6707,7 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
     let source = crate::source::java::strip_java_comments(source);
     let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
     let radius = Regex::new(
-        r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).ok()?;
     let threshold = Regex::new(
         r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
@@ -7210,12 +7211,12 @@ public final class EquipmentDamageReduction {{
         return damage;
     }}
 
-    private static void reflectMitigatedDamage(Player player, float damage, float radius) {{
+    private static void reflectMitigatedDamage(Player player, float mitigatedDamage, float radius) {{
         for (LivingEntity nearby : player.level().getEntitiesOfClass(
             LivingEntity.class, player.getBoundingBox().inflate(radius)
         )) {{
             if (nearby != player) {{
-                CombatDamage.dealTrueDamage(player, nearby, damage);
+                CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
             }}
         }}
     }}
@@ -14053,7 +14054,10 @@ mod tests {
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
         assert!(java.contains("EquipmentDamageReduction.apply(target, amount, result)"));
-        assert!(java.contains("return apply(target, result == null ? null : result.getAttacker(), damage, result);"));
+        let reduction = generate_equipment_damage_reduction_java(
+            "com.example.ported", "ported", None
+        );
+        assert!(reduction.contains("return apply(target, result == null ? null : result.getAttacker(), damage, result);"));
         assert!(java.contains("if (!result.wasHitValid()) return result;"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
