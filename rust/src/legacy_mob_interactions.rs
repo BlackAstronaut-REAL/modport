@@ -1385,13 +1385,13 @@ fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
         if !matches!(instruction.opcode, 0xae | 0xaf) || index == 0 { continue; }
         let preceding = &instructions[index - 1];
         if matches!(preceding.opcode, 0x6a | 0x6b) && index >= 2 {
-            let constant = compiled_numeric_constant(class, &instructions[index - 2])?;
+            let constant = compiled_combat_numeric_constant(class, &instructions[index - 2])?;
             return match preceding.opcode {
                 0x6a | 0x6b => Some(constant),
                 _ => None,
             };
         }
-        if let Some(value) = compiled_numeric_constant(class, preceding) {
+        if let Some(value) = compiled_combat_numeric_constant(class, preceding) {
             return Some(value);
         }
     }
@@ -1406,7 +1406,7 @@ fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
         if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) || index == 0 {
             continue;
         }
-        let constant = compiled_numeric_constant(class, &instructions[index - 1])?;
+        let constant = compiled_combat_numeric_constant(class, &instructions[index - 1])?;
         if !constant.is_finite() { return None; }
         return match instruction.opcode {
             0x6a | 0x6b => Some(constant),
