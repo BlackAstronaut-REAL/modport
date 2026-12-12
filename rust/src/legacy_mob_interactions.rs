@@ -1475,17 +1475,21 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             || entity.superclass == "EntityImmaterial"
             || entity.superclass.ends_with("/EntityImmaterial");
         let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
-        let conditional_implements = source.is_some_and(|source| conditional_damage_interface.is_match(source));
+        let compiled_class = compiled.get(simple_class_name(&entity.class_name));
+        let conditional_implements = source.is_some_and(|source| conditional_damage_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IConditionalDamage", &compiled);
         let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
-        let conditionally_immune = conditional_implements
-            && conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body));
-        let conditional_damage_owner_only = if conditional_implements {
-            conditional_body.as_ref().and_then(|body| {
-                owner_conditional.captures(body).and_then(|capture| {
-                    capture.get(1).map(|operator| operator.as_str() == "==")
-                })
+        let source_owner_only = conditional_body.as_ref().and_then(|body| {
+            owner_conditional.captures(body).and_then(|capture| {
+                capture.get(1).map(|operator| operator.as_str() == "==")
             })
-        } else { None };
+        });
+        let compiled_owner_only = compiled_class.and_then(compiled_owner_predicate);
+        let conditional_damage_owner_only = source_owner_only.or(compiled_owner_only);
+        let conditionally_immune = conditional_implements && (
+            conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body))
+                || compiled_owner_only == Some(false)
+        );
         if immaterial {
             report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
         }
@@ -1493,77 +1497,107 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             report.conditional_damage_immune_entity_classes.push(entity.class_name.clone());
         } else if conditional_implements && conditional_damage_owner_only.is_none()
             && !conditional_body.as_ref().is_some_and(|body| unconditional_allow.is_match(body))
+            && compiled_owner_only.is_none()
         {
             report.warnings.push(format!(
-                "{} implements IConditionalDamage, but its canBeDamaged predicate is not an unconditional constant; it remains unsupported by the generated IMaxAttack adapter.",
+                "{} implements IConditionalDamage, but its canBeDamaged predicate is not a recovered constant or owner comparison.",
                 entity.class_name
             ));
         }
 
+        let entity_reactive_implements = source.is_some_and(|source| entity_reactive_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IEntityReactive", &compiled);
         let mut hit_effect_multiplier = None;
-        if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
-            if let Some(body) = first_method_body(source, &["hitEffect"]) {
-                if let Some(parameter) = hit_effect_parameter.captures(source)
-                    .and_then(|capture| capture.get(1))
-                    .map(|value| value.as_str())
-                {
-                    let multiply = Regex::new(&format!(
-                        r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
-                        regex::escape(parameter), literal
-                    )).unwrap();
-                    let divide = Regex::new(&format!(
-                        r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
-                        regex::escape(parameter), literal
-                    )).unwrap();
-                    if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
-                        hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
-                    } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
-                        let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
-                        hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
-                    } else if Regex::new(&format!(
-                        r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
-                    )).unwrap().is_match(&body) {
-                        // Identity reaction needs no generated hook.
-                    } else if Regex::new(r"(?is)^\s*return\s+0(?:\.0*)?[fFdD]?\s*;\s*$")
-                        .unwrap().is_match(&body)
+        if entity_reactive_implements {
+            if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
+                if let Some(body) = first_method_body(source, &["hitEffect"]) {
+                    if let Some(parameter) = hit_effect_parameter.captures(source)
+                        .and_then(|capture| capture.get(1))
+                        .map(|value| value.as_str())
                     {
-                        hit_effect_multiplier = Some(0.0);
+                        let multiply = Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
+                            regex::escape(parameter), literal
+                        )).unwrap();
+                        let divide = Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
+                            regex::escape(parameter), literal
+                        )).unwrap();
+                        if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
+                            hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                        } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
+                            let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
+                            hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
+                        } else if Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
+                        )).unwrap().is_match(&body) {
+                            hit_effect_multiplier = Some(1.0);
+                        } else if Regex::new(r"(?is)^\s*return\s+0(?:\.0*)?[fFdD]?\s*;\s*$")
+                            .unwrap().is_match(&body)
+                        {
+                            hit_effect_multiplier = Some(0.0);
+                        }
                     }
                 }
-                if hit_effect_multiplier.is_none()
-                    && !Regex::new(r"(?is)^\s*return\s+(?:damage|var2)\s*;\s*$").unwrap().is_match(&body)
-                {
-                    report.warnings.push(format!(
-                        "{} implements IEntityReactive; its hitEffect body is not a simple scalar transform and remains unsupported.",
-                        entity.class_name
-                    ));
-                }
             }
-        }
-
-        let mut knockback_resistance = None;
-        if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
-            if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
-                let expression = Regex::new(&format!(r"(?is)^\s*return\s+{}\s*;\s*$", literal)).unwrap();
-                knockback_resistance = expression.captures(&body)
-                    .and_then(|capture| capture.get(1))
-                    .and_then(|value| value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok())
-                    .filter(|value| value.is_finite());
-                if knockback_resistance.is_none() {
-                    report.warnings.push(format!(
-                        "{} implements IKnockbackImmunity; its getKnockbackResistance method is not a constant and remains unsupported.",
-                        entity.class_name
-                    ));
-                }
+            if hit_effect_multiplier.is_none() {
+                hit_effect_multiplier = compiled_class.and_then(compiled_hit_effect_multiplier);
             }
-        }
-
-        if let Some(source) = source.filter(|source| owner_reactive_interface.is_match(source)) {
-            if first_method_body(source, &["maxHealthDamageEffect", "trueDamageEffect"])
-                .is_some_and(|body| !body.trim().is_empty())
-            {
+            if hit_effect_multiplier.is_none() {
                 report.warnings.push(format!(
-                    "{} implements IOwnerReactive; owner/minion damage reactions are retained as an unsupported IMaxAttack hook.",
+                    "{} implements IEntityReactive; its hitEffect callback was not recovered as a scalar damage transform.",
+                    entity.class_name
+                ));
+            }
+        }
+
+        let knockback_implements = source.is_some_and(|source| knockback_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IKnockbackImmunity", &compiled);
+        let mut knockback_resistance = None;
+        if knockback_implements {
+            if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
+                if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
+                    let expression = Regex::new(&format!(r"(?is)^\s*return\s+{}\s*;\s*$", literal)).unwrap();
+                    knockback_resistance = expression.captures(&body)
+                        .and_then(|capture| capture.get(1))
+                        .and_then(|value| value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok())
+                        .filter(|value| value.is_finite());
+                }
+            }
+            if knockback_resistance.is_none() {
+                knockback_resistance = compiled_class
+                    .and_then(|class| compiled_scalar_return(class, "getKnockbackResistance"));
+            }
+            if knockback_resistance.is_none() {
+                report.warnings.push(format!(
+                    "{} implements IKnockbackImmunity; its getKnockbackResistance method is not a recoverable scalar constant.",
+                    entity.class_name
+                ));
+            }
+        }
+
+        let owner_reactive_implements = source.is_some_and(|source| owner_reactive_interface.is_match(source))
+            || compiled_implements_interface(&entity.class_name, "IOwnerReactive", &compiled);
+        if owner_reactive_implements {
+            let source_callbacks = source.map(|source| {
+                ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
+                    first_method_body(source, &[name]).is_some_and(|body| {
+                        !body.trim().is_empty()
+                            && !(body.contains("setHitMissed") || body.contains("markMissed"))
+                    })
+                })
+            }).unwrap_or(false);
+            let compiled_callbacks = compiled_class.is_some_and(|class| {
+                ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
+                    class.methods.iter().any(|method| method.name == name
+                        && method.code.as_ref().is_some_and(|code| !code.code.is_empty()))
+                        && !compiled_class_calls(class, "setHitMissed")
+                        && !compiled_class_calls(class, "markMissed")
+                })
+            });
+            if source_callbacks || compiled_callbacks {
+                report.warnings.push(format!(
+                    "{} implements IOwnerReactive; at least one owner damage callback remains outside the generic life-consuming reaction adapter.",
                     entity.class_name
                 ));
             }
