@@ -11113,6 +11113,25 @@ public final class CombatDamage {{
         }}
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
+        if (attacker != null && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
+            if (!target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                for (Entity passenger : target.getPassengers()) {{
+                    if (passenger instanceof Player) {{
+                        target.getPersistentData().putUUID(
+                            "modport_legacy_conditional_owner", passenger.getUUID()
+                        );
+                        break;
+                    }}
+                }}
+            }}
+            boolean sameOwner = target.getPersistentData().hasUUID("modport_legacy_conditional_owner")
+                ? target.getPersistentData().getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID())
+                : target.getPassengers().contains(attacker);
+            if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
+                result.markMissed();
+                return result;
+            }}
+        }}
         if (target.level().isClientSide) return result;
         if (target instanceof Player player) {{
             LegacyMinionHooks.applyMaxHealthOwnerReactions(player, result);
