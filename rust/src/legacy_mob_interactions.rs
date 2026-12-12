@@ -1623,6 +1623,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn resolves_source_registered_custom_sound_fields() {
+        let classes = BTreeMap::from([(
+            "SoundInit".to_owned(),
+            JavaClassSource {
+                path: "SoundInit.java".to_owned(),
+                source: r#"
+                    class SoundInit {
+                        static SoundEvent STARFORGE_SCREACHER_ATTACK =
+                            registerCustomSound("starforge_screacher_attack");
+                    }
+                "#.to_owned(),
+            },
+        )]);
+        let sound_names = source_sound_field_names(&classes);
+        assert_eq!(
+            sound_names.get("SoundInit.STARFORGE_SCREACHER_ATTACK")
+                .map(String::as_str),
+            Some("starforge_screacher_attack")
+        );
+        assert_eq!(
+            normalize_recovered_sound(
+                Some("@SoundInit.STARFORGE_SCREACHER_ATTACK".to_owned()),
+                &sound_names
+            ).as_deref(),
+            Some("starforge_screacher_attack")
+        );
+    }
+
     fn entity(class_name: &str, registry_name: &str, superclass: &str) -> EntityMetadata {
         EntityMetadata {
             class_name: class_name.to_owned(),
