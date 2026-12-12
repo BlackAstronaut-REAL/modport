@@ -555,6 +555,8 @@ pub struct NativeEquipmentReductionPlan {
     #[serde(default)]
     pub held_item_reactions: Vec<NativeHeldItemReactionRule>,
     #[serde(default)]
+    pub nullable_projectile_reactions: Vec<NativeNullableProjectileReactionRule>,
+    #[serde(default)]
     pub bound_target_restrictions: Vec<NativeBoundTargetDamageRestrictionRule>,
     #[serde(default)]
     pub armor_set_auras: Vec<NativeArmorSetAuraRule>,
@@ -591,6 +593,20 @@ pub struct NativeHeldItemReactionRule {
     /// Radius used by IMaxNullable.trueNullableReaction on true damage.
     #[serde(default)]
     pub true_damage_reflected_damage_radius: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeNullableProjectileReactionRule {
+    pub registry_name: String,
+    pub projectile_registry_name: String,
+    pub radius: f32,
+    pub velocity_scale: f32,
+    pub vertical_velocity: f32,
+    pub angle_step: f32,
+    pub maximum_angle: f32,
+    pub spawn_y_offset: f32,
+    pub cooldown_tag: String,
+    pub cooldown_millis: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
