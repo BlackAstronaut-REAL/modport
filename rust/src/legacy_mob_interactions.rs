@@ -1434,7 +1434,7 @@ fn discover_projectile_block_drop(
         return None;
     }
     let block_field = Regex::new(
-        r"(?is)(?:==|equals\\s*\\()\\s*Blocks\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)(?:==|equals\s*\()\s*Blocks\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body)?.get(1)?.as_str().to_owned();
     let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
     let block_name = vanilla_fields.lines().find_map(|line| {
@@ -1442,14 +1442,14 @@ fn discover_projectile_block_drop(
         (field == block_field).then_some(name)
     })?;
     let drop_field = Regex::new(
-        r"(?is)new\\s+ItemStack\\s*\\(\\s*ItemInit\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body)?.get(1)?.as_str();
     let drop_item_registry_name = registry_id(source_fields, drop_field)?;
     let removes_block = Regex::new(
-        r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\\s*\\("
+        r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\s*\("
     ).ok()?.is_match(&body);
     let spawns_drop = Regex::new(
-        r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\\s*\\("
+        r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
     ).ok()?.is_match(&body);
     if !removes_block || !spawns_drop || !body.contains("EntityItem") {
         return None;
