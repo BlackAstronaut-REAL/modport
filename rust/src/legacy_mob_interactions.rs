@@ -1258,6 +1258,157 @@ pub fn scan_legacy_mob_interactions(
     scan_legacy_mob_interactions_with_compiled(roots, equipment, source_fields, entities, &BTreeMap::new())
 }
 
+
+fn compiled_implements_interface(
+    class_name: &str,
+    interface_name: &str,
+    compiled: &HashMap<String, ClassFile>,
+) -> bool {
+    let simple = simple_class_name(class_name);
+    let Some(class) = compiled.get(simple) else { return false; };
+    if class.interfaces.iter().filter_map(|index| class.class_name(*index))
+        .any(|name| simple_class_name(name) == interface_name)
+    {
+        return true;
+    }
+    class.super_name().is_some_and(|parent| {
+        compiled_implements_interface(parent, interface_name, compiled)
+    })
+}
+
+fn compiled_boolean_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<bool> {
+    match instruction.opcode {
+        0x03 => Some(false),
+        0x04 => Some(true),
+        0x10 => instruction.operands.first().map(|value| *value as i8 != 0),
+        0x11 if instruction.operands.len() >= 2 => Some(
+            i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) != 0
+        ),
+        0x12 | 0x13 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value != 0),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_owner_predicate(class: &ClassFile) -> Option<bool> {
+    let method = class.methods.iter().find(|method| method.name == "canBeDamaged")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let owner_field_loaded = instructions.iter().enumerate().any(|(index, instruction)| {
+        instruction.opcode == 0xb4 && instruction.operands.get(0..2).is_some_and(|bytes| {
+            class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                .is_some_and(|(_, field, _)| field == "owner")
+        }) && instructions.iter().skip(index + 1).take(6).any(|candidate| {
+            matches!(candidate.opcode, 0xa5 | 0xa6)
+        })
+    });
+    if !owner_field_loaded { return None; }
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xa5 | 0xa6) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let branch = i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32;
+        let target = (instruction.offset as i32).checked_add(branch)?;
+        let equality_offset = if instruction.opcode == 0xa5 {
+            target
+        } else {
+            (instruction.offset + 3) as i32
+        };
+        let start = instructions.iter().position(|candidate| candidate.offset as i32 == equality_offset)?;
+        for return_index in start..instructions.len().min(start + 10) {
+            if instructions[return_index].opcode == 0xac {
+                if return_index == 0 { return None; }
+                return compiled_boolean_constant(class, &instructions[return_index - 1]);
+            }
+            if matches!(instructions[return_index].opcode, 0xa7 | 0xaa | 0xab) { break; }
+        }
+        if index + 1 >= instructions.len() { break; }
+    }
+    None
+}
+
+fn compiled_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
+    match instruction.opcode {
+        0x0b => Some(0.0),
+        0x0c => Some(1.0),
+        0x0d => Some(2.0),
+        0x0e => Some(0.0),
+        0x0f => Some(1.0),
+        0x10 => Some(*instruction.operands.first()? as i8 as f32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as f32),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Float(value) => Some(value),
+            ConstantValue::Double(value) => Some(value as f32),
+            ConstantValue::Integer(value) => Some(value as f32),
+            _ => None,
+        },
+        0x13 if instruction.operands.len() >= 2 => match class.constant(
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+        )? {
+            ConstantValue::Float(value) => Some(value),
+            ConstantValue::Double(value) => Some(value as f32),
+            ConstantValue::Integer(value) => Some(value as f32),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
+    let method = class.methods.iter().find(|method| method.name == method_name)?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xae | 0xaf) || index == 0 { continue; }
+        let preceding = &instructions[index - 1];
+        if matches!(preceding.opcode, 0x6a | 0x6b) && index >= 2 {
+            let constant = compiled_numeric_constant(class, &instructions[index - 2])?;
+            return match preceding.opcode {
+                0x6a | 0x6b => Some(constant),
+                _ => None,
+            };
+        }
+        if let Some(value) = compiled_numeric_constant(class, preceding) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
+    let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) || index == 0 {
+            continue;
+        }
+        let constant = compiled_numeric_constant(class, &instructions[index - 1])?;
+        if !constant.is_finite() { return None; }
+        return match instruction.opcode {
+            0x6a | 0x6b => Some(constant),
+            0x6e | 0x6f if constant.abs() > f32::EPSILON => Some(1.0 / constant),
+            _ => None,
+        };
+    }
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x0b) 
+    }) && instructions.last().is_some_and(|instruction| instruction.opcode == 0xae) {
+        return Some(0.0);
+    }
+    None
+}
+
 pub fn scan_legacy_mob_interactions_with_compiled(
     roots: &[PathBuf],
     equipment: &[EquipmentSource],
