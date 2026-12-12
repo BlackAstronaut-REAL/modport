@@ -6978,6 +6978,10 @@ public final class EquipmentDamageReduction {{
         }}
     }}
 
+    public static float apply(LivingEntity target, float damage, DamageResult result) {{
+        return apply(target, result == null ? null : result.getAttacker(), damage, result);
+    }}
+
     public static float apply(LivingEntity target, Entity attacker, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
             (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
@@ -10934,7 +10938,7 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        amount = EquipmentDamageReduction.apply(target, attacker, amount, result);
+        amount = EquipmentDamageReduction.apply(target, amount, result);
         if (!result.wasHitValid()) return result;
         amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
         float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
@@ -13816,7 +13820,8 @@ mod tests {
         assert!(java.contains("dealMaxHealthDamage"));
         assert!(java.contains("target.getMaxHealth() / (double)divisor"));
         assert!(java.contains("dealTrueDamage"));
-        assert!(java.contains("EquipmentDamageReduction.apply(target, attacker, amount, result)"));
+        assert!(java.contains("EquipmentDamageReduction.apply(target, amount, result)"));
+        assert!(java.contains("return apply(target, result == null ? null : result.getAttacker(), damage, result);"));
         assert!(java.contains("if (!result.wasHitValid()) return result;"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));
         assert!(java.contains("new DamageSource(type, attacker, attacker)"));
