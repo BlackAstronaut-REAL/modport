@@ -28,7 +28,7 @@ pub fn discover_nullable_projectile_reactions(
     let projectile_constructor =
         Regex::new(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
     let radius_pattern =
-        Regex::new(r"(?is)\bradius\s*=\s*\(?\s*(?:double\s*)?([0-9]+(?:\.[0-9]+)?)").unwrap();
+        Regex::new(r"(?is)\bradius\s*=\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)").unwrap();
     let angle_step_pattern = Regex::new(r"(?is)Math\.PI\s*/\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
     let angle_max_pattern = Regex::new(r"(?is)Math\.PI\s*\*\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
     let velocity_pattern = Regex::new(
@@ -39,7 +39,7 @@ pub fn discover_nullable_projectile_reactions(
         r#"(?is)(?:putLong|func_74772_a)\s*\(\s*"([^"]+)"\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#
     ).unwrap();
     let height_pattern = Regex::new(
-        r"(?is)\by0\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*\(?\s*(?:double\s*)?([0-9]+(?:\.[0-9]+)?)"
+        r"(?is)\by0\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)"
     ).unwrap();
 
     let mut rules = Vec::new();
