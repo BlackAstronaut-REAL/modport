@@ -2553,7 +2553,7 @@ pub fn discover_owner_reactive_minions(
         r"(?is)\bMAX_LIVES\s*=\s*(\d+)"
     ).unwrap();
     let initial_lives_pattern = Regex::new(
-        r"(?is)(?:func_187214_a|define)\s*\(\s*LIVES\s*,\s*(\d+)\s*\)"
+        r"(?is)(?:func_187214_a|define|set)\s*\(\s*LIVES\s*,\s*(\d+)\s*\)"
     ).unwrap();
     let remove_one_life = Regex::new(
         r"(?is)\bremoveLives\s*\(\s*1\s*\)"
@@ -2565,7 +2565,7 @@ pub fn discover_owner_reactive_minions(
         r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)"
     ).unwrap();
     let discard = Regex::new(
-        r"(?is)(?:func_70106_y|discard)\s*\(\s*\)"
+        r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)"
     ).unwrap();
     let new_entity = Regex::new(
         r"(?is)\bnew\s+(Entity[A-Za-z0-9_$]*)\s*\("
@@ -2631,9 +2631,9 @@ pub fn discover_owner_reactive_minions(
             .map(|(_, body)| body.as_str()).unwrap_or("");
         let follows_owner = living_update.contains("updatePosition")
             && position_update.contains("owner")
-            && position_update.contains("field_70165_t")
-            && position_update.contains("field_70163_u")
-            && position_update.contains("field_70161_v");
+            && (position_update.contains("field_70165_t") || position_update.contains("posX") || position_update.contains("getX"))
+            && (position_update.contains("field_70163_u") || position_update.contains("posY") || position_update.contains("getY"))
+            && (position_update.contains("field_70161_v") || position_update.contains("posZ") || position_update.contains("getZ"));
         minion_rules.push(NativeOwnerReactiveMinionRule {
             registry_name: entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
                 .trim().to_ascii_lowercase(),
