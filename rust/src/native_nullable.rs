@@ -93,7 +93,7 @@ pub fn discover_nullable_projectile_reactions(
             warnings.push(format!("{} nullable projectile radius could not be recovered.", item.class_name));
             continue;
         };
-        let Some(angle_step) = angle_step_pattern.captures(&body)
+        let Some(angle_step_divisor) = angle_step_pattern.captures(&body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && *value > 0.0 && *value <= 360.0)
@@ -101,7 +101,7 @@ pub fn discover_nullable_projectile_reactions(
             warnings.push(format!("{} nullable projectile angular step could not be recovered.", item.class_name));
             continue;
         };
-        let Some(maximum_angle) = angle_max_pattern.captures(&body)
+        let Some(maximum_angle_multiplier) = angle_max_pattern.captures(&body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && *value > 0.0 && *value <= 16.0)
@@ -109,6 +109,8 @@ pub fn discover_nullable_projectile_reactions(
             warnings.push(format!("{} nullable projectile angular sweep could not be recovered.", item.class_name));
             continue;
         };
+        let angle_step = std::f32::consts::PI / angle_step_divisor;
+        let maximum_angle = std::f32::consts::PI * maximum_angle_multiplier;
         let Some(velocity) = velocity_pattern.captures(&body) else {
             warnings.push(format!("{} nullable projectile velocity could not be recovered.", item.class_name));
             continue;
@@ -230,8 +232,8 @@ mod tests {
         assert_eq!(rule.projectile_registry_name, "arc_blast");
         assert_eq!(rule.cooldown_millis, 2_000);
         assert_eq!(rule.cooldown_tag, "lastUse");
-        assert_eq!(rule.angle_step, 8.0);
-        assert_eq!(rule.maximum_angle, 2.0);
+        assert!((rule.angle_step - std::f32::consts::PI / 8.0).abs() < 0.00001);
+        assert!((rule.maximum_angle - std::f32::consts::PI * 2.0).abs() < 0.00001);
         assert_eq!(rule.radius, 5.0);
         assert_eq!(rule.velocity_scale, 0.25);
         assert_eq!(rule.vertical_velocity, 0.1);
