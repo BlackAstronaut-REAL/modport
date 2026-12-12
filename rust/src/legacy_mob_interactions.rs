@@ -104,6 +104,16 @@ pub struct LegacySpecialHarvest {
     pub always_harvestable: bool,
     /// The legacy metadata value required by isHarvestable, when detected.
     pub required_metadata: Option<i32>,
+    /// Native block-state property corresponding to a recovered legacy metadata gate.
+    #[serde(default)]
+    pub required_state_property: Option<String>,
+    #[serde(default)]
+    pub required_state_value: Option<bool>,
+    /// Chance applied to the recovered worldHarvestEffect replacement.
+    #[serde(default = "legacy_harvest_default_denominator")]
+    pub replacement_chance_denominator: u32,
+    #[serde(default = "legacy_harvest_default_numerator")]
+    pub replacement_chance_numerator: u32,
     /// True only when all source hooks can be represented by the generated event adapter.
     pub runtime_supported: bool,
 }
@@ -956,6 +966,9 @@ pub fn scan_legacy_specific_block_interactions(
 }
 
 
+fn legacy_harvest_default_denominator() -> u32 { 1 }
+fn legacy_harvest_default_numerator() -> u32 { 1 }
+
 /// Recover the ISpecialHarvest contract used by tool-gated legacy blocks.
 /// Only unconditional harvest predicates and empty/simple replacement hooks are
 /// emitted as executable behavior; metadata predicates and opaque side effects
@@ -980,8 +993,12 @@ pub fn scan_legacy_special_harvests(
         r"(?is)(?:func_176201_c|getMetaFromState)\s*\([^)]*\)\s*==\s*(\d+)"
     ).unwrap();
     let replacement_call = Regex::new(
-        r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
+        r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
     ).unwrap();
+    let random_chance = Regex::new(
+        r"(?is)(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*==\s*0"
+    ).unwrap();
+    let empty_if = Regex::new(r"(?is)\bif\s*\(\s*\)\s*\{\s*\}").unwrap();
     let mut results = Vec::new();
     let mut warnings = Vec::new();
     for block in blocks {
@@ -1000,20 +1017,43 @@ pub fn scan_legacy_special_harvests(
         let success_body = first_method_body(&source, &["worldHarvestEffect"]).unwrap_or_default();
         let failure_body = first_method_body(&source, &["failedHarvest"]).unwrap_or_default();
         let mut replacement_block = None;
+        let mut replacement_chance_denominator = 1;
+        let replacement_chance_numerator = 1;
         let mut success_effect_supported = success_body.trim().is_empty();
         if let Some(capture) = replacement_call.captures(&success_body) {
             if let Some(field) = capture.get(1) {
-                let remaining = replacement_call.replace(&success_body, "").trim().to_owned();
-                if remaining.is_empty() {
+                let mut remaining = replacement_call.replace(&success_body, "").to_string();
+                if remaining.trim().is_empty() {
                     replacement_block = registry_id(source_fields, field.as_str());
                     success_effect_supported = replacement_block.is_some();
+                } else if let Some(chance) = random_chance.captures(&remaining) {
+                    replacement_chance_denominator = chance.get(1)
+                        .and_then(|value| value.as_str().parse::<u32>().ok())
+                        .filter(|value| (1..=1_000_000).contains(value)).unwrap_or(0);
+                    remaining = random_chance.replace(&remaining, "").to_string();
+                    remaining = empty_if.replace_all(&remaining, "").to_string();
+                    if remaining.trim().is_empty() && replacement_chance_denominator > 0 {
+                        replacement_block = registry_id(source_fields, field.as_str());
+                        success_effect_supported = replacement_block.is_some();
+                    }
                 }
             }
         }
+        let boolean_state_metadata = block.superclass.rsplit('.').next()
+            .is_some_and(|name| name == "BlockBasicBoolState");
+        let (required_state_property, required_state_value) =
+            if boolean_state_metadata {
+                match required_metadata {
+                    Some(0) => (Some("active".to_owned()), Some(false)),
+                    Some(1) => (Some("active".to_owned()), Some(true)),
+                    _ => (None, None),
+                }
+            } else { (None, None) };
+        let harvest_predicate_supported = always_harvestable || required_state_property.is_some();
         let failure_effect_supported = failure_body.trim().is_empty();
         let runtime_supported = required_item.is_some()
             && output_item.is_some()
-            && always_harvestable
+            && harvest_predicate_supported
             && success_effect_supported
             && failure_effect_supported;
 
@@ -1021,8 +1061,8 @@ pub fn scan_legacy_special_harvests(
             let mut gaps = Vec::new();
             if required_item.is_none() { gaps.push("required tool"); }
             if output_item.is_none() { gaps.push("harvest result"); }
-            if !always_harvestable {
-                gaps.push(if required_metadata.is_some() { "metadata-gated harvest predicate" } else { "harvest predicate" });
+            if !harvest_predicate_supported {
+                gaps.push(if required_metadata.is_some() { "unsupported metadata-gated harvest predicate" } else { "harvest predicate" });
             }
             if !success_effect_supported { gaps.push("successful-harvest callback"); }
             if !failure_effect_supported { gaps.push("failed-harvest callback"); }
@@ -1040,6 +1080,10 @@ pub fn scan_legacy_special_harvests(
             replacement_block,
             always_harvestable,
             required_metadata,
+            required_state_property,
+            required_state_value,
+            replacement_chance_denominator,
+            replacement_chance_numerator,
             runtime_supported,
         });
     }
