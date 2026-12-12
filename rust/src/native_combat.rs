@@ -11038,6 +11038,20 @@ public final class CombatDamage {{
     private static DamageResult dealTrueDamage(
         DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
+        if (target != null && attacker != null
+            && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
+            boolean sameOwner = false;
+            if (target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                sameOwner = target.getPersistentData()
+                    .getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID());
+            }} else {{
+                sameOwner = target.getPassengers().contains(attacker);
+            }}
+            if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
+                result.markMissed();
+                return result;
+            }}
+        }}
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
             || (attacker != null && target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune"))
