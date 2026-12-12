@@ -6706,13 +6706,32 @@ public final class LegacyItemEvents {{
             let tool_field = java_field_name(harvest.required_item.as_deref().unwrap(), "ITEM");
             let drop_field = java_field_name(harvest.output_item.as_deref().unwrap(), "ITEM");
             body.push_str(&format!(
-                "        if (state.is(ModBlocks.{block_field}.get())) {{\n            if (!player.getMainHandItem().is(ModItems.{tool_field}.get())) {{ event.setCanceled(true); return; }}\n            event.setCanceled(true);\n            if (!player.getAbilities().instabuild) player.getMainHandItem().hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.MAINHAND);\n"
+                "        if (state.is(ModBlocks.{block_field}.get())) {{\n"
+            ));
+            if let (Some(property), Some(value)) = (
+                harvest.required_state_property.as_deref(),
+                harvest.required_state_value,
+            ) {
+                body.push_str(&format!(
+                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) {{ event.setCanceled(true); return; }}\n",
+                    java_string_literal(property), value
+                ));
+            }
+            body.push_str(&format!(
+                "            if (!player.getMainHandItem().is(ModItems.{tool_field}.get())) {{ event.setCanceled(true); return; }}\n            event.setCanceled(true);\n            if (!player.getAbilities().instabuild) player.getMainHandItem().hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.MAINHAND);\n"
             ));
             if let Some(replacement) = harvest.replacement_block.as_deref() {
                 let replacement_field = java_field_name(replacement, "BLOCK");
-                body.push_str(&format!(
-                    "            level.setBlock(pos, ModBlocks.{replacement_field}.get().defaultBlockState(), 3);\n"
-                ));
+                if harvest.replacement_chance_denominator > 1 {
+                    body.push_str(&format!(
+                        "            if (level.getRandom().nextInt({}) < {}) level.setBlock(pos, ModBlocks.{replacement_field}.get().defaultBlockState(), 3);\n",
+                        harvest.replacement_chance_denominator, harvest.replacement_chance_numerator
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "            level.setBlock(pos, ModBlocks.{replacement_field}.get().defaultBlockState(), 3);\n"
+                    ));
+                }
             } else {
                 body.push_str("            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);\n");
             }
