@@ -761,7 +761,7 @@ fn compiled_sound_field_names(compiled: &HashMap<String, ClassFile>) -> HashMap<
     names
 }
 
-fn source_sound_field_names(classes: &HashMap<String, JavaClass>) -> HashMap<String, String> {
+fn source_sound_field_names(classes: &BTreeMap<String, JavaClassSource>) -> HashMap<String, String> {
     let pattern = Regex::new(
         r#"(?is)\b(?:SoundEvent|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:registerCustomSound|registerSound)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
