@@ -2549,9 +2549,6 @@ pub fn discover_owner_reactive_minions(
     let summon_interface = Regex::new(
         r"(?is)\bimplements\b[^;{]*\bISummon\b"
     ).unwrap();
-    let parent_pattern = Regex::new(
-        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
-    ).unwrap();
     let maximum_lives_pattern = Regex::new(
         r"(?is)\bMAX_LIVES\s*=\s*(\d+)"
     ).unwrap();
@@ -11403,7 +11400,7 @@ mod tests {
         assert!(java.contains("result.markMissed()"));
         assert!(java.contains("Math.max(0, currentLives - 1)"));
         assert!(java.contains("ModEntities.ENTITY_AURA_OF_ALLEGIANCE.get()"));
-        assert!(java.contains("itemData.putLong(\\"lastUse\\", now)"));
+        assert!(java.contains("itemData.putLong(\"lastUse\", now)"));
     }
 
     #[test]
