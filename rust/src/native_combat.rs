@@ -6838,6 +6838,19 @@ pub fn generate_equipment_damage_reduction_java(
             true_radius
         )
     }).collect::<Vec<_>>().join(",\n");
+    let nullable_projectile_rules = plan.nullable_projectile_reactions.iter().map(|rule| format!(
+        "        new NullableProjectileRule({}, {}, {}D, {}D, {}D, {}D, {}D, {}D, {}, {}L)",
+        item_location(&rule.registry_name),
+        item_location(&rule.projectile_registry_name),
+        rule.radius,
+        rule.velocity_scale,
+        rule.vertical_velocity,
+        rule.angle_step,
+        rule.maximum_angle,
+        rule.spawn_y_offset,
+        java_string_literal(&rule.cooldown_tag),
+        rule.cooldown_millis
+    )).collect::<Vec<_>>().join(",\\n");
     let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
         let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
             .collect::<Vec<_>>().join(", ");
@@ -6919,6 +6932,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -6950,6 +6964,9 @@ public final class EquipmentDamageReduction {{
     private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
 {reaction_rules}
     );
+    private static final List<NullableProjectileRule> NULLABLE_PROJECTILE_REACTIONS = List.of(
+{nullable_projectile_rules}
+    );
     private static final List<BoundTargetRule> BOUND_TARGET_RESTRICTIONS = List.of(
 {bound_target_rules}
     );
@@ -6963,6 +6980,9 @@ public final class EquipmentDamageReduction {{
         int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
         float trueDamageReduction) {{}}
     private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
+    private record NullableProjectileRule(ResourceLocation item, ResourceLocation projectile,
+        double radius, double velocityScale, double verticalVelocity, double angleStep,
+        double maximumAngle, double spawnYOffset, String cooldownTag, long cooldownMillis) {{}}
     private record BoundTargetRule(ResourceLocation item, List<String> idTags,
         List<String> timestampTags, long windowMillis) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
@@ -7037,7 +7057,8 @@ public final class EquipmentDamageReduction {{
     public static float apply(LivingEntity target, Entity attacker, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
             (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
-                && HELD_ITEM_REACTIONS.isEmpty() && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
+                && HELD_ITEM_REACTIONS.isEmpty() && NULLABLE_PROJECTILE_REACTIONS.isEmpty()
+                && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
             return damage;
         }}
         if (attacker != null && !BOUND_TARGET_RESTRICTIONS.isEmpty()) {{
@@ -7102,12 +7123,13 @@ public final class EquipmentDamageReduction {{
         float reduced = damage - adjusted;
         if (reduced > 0.0F) result.addReduction(reduced);
         applyHeldItemReactions(player, damage, adjusted, false);
-        return adjusted;
+        return applyNullableProjectileReactions(player, adjusted, result);
     }}
 
     public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
-            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty())) return damage;
+            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty()
+                && NULLABLE_PROJECTILE_REACTIONS.isEmpty())) return damage;
         float multiplier = 1.0F;
         for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
             if (held.isEmpty()) continue;
@@ -7120,7 +7142,7 @@ public final class EquipmentDamageReduction {{
         float adjusted = damage * multiplier;
         if (damage > adjusted) result.addReduction(damage - adjusted);
         applyHeldItemReactions(player, damage, adjusted, true);
-        return adjusted;
+        return applyNullableProjectileReactions(player, adjusted, result);
     }}
 
     private static void applyHeldItemReactions(
@@ -7147,6 +7169,46 @@ public final class EquipmentDamageReduction {{
         }}
     }}
 
+    private static float applyNullableProjectileReactions(Player player, float damage, DamageResult result) {{
+        if (NULLABLE_PROJECTILE_REACTIONS.isEmpty() || player.level().isClientSide()) return damage;
+        long now = System.currentTimeMillis();
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (NullableProjectileRule rule : NULLABLE_PROJECTILE_REACTIONS) {{
+                if (!rule.item().equals(heldId)) continue;
+                CompoundTag data = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                long lastUse = data.getLong(rule.cooldownTag());
+                if (lastUse > 0L && now - lastUse < rule.cooldownMillis()) continue;
+                Entity created = BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                if (!(created instanceof Projectile projectile)) continue;
+                projectile.setOwner(player);
+                int spawned = 0;
+                for (double angle = 0.0D; angle <= rule.maximumAngle() + 1.0E-8D; angle += rule.angleStep()) {{
+                    Entity shotEntity = angle == 0.0D ? projectile
+                        : BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                    if (!(shotEntity instanceof Projectile shot)) continue;
+                    shot.setOwner(player);
+                    shot.setPos(player.getX(), player.getY() + rule.spawnYOffset(), player.getZ());
+                    shot.setDeltaMovement(
+                        Math.cos(angle) * rule.radius() * rule.velocityScale(),
+                        rule.verticalVelocity(),
+                        Math.sin(angle) * rule.radius() * rule.velocityScale()
+                    );
+                    player.level().addFreshEntity(shot);
+                    spawned++;
+                }}
+                if (spawned > 0) {{
+                    data.putLong(rule.cooldownTag(), now);
+                    held.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                    result.markMissed();
+                    return 0.0F;
+                }}
+            }}
+        }}
+        return damage;
+    }}
+
     private static void reflectMitigatedDamage(Player player, float damage, float radius) {{
         for (LivingEntity nearby : player.level().getEntitiesOfClass(
             LivingEntity.class, player.getBoundingBox().inflate(radius)
@@ -7167,6 +7229,9 @@ public final class EquipmentDamageReduction {{
         sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
         held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
         reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
+        nullable_projectile_rules=if nullable_projectile_rules.is_empty() {
+            "        // No source-backed radial IMaxNullable projectile callbacks were identified.".to_owned()
+        } else { nullable_projectile_rules },
         bound_target_rules=if bound_target_rules.is_empty() { "        // No expiring held-item entity bindings were identified.".to_owned() } else { bound_target_rules },
         aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
