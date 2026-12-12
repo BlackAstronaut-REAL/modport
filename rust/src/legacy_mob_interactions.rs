@@ -143,6 +143,15 @@ pub struct LegacySpecificBlockInteraction {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyProjectileBlockDrop {
+    pub projectile_class: String,
+    pub projectile_registry_name: String,
+    pub required_block_registry_name: String,
+    pub drop_item_registry_name: String,
+    pub removes_block: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacyDeviantEntityInput {
     pub entity_class: String,
     pub input_item: String,
@@ -157,6 +166,8 @@ pub struct LegacyMobInteractionReport {
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
     pub special_harvests: Vec<LegacySpecialHarvest>,
+    #[serde(default)]
+    pub projectile_block_drops: Vec<LegacyProjectileBlockDrop>,
     /// Generated entities that IMaxAttack must reject (EntityImmaterial or a
     /// source-backed IConditionalDamage implementation that always denies hits).
     pub imax_attack_immune_entity_classes: Vec<String>,
@@ -177,6 +188,7 @@ impl LegacyMobInteractionReport {
             && self.deviant_entity_inputs.is_empty()
             && self.block_interactions.is_empty()
             && self.special_harvests.is_empty()
+            && self.projectile_block_drops.is_empty()
             && self.imax_attack_immune_entity_classes.is_empty()
             && self.conditional_damage_immune_entity_classes.is_empty()
             && self.max_attack_entity_hooks.is_empty()
@@ -193,6 +205,7 @@ impl LegacyMobInteractionReport {
     pub fn needs_event_handlers(&self) -> bool {
         self.needs_mob_event_handlers()
             || !self.block_interactions.is_empty()
+            || !self.projectile_block_drops.is_empty()
             || self.special_harvests.iter().any(|harvest| harvest.runtime_supported)
     }
 }
@@ -1409,6 +1422,48 @@ fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
     None
 }
 
+
+fn discover_projectile_block_drop(
+    entity: &EntityMetadata,
+    classes: &BTreeMap<String, JavaClassSource>,
+    source_fields: &RegistryFields,
+) -> Option<LegacyProjectileBlockDrop> {
+    let source = classes.get(simple_class_name(&entity.class_name))?.source.as_str();
+    let body = first_method_body(source, &["onImpact", "func_70184_a"])?;
+    if !body.contains("Type.BLOCK") && !body.contains("field_72313_a") {
+        return None;
+    }
+    let block_field = Regex::new(
+        r"(?is)(?:==|equals\\s*\\()\\s*Blocks\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body)?.get(1)?.as_str().to_owned();
+    let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
+    let block_name = vanilla_fields.lines().find_map(|line| {
+        let (field, name) = line.split_once(',')?;
+        (field == block_field).then_some(name)
+    })?;
+    let drop_field = Regex::new(
+        r"(?is)new\\s+ItemStack\\s*\\(\\s*ItemInit\\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body)?.get(1)?.as_str();
+    let drop_item_registry_name = registry_id(source_fields, drop_field)?;
+    let removes_block = Regex::new(
+        r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\\s*\\("
+    ).ok()?.is_match(&body);
+    let spawns_drop = Regex::new(
+        r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\\s*\\("
+    ).ok()?.is_match(&body);
+    if !removes_block || !spawns_drop || !body.contains("EntityItem") {
+        return None;
+    }
+    Some(LegacyProjectileBlockDrop {
+        projectile_class: simple_class_name(&entity.class_name).to_owned(),
+        projectile_registry_name: entity.registry_name.rsplit(':').next()
+            .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+        required_block_registry_name: format!("minecraft:{}", block_name),
+        drop_item_registry_name,
+        removes_block,
+    })
+}
+
 pub fn scan_legacy_mob_interactions_with_compiled(
     roots: &[PathBuf],
     equipment: &[EquipmentSource],
@@ -1430,6 +1485,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
+        if let Some(rule) = discover_projectile_block_drop(entity, &classes, source_fields) {
+            report.projectile_block_drops.push(rule);
+        }
         if class_is_a(&entity.class_name, "EntityDeviantMob", &parents)
             || compiled_class_is_a(&entity.class_name, "EntityDeviantMob", &compiled)
             || entity.superclass == "EntityDeviantMob"
@@ -1447,6 +1505,12 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
+    report.projectile_block_drops.sort_by(|left, right| {
+        left.projectile_registry_name.cmp(&right.projectile_registry_name)
+    });
+    report.projectile_block_drops.dedup_by(|left, right| {
+        left.projectile_registry_name == right.projectile_registry_name
+    });
 
     let conditional_damage_interface = Regex::new(
         r"(?is)\bimplements\b[^;{]*\bIConditionalDamage\b"
