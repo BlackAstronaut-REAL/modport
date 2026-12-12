@@ -1757,6 +1757,54 @@ mod tests {
 
 
     #[test]
+    fn recovers_bool_state_special_harvest_with_randomized_replacement() {
+        let block = BlockSource {
+            class_name: "BlockAtomiteOre".to_owned(),
+            superclass: "BlockBasicBoolState".to_owned(),
+            registry_name: "atomite_ore".to_owned(),
+            source_path: "BlockAtomiteOre.java".to_owned(),
+            source_text: r#"
+                class BlockAtomiteOre extends BlockBasicBoolState implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) {
+                        return this.func_176201_c(world.getBlockState(pos)) == 1;
+                    }
+                    Item getToolNeeded() { return ItemInit.nightmarePickaxe; }
+                    Item getHarvestResult() { return ItemInit.atomiteFragments; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {
+                        if (world.rand.nextInt(10) == 0) {
+                            world.setBlockState(pos, BlockInit.murkstone.defaultBlockState());
+                        }
+                    }
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("ItemInit".to_owned(), BTreeSet::from([
+                ("nightmarePickaxe".to_owned(), "nightmare_pickaxe".to_owned()),
+                ("atomiteFragments".to_owned(), "atomite_fragments".to_owned()),
+            ])),
+            ("BlockInit".to_owned(), BTreeSet::from([
+                ("murkstone".to_owned(), "murkstone".to_owned()),
+            ])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(harvests.len(), 1);
+        let harvest = &harvests[0];
+        assert!(harvest.runtime_supported);
+        assert!(!harvest.always_harvestable);
+        assert_eq!(harvest.required_metadata, Some(1));
+        assert_eq!(harvest.required_state_property.as_deref(), Some("active"));
+        assert_eq!(harvest.required_state_value, Some(true));
+        assert_eq!(harvest.required_item.as_deref(), Some("nightmare_pickaxe"));
+        assert_eq!(harvest.output_item.as_deref(), Some("atomite_fragments"));
+        assert_eq!(harvest.replacement_block.as_deref(), Some("murkstone"));
+        assert_eq!(harvest.replacement_chance_denominator, 10);
+        assert_eq!(harvest.replacement_chance_numerator, 1);
+    }
+
+    #[test]
     fn recovers_deviant_attack_divisor_that_decreases_with_mutation() {
         let temp = tempdir().unwrap();
         fs::write(temp.path().join("EntityDeviantMob.java"), "class EntityDeviantMob extends EntityMob {}").unwrap();
