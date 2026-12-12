@@ -2847,6 +2847,11 @@ pub fn port_to_neoforge(
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
                 }
+                match crate::legacy_food_effects::write(output_root, &target_package, &graph.java_files) {
+                    Ok(0) => {}
+                    Ok(count) => warnings.push(format!("Food effects: {count} foods now apply their original potion effects when eaten.")),
+                    Err(error) => warnings.push(format!("Could not convert food effects: {error:#}")),
+                }
                 match crate::legacy_beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Beaver: now walks to nearby wood, fells the connected tree, heals and plays the chainsaw sound.".to_owned()),
