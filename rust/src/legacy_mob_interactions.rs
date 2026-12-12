@@ -726,11 +726,159 @@ fn compiled_linear_mutation_expression(
     (base.is_finite() && magnitude.is_finite()).then_some((base, sign * magnitude))
 }
 
+fn compiled_string_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 => u16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]),
+        _ => return None,
+    };
+    class.string_constant(index).map(str::to_owned)
+}
+
+fn compiled_sound_field_names(compiled: &HashMap<String, ClassFile>) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    for class in compiled.values() {
+        for method in class.methods.iter().filter(|method| method.name == "<clinit>") {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            for (index, instruction) in instructions.iter().enumerate() {
+                if instruction.opcode != 0xb3 { continue; }
+                let Some(bytes) = instruction.operands.get(0..2) else { continue; };
+                let Some((owner, field, descriptor)) =
+                    class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                else { continue; };
+                if !descriptor.contains("SoundEvent") { continue; }
+                let Some(sound_name) = instructions[..index].iter().rev().take(16)
+                    .find_map(|candidate| compiled_string_constant(class, candidate))
+                else { continue; };
+                if sound_name.trim().is_empty() || sound_name.len() > 160 { continue; }
+                names.insert(format!("{}.{}", simple_class_name(&owner), field), sound_name);
+            }
+        }
+    }
+    names
+}
+
+fn source_sound_field_names(classes: &HashMap<String, JavaClass>) -> HashMap<String, String> {
+    let pattern = Regex::new(
+        r#"(?is)\b(?:SoundEvent|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:registerCustomSound|registerSound)\s*\(\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    let mut names = HashMap::new();
+    for class in classes.values() {
+        for capture in pattern.captures_iter(&class.source) {
+            if let (Some(field), Some(sound)) = (capture.get(1), capture.get(2)) {
+                names.insert(format!("SoundInit.{}", field.as_str()), sound.as_str().to_owned());
+            }
+        }
+    }
+    names
+}
+
+fn normalize_recovered_sound(
+    value: Option<String>,
+    custom_sound_names: &HashMap<String, String>,
+) -> Option<String> {
+    let value = value?;
+    let field = value.trim().trim_start_matches('@');
+    if let Some(name) = custom_sound_names.get(field) {
+        return Some(name.clone());
+    }
+    if field.starts_with("SoundInit.") {
+        return None;
+    }
+    Some(value)
+}
+
+fn descriptor_parameter_count(descriptor: &str) -> Option<usize> {
+    let bytes = descriptor.as_bytes();
+    if bytes.first() != Some(&b'(') { return None; }
+    let mut index = 1;
+    let mut count = 0;
+    while index < bytes.len() && bytes[index] != b')' {
+        while bytes.get(index) == Some(&b'[') { index += 1; }
+        match *bytes.get(index)? {
+            b'L' => {
+                index = bytes[index..].iter().position(|byte| *byte == b';')? + index + 1;
+            }
+            b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => index += 1,
+            _ => return None,
+        }
+        count += 1;
+    }
+    (bytes.get(index) == Some(&b')')).then_some(count)
+}
+
+fn compiled_float_attack_sounds(
+    class: &ClassFile,
+    custom_sound_names: &HashMap<String, String>,
+) -> (Option<String>, Option<String>) {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb7 { continue; }
+            let Some(bytes) = instruction.operands.get(0..2) else { continue; };
+            let Some((owner, name, descriptor)) =
+                class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+            else { continue; };
+            if simple_class_name(&owner) != "EntityAIFloatAttack" || name != "<init>" {
+                continue;
+            }
+            let count = descriptor_parameter_count(&descriptor).unwrap_or(0);
+            let mut fields = instructions[..index].iter().rev().take(24).filter_map(|candidate| {
+                if candidate.opcode != 0xb2 { return None; }
+                let bytes = candidate.operands.get(0..2)?;
+                let (owner, field, descriptor) =
+                    class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))?;
+                descriptor.contains("SoundEvent").then_some(format!("{}.{}", simple_class_name(&owner), field))
+            }).collect::<Vec<_>>();
+            fields.reverse();
+            let sound = |field: Option<&String>| -> Option<String> {
+                let field = field?;
+                if field.starts_with("SoundEvents.") {
+                    Some(field.clone())
+                } else {
+                    custom_sound_names.get(field).cloned()
+                }
+            };
+            return match count {
+                6.. => (
+                    sound(fields.get(fields.len().saturating_sub(2))),
+                    sound(fields.last()),
+                ),
+                5 => (None, sound(fields.last())),
+                4 | 3 => (None, sound(fields.last())),
+                2 => (
+                    Some("SoundEvents.field_187559_bL".to_owned()),
+                    Some("SoundEvents.field_187557_bK".to_owned()),
+                ),
+                _ => (None, None),
+            };
+        }
+    }
+    (None, None)
+}
+
 fn compiled_supermutation_ai_behavior(
     entity_class: &str,
     class: &ClassFile,
+    compiled: &HashMap<String, ClassFile>,
+    custom_sound_names: &HashMap<String, String>,
 ) -> Option<LegacySupermutationAiBehavior> {
-    let method = class.methods.iter().find(|method| method.name == "updateSupermutationAI")?;
+    let mut lineage = Vec::<&ClassFile>::new();
+    let mut current = class;
+    for _ in 0..16 {
+        lineage.push(current);
+        let Some(parent) = current.super_name().map(simple_class_name) else { break; };
+        let Some(parent_class) = compiled.get(parent) else { break; };
+        current = parent_class;
+    }
+    let (update_class, method) = lineage.iter().find_map(|candidate| {
+        candidate.methods.iter().find(|method| method.name == "updateSupermutationAI")
+            .map(|method| (*candidate, method))
+    })?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
     let mut movement_speed = None;
@@ -739,9 +887,9 @@ fn compiled_supermutation_ai_behavior(
         if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
         let Some(reference) = instruction.operands.get(0..2) else { continue; };
         let reference = u16::from_be_bytes([reference[0], reference[1]]);
-        let Some((_, name, _)) = class.member_reference(reference) else { continue; };
+        let Some((_, name, _)) = update_class.member_reference(reference) else { continue; };
         if name != "setBaseValue" && name != "func_111128_a" && name != "updateDelay" { continue; }
-        let Some(expression) = compiled_linear_mutation_expression(class, &instructions, index) else { continue; };
+        let Some(expression) = compiled_linear_mutation_expression(update_class, &instructions, index) else { continue; };
         if name == "updateDelay" {
             attack_delay = Some(expression);
         } else {
@@ -749,6 +897,11 @@ fn compiled_supermutation_ai_behavior(
         }
     }
     if movement_speed.is_none() && attack_delay.is_none() { return None; }
+    let (ranged_before_shoot_sound, ranged_attack_sound) = lineage.iter()
+        .find_map(|candidate| {
+            let sounds = compiled_float_attack_sounds(candidate, custom_sound_names);
+            (sounds.0.is_some() || sounds.1.is_some()).then_some(sounds)
+        }).unwrap_or((None, None));
     Some(LegacySupermutationAiBehavior {
         entity_class: entity_class.to_owned(),
         movement_speed_base: movement_speed.map(|value| value.0),
@@ -760,8 +913,8 @@ fn compiled_supermutation_ai_behavior(
         ranged_projectile_explosion_power: None,
         ranged_projectile_damage_divisor: None,
         ranged_projectile_factory_arguments: Vec::new(),
-        ranged_attack_sound: None,
-        ranged_before_shoot_sound: None,
+        ranged_attack_sound,
+        ranged_before_shoot_sound,
     })
 }
 
@@ -1120,6 +1273,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         Some((name, class))
     }).collect();
     let entity_map = entity_metadata_map(entities);
+    let custom_sound_names = source_sound_field_names(&classes)
+        .into_iter().chain(compiled_sound_field_names(&compiled))
+        .collect::<HashMap<_, _>>();
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
@@ -1357,8 +1513,16 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             let source_behavior = classes.get(class_name)
                 .and_then(|class_source| supermutation_ai_behavior(class_name, &class_source.source));
             let compiled_behavior = compiled.get(class_name)
-                .and_then(|class| compiled_supermutation_ai_behavior(class_name, class));
-            if let Some(behavior) = source_behavior.or(compiled_behavior) {
+                .and_then(|class| compiled_supermutation_ai_behavior(
+                    class_name, class, &compiled, &custom_sound_names
+                ));
+            if let Some(mut behavior) = source_behavior.or(compiled_behavior) {
+                behavior.ranged_attack_sound = normalize_recovered_sound(
+                    behavior.ranged_attack_sound.take(), &custom_sound_names
+                );
+                behavior.ranged_before_shoot_sound = normalize_recovered_sound(
+                    behavior.ranged_before_shoot_sound.take(), &custom_sound_names
+                );
                 if behavior.ranged_attack_delay_base.is_some() {
                     report.warnings.push(format!(
                         "{} has a mutation-scaled floating-projectile delay; a mutable NeoForge goal adapter will preserve the recovered tick cadence, while source-specific projectile effects remain subject to separate recovery.",
