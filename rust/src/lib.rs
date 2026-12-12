@@ -68,6 +68,7 @@ pub mod native_fluid;
 pub mod native_gui;
 pub mod native_health;
 pub mod native_combat;
+pub mod native_nullable;
 pub mod native_tool_charges;
 pub mod native_multilife;
 pub mod native_pickle_buff;
