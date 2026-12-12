@@ -301,6 +301,9 @@ pub struct NativeOwnerReactiveMinionRule {
     pub registry_name: String,
     pub entity_class: String,
     pub owner_reactive: bool,
+    /// Whether maxHealthDamageEffect consumes a minion life and cancels the owner's hit.
+    #[serde(default)]
+    pub max_health_reactive: bool,
     pub maximum_lives: u32,
     pub initial_lives: u32,
     pub follows_owner: bool,
@@ -2687,9 +2690,27 @@ pub fn discover_owner_reactive_minions(
                 && life_depleted.is_match(body)
                 && discard.is_match(body)
         });
-        if is_owner_reactive && !owner_reaction_supported {
+        let max_health_body = methods.iter().find(|(name, _)| name == "maxHealthDamageEffect")
+            .map(|(_, body)| body.as_str());
+        let max_health_reaction_supported = is_owner_reactive && max_health_body.is_some_and(|body| {
+            set_hit_missed.is_match(body)
+                && remove_one_life.is_match(body)
+                && life_depleted.is_match(body)
+                && discard.is_match(body)
+        });
+        if is_owner_reactive && true_body.is_some_and(|body| !body.trim().is_empty())
+            && !owner_reaction_supported
+        {
             warnings.push(format!(
                 "{} implements IOwnerReactive, but its trueDamageEffect is not the generic life-consuming cancellation pattern.",
+                entity.class_name
+            ));
+        }
+        if is_owner_reactive && max_health_body.is_some_and(|body| !body.trim().is_empty())
+            && !max_health_reaction_supported
+        {
+            warnings.push(format!(
+                "{} implements IOwnerReactive, but its maxHealthDamageEffect is not the generic life-consuming cancellation pattern.",
                 entity.class_name
             ));
         }
@@ -2754,6 +2775,7 @@ pub fn discover_owner_reactive_minions(
             entity_class: entity.class_name.rsplit(['.', '/', '$']).next()
                 .unwrap_or(&entity.class_name).to_owned(),
             owner_reactive: owner_reaction_supported,
+            max_health_reactive: max_health_reaction_supported,
             maximum_lives,
             initial_lives,
             follows_owner,
@@ -9198,10 +9220,11 @@ pub fn generate_owner_reactive_minion_hooks_java(
         let damage_classes = rule.attack_damage_classes.iter().map(|value| java_string_literal(value))
             .collect::<Vec<_>>().join(", ");
         format!(
-            "        new OwnerRule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}L, {}D, {}D, List.of({}))",
+            "        new OwnerRule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}L, {}D, {}D, List.of({}))",
             item_location(&rule.registry_name),
             java_string_literal(&rule.entity_class),
             rule.owner_reactive,
+            rule.max_health_reactive,
             rule.maximum_lives,
             rule.initial_lives,
             rule.follows_owner,
@@ -9283,7 +9306,7 @@ public final class LegacyMinionHooks {{
     );
 
     private record OwnerRule(ResourceLocation entity, String entityClass, boolean ownerReactive,
-        int maximumLives, int initialLives, boolean followsOwner, String modeTag,
+        boolean maxHealthReactive, int maximumLives, int initialLives, boolean followsOwner, String modeTag,
         int standbyMode, int reactiveMode, int targetMode, int genocideMode, int poseCount,
         long attackCooldownMillis, double attackSpeed, double genocideRadius,
         List<String> damageClasses) {{}}
@@ -9496,6 +9519,22 @@ public final class LegacyMinionHooks {{
                 if (rule.minion().equals(BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()))) {{
                     minion.getPersistentData().putUUID(TARGET_TAG, livingAttacker.getUUID());
                 }}
+            }}
+        }}
+    }}
+
+    public static void applyMaxHealthOwnerReactions(Player player, DamageResult result) {{
+        if (player == null || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
+        for (OwnerRule rule : OWNER_RULES) {{
+            if (!rule.maxHealthReactive()) continue;
+            for (Entity minion : ownedMinions(player)) {{
+                if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                CompoundTag data = minion.getPersistentData();
+                int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
+                int remainingLives = Math.max(0, currentLives - 1);
+                data.putInt(LIVES_TAG, remainingLives);
+                result.markMissed();
+                if (remainingLives <= 0) minion.discard();
             }}
         }}
     }}
@@ -10934,6 +10973,10 @@ public final class CombatDamage {{
         float amount = (float)(target.getMaxHealth() / (double)divisor) * multiplier;
         DamageResult result = new DamageResult(attacker, target, amount, damageClasses);
         if (target.level().isClientSide) return result;
+        if (target instanceof Player player) {{
+            LegacyMinionHooks.applyMaxHealthOwnerReactions(player, result);
+            if (result.wasHitMissed()) return result;
+        }}
         if (attacker != null && !DamagePolicyRegistry.isBiomeDamageAllowed(
             attacker.level(), attacker.blockPosition(), damageClasses
         )) {{
@@ -11963,6 +12006,39 @@ mod tests {
         assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"cool_blade\"), 4000L, false)"));
         assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn recovers_separate_max_health_owner_reactive_life_callback() {
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "owner_guard".to_owned(),
+            class_name: "EntityOwnerGuard".to_owned(),
+            source_text: r#"
+                class EntityOwnerGuard extends EntityMinion implements IOwnerReactive {
+                    private static final int MAX_LIVES = 4;
+                    public void maxHealthDamageEffect(Entity attacker, CustomDamageResult result) {
+                        result.setHitMissed();
+                        this.removeLives(1);
+                        if (this.getLives() <= 0) this.setDead();
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &[]);
+        assert_eq!(minions.len(), 1);
+        assert!(!minions[0].owner_reactive);
+        assert!(minions[0].max_health_reactive);
+        assert_eq!(minions[0].maximum_lives, 4);
+        assert!(summons.is_empty());
+        assert!(warnings.is_empty());
+
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "ported", &minions, &summons, &[]
+        );
+        assert!(java.contains("boolean maxHealthReactive"));
+        assert!(java.contains("rule.maxHealthReactive()"));
+        assert!(java.contains("applyMaxHealthOwnerReactions"));
+        assert!(java.contains("result.markMissed()"));
     }
 
     #[test]
