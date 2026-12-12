@@ -1923,6 +1923,10 @@ pub fn port_to_neoforge(
         crate::native_combat::discover_owner_reactive_minions(
             &owner_reactive_entity_inputs, &held_item_reduction_inputs
         );
+    let (hotbar_minion_target_reactions, hotbar_minion_target_warnings) =
+        crate::native_combat::discover_hotbar_minion_target_reactions(
+            &held_item_reduction_inputs, &owner_reactive_minions
+        );
     let hotbar_death_save_items =
         crate::native_combat::discover_hotbar_death_save_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
@@ -1963,7 +1967,8 @@ pub fn port_to_neoforge(
             || !projectile_ward_hit_reactions.is_empty()
             || !cooldown_acceleration_hit_reactions.is_empty()
             || !owner_reactive_minions.is_empty()
-            || !minion_summon_rules.is_empty())
+            || !minion_summon_rules.is_empty()
+            || !hotbar_minion_target_reactions.is_empty())
     {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
             source_class: "ItemCombatAbilityAdapter".to_owned(),
@@ -1986,6 +1991,7 @@ pub fn port_to_neoforge(
         combat.cooldown_acceleration_hit_reactions = cooldown_acceleration_hit_reactions;
         combat.owner_reactive_minions = owner_reactive_minions;
         combat.minion_summon_rules = minion_summon_rules;
+        combat.hotbar_minion_target_reactions = hotbar_minion_target_reactions;
         if !combat.projectile_ward_hit_reactions.is_empty() || !combat.cooldown_acceleration_hit_reactions.is_empty() {
             warnings.push(format!(
                 "Recovered {} paired offhand projectile-ward IHitReactive callback(s) and {} hotbar cooldown-acceleration IHitReactive callback(s).",
@@ -2002,6 +2008,13 @@ pub fn port_to_neoforge(
             ));
         }
         warnings.extend(owner_reactive_warnings);
+        if !combat.hotbar_minion_target_reactions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} IHotbarHit owner-minion target reaction(s).",
+                combat.hotbar_minion_target_reactions.len()
+            ));
+        }
+        warnings.extend(hotbar_minion_target_warnings);
         if !combat.melee_potion_effect_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
