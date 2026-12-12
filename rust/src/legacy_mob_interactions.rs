@@ -1925,6 +1925,45 @@ mod tests {
     }
 
     #[test]
+    fn recovers_deviant_fireball_iron_ore_special_drop() {
+        let fireball = entity(
+            "EntityDeviantFireball", "deviant_fireball", "EntityFireball"
+        );
+        let classes = BTreeMap::from([(
+            "EntityDeviantFireball".to_owned(),
+            JavaClassSource {
+                path: "EntityDeviantFireball.java".to_owned(),
+                source: r#"
+                    class EntityDeviantFireball {
+                        void onImpact(RayTraceResult result) {
+                            if (result.field_72313_a == Type.BLOCK
+                                && world.getBlockState(result.func_178782_a()).getBlock()
+                                    == Blocks.field_150366_p) {
+                                EntityItem drop = new EntityItem(world, 0, 0, 0,
+                                    new ItemStack(ItemInit.superheatedIngot));
+                                world.func_72838_d(drop);
+                                world.func_175698_g(result.func_178782_a());
+                            }
+                        }
+                    }
+                "#.to_owned(),
+            },
+        )]);
+        let fields = BTreeMap::from([(
+            "ItemInit".to_owned(),
+            BTreeSet::from([(
+                "superheatedIngot".to_owned(),
+                "superheated_ingot".to_owned(),
+            )]),
+        )]);
+        let rule = discover_projectile_block_drop(&fireball, &classes, &fields).unwrap();
+        assert_eq!(rule.projectile_registry_name, "deviant_fireball");
+        assert_eq!(rule.required_block_registry_name, "minecraft:iron_ore");
+        assert_eq!(rule.drop_item_registry_name, "superheated_ingot");
+        assert!(rule.removes_block);
+    }
+
+    #[test]
     fn recovers_deviation_and_supermutation_rods_from_left_click_hooks() {
         let temp = tempdir().unwrap();
         fs::write(temp.path().join("IDeviator.java"), r#"
