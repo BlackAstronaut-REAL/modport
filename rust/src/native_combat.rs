@@ -2751,7 +2751,7 @@ pub fn discover_max_attack_item_hit_reactions(
         r"(?is)(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).unwrap();
     let mode_tag_pattern = Regex::new(
-        r#"(?is)(?:func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
     let mode_value_pattern = Regex::new(
         r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)"
