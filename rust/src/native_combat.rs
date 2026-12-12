@@ -2919,6 +2919,10 @@ pub fn discover_damage_redirect_rules(
             .ok().and_then(|pattern| pattern.captures(&source))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
+            .or_else(|| Regex::new(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{[^}]*\breturn\s+(\d+)\s*;")
+                .ok().and_then(|pattern| pattern.captures(&source))
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok()))
             .filter(|value| *value > 0 && *value <= 128).unwrap_or(1);
         if is_relay && relay_target_class.is_none() {
             warnings.push(format!(
@@ -9066,7 +9070,7 @@ pub fn generate_legacy_damage_routing_java(
     rules: &[NativeDamageRedirectRule],
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {})",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {})",
         java_string_literal(mod_id),
         java_string_literal(&rule.registry_name),
         java_string_literal(&rule.entity_class),
@@ -9074,7 +9078,8 @@ pub fn generate_legacy_damage_routing_java(
         rule.is_relay,
         rule.relay_target_class.as_deref().map(java_string_literal).unwrap_or_else(|| "null".to_owned()),
         rule.driver_cancels_hit,
-        rule.driver_consumes_life
+        rule.driver_consumes_life,
+        rule.driver_maximum_lives
     )).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
@@ -9089,12 +9094,12 @@ import {package}.NeoForgeMod;
 /** Relay and mount damage routing recovered from legacy IMaxAttack. */
 public final class LegacyDamageRouting {{
     private static final String RELAY_TARGET_TAG = "modport_legacy_relay_target";
-    private static final String MOUNT_LIVES_TAG = "modport_legacy_mount_lives";
+    private static final String LIVES_USED_TAG = "modport_lives_used";
     private static final List<Rule> RULES = List.of(
 {entries}
     );
     private record Rule(ResourceLocation entity, String entityClass, boolean mount, boolean relay,
-        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife) {{}}
+        String relayTargetClass, boolean driverCancels, boolean driverConsumesLife, int driverMaximumLives) {{} }
 
     private LegacyDamageRouting() {{}}
 
@@ -9108,8 +9113,8 @@ public final class LegacyDamageRouting {{
         if (target == null) return null;
         Entity vehicle = target.getVehicle();
         if (vehicle instanceof LivingEntity mount && isMount(mount)) {{
-            invokeDriverDamage(mount, target, result);
             result.redirectTarget(mount);
+            invokeDriverDamage(mount, target, result);
             return mount;
         }}
         if (isRelay(target)) {{
@@ -9145,12 +9150,9 @@ public final class LegacyDamageRouting {{
             if (!rule.mount() || !rule.entity().equals(id)) continue;
             if (rule.driverConsumesLife()) {{
                 CompoundTag data = mount.getPersistentData();
-                int maximum = data.contains(MOUNT_LIVES_TAG + "_max")
-                    ? data.getInt(MOUNT_LIVES_TAG + "_max") : 1;
-                int lives = data.contains(MOUNT_LIVES_TAG) ? data.getInt(MOUNT_LIVES_TAG) : maximum;
-                lives = Math.max(0, lives - 1);
-                data.putInt(MOUNT_LIVES_TAG, lives);
-                if (lives <= 0) mount.discard();
+                int livesUsed = data.getInt(LIVES_USED_TAG) + 1;
+                data.putInt(LIVES_USED_TAG, livesUsed);
+                if (livesUsed >= rule.driverMaximumLives()) mount.discard();
                 result.markMissed();
             }} else if (rule.driverCancels()) {{
                 result.markMissed();
