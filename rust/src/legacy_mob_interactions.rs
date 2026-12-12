@@ -1156,7 +1156,7 @@ pub fn scan_legacy_special_harvests(
         registry_id(source_fields, field)
     };
     let metadata_pattern = Regex::new(
-        r"(?is)(?:func_176201_c|getMetaFromState)\s*\([^)]*\)\s*==\s*(\d+)"
+        r"(?is)(?:func_176201_c|getMetaFromState)\s*\((?:[^()]|\([^()]*\))*\)\s*==\s*(\d+)"
     ).unwrap();
     let replacement_call = Regex::new(
         r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
