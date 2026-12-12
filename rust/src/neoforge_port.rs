@@ -1923,6 +1923,8 @@ pub fn port_to_neoforge(
         crate::native_combat::discover_owner_reactive_minions(
             &owner_reactive_entity_inputs, &held_item_reduction_inputs
         );
+    let (damage_redirect_rules, damage_redirect_warnings) =
+        crate::native_combat::discover_damage_redirect_rules(&owner_reactive_entity_inputs);
     let (hotbar_minion_target_reactions, hotbar_minion_target_warnings) =
         crate::native_combat::discover_hotbar_minion_target_reactions(
             &held_item_reduction_inputs, &owner_reactive_minions
@@ -1968,7 +1970,8 @@ pub fn port_to_neoforge(
             || !cooldown_acceleration_hit_reactions.is_empty()
             || !owner_reactive_minions.is_empty()
             || !minion_summon_rules.is_empty()
-            || !hotbar_minion_target_reactions.is_empty())
+            || !hotbar_minion_target_reactions.is_empty()
+            || !damage_redirect_rules.is_empty())
     {
         native_combat = Some(crate::native_combat::NativeCombatPlan {
             source_class: "ItemCombatAbilityAdapter".to_owned(),
@@ -1992,6 +1995,7 @@ pub fn port_to_neoforge(
         combat.owner_reactive_minions = owner_reactive_minions;
         combat.minion_summon_rules = minion_summon_rules;
         combat.hotbar_minion_target_reactions = hotbar_minion_target_reactions;
+        combat.damage_redirect_rules = damage_redirect_rules;
         if !combat.projectile_ward_hit_reactions.is_empty() || !combat.cooldown_acceleration_hit_reactions.is_empty() {
             warnings.push(format!(
                 "Recovered {} paired offhand projectile-ward IHitReactive callback(s) and {} hotbar cooldown-acceleration IHitReactive callback(s).",
@@ -2015,6 +2019,13 @@ pub fn port_to_neoforge(
             ));
         }
         warnings.extend(hotbar_minion_target_warnings);
+        if !combat.damage_redirect_rules.is_empty() {
+            warnings.push(format!(
+                "Recovered {} source-backed relay/mount damage redirect rule(s).",
+                combat.damage_redirect_rules.len()
+            ));
+        }
+        warnings.extend(damage_redirect_warnings);
         if !combat.melee_potion_effect_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} direct melee potion-effect side effect(s) from registered weapon hit hooks.",
