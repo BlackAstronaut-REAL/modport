@@ -113,6 +113,10 @@ pub struct LegacyMaxAttackEntityHooks {
     pub entity_class: String,
     pub hit_effect_multiplier: Option<f32>,
     pub knockback_resistance: Option<f32>,
+    /// Some(true): only the owner can damage this entity.
+    /// Some(false): the owner is specifically protected from damaging it.
+    #[serde(default)]
+    pub conditional_damage_owner_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1107,6 +1111,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     ).unwrap();
     let unconditional_deny = Regex::new(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
     let unconditional_allow = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
+    let owner_conditional = Regex::new(
+        r"(?is)^\s*return\s+[A-Za-z_$][A-Za-z0-9_$]*\s*([!=]=)\s*(?:this\s*\.\s*)?owner\s*;\s*$"
+    ).unwrap();
     let literal = r"(-?(?:\d+(?:\.\d*)?|\.\d+)[fFdD]?)";
     let hit_effect_parameter = Regex::new(
         r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -1121,12 +1128,19 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
         let conditionally_immune = conditional_implements
             && conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body));
+        let conditional_damage_owner_only = if conditional_implements {
+            conditional_body.as_ref().and_then(|body| {
+                owner_conditional.captures(body).and_then(|capture| {
+                    capture.get(1).map(|operator| operator.as_str() == "==")
+                })
+            })
+        } else { None };
         if immaterial {
             report.imax_attack_immune_entity_classes.push(entity.class_name.clone());
         }
         if conditionally_immune {
             report.conditional_damage_immune_entity_classes.push(entity.class_name.clone());
-        } else if conditional_implements
+        } else if conditional_implements && conditional_damage_owner_only.is_none()
             && !conditional_body.as_ref().is_some_and(|body| unconditional_allow.is_match(body))
         {
             report.warnings.push(format!(
@@ -1203,11 +1217,14 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                 ));
             }
         }
-        if hit_effect_multiplier.is_some() || knockback_resistance.is_some() {
+        if hit_effect_multiplier.is_some() || knockback_resistance.is_some()
+            || conditional_damage_owner_only.is_some()
+        {
             report.max_attack_entity_hooks.push(LegacyMaxAttackEntityHooks {
                 entity_class: entity.class_name.clone(),
                 hit_effect_multiplier,
                 knockback_resistance,
+                conditional_damage_owner_only,
             });
         }
     }
