@@ -6461,6 +6461,11 @@ fn generate_legacy_item_events_java(
     } else {
         String::new()
     };
+    let projectile_block_drop_imports = if mob_interactions.projectile_block_drops.is_empty() {
+        String::new()
+    } else {
+        format!("import {package}.registry.ModEntities;\nimport net.minecraft.world.entity.item.ItemEntity;\nimport net.minecraft.world.phys.BlockHitResult;\nimport net.neoforged.neoforge.event.entity.ProjectileImpactEvent;")
+    };
     let mut body = format!(r#"package {package}.event;
 
 import java.util.Set;
@@ -6487,6 +6492,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
 {tiered_gate_imports}
 {mob_imports}
+{projectile_block_drop_imports}
 
 public final class LegacyItemEvents {{
     private LegacyItemEvents() {{}}
@@ -6547,6 +6553,9 @@ public final class LegacyItemEvents {{
     }
     if mob_interactions.special_harvests.iter().any(|harvest| harvest.runtime_supported) {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecialHarvest);\n");
+    }
+    if !mob_interactions.projectile_block_drops.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecialProjectileBlockDrop);\n");
     }
     body.push_str("    }\n\n");
     for (index, (action, rule)) in break_actions.iter().enumerate() {
@@ -6740,6 +6749,14 @@ public final class LegacyItemEvents {{
             ));
         }
         body.push_str("    }\n\n");
+    }
+    for rule in &mob_interactions.projectile_block_drops {
+        let entity_field = java_field_name(&rule.projectile_registry_name, "ENTITY");
+        let item_field = java_field_name(&rule.drop_item_registry_name, "ITEM");
+        let block_constant = legacy_vanilla_block_constant(&rule.required_block_registry_name);
+        body.push_str(&format!(
+            "    private static void onSpecialProjectileBlockDrop(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide()) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is(Blocks.{block_constant})) return;\n        ItemEntity drop = new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ(), new ItemStack(ModItems.{item_field}.get()));\n        level.addFreshEntity(drop);\n        level.removeBlock(pos, false);\n    }}\n\n"
+        ));
     }
     body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities));
     body.push_str("}\n");
