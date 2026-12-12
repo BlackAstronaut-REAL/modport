@@ -6713,7 +6713,7 @@ public final class LegacyItemEvents {{
                 harvest.required_state_value,
             ) {
                 body.push_str(&format!(
-                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) {{ event.setCanceled(true); return; }}\n",
+                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) return;\n",
                     java_string_literal(property), value
                 ));
             }
@@ -23560,7 +23560,7 @@ public final class LegacyItemEvents {{
                 harvest.required_state_value,
             ) {
                 body.push_str(&format!(
-                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) {{ event.setCanceled(true); return; }}\n",
+                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) return;\n",
                     java_string_literal(property), value
                 ));
             }
@@ -40402,7 +40402,7 @@ public final class LegacyItemEvents {{
                 harvest.required_state_value,
             ) {
                 body.push_str(&format!(
-                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) {{ event.setCanceled(true); return; }}\n",
+                    "            if (!state.getValues().entrySet().stream().anyMatch(entry -> entry.getKey().getName().equals({}) && Boolean.valueOf({}).equals(entry.getValue()))) return;\n",
                     java_string_literal(property), value
                 ));
             }
