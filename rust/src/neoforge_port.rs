@@ -5598,6 +5598,17 @@ fn write_native_registries(
             .and_then(|split| split.sound_id.clone())
     }));
 
+    for behavior in &mob_interactions.supermutation_ai {
+        for sound in [
+            behavior.ranged_before_shoot_sound.as_deref(),
+            behavior.ranged_attack_sound.as_deref(),
+        ].into_iter().flatten() {
+            if let Some(sound_id) = entity_sound_id(sound) {
+                additional_sound_ids.insert(sound_id);
+            }
+        }
+    }
+
     if !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty() {
         let entity_root = java_base.join("entity");
         let client_root = java_base.join("client");
