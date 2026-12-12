@@ -10301,6 +10301,12 @@ fn generate_entity_java_with_mutation(
                 resistance
             ));
         }
+        if let Some(owner_only) = hooks.conditional_damage_owner_only {
+            code.push_str(&format!(
+                "        this.getPersistentData().putBoolean(\"modport_legacy_conditional_damage_owner_only\", {});\n",
+                owner_only
+            ));
+        }
         code
     }).unwrap_or_default();
     let ghost_constructor = if multiversal_ghost {
