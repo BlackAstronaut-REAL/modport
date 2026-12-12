@@ -2191,6 +2191,26 @@ pub fn port_to_neoforge(
         combat.equipment_reduction = crate::native_combat::merge_held_item_reactions(
             combat.equipment_reduction.take(), held_item_reactions
         );
+        let entity_class_to_registry_name = graph.entities.values().map(|entity| {
+            (
+                entity.class_name.rsplit('.').next().unwrap_or(&entity.class_name).to_owned(),
+                entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+            )
+        }).collect::<BTreeMap<_, _>>();
+        let (nullable_projectile_reactions, nullable_reaction_warnings) =
+            crate::native_nullable::discover_nullable_projectile_reactions(
+                &held_item_reduction_inputs, &entity_class_to_registry_name
+            );
+        warnings.extend(nullable_reaction_warnings);
+        if !nullable_projectile_reactions.is_empty() {
+            warnings.push(format!(
+                "Recovered {} generic IMaxNullable radial projectile reaction(s).",
+                nullable_projectile_reactions.len()
+            ));
+        }
+        combat.equipment_reduction = crate::native_nullable::merge_nullable_projectile_reactions(
+            combat.equipment_reduction.take(), nullable_projectile_reactions
+        );
         let bound_target_restrictions =
             crate::native_combat::discover_bound_target_damage_restrictions(&held_item_reduction_inputs);
         if !bound_target_restrictions.is_empty() {
