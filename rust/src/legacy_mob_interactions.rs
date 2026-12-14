@@ -1497,7 +1497,7 @@ impl<'a> JavaCombatScalarExpressionParser<'a> {
         let mut value = self.parse_term()?;
         loop {
             self.skip_whitespace();
-            let operator = *self.chars.get(self.position)?;
+            let Some(operator) = self.chars.get(self.position).copied() else { break; };
             if operator != '+' && operator != '-' { break; }
             self.position += 1;
             let right = self.parse_term()?;
@@ -1516,7 +1516,7 @@ impl<'a> JavaCombatScalarExpressionParser<'a> {
         let mut value = self.parse_unary()?;
         loop {
             self.skip_whitespace();
-            let operator = *self.chars.get(self.position)?;
+            let Some(operator) = self.chars.get(self.position).copied() else { break; };
             if operator != '*' && operator != '/' { break; }
             self.position += 1;
             let right = self.parse_unary()?;
@@ -6657,7 +6657,7 @@ fn source_java_return_expression(
     body: &str,
     variable: Option<&str>,
 ) -> Option<(f64, f64)> {
-    let statement = Regex::new(r"(?is)^\\s*return\\s+(.+?)\\s*;\\s*$").unwrap();
+    let statement = Regex::new(r"(?is)^\s*return\s+(.+?)\s*;\s*$").unwrap();
     let expression = statement.captures(body)?.get(1)?.as_str();
     parse_java_combat_scalar_expression(expression, variable)
 }
