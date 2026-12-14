@@ -1778,7 +1778,19 @@ fn discover_compiled_projectile_block_drops(
         let (region_start, region_end) = if branch.opcode == 0xa6 {
             (branch_index + 1, target_index)
         } else {
-            let Some(goto_index) = instructions.iter().enumerate()
+            let Some(skip_goto) = instructions.get(branch_index + 1)
+                .filter(|candidate| candidate.opcode == 0xa7 && candidate.operands.len() >= 2)
+            else { continue; };
+            let skip_offset = i16::from_be_bytes([
+                skip_goto.operands[0], skip_goto.operands[1]
+            ]) as i32;
+            let Some(skip_destination) = (skip_goto.offset as i32).checked_add(skip_offset) else {
+                continue;
+            };
+            if !instructions.iter().any(|candidate| candidate.offset as i32 == skip_destination) {
+                continue;
+            }
+            let Some((goto_index, exit_destination)) = instructions.iter().enumerate()
                 .skip(target_index)
                 .find_map(|(index, candidate)| {
                     if candidate.opcode != 0xa7 || candidate.operands.len() < 2 {
@@ -1790,9 +1802,13 @@ fn discover_compiled_projectile_block_drops(
                     let destination = (candidate.offset as i32).checked_add(offset)?;
                     (destination > candidate.offset as i32
                         && instructions.iter().any(|next| next.offset as i32 == destination))
-                        .then_some(index)
+                        .then_some((index, destination))
                 })
             else { continue; };
+            // Accept only the ordinary if/else layout where both paths rejoin
+            // at the same instruction. Nested or more complex control flow stays
+            // unsupported instead of broadening the inferred reward region.
+            if exit_destination != skip_destination { continue; }
             (target_index, goto_index)
         };
         if region_end <= region_start { continue; }
@@ -1801,7 +1817,7 @@ fn discover_compiled_projectile_block_drops(
         // Taking the nearest candidate avoids capturing an earlier branch's field
         // when two independent checks are back-to-back.
         let Some(block_id) = instructions[..branch_index].iter().rev().take(8)
-            .find_map(resolve_block_field)
+            .find_map(|candidate| resolve_block_field(candidate))
         else { continue; };
 
         let region = &instructions[region_start..region_end];
