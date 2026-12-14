@@ -1717,13 +1717,11 @@ fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
     let method = class.methods.iter().find(|method| method.name == method_name)?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
-    for (index, instruction) in instructions.iter().enumerate() {
-        if !matches!(instruction.opcode, 0xae | 0xaf) { continue; }
-        if let Some(value) = compiled_constant_suffix(class, &instructions, index) {
-            return Some(value);
-        }
-    }
-    None
+    let returns = instructions.iter().enumerate()
+        .filter(|(_, instruction)| matches!(instruction.opcode, 0xae | 0xaf))
+        .collect::<Vec<_>>();
+    if returns.len() != 1 { return None; }
+    compiled_constant_suffix(class, &instructions, returns[0].0)
 }
 
 
@@ -1891,15 +1889,17 @@ fn compiled_hit_effect_transform(class: &ClassFile) -> Option<(f32, f32)> {
     let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
-    for (return_index, instruction) in instructions.iter().enumerate() {
-        if !matches!(instruction.opcode, 0xae | 0xaf) { continue; }
-        let earliest = return_index.saturating_sub(14);
-        for start in (earliest..return_index).rev() {
-            if let Some(value) =
-                compiled_affine_expression(class, &instructions[start..return_index])
-            {
-                return Some((value.coefficient as f32, value.constant as f32));
-            }
+    let returns = instructions.iter().enumerate()
+        .filter(|(_, instruction)| matches!(instruction.opcode, 0xae | 0xaf))
+        .collect::<Vec<_>>();
+    if returns.len() != 1 { return None; }
+    let return_index = returns[0].0;
+    let earliest = return_index.saturating_sub(14);
+    for start in (earliest..return_index).rev() {
+        if let Some(value) =
+            compiled_affine_expression(class, &instructions[start..return_index])
+        {
+            return Some((value.coefficient as f32, value.constant as f32));
         }
     }
     None
@@ -4489,6 +4489,62 @@ mod tests {
             (compiled_scalar_return(&long_value, "getKnockbackResistance").unwrap() - 12.0).abs()
                 < 0.0001
         );
+    }
+
+    #[test]
+    fn compiled_scalar_callback_rejects_multiple_return_paths() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/BranchingReaction".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                Some(ConstantPoolEntry::Class { name_index: 3 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![
+                MemberInfo {
+                    access_flags: 0x0001,
+                    name: "getKnockbackResistance".into(),
+                    descriptor: "()F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 2,
+                        max_locals: 1,
+                        code: vec![0x04, 0xae, 0x05, 0xae],
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                },
+                MemberInfo {
+                    access_flags: 0x0001,
+                    name: "hitEffect".into(),
+                    descriptor: "(LEntity;F)F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 2,
+                        max_locals: 3,
+                        code: vec![0x24, 0xae, 0x25, 0xae],
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                },
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert_eq!(compiled_scalar_return(&class, "getKnockbackResistance"), None);
+        assert_eq!(compiled_hit_effect_transform(&class), None);
     }
 
     #[test]
