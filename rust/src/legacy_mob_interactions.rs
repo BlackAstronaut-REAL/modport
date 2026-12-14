@@ -2654,7 +2654,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                         callback_class.methods.iter().any(|method| method.name == name
                             && method.code.as_ref().is_some_and(|code| !code.code.is_empty()))
                             && !compiled_method_calls(callback_class, name, "setHitMissed")
-                            && !compiled_method_calls(callback_class, name, "markHitMissed")
+                            && !compiled_method_calls(callback_class, name, "markMissed")
                     })
                 })
             });
