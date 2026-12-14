@@ -3126,6 +3126,9 @@ mod tests {
                 Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/BlockPos;)Z".into())), // 35
                 Some(ConstantPoolEntry::NameAndType { name_index: 34, descriptor_index: 35 }), // 36
                 Some(ConstantPoolEntry::Methodref { class_index: 14, name_and_type_index: 36 }), // 37
+                Some(ConstantPoolEntry::Utf8("deep_ore".into())), // 38
+                Some(ConstantPoolEntry::NameAndType { name_index: 38, descriptor_index: 16 }), // 39
+                Some(ConstantPoolEntry::Fieldref { class_index: 6, name_and_type_index: 39 }), // 40
             ],
             fields: Vec::new(),
             methods: vec![MemberInfo {
@@ -3167,31 +3170,18 @@ mod tests {
         assert_eq!(drops[0].drop_item_registry_name, "raw_dust");
         assert_eq!(drops[0].drop_count, 4);
         assert!(drops[0].removes_block);
-    }
 
-    #[test]
-    fn compiled_projectile_drop_recovery_rejects_ambiguous_block_targets() {
-        let temp = tempdir().unwrap();
-        let class = ClassFile {
-            minor_version: 0,
-            major_version: 52,
-            access_flags: 0,
-            this_class: 0,
-            super_class: 0,
-            interfaces: Vec::new(),
-            constant_pool: vec![None],
-            fields: Vec::new(),
-            methods: Vec::new(),
-            attributes: Vec::new(),
-            bootstrap_methods: Vec::new(),
-        };
-        let source_entity = entity(
-            "EntityImpactProjectile", "sample:impact_projectile", "EntityThrowable"
+        // Compiled handlers with multiple distinct block targets do not
+        // receive a guessed cross-product of every block and every drop.
+        let mut ambiguous = class.clone();
+        ambiguous.methods[0].code.as_mut().unwrap().code.splice(
+            23..23,
+            [0xb2, 0, 40],
         );
         assert!(discover_compiled_projectile_block_drops(
-            &source_entity, &class, &BTreeMap::new()
+            &source_entity, &ambiguous, &fields
         ).is_empty());
-        let _ = temp;
     }
+
 
 }
