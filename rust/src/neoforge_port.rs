@@ -1411,8 +1411,21 @@ pub fn port_to_neoforge(
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("com.modport.{}", target_mod_id));
-    let native_registry_fields =
+    let mut native_registry_fields =
         crate::recipe_bridge::source_field_registered_names(roots, &source_mod_id);
+    // Compiled-only inputs have no Java field declarations to feed the source
+    // registry map. Merge registered static fields from bytecode as well, while
+    // retaining BTreeSet ambiguity checks in every downstream resolver.
+    if let Ok(compiled_index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        for (owner_field, registry_name) in compiled_index.field_registry {
+            if let Some((_, field_name)) = owner_field.rsplit_once('#') {
+                native_registry_fields
+                    .entry(field_name.to_owned())
+                    .or_default()
+                    .insert(registry_name);
+            }
+        }
+    }
 
     // Resolve docs and source metadata before touching output. Invalid input
     // should not leave a half-created target project behind.
