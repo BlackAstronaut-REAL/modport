@@ -1604,6 +1604,9 @@ impl<'a> JavaCombatScalarExpressionParser<'a> {
 
 fn compiled_combat_numeric_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f32> {
     match instruction.opcode {
+        0x02..=0x08 => Some((instruction.opcode as i32 - 0x03) as f32),
+        0x09 => Some(0.0),
+        0x0a => Some(1.0),
         0x0b => Some(0.0),
         0x0c => Some(1.0),
         0x0d => Some(2.0),
