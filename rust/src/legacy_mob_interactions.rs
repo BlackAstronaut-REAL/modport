@@ -3827,6 +3827,70 @@ mod tests {
     }
 
     #[test]
+    fn recovers_source_hit_effect_and_knockback_arithmetic() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityReactiveArithmetic.java"), r#"
+            class EntityReactiveArithmetic implements IEntityReactive, IKnockbackImmunity {
+                float hitEffect(EntityLivingBase attacker, float incomingDamage) {
+                    return incomingDamage * (1.0F - 0.25F);
+                }
+                float getKnockbackResistance(CustomDamageResult result) {
+                    return (0.1F + 0.2F) * 1.0F;
+                }
+            }
+        "#).unwrap();
+
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity(
+                "EntityReactiveArithmetic",
+                "reactive_arithmetic",
+                "EntityLiving",
+            )],
+            &BTreeMap::new(),
+        );
+        let hooks = report.max_attack_entity_hooks.iter()
+            .find(|hooks| hooks.entity_class == "EntityReactiveArithmetic")
+            .expect("source arithmetic should produce combat hooks");
+        assert!((hooks.hit_effect_multiplier.unwrap() - 0.75).abs() < 0.0001);
+        assert!((hooks.knockback_resistance.unwrap() - 0.3).abs() < 0.0001);
+    }
+
+    #[test]
+    fn rejects_nonlinear_source_hit_effect_expressions() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityReactiveNonlinear.java"), r#"
+            class EntityReactiveNonlinear implements IEntityReactive {
+                float hitEffect(EntityLivingBase attacker, float incomingDamage) {
+                    return 1.0F / incomingDamage;
+                }
+            }
+        "#).unwrap();
+
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity(
+                "EntityReactiveNonlinear",
+                "reactive_nonlinear",
+                "EntityLiving",
+            )],
+            &BTreeMap::new(),
+        );
+        assert!(report.max_attack_entity_hooks.iter().all(|hooks| {
+            hooks.entity_class != "EntityReactiveNonlinear"
+                || hooks.hit_effect_multiplier.is_none()
+        }));
+        assert!(report.warnings.iter().any(|warning| {
+            warning.contains("EntityReactiveNonlinear")
+                && warning.contains("hitEffect callback")
+        }));
+    }
+
+    #[test]
     fn recovers_reversed_compiled_entity_reactive_damage_multiplier() {
         use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
         let class = ClassFile {
