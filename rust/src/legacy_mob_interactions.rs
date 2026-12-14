@@ -1868,7 +1868,7 @@ fn discover_compiled_projectile_block_drops(
                     }
                     inside_item_stack = false;
                 }
-                if matches!(owner_name.as_str(), "World" | "WorldServer" | "ServerLevel")
+                if matches!(owner_name, "World" | "WorldServer" | "ServerLevel")
                     && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
                     spawns_entity = true;
                 }
@@ -1983,7 +1983,7 @@ fn discover_compiled_projectile_block_drops(
                 }
                 inside_item_stack = false;
             }
-            if matches!(owner_name.as_str(), "World" | "WorldServer" | "ServerLevel")
+            if matches!(owner_name, "World" | "WorldServer" | "ServerLevel")
                 && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
                 spawns_entity = true;
             }
