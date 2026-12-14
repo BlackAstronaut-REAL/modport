@@ -104,3 +104,8 @@ These behaviors have focused Rust scanner/generator regression tests. Generated 
 The generic 1.12.x block-use adapter now retains multiple independent item rewards and their stack sizes, emitting every reward before the original block replacement or removal. The `ISpecialHarvest` adapter preserves offhand-only tool checks, damages the matching equipment slot, recognizes constant and randomized inclusive harvest counts in both `base + nextInt(n)` and `nextInt(n) + base` forms, and retains weighted replacement chances from `nextInt(n) == 0`, `nextInt(n) < k`, and floating-point random checks. Harvest blocks with a custom quantity method whose return expression is not understood remain partial rather than defaulting to a guessed stack size. Hotbar-reactive minion targeting also recognizes fireball shooter-owner paths alongside throwable and arrow owners.
 
 Focused scanner and generator regression tests cover the recovered patterns. Generated NeoForge compilation and in-game parity verification are still required.
+
+
+## Compiled scalar combat-expression follow-up
+
+Compiled combat recovery now evaluates constant-only arithmetic used by `IEntityReactive.hitEffect` and `IKnockbackImmunity.getKnockbackResistance`. The evaluator covers integer, float, and double add/subtract/multiply/divide/remainder, unary negation, and primitive numeric conversions. Damage multipliers can be recovered when the constant expression appears before or after the incoming-damage load; damage divided by a computed constant is supported, while the nonlinear reciprocal form (constant divided by damage) remains unsupported. Focused fixtures cover both operand orders, computed divisors, negative scalar returns, and the arithmetic opcodes.
