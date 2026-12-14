@@ -18,7 +18,7 @@ use crate::compiled_registry::CompiledRegistryIndex;
 use crate::native_gui::{has_selection_sequence_buttons, NativeGuiPlan};
 use crate::recipe_bridge::{java_recipe_item_ref, source_field_registered_names};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeMachineIngredient {
     pub item: Option<String>,
     pub count: u32,
