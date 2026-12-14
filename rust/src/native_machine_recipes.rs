@@ -300,7 +300,9 @@ fn parse_recipe_declarations(
         cursor = end.max(open + 1);
         let args = split_top_level(&raw_args, ',');
         if args.len() < 2 { continue; }
-        let Some(result_item) = resolve_item_expression(&args[0], fields, exact, source_modid, target_modid) else { continue };
+        let result_stack = parse_stack_expression(&args[0], &aliases, fields, exact, source_modid, target_modid);
+        let Some(result_item) = result_stack.item.clone() else { continue };
+        let result_count = result_stack.count.max(1);
         let Some(raw_inputs) = parse_recipe_array(&args[1]) else { continue };
         let ingredients: Vec<NativeMachineIngredient> = raw_inputs.iter()
             .map(|raw| parse_stack_expression(raw, &aliases, fields, exact, source_modid, target_modid))
@@ -322,7 +324,7 @@ fn parse_recipe_declarations(
             recipe_id,
             ingredients,
             result_item,
-            result_count: 1,
+            result_count,
             matching_mode: mode,
             catalyst_item: None,
             fuel_item: None,
@@ -542,7 +544,7 @@ fn compiled_recipe_entries(
     class: &ClassFile,
     index: &CompiledRegistryIndex,
     target_modid: &str,
-) -> Vec<(String, Vec<NativeMachineIngredient>)> {
+) -> Vec<(String, u32, Vec<NativeMachineIngredient>)> {
     let mut recovered = Vec::new();
     for method in &class.methods {
         let Some(code) = &method.code else { continue };
@@ -635,6 +637,9 @@ fn compiled_recipe_entries(
             if !constructor_found { continue; }
             let Some(result_position) = fields.iter().position(Option::is_some) else { continue };
             let result_item = fields.remove(result_position).unwrap();
+            let result_count = stack_counts.get_mut(&result_item)
+                .and_then(|counts| (!counts.is_empty()).then(|| counts.remove(0)))
+                .unwrap_or(1);
             let ingredients: Vec<NativeMachineIngredient> = fields.into_iter()
                 .map(|item| match item {
                     Some(item) => {
@@ -649,7 +654,7 @@ fn compiled_recipe_entries(
             if ingredients.is_empty() || ingredients.iter().all(|ingredient| ingredient.item.is_none()) {
                 continue;
             }
-            recovered.push((result_item, ingredients));
+            recovered.push((result_item, result_count, ingredients));
         }
     }
     recovered
@@ -911,7 +916,7 @@ pub fn discover_compiled_native_machine_recipes(
             .map(|info| info.path.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
         let mut recipe_ids = BTreeSet::new();
-        for (result_item, ingredients) in entries {
+        for (result_item, result_count, ingredients) in entries {
             let result_leaf = result_item.split(':').last().unwrap_or("result");
             let base_id = snake_id(&format!("{}_{}", snake_id(machine_base), result_leaf));
             let mut recipe_id = base_id.clone();
@@ -929,7 +934,7 @@ pub fn discover_compiled_native_machine_recipes(
                     recipe_id,
                     ingredients,
                     result_item,
-                    result_count: 1,
+                    result_count,
                     matching_mode: mode.clone(),
                     catalyst_item: None,
                     fuel_item: None,
@@ -1032,7 +1037,7 @@ pub fn discover_compiled_native_machine_recipes(
                     recipe_id: recipe_id.clone(),
                     ingredients: ingredients.clone(),
                     result_item: result_item.clone(),
-                    result_count: 1,
+                    result_count,
                     matching_mode: linked_mode,
                     catalyst_item,
                     fuel_item,
