@@ -322,6 +322,68 @@ fn registry_id(fields: &RegistryFields, field: &str) -> Option<String> {
     (values.len() == 1).then(|| values.iter().next().cloned()).flatten()
 }
 
+fn source_class_implements_interface(
+    class_name: &str,
+    interface_name: &str,
+    classes: &BTreeMap<String, JavaClassSource>,
+    parents: &BTreeMap<String, String>,
+) -> bool {
+    let declaration_for = |name: &str| {
+        Regex::new(&format!(
+            r"(?is)\\b(?:class|interface|enum|record)\\s+{}\\b([^{{}}]*)\\{{",
+            regex::escape(name)
+        )).expect("source class declaration regex")
+    };
+    let interface_relation = Regex::new(&format!(
+        r"(?is)\\b(?:implements|extends)\\b[^{{}}]*\\b{}\\b",
+        regex::escape(interface_name)
+    )).expect("source interface relation regex");
+    let mut cursor = simple_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(cursor.clone()) {
+            return false;
+        }
+        let Some(class) = classes.get(&cursor) else {
+            return false;
+        };
+        if declaration_for(&cursor).captures(&class.source)
+            .and_then(|capture| capture.get(1))
+            .is_some_and(|header| interface_relation.is_match(header.as_str()))
+        {
+            return true;
+        }
+        let Some(parent) = parents.get(&cursor) else {
+            return false;
+        };
+        cursor = parent.clone();
+    }
+    false
+}
+
+fn source_class_with_method<'a>(
+    class_name: &str,
+    method_names: &[&str],
+    classes: &'a BTreeMap<String, JavaClassSource>,
+    parents: &BTreeMap<String, String>,
+) -> Option<&'a JavaClassSource> {
+    let mut cursor = simple_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(cursor.clone()) {
+            return None;
+        }
+        let class = classes.get(&cursor)?;
+        if method_names.iter().any(|name| {
+            first_method_body(&class.source, &[*name]).is_some()
+        }) {
+            return Some(class);
+        }
+        cursor = parents.get(&cursor)?.clone();
+    }
+    None
+}
+
 fn class_is_a(class_name: &str, ancestor: &str, parents: &BTreeMap<String, String>) -> bool {
     let mut cursor = class_name;
     let mut visited = BTreeSet::new();
@@ -2451,10 +2513,21 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             || entity.superclass == "EntityImmaterial"
             || entity.superclass.ends_with("/EntityImmaterial");
         let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
+        let source_conditional_class = source_class_with_method(
+            &entity.class_name, &["canBeDamaged"], &classes, &parents
+        );
+        let source_reactive_class = source_class_with_method(
+            &entity.class_name, &["hitEffect"], &classes, &parents
+        );
+        let source_knockback_class = source_class_with_method(
+            &entity.class_name, &["getKnockbackResistance"], &classes, &parents
+        );
         let compiled_class = compiled.get(simple_class_name(&entity.class_name));
-        let conditional_implements = source.is_some_and(|source| conditional_damage_interface.is_match(source))
-            || compiled_implements_interface(&entity.class_name, "IConditionalDamage", &compiled);
-        let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
+        let conditional_implements = source_class_implements_interface(
+            &entity.class_name, "IConditionalDamage", &classes, &parents
+        ) || compiled_implements_interface(&entity.class_name, "IConditionalDamage", &compiled);
+        let conditional_body = source_conditional_class
+            .and_then(|class| first_method_body(&class.source, &["canBeDamaged"]));
         let source_owner_only = conditional_body.as_ref().and_then(|body| {
             owner_conditional.captures(body)
                 .or_else(|| owner_conditional_reversed.captures(body))
@@ -2483,12 +2556,13 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             ));
         }
 
-        let entity_reactive_implements = source.is_some_and(|source| entity_reactive_interface.is_match(source))
-            || compiled_implements_interface(&entity.class_name, "IEntityReactive", &compiled);
+        let entity_reactive_implements = source_class_implements_interface(
+            &entity.class_name, "IEntityReactive", &classes, &parents
+        ) || compiled_implements_interface(&entity.class_name, "IEntityReactive", &compiled);
         let mut hit_effect_multiplier = None;
         let mut hit_effect_additive = None;
         if entity_reactive_implements {
-            if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
+            if let Some(source) = source_reactive_class.map(|class| class.source.as_str()) {
                 if let Some(body) = first_method_body(source, &["hitEffect"]) {
                     if let Some(parameter) = hit_effect_parameter.captures(source)
                         .and_then(|capture| capture.get(1))
@@ -2526,11 +2600,12 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             }
         }
 
-        let knockback_implements = source.is_some_and(|source| knockback_interface.is_match(source))
-            || compiled_implements_interface(&entity.class_name, "IKnockbackImmunity", &compiled);
+        let knockback_implements = source_class_implements_interface(
+            &entity.class_name, "IKnockbackImmunity", &classes, &parents
+        ) || compiled_implements_interface(&entity.class_name, "IKnockbackImmunity", &compiled);
         let mut knockback_resistance = None;
         if knockback_implements {
-            if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
+            if let Some(source) = source_knockback_class.map(|class| class.source.as_str()) {
                 if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
                     knockback_resistance = crate::java_scalar::parse_java_constant_return(&body)
                         .filter(|value| value.is_finite());
@@ -2551,17 +2626,21 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             }
         }
 
-        let owner_reactive_implements = source.is_some_and(|source| owner_reactive_interface.is_match(source))
-            || compiled_implements_interface(&entity.class_name, "IOwnerReactive", &compiled);
+        let owner_reactive_implements = source_class_implements_interface(
+            &entity.class_name, "IOwnerReactive", &classes, &parents
+        ) || compiled_implements_interface(&entity.class_name, "IOwnerReactive", &compiled);
         if owner_reactive_implements {
-            let source_callbacks = source.map(|source| {
+            let source_owner_class = source_class_with_method(
+                &entity.class_name, &["maxHealthDamageEffect", "trueDamageEffect"], &classes, &parents
+            );
+            let source_callbacks = source_owner_class.is_some_and(|class| {
                 ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
-                    first_method_body(source, &[name]).is_some_and(|body| {
+                    first_method_body(&class.source, &[name]).is_some_and(|body| {
                         !body.trim().is_empty()
                             && !(body.contains("setHitMissed") || body.contains("markMissed"))
                     })
                 })
-            }).unwrap_or(false);
+            });
             let compiled_callbacks = compiled_class.is_some_and(|class| {
                 ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
                     class.methods.iter().any(|method| method.name == name
