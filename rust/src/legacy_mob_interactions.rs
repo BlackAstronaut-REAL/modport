@@ -1577,8 +1577,10 @@ fn compiled_constant_expression(
                     0x60..=0x63 => left + right,
                     0x64..=0x67 => left - right,
                     0x68..=0x6b => left * right,
-                    0x6c..=0x6f if right.abs() > f64::EPSILON => left / right,
-                    0x70..=0x73 if right.abs() > f64::EPSILON => left % right,
+                    0x6c..=0x6d if right.abs() > f64::EPSILON => (left / right).trunc(),
+                    0x6e..=0x6f if right.abs() > f64::EPSILON => left / right,
+                    0x70..=0x71 if right.abs() > f64::EPSILON => left.trunc() % right.trunc(),
+                    0x72..=0x73 if right.abs() > f64::EPSILON => left % right,
                     _ => return None,
                 };
                 if !value.is_finite() { return None; }
