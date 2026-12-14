@@ -117,3 +117,5 @@ The generic source scanner now also evaluates constant-only arithmetic and affin
 
 
 Compiled `canBeDamaged`, `hitEffect`, `getKnockbackResistance`, and `IOwnerReactive` callbacks now resolve through superclass chains. Compiled owner-callback support checks are scoped to each callback method, so a miss-handling invocation in an unrelated helper cannot suppress an unsupported-callback warning.
+
+Owner-linked minion callbacks and summon replacement no longer depend on the player being within 128 blocks of a minion. Damage interception and duplicate/despawn checks search all entities currently loaded in the player's `ServerLevel`; per-player-tick follow/position updates retain their bounded local query to avoid turning every tick into a full-world scan. Unloaded entities are not included by this lookup, so this remains loaded-world parity rather than a persisted global minion index.
