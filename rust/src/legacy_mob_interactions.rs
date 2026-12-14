@@ -1540,6 +1540,13 @@ fn compiled_combat_numeric_constant(class: &ClassFile, instruction: &crate::byte
             ConstantValue::Integer(value) => Some(value as f32),
             _ => None,
         },
+        0x14 if instruction.operands.len() >= 2 => match class.constant(
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+        )? {
+            ConstantValue::Double(value) => Some(value as f32),
+            ConstantValue::Long(value) => Some(value as f32),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -3947,6 +3954,62 @@ mod tests {
                 "expected {expected}, got {recovered}"
             );
         }
+    }
+
+    #[test]
+    fn compiled_scalar_reactions_decode_ldc2_w_long_and_double_constants() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        fn class_with_scalar(code: Vec<u8>) -> ClassFile {
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: vec![
+                    None,
+                    Some(ConstantPoolEntry::Utf8("test/Reaction".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 1 }),
+                    Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 3 }),
+                    Some(ConstantPoolEntry::Double(0.75)),
+                    None,
+                    Some(ConstantPoolEntry::Long(12)),
+                    None,
+                ],
+                fields: Vec::new(),
+                methods: vec![MemberInfo {
+                    access_flags: 0x0001,
+                    name: "getKnockbackResistance".into(),
+                    descriptor: "()F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 2,
+                        max_locals: 1,
+                        code,
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }],
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        let double_value = class_with_scalar(vec![0x14, 0x00, 0x05, 0x90, 0xae]);
+        assert!(
+            (compiled_scalar_return(&double_value, "getKnockbackResistance").unwrap() - 0.75).abs()
+                < 0.0001
+        );
+
+        let long_value = class_with_scalar(vec![0x14, 0x00, 0x07, 0x89, 0xae]);
+        assert!(
+            (compiled_scalar_return(&long_value, "getKnockbackResistance").unwrap() - 12.0).abs()
+                < 0.0001
+        );
     }
 
     #[test]
