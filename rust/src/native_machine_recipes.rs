@@ -524,6 +524,7 @@ fn compiled_recipe_item_field(
 /// The latter stores the stack amount before the metadata argument. Dynamic expressions
 /// are intentionally left unknown instead of being mistaken for a literal count.
 fn compiled_recipe_stack_count(
+    class: &ClassFile,
     instructions: &[crate::bytecode::Instruction],
     constructor_index: usize,
     descriptor: &str,
@@ -535,9 +536,21 @@ fn compiled_recipe_stack_count(
     } else {
         return None;
     };
-    compiled_recipe_integer_constant(instructions.get(amount_index)?)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| (1..=127).contains(value))
+    let instruction = instructions.get(amount_index)?;
+    let value = compiled_recipe_integer_constant(instruction).or_else(|| {
+        let index = match instruction.opcode {
+            0x12 => *instruction.operands.first()? as u16,
+            0x13 if instruction.operands.len() >= 2 => {
+                u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+            }
+            _ => return None,
+        };
+        match class.constant(index)? {
+            crate::bytecode::ConstantValue::Integer(value) => Some(value),
+            _ => None,
+        }
+    })?;
+    u32::try_from(value).ok().filter(|value| (1..=127).contains(value))
 }
 
 fn compiled_recipe_entries(
@@ -625,7 +638,7 @@ fn compiled_recipe_entries(
                     if let Some((owner, name, descriptor)) = class.member_reference(constant_index) {
                         if compiled_simple_name(&owner) == "ItemStack" && name == "<init>" && inside_item_stack {
                             if let Some(field_index) = pending_stack_field.take() {
-                                if let Some(count) = compiled_recipe_stack_count(&instructions, candidate_index, &descriptor) {
+                                if let Some(count) = compiled_recipe_stack_count(class, &instructions, candidate_index, &descriptor) {
                                     if let Some(recovered_count) = field_counts.get_mut(field_index) {
                                         *recovered_count = count;
                                     }
@@ -2145,15 +2158,32 @@ mod tests {
         assert!(java.contains("stack.getCount() < required"));
         assert!(java.contains("inventory.setChanged()"));
     }
+    fn empty_test_class(constant_pool: Vec<Option<crate::bytecode::ConstantPoolEntry>>) -> ClassFile {
+        ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        }
+    }
+
     #[test]
     fn compiled_machine_stack_counts_support_both_legacy_constructor_shapes() {
         use crate::bytecode::Instruction;
+        let class = empty_test_class(vec![None]);
         let one_arg_count = vec![
             Instruction { offset: 0, opcode: 0x06, mnemonic: "iconst_3", operands: Vec::new() }, // ICONST_3
             Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] }, // invokespecial
         ];
         assert_eq!(
-            compiled_recipe_stack_count(&one_arg_count, 1, "(Lnet/minecraft/item/Item;I)V"),
+            compiled_recipe_stack_count(&class, &one_arg_count, 1, "(Lnet/minecraft/item/Item;I)V"),
             Some(3)
         );
 
@@ -2163,11 +2193,11 @@ mod tests {
             Instruction { offset: 3, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 2] },
         ];
         assert_eq!(
-            compiled_recipe_stack_count(&count_and_metadata, 2, "(Lnet/minecraft/item/Item;II)V"),
+            compiled_recipe_stack_count(&class, &count_and_metadata, 2, "(Lnet/minecraft/item/Item;II)V"),
             Some(7)
         );
         assert_eq!(
-            compiled_recipe_stack_count(&count_and_metadata, 2, "(Lnet/minecraft/item/Item;)V"),
+            compiled_recipe_stack_count(&class, &count_and_metadata, 2, "(Lnet/minecraft/item/Item;)V"),
             None
         );
     }
@@ -2175,12 +2205,13 @@ mod tests {
     #[test]
     fn compiled_machine_stack_count_rejects_dynamic_or_invalid_amounts() {
         use crate::bytecode::Instruction;
+        let class = empty_test_class(vec![None]);
         let dynamic_amount = vec![
             Instruction { offset: 0, opcode: 0x2a, mnemonic: "aload_0", operands: Vec::new() }, // ALOAD_0
             Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] },
         ];
         assert_eq!(
-            compiled_recipe_stack_count(&dynamic_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
+            compiled_recipe_stack_count(&class, &dynamic_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
             None
         );
 
@@ -2189,7 +2220,7 @@ mod tests {
             Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] },
         ];
         assert_eq!(
-            compiled_recipe_stack_count(&zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
+            compiled_recipe_stack_count(&class, &zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
             None
         );
     }
@@ -2296,6 +2327,23 @@ mod tests {
         assert_eq!(entries[0].2.len(), 2);
         assert_eq!(entries[0].2[0], NativeMachineIngredient { item: Some("converted:iron_ingot".into()), count: 2 });
         assert_eq!(entries[0].2[1], NativeMachineIngredient { item: Some("converted:iron_ingot".into()), count: 3 });
+    }
+
+    #[test]
+    fn compiled_machine_stack_count_reads_ldc_integer_constants() {
+        use crate::bytecode::{ConstantPoolEntry, Instruction};
+        let class = empty_test_class(vec![
+            None,
+            Some(ConstantPoolEntry::Integer(12)),
+        ]);
+        let instructions = vec![
+            Instruction { offset: 0, opcode: 0x12, mnemonic: "ldc", operands: vec![1] },
+            Instruction { offset: 2, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] },
+        ];
+        assert_eq!(
+            compiled_recipe_stack_count(&class, &instructions, 1, "(Lnet/minecraft/item/Item;I)V"),
+            Some(12)
+        );
     }
 
 }
