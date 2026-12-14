@@ -1821,6 +1821,13 @@ fn discover_compiled_projectile_block_drops(
         else { continue; };
 
         let region = &instructions[region_start..region_end];
+        // Keep this fallback limited to a straight-line reward body. Any nested
+        // conditional or switch needs its own branch-to-target association.
+        if region.iter().any(|candidate| {
+            matches!(candidate.opcode, 0x99..=0xa6 | 0xaa | 0xab | 0xc6 | 0xc7)
+        }) {
+            continue;
+        }
         let mut inside_item_stack = false;
         let mut pending_drop_item = None::<String>;
         let mut has_entity_item = false;
