@@ -1768,6 +1768,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     let owner_conditional = Regex::new(
         r"(?is)^\s*return\s+[A-Za-z_$][A-Za-z0-9_$]*\s*([!=]=)\s*(?:this\s*\.\s*)?owner\s*;\s*$"
     ).unwrap();
+    let owner_conditional_reversed = Regex::new(
+        r"(?is)^\s*return\s*(?:this\s*\.\s*)?owner\s*([!=]=)\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;\s*$"
+    ).unwrap();
     let literal = r"(-?(?:\d+(?:\.\d*)?|\.\d+)[fFdD]?)";
     let hit_effect_parameter = Regex::new(
         r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -1783,9 +1786,11 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             || compiled_implements_interface(&entity.class_name, "IConditionalDamage", &compiled);
         let conditional_body = source.and_then(|source| first_method_body(source, &["canBeDamaged"]));
         let source_owner_only = conditional_body.as_ref().and_then(|body| {
-            owner_conditional.captures(body).and_then(|capture| {
-                capture.get(1).map(|operator| operator.as_str() == "==")
-            })
+            owner_conditional.captures(body)
+                .or_else(|| owner_conditional_reversed.captures(body))
+                .and_then(|capture| {
+                    capture.get(1).map(|operator| operator.as_str() == "==")
+                })
         });
         let compiled_owner_only = compiled_class.and_then(compiled_owner_predicate);
         let conditional_damage_owner_only = source_owner_only.or(compiled_owner_only);
@@ -2883,4 +2888,29 @@ mod tests {
             Some((0.35, 0.07))
         );
     }
+    #[test]
+    fn recognizes_reversed_owner_conditional_damage_predicate() {
+        let temp = tempdir().unwrap();
+        let source = r#"
+            class EntityOwnedGuardian implements IConditionalDamage {
+                boolean canBeDamaged(Entity attacker) {
+                    return this.owner == attacker;
+                }
+            }
+        "#;
+        fs::write(temp.path().join("EntityOwnedGuardian.java"), source).unwrap();
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity("EntityOwnedGuardian", "owned_guardian", "EntityLiving")],
+            &BTreeMap::new(),
+        );
+        let hooks = report.max_attack_entity_hooks.iter()
+            .find(|hooks| hooks.entity_class == "EntityOwnedGuardian")
+            .expect("owner predicate should be preserved");
+        assert_eq!(hooks.conditional_damage_owner_only, Some(true));
+        assert!(report.conditional_damage_immune_entity_classes.is_empty());
+    }
+
 }
