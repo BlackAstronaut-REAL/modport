@@ -2637,16 +2637,14 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             &entity.class_name, "IOwnerReactive", &classes, &parents
         ) || compiled_implements_interface(&entity.class_name, "IOwnerReactive", &compiled);
         if owner_reactive_implements {
-            let source_owner_class = source_class_with_method(
-                &entity.class_name, &["maxHealthDamageEffect", "trueDamageEffect"], &classes, &parents
-            );
-            let source_callbacks = source_owner_class.is_some_and(|class| {
-                ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
-                    first_method_body(&class.source, &[name]).is_some_and(|body| {
+            let source_callbacks = ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
+                source_class_with_method(
+                    &entity.class_name, &[name], &classes, &parents
+                ).and_then(|class| first_method_body(&class.source, &[name]))
+                    .is_some_and(|body| {
                         !body.trim().is_empty()
                             && !(body.contains("setHitMissed") || body.contains("markMissed"))
                     })
-                })
             });
             let compiled_callbacks = compiled_class.is_some_and(|class| {
                 ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
