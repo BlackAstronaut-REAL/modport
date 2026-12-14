@@ -3995,7 +3995,7 @@ mod tests {
 
         // Dividing damage by a computed constant is a valid scalar multiplier.
         let divided = reaction_class(vec![0x24, 0x0d, 0x0c, 0x62, 0x6e, 0xae]);
-        assert!((compiled_hit_effect_multiplier(&divided).unwrap() - 0.2).abs() < 0.0001);
+        assert!((compiled_hit_effect_multiplier(&divided).unwrap() - (1.0 / 3.0)).abs() < 0.0001);
 
         // A constant divided by damage is nonlinear and must not be inferred as
         // a scalar multiplier.
