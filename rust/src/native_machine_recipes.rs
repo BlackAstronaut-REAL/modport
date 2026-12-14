@@ -624,10 +624,11 @@ fn compiled_recipe_entries(
                             && (descriptor.contains("/item/Item") || descriptor.ends_with("/Item;"))
                         {
                             let item = compiled_armor_set_piece_item(&set_field, &field, target_modid);
+                            let field_is_present = item.is_some();
                             let field_index = fields.len();
-                            fields.push(Some(item));
-                            field_counts.push(1);
-                            if inside_item_stack {
+                            fields.push(item);
+                            field_counts.push(if field_is_present { 1 } else { 0 });
+                            if inside_item_stack && field_is_present {
                                 pending_stack_field = Some(field_index);
                             }
                         }
