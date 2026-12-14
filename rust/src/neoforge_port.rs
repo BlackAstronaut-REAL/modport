@@ -10459,7 +10459,7 @@ fn generate_entity_java_with_mutation(
         }
         if let Some(additive) = hooks.hit_effect_additive {
             code.push_str(&format!(
-                "        this.getPersistentData().putFloat(\"modport_legacy_hit_effect_additive\", {:.6}F);\\n",
+                "        this.getPersistentData().putFloat(\"modport_legacy_hit_effect_additive\", {:.6}F);\n",
                 additive
             ));
         }
