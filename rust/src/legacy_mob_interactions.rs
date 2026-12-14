@@ -790,6 +790,24 @@ fn compiled_class_is_a(
     false
 }
 
+fn compiled_method_calls(class: &ClassFile, method_name: &str, wanted: &str) -> bool {
+    class.methods.iter()
+        .filter(|method| method.name == method_name)
+        .filter_map(|method| method.code.as_ref())
+        .filter_map(|code| decode_instructions(&code.code).ok())
+        .flatten()
+        .any(|instruction| {
+            matches!(instruction.opcode, 0xb6..=0xb9)
+                && u16::from_be_bytes([
+                    *instruction.operands.first().unwrap_or(&0),
+                    *instruction.operands.get(1).unwrap_or(&0)
+                ])
+                .checked_sub(0)
+                .and_then(|index| class.member_reference(index))
+                .is_some_and(|(_, name, _)| name == wanted)
+        })
+}
+
 fn compiled_class_calls(class: &ClassFile, wanted: &str) -> bool {
     class.methods.iter().filter_map(|method| method.code.as_ref())
         .filter_map(|code| decode_instructions(&code.code).ok())
@@ -2522,7 +2540,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                     capture.get(1).map(|operator| operator.as_str() == "==")
                 })
         });
-        let compiled_owner_only = compiled_class.and_then(compiled_owner_predicate);
+        let compiled_owner_only = compiled_class
+            .and_then(|class| compiled_class_with_method(class, "canBeDamaged", &compiled))
+            .and_then(compiled_owner_predicate);
         let conditional_damage_owner_only = source_owner_only.or(compiled_owner_only);
         let conditionally_immune = conditional_implements && (
             conditional_body.as_ref().is_some_and(|body| unconditional_deny.is_match(body))
@@ -2630,10 +2650,12 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             });
             let compiled_callbacks = compiled_class.is_some_and(|class| {
                 ["maxHealthDamageEffect", "trueDamageEffect"].into_iter().any(|name| {
-                    class.methods.iter().any(|method| method.name == name
-                        && method.code.as_ref().is_some_and(|code| !code.code.is_empty()))
-                        && !compiled_class_calls(class, "setHitMissed")
-                        && !compiled_class_calls(class, "markMissed")
+                    compiled_class_with_method(class, name, &compiled).is_some_and(|callback_class| {
+                        callback_class.methods.iter().any(|method| method.name == name
+                            && method.code.as_ref().is_some_and(|code| !code.code.is_empty()))
+                            && !compiled_method_calls(callback_class, name, "setHitMissed")
+                            && !compiled_method_calls(callback_class, name, "markHitMissed")
+                    })
                 })
             });
             if source_callbacks || compiled_callbacks {
