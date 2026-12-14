@@ -432,6 +432,8 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 2. **Entity and mob recovery**
    - [ ] Discover entity registrations and map each entity to its renderer, model, textures, and animation clips.
    - [ ] Recover attributes, dimensions, spawn eggs, biome/dimension spawn rules, drops, and ordinary AI goals.
+   - [x] Compiled entity inheritance now walks beyond the immediate superclass when classifying aquatic mobs, so inherited water-mob flags reach native entity metadata; a focused fixture test covers multi-level inheritance.
+   - [ ] Verify aquatic breathing/navigation and flying movement in a generated NeoForge world; metadata classification alone does not certify movement AI parity.
    - [ ] Identify custom movement, flight/swimming, targeting, attacks, minions, boss phases, and death behavior; implement generic adapters where practical.
    - [ ] Keep model/registration success separate from behavior parity in the report.
 
