@@ -2142,8 +2142,8 @@ mod tests {
     fn compiled_machine_stack_counts_support_both_legacy_constructor_shapes() {
         use crate::bytecode::Instruction;
         let one_arg_count = vec![
-            Instruction { offset: 0, opcode: 0x06, operands: Vec::new() }, // ICONST_3
-            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] }, // invokespecial
+            Instruction { offset: 0, opcode: 0x06, mnemonic: "iconst_3", operands: Vec::new() }, // ICONST_3
+            Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] }, // invokespecial
         ];
         assert_eq!(
             compiled_recipe_stack_count(&one_arg_count, 1, "(Lnet/minecraft/item/Item;I)V"),
@@ -2151,9 +2151,9 @@ mod tests {
         );
 
         let count_and_metadata = vec![
-            Instruction { offset: 0, opcode: 0x10, operands: vec![7] }, // BIPUSH 7 (amount)
-            Instruction { offset: 2, opcode: 0x04, operands: Vec::new() }, // ICONST_1 (metadata)
-            Instruction { offset: 3, opcode: 0xb7, operands: vec![0, 2] },
+            Instruction { offset: 0, opcode: 0x10, mnemonic: "bipush", operands: vec![7] }, // BIPUSH 7 (amount)
+            Instruction { offset: 2, opcode: 0x04, mnemonic: "iconst_1", operands: Vec::new() }, // ICONST_1 (metadata)
+            Instruction { offset: 3, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 2] },
         ];
         assert_eq!(
             compiled_recipe_stack_count(&count_and_metadata, 2, "(Lnet/minecraft/item/Item;II)V"),
@@ -2169,8 +2169,8 @@ mod tests {
     fn compiled_machine_stack_count_rejects_dynamic_or_invalid_amounts() {
         use crate::bytecode::Instruction;
         let dynamic_amount = vec![
-            Instruction { offset: 0, opcode: 0x2a, operands: Vec::new() }, // ALOAD_0
-            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] },
+            Instruction { offset: 0, opcode: 0x2a, mnemonic: "aload_0", operands: Vec::new() }, // ALOAD_0
+            Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] },
         ];
         assert_eq!(
             compiled_recipe_stack_count(&dynamic_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
@@ -2178,8 +2178,8 @@ mod tests {
         );
 
         let zero_amount = vec![
-            Instruction { offset: 0, opcode: 0x03, operands: Vec::new() }, // ICONST_0
-            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] },
+            Instruction { offset: 0, opcode: 0x03, mnemonic: "iconst_0", operands: Vec::new() }, // ICONST_0
+            Instruction { offset: 1, opcode: 0xb7, mnemonic: "invokespecial", operands: vec![0, 1] },
         ];
         assert_eq!(
             compiled_recipe_stack_count(&zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
