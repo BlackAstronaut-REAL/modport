@@ -16,12 +16,13 @@ This is the product and engineering roadmap. The lower-level module-by-module po
 3. **Integrated model and animation viewer.** Users can browse models recovered from a mod, inspect part hierarchies and textures, and preview their animations inside MojModelBridge. This is a read-only viewer first; it does not need to become a full Blockbench replacement.
 4. **Parity before replacement.** Rust becomes the main implementation only after the legacy regression corpus and real workspace builds meet the acceptance gates in section 7.
 5. **Preserve evidence.** Unsupported behavior, source/bytecode provenance, confidence, warnings, and original assets must remain inspectable. A successful export must not imply that unsupported behavior was faithfully ported.
+6. **Project-based mod creation.** Let users turn imported mods into editable projects, preserve reusable item/mob/block behaviors as structured capabilities, and create or extend content with the same engine and generators used by the porter.
 
 ### Product boundaries
 
 - Keep the **CLI**. It is useful for automation, CI, batch conversion, and debugging even after the desktop app ships.
 - Keep the **viewer** separate from the parser and exporters. It consumes the engine's model/animation representation; it must not grow a second model parser.
-- Treat the **Mod Editor** as a later, separate feature. First make generated workspace content inspectable and buildable; then add focused native element editing. Procedure-graph editing is a much larger follow-on.
+- Treat the **Mod Editor/Creator** as a major product track built on the same engine and generated-workspace contracts, not as a replacement for porting. The current direct folder-to-port workflow must remain intact. The new Mod-to-Project workflow is an additional path with its own project lifecycle, preview, capability archive, editing, and generation stages. Procedure-graph editing remains a later, separately scoped capability.
 - Preserve legacy compatibility evidence as committed Rust fixtures, expected-output snapshots, and documented source/target API mappings.
 
 ---
@@ -80,6 +81,18 @@ Keep the existing `mojmodelbridge` library and CLI as the core. Add the desktop 
 - Reuse the animation data already produced by the Rust animation pipeline. The viewer should sample/interpolate those clips at runtime; it should not re-parse Java or bytecode.
 - Keep Blockbench serialization as an export format, not the viewer's internal runtime format.
 - Keep GPU objects, window handles, and UI state out of serialized engine IR.
+
+### Project and capability contracts (planned)
+
+The creator must build on explicit, versioned data contracts instead of treating generated Java as the only editable representation.
+
+- **`ModProjectManifest`:** project identity, imported source references, target loader/version, workspace location, resource roots, imported registry inventory, user edits, generator/schema versions, and build state. Original input folders and archives remain read-only and are not silently moved or rewritten.
+- **`CapabilityDefinition`:** a reusable, parameterized description of behavior. It records its trigger (item use, mode toggle, block hit/use, entity hit, mob tick/attack/death, projectile impact, and so on), conditions, effects, tunable values, registry references, required runtime adapters, compatibility constraints, provenance, confidence, and validation fixtures.
+- **Capability archive:** versioned, searchable user-owned capability templates with project-local references. Save structured behavior descriptions and adapter requirements as the canonical form; generated Java/procedure output is derived from them. Do not make an unreviewed source-code snippet the portable capability format.
+- **`PreviewProvenance`:** stable links from each preview detail to the source evidence and generated implementation. Tooltip/lore lines must be individually addressable and map to their originating field, class/method or bytecode range, recovered behavior node, and generated code location where available. Support one-to-many mappings and mark inferred or incomplete links with confidence rather than pretending every line has an exact source line.
+- **Generator input IR:** item, block, equipment, entity, ability, recipe, and asset definitions must be serializable and independent of UI state. Generators consume this IR and emit code/resources through the existing target-workspace pipeline.
+
+A capability is not automatically portable just because it was recovered. Before reuse, resolve its registry dependencies, target-version compatibility, required runtime adapters, and any missing assets; show unsupported or degraded behavior clearly.
 
 ---
 
@@ -155,15 +168,71 @@ This phase is intentionally scoped as a renderer, not a new parser.
 - [ ] Allow opening the original source, generated Blockbench file, generated Java, and relevant MCreator element from the selected asset.
 - [ ] Keep inspection read-only initially; previewing must never modify source files or generated workspace elements.
 
-### Phase E — Native editing and advanced workflows
+### Phase E — Project foundation and provenance-aware inspection
 
-**Goal:** grow the desktop app beyond a front end without delaying the Rust engine replacement.
+**Goal:** establish the project lifecycle and source-to-preview evidence needed by the creator, without destabilizing the existing porter.
 
-- [ ] Add focused editing for imported element metadata and supported MCreator fields, with schema validation and undoable changes.
-- [ ] Add a source/target compatibility editor for mappings, overrides, and unsupported behavior decisions.
-- [ ] Add controlled model/animation adjustments only after the viewer's scene and animation contracts are stable; preserve a clear distinction between source-derived and user-authored changes.
-- [ ] Add procedure editing only as a separate milestone with its own graph model, validation, serialization, and parity strategy. Do not treat it as a small extension of the model viewer.
-- [ ] Add optional launch/test automation for generated Minecraft workspaces where a reliable test environment is available.
+- [ ] Introduce a versioned project manifest and explicit project open/save/reopen lifecycle. Keep original imported mod folders and archives intact.
+- [ ] Add a **Mod to Project** import path that collects the scan, registry/resource inventory, conversion outputs, warnings, and target settings into a persistent project.
+- [ ] Keep the current direct **folder to port** workflow and its output/build behavior unchanged. Project import must be an additional workflow, not a silent rewrite of the existing one.
+- [ ] Expand the mod preview into a read-only inspection surface for items, modes, blocks, interactions, mobs, abilities, models, animations, tooltip/lore, assets, and generated workspace elements.
+- [ ] Add `PreviewProvenance` links so each tooltip/lore line and previewed behavior can be traced to source evidence, recovered IR, and generated code when evidence exists.
+- [ ] Allow users to save a selected recovered behavior as a capability template, review/edit its parameters and metadata, and reuse it in another project after compatibility checks.
+- [ ] Preserve origin, confidence, source mod/version, required dependencies, runtime-adapter requirements, and known limitations when a capability is archived.
+- [ ] Add the two explicit project actions: **Port directly** follows the current direct-port path; **Add to project** generates/retains the imported workspace without running the build, then opens the advanced project editor.
+- [ ] Add project history, safe save/restore, and undoable edits. Keep imported/source-derived values distinguishable from user-authored overrides.
+
+### Phase F — Mod Editor and Creator
+
+**Goal:** turn an imported or empty project into a place where users can create, edit, preview, and generate complete mod content, not merely inspect or port it.
+
+#### F1. Creator workspace and edit model
+
+- [ ] Add an advanced mod preview/editor page that retains the existing registry browser and model viewer while exposing editable properties, behavior attachments, assets, and generation status.
+- [ ] Define a serializable element schema for new and imported items, blocks, tools, weapons, armor, mobs, projectiles, enchantments, and related resources. Keep UI forms as editors of this schema rather than direct Java text manipulation.
+- [ ] Support adding, duplicating, renaming, removing, and organizing elements with stable registry IDs, validation, undo/redo, and safe reference updates.
+- [ ] Allow an element to attach one or more archived capabilities (for example, an item mode toggle, right-click action, special block-hit drop, mob ability, projectile effect, or on-obtain enchantment) with editable parameters.
+- [ ] Provide a compatibility/dependency panel that reports missing registries, assets, adapters, target APIs, or incompatible capability versions before generation.
+
+#### F2. Generator coverage
+
+- [ ] Build reusable generators for ordinary items, food, tools, weapons, bows, armor, blocks/blockstates, entities/mobs, projectiles, enchantments, recipes, loot, tags, creative tabs, and supporting data/resources.
+- [ ] Separate content registration, properties/stats, behavior wiring, model/texture resources, and data generation so adding a new element does not require a bespoke end-to-end generator.
+- [ ] Add generation/update semantics that are deterministic and idempotent: regenerating a project must preserve user-authored configuration and must not duplicate registrations or overwrite unrelated workspace files.
+- [ ] Reuse the existing NeoForge 1.21.1 export/build path first; keep target-version-specific generation behind the established compatibility layer.
+
+#### F3. Texture, model, and in-hand preview workflow
+
+- [ ] Provide a texture authoring canvas with explicit 16×16, 32×32, and 64×64 starting sizes, plus import of existing PNG assets. Include core pixel-art operations, palette/color selection, transparency, undo/redo, and export to the project's resource path.
+- [ ] Connect texture selection to the item/block/armor/model definition and validate dimensions, transparency, missing references, and resource naming.
+- [ ] Once a texture/model exists, show it on a player preview with configurable first-/third-person hand placement and equipment slots. Make held-item transform/scale/rotation editable without changing the underlying model source.
+- [ ] Preview armor on the player model, including armor layer/slot assignment and relevant animation/pose behavior; preview blocks and entities in their matching scene types.
+- [ ] Support imported textures/models as well as newly authored assets. A texture prompt should offer create-at-16/32/64 or import, rather than silently inventing an asset.
+
+#### F4. Stats, enchantments, and behavior authoring
+
+- [ ] Expose relevant item stats and properties in structured editors: durability, mining tier/speed, attack damage/speed, draw/use behavior, armor values/toughness/knockback resistance, stack size, food values, effects, and other supported target properties.
+- [ ] Support enchantment configuration, including enchantments applied when an item is obtained/picked up, with level, eligibility, and compatibility settings validated against the target runtime.
+- [ ] Let users compose behavior from archived capabilities and built-in behavior primitives, with clear triggers, conditions, cooldowns, effects, damage, sounds, particles, and target rules.
+- [ ] Add visual editing for supported animation/model properties after the viewer's scene and animation contracts are stable; preserve source-derived clips separately from user edits.
+
+#### F5. Natural-language authoring (after structured editing exists)
+
+- [ ] Add a prompt box that translates user descriptions into a proposed set of structured element/property/capability changes. It must not write arbitrary code directly or silently apply ambiguous interpretations.
+- [ ] Show a reviewable change summary before applying anything, including inferred values, unresolved details, unsupported requests, required capabilities/adapters, and the exact project elements that will change.
+- [ ] Example target: for "a bow with diamond durability that gets enchanted with Power VII and Flame when picked up, deals 20 damage per arrow by default, and instantly fires", propose a bow element with the selected durability/tier interpretation, on-obtain enchantment rules, projectile damage, and instant-use behavior. Surface ambiguous meanings (such as what 'diamond durability' means for a bow) for confirmation in the edit summary instead of guessing.
+- [ ] After the element is defined, offer the texture path (create a 16×16, 32×32, or 64×64 texture, or import one), then show it in the player/held-item preview when the asset is ready.
+- [ ] Keep text authoring as an input method for the same structured editor and generators; every resulting value must remain manually inspectable and editable.
+
+#### F6. Validation and creator MVP
+
+- [ ] Validate element schemas, identifiers, references, capabilities, assets, and target compatibility before generation.
+- [ ] Generate the project workspace without requiring a build on every edit; let users explicitly build/test when ready, with actionable compiler and data-validation errors linked back to the editor element where possible.
+- [ ] Add preview/test fixtures for generated items, blocks, armor, and weapons, then verify representative content in a clean NeoForge world.
+- [ ] MVP vertical slice: import a mod to a project, inspect and archive one real reusable behavior, add a new item using that capability, create/import its texture, preview it in-hand, generate the workspace, and build it successfully.
+- [ ] Expand beyond the MVP to mobs, advanced projectiles, machine/GUI behaviors, complex animations, and compatibility/add-on workflows only after the vertical slice is reliable.
+
+**Scope rule:** the creator is a major product track and can proceed alongside port-parity work, but it must reuse the same parser, IR, capability adapters, generators, and workspace validation. Do not fork a second conversion engine or make the existing direct-port path depend on editor completion.
 
 ---
 
@@ -232,7 +301,9 @@ For the viewer, add CPU tests for mesh vertices/UVs, transform composition, and 
 | **R3 — Desktop alpha** | Standalone Rust shell with Porter, Projects, Build & Test, and Viewer | Common workflows run through the Rust library without Python |
 | **R4 — Desktop beta** | Mod browser, provenance inspector, robust background jobs, packaging | Clean-machine tests and whole-mod inspection pass |
 | **R5 — Rust becomes main** | Rust app/CLI are the maintained product | All gates in section 7 pass; legacy engine remains only as a reference/test oracle |
-| **R6 — Native editor** | Focused element/model editing, then procedure tooling | Separate editing milestones meet data-integrity and undo/redo requirements |
+| **R6 — Project editor foundation** | Mod-to-Project workflow, provenance-aware preview, and reusable capability archive | Existing direct port remains unchanged; a behavior can be inspected, archived, reopened, and compatibility-checked |
+| **R7 — Mod Creator MVP** | Create/edit core items, blocks, tools, weapons, and armor; author/import textures; preview and generate projects | The end-to-end creator MVP vertical slice generates and builds a clean NeoForge workspace |
+| **R8 — Advanced creator** | Mob/projectile systems, advanced animations, add-on/compat workflows, and natural-language authoring | Advanced generators and prompt-to-structured-edit flow pass validation and generated-world tests |
 
 These are capability gates, not calendar promises. Viewer work can proceed alongside parity work once the shared model/animation contracts are stable.
 
@@ -259,12 +330,16 @@ Do not switch the default product path simply because the Rust executable builds
 
 ## 8. Immediate next work
 
-1. Keep closing the current compiled-registration/JAR and Gradle integration gaps; ensure the latest Windows CI run is green on the final branch head.
-2. Add the renderer-neutral `ViewerScene` module and CPU tests for hierarchical transforms, cube-face UV generation, and animation sampling.
-3. Prototype one textured model viewport using the selected Rust GUI/GPU stack. Prove static rendering first, then animation playback.
-4. Create the desktop Cargo package around the existing CLI/library without moving conversion logic out of the core.
+The creator track should start with project/data foundations and one complete vertical slice, not by attempting every editor and generator at once. It can advance while port-parity work continues.
 
-The key constraint is simple: **one engine, multiple front ends.** The viewer and desktop app should expose the capabilities of the Rust core, not fork or duplicate them.
+1. Keep the current direct porter, regression suite, and green-build work stable. Project mode must not change the existing folder-to-port behavior.
+2. Define and implement the versioned project manifest and project open/save lifecycle; establish **Mod to Project** as a separate import route.
+3. Design `PreviewProvenance` and `CapabilityDefinition` together. First prove the full loop with one real recovered LIS behavior (for example, an item mode or block interaction): inspect it, map its preview details to evidence/code, archive it, reopen it, and attach it to a different project element.
+4. Add the mod-preview actions **Port directly** and **Add to project**. Verify that the first preserves the current behavior and the second generates/retains the workspace without building, then opens the editor.
+5. Build the first end-to-end creator slice around a simple item or weapon: structured properties, capability attachment, texture import/authoring, player/in-hand preview, generation, and a clean build.
+6. Expand generators and authoring controls by content family; add natural-language prompt interpretation only after the same operations are reliable through structured editing.
+
+The key constraint remains: **one engine, multiple workflows.** The porter, preview, capability archive, editor, and generators should expose and extend the Rust core rather than fork or duplicate it.
 
 ---
 
