@@ -2484,18 +2484,6 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             && left.removes_block == right.removes_block
     });
 
-    let conditional_damage_interface = Regex::new(
-        r"(?is)\bimplements\b[^;{]*\bIConditionalDamage\b"
-    ).unwrap();
-    let entity_reactive_interface = Regex::new(
-        r"(?is)\bimplements\b[^;{]*\bIEntityReactive\b"
-    ).unwrap();
-    let knockback_interface = Regex::new(
-        r"(?is)\bimplements\b[^;{]*\bIKnockbackImmunity\b"
-    ).unwrap();
-    let owner_reactive_interface = Regex::new(
-        r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
-    ).unwrap();
     let unconditional_deny = Regex::new(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
     let unconditional_allow = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
     let owner_conditional = Regex::new(
@@ -2512,7 +2500,6 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             || compiled_class_is_a(&entity.class_name, "EntityImmaterial", &compiled)
             || entity.superclass == "EntityImmaterial"
             || entity.superclass.ends_with("/EntityImmaterial");
-        let source = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str());
         let source_conditional_class = source_class_with_method(
             &entity.class_name, &["canBeDamaged"], &classes, &parents
         );
@@ -4121,6 +4108,38 @@ mod tests {
             .find(|hooks| hooks.entity_class == "EntityReactiveArmor")
             .expect("IEntityReactive should produce a scalar hit hook");
         assert!((hooks.hit_effect_multiplier.unwrap() - 0.65).abs() < 0.0001);
+    }
+
+    #[test]
+    fn source_scalar_callbacks_are_recovered_from_parent_classes() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("BaseReactive.java"), r#"
+            class BaseReactive implements IEntityReactive, IKnockbackImmunity {
+                float hitEffect(EntityLivingBase attacker, float incomingDamage) {
+                    return incomingDamage * 0.5F + 1.0F;
+                }
+                float getKnockbackResistance() {
+                    return (0.2F + 0.3F) * 1.0F;
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ChildReactive.java"), r#"
+            class ChildReactive extends BaseReactive {}
+        "#).unwrap();
+
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity("ChildReactive", "sample:child_reactive", "BaseReactive")],
+            &BTreeMap::new(),
+        );
+        let hooks = report.max_attack_entity_hooks.iter()
+            .find(|hooks| hooks.entity_class == "ChildReactive")
+            .expect("inherited source interfaces should produce combat hooks");
+        assert!((hooks.hit_effect_multiplier.unwrap() - 0.5).abs() < 0.0001);
+        assert!((hooks.hit_effect_additive.unwrap() - 1.0).abs() < 0.0001);
+        assert!((hooks.knockback_resistance.unwrap() - 0.5).abs() < 0.0001);
     }
 
     #[test]
