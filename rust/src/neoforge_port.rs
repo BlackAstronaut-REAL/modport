@@ -18241,6 +18241,7 @@ mod legacy_mob_attack_event_regression_tests {
         let hooks = crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks {
             entity_class: "EntityDeviantHusk".into(),
             hit_effect_multiplier: Some(0.65),
+            hit_effect_additive: Some(0.2),
             knockback_resistance: Some(0.4),
             conditional_damage_owner_only: None,
         };
@@ -18253,6 +18254,7 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
         assert!(java.contains("putBoolean(\"modport_legacy_conditional_damage_immune\", true)"));
         assert!(java.contains("putFloat(\"modport_legacy_hit_effect_multiplier\", 0.650000F)"));
+        assert!(java.contains("putFloat(\"modport_legacy_hit_effect_additive\", 0.200000F)"));
         assert!(java.contains("putFloat(\"modport_legacy_knockback_resistance\", 0.400000F)"));
     }
 
