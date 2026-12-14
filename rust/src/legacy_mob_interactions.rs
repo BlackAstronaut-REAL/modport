@@ -3473,6 +3473,38 @@ mod tests {
                 .copy_from_slice(&displacement.to_be_bytes());
         }
 
+        fn append_taken_guarded_block(
+            code: &mut Vec<u8>,
+            block_field: u16,
+            rewards: &[(u16, Vec<u8>)],
+        ) {
+            code.extend([0xb2, (block_field >> 8) as u8, block_field as u8, 0x01]);
+            let branch_offset = code.len();
+            code.extend([0xa5, 0, 0]); // IF_ACMPEQ -> matching reward body
+            let skip_offset = code.len();
+            code.extend([0xa7, 0, 0]); // non-match skips the body
+            let body_offset = code.len();
+            for (item_field, amount) in rewards {
+                append_spawned_stack(code, *item_field, amount);
+            }
+            code.extend([
+                0xb2, (block_field >> 8) as u8, block_field as u8,
+                0xb6, 0, 37, // setBlockToAir
+            ]);
+            let exit_offset = code.len();
+            code.extend([0xa7, 0, 0]); // matching body rejoins after the case
+            let end_offset = code.len();
+            let matching_displacement = (body_offset as i32 - branch_offset as i32) as i16;
+            code[branch_offset + 1..branch_offset + 3]
+                .copy_from_slice(&matching_displacement.to_be_bytes());
+            let skip_displacement = (end_offset as i32 - skip_offset as i32) as i16;
+            code[skip_offset + 1..skip_offset + 3]
+                .copy_from_slice(&skip_displacement.to_be_bytes());
+            let exit_displacement = (end_offset as i32 - exit_offset as i32) as i16;
+            code[exit_offset + 1..exit_offset + 3]
+                .copy_from_slice(&exit_displacement.to_be_bytes());
+        }
+
         let mut bytecode = Vec::new();
         append_guarded_block(&mut bytecode, 18, &[
             (22, vec![0x10, 4]), // ItemStack(dust, BIPUSH 4)
@@ -3480,6 +3512,9 @@ mod tests {
         ]);
         append_guarded_block(&mut bytecode, 40, &[
             (43, vec![0x05]),    // ItemStack(gem, ICONST_2)
+        ]);
+        append_taken_guarded_block(&mut bytecode, 18, &[
+            (43, vec![0x06]),    // ItemStack(gem, ICONST_3) through IF_ACMPEQ
         ]);
         bytecode.push(0xb1); // RETURN
         class.methods[0].code.as_mut().unwrap().code = bytecode;
@@ -3494,7 +3529,7 @@ mod tests {
             ("gem".to_owned(), BTreeSet::from(["raw_gem".to_owned()])),
         ]);
         let drops = discover_compiled_projectile_block_drops(&source_entity, &class, &fields);
-        assert_eq!(drops.len(), 3);
+        assert_eq!(drops.len(), 4);
 
         let ore_dust = drops.iter().find(|drop| {
             drop.required_block_registry_name == "sample:stone_ore"
@@ -3514,6 +3549,13 @@ mod tests {
                 && drop.drop_item_registry_name == "raw_gem"
         }).expect("deep-ore reward must remain attached to its own branch");
         assert_eq!(deep_ore_gem.drop_count, 2);
+
+        let ore_gem_three = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "sample:stone_ore"
+                && drop.drop_item_registry_name == "raw_gem"
+                && drop.drop_count == 3
+        }).expect("IF_ACMPEQ taken branch must be retained as its own guarded case");
+        assert!(ore_gem_three.removes_block);
         assert!(drops.iter().all(|drop| drop.removes_block));
     }
 
