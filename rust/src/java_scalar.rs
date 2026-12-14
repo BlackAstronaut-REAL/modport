@@ -123,12 +123,37 @@ impl<'a> Parser<'a> {
         self.skip_whitespace();
         match self.chars.get(self.position).copied()? {
             '(' => {
+                let open = self.position;
                 self.position += 1;
-                let value = self.parse_expression()?;
                 self.skip_whitespace();
-                if self.chars.get(self.position) != Some(&')') { return None; }
-                self.position += 1;
-                Some(value)
+                let type_start = self.position;
+                while self.chars.get(self.position).is_some_and(|ch| ch.is_ascii_alphabetic()) {
+                    self.position += 1;
+                }
+                let cast_name = self.chars[type_start..self.position].iter().collect::<String>();
+                self.skip_whitespace();
+                let is_numeric_cast = matches!(cast_name.as_str(), "float" | "double" | "int" | "long");
+                if is_numeric_cast && self.chars.get(self.position) == Some(&')') {
+                    self.position += 1;
+                    let mut value = self.parse_unary()?;
+                    match cast_name.as_str() {
+                        "float" | "double" => value.integral = false,
+                        "int" | "long" => {
+                            if value.coefficient.abs() > f64::EPSILON { return None; }
+                            value.constant = value.constant.trunc();
+                            value.integral = true;
+                        }
+                        _ => unreachable!(),
+                    }
+                    Some(value)
+                } else {
+                    self.position = open + 1;
+                    let value = self.parse_expression()?;
+                    self.skip_whitespace();
+                    if self.chars.get(self.position) != Some(&')') { return None; }
+                    self.position += 1;
+                    Some(value)
+                }
             }
             ch if ch.is_ascii_alphabetic() || ch == '_' || ch == '$' => {
                 let start = self.position;
@@ -276,6 +301,30 @@ mod tests {
             Some("incomingDamage"),
         ).unwrap();
         assert!((decimal_division.coefficient - (1.0 / 3.0)).abs() < 0.000001);
+    }
+
+    #[test]
+    fn preserves_java_numeric_cast_precedence() {
+        let cast_after_integer_division = parse_java_affine_expression(
+            "(float) (1 / 3) * incomingDamage",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!(cast_after_integer_division.coefficient.abs() < 0.000001);
+
+        let cast_before_division = parse_java_affine_expression(
+            "(float) 1 / 3 * incomingDamage",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!((cast_before_division.coefficient - (1.0 / 3.0)).abs() < 0.000001);
+
+        let casted_constant = parse_java_affine_expression("(int) 1.9F", None).unwrap();
+        assert!((casted_constant.constant - 1.0).abs() < 0.000001);
+
+        let casted_variable = parse_java_affine_expression(
+            "(float) incomingDamage",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!((casted_variable.coefficient - 1.0).abs() < 0.000001);
     }
 
     #[test]
