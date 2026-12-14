@@ -2286,9 +2286,11 @@ pub fn port_to_neoforge(
     }
     if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
         let flyers = crate::legacy_flying::flying_entity_classes(&index);
+        let aquatic_mobs = crate::legacy_flying::water_entity_classes(&index);
         for entity in &mut native_entities {
             let simple = entity.class_name.rsplit(['.', '/']).next().unwrap_or(&entity.class_name);
             if flyers.contains(simple) { entity.flying_mob = true; }
+            if aquatic_mobs.contains(simple) { entity.water_mob = true; }
         }
     }
     let native_multi_life = crate::native_multilife::discover_multi_life_entities(&graph, &native_entities);
