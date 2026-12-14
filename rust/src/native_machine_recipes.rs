@@ -516,6 +516,28 @@ fn compiled_recipe_item_field(
     None
 }
 
+/// Recover a constant ItemStack amount from the constructor's integer arguments.
+///
+/// Legacy 1.12 uses both ItemStack(Item, count) and ItemStack(Item, count, metadata).
+/// The latter stores the stack amount before the metadata argument. Dynamic expressions
+/// are intentionally left unknown instead of being mistaken for a literal count.
+fn compiled_recipe_stack_count(
+    instructions: &[crate::bytecode::Instruction],
+    constructor_index: usize,
+    descriptor: &str,
+) -> Option<u32> {
+    let amount_index = if descriptor.ends_with("/item/Item;II)V") {
+        constructor_index.checked_sub(2)?
+    } else if descriptor.ends_with("/item/Item;I)V") {
+        constructor_index.checked_sub(1)?
+    } else {
+        return None;
+    };
+    compiled_recipe_integer_constant(instructions.get(amount_index)?)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (1..=127).contains(value))
+}
+
 fn compiled_recipe_entries(
     class: &ClassFile,
     index: &CompiledRegistryIndex,
@@ -533,9 +555,25 @@ fn compiled_recipe_entries(
             if compiled_simple_name(allocated_class) != "Recipe" { continue; }
 
             let mut fields = Vec::<Option<String>>::new();
+            // Counts are queued by resolved item ID in the same order as their
+            // ItemStack constructors. This preserves repeated ingredients with
+            // different amounts instead of collapsing them into one item map.
+            let mut stack_counts = BTreeMap::<String, Vec<u32>>::new();
+            let mut inside_item_stack = false;
+            let mut pending_stack_item = None::<String>;
             let mut pending_armor_set = None::<String>;
             let mut constructor_found = false;
-            for candidate in instructions.iter().skip(start + 1) {
+            for (candidate_index, candidate) in instructions.iter().enumerate().skip(start + 1) {
+                if candidate.opcode == 0xbb {
+                    if let Some(bytes) = candidate.operands.get(0..2) {
+                        let allocated = u16::from_be_bytes([bytes[0], bytes[1]]);
+                        if class.class_name(allocated).is_some_and(|name| compiled_simple_name(name) == "ItemStack") {
+                            inside_item_stack = true;
+                            pending_stack_item = None;
+                            pending_armor_set = None;
+                        }
+                    }
+                }
                 if candidate.opcode == 0xb2 {
                     let Some(bytes) = candidate.operands.get(0..2) else { continue };
                     let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
@@ -554,6 +592,9 @@ fn compiled_recipe_entries(
                         || index.field_registry.contains_key(&format!("{owner}#{field}"));
                     if !empty_stack && !registered_item { continue; }
                     if let Some(item) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
+                        if inside_item_stack {
+                            pending_stack_item = item.as_ref().cloned();
+                        }
                         fields.push(item);
                     }
                 } else if candidate.opcode == 0xb4 {
@@ -564,13 +605,26 @@ fn compiled_recipe_entries(
                         if compiled_simple_name(&owner) == "ArmorSet"
                             && (descriptor.contains("/item/Item") || descriptor.ends_with("/Item;"))
                         {
-                            fields.push(compiled_armor_set_piece_item(&set_field, &field, target_modid));
+                            let item = compiled_armor_set_piece_item(&set_field, &field, target_modid);
+                            if inside_item_stack {
+                                pending_stack_item = Some(item.clone());
+                            }
+                            fields.push(Some(item));
                         }
                     }
                 } else if candidate.opcode == 0xb7 {
                     let Some(bytes) = candidate.operands.get(0..2) else { continue };
                     let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
-                    if let Some((owner, name, _)) = class.member_reference(constant_index) {
+                    if let Some((owner, name, descriptor)) = class.member_reference(constant_index) {
+                        if compiled_simple_name(&owner) == "ItemStack" && name == "<init>" && inside_item_stack {
+                            if let Some(item) = pending_stack_item.take() {
+                                if let Some(count) = compiled_recipe_stack_count(&instructions, candidate_index, &descriptor) {
+                                    stack_counts.entry(item).or_default().push(count);
+                                }
+                            }
+                            inside_item_stack = false;
+                            pending_armor_set = None;
+                        }
                         if owner == allocated_class && name == "<init>" {
                             constructor_found = true;
                             break;
@@ -582,7 +636,15 @@ fn compiled_recipe_entries(
             let Some(result_position) = fields.iter().position(Option::is_some) else { continue };
             let result_item = fields.remove(result_position).unwrap();
             let ingredients: Vec<NativeMachineIngredient> = fields.into_iter()
-                .map(|item| NativeMachineIngredient { item, count: 1 })
+                .map(|item| match item {
+                    Some(item) => {
+                        let count = stack_counts.get_mut(&item)
+                            .and_then(|counts| (!counts.is_empty()).then(|| counts.remove(0)))
+                            .unwrap_or(1);
+                        NativeMachineIngredient { item: Some(item), count }
+                    }
+                    None => NativeMachineIngredient { item: None, count: 0 },
+                })
                 .collect();
             if ingredients.is_empty() || ingredients.iter().all(|ingredient| ingredient.item.is_none()) {
                 continue;
@@ -941,7 +1003,7 @@ pub fn discover_compiled_native_machine_recipes(
                     && matches!(linked_mode.as_str(), "ordered" | "unordered");
                 let runtime_supported = sequence_supported || hybrid_supported
                     || catalyst_supported || fuel_supported || basic_supported;
-                let mut warnings = vec!["Compiled recipe recovery does not yet cover non-unit stack counts or all custom processing effects.".to_owned()];
+                let mut warnings = vec!["Compiled constant ItemStack counts are recovered when the constructor uses a literal amount; dynamic/NBT-sensitive matching and custom processing effects remain unsupported.".to_owned()];
                 if sequence_supported {
                     warnings.push("Recovered a compiled nine-step recipe sequence and linked it to the GUI's three selection buttons; every selection consumes one matching input.".to_owned());
                 }
@@ -2076,4 +2138,53 @@ mod tests {
         assert!(java.contains("stack.getCount() < required"));
         assert!(java.contains("inventory.setChanged()"));
     }
+    #[test]
+    fn compiled_machine_stack_counts_support_both_legacy_constructor_shapes() {
+        use crate::bytecode::Instruction;
+        let one_arg_count = vec![
+            Instruction { offset: 0, opcode: 0x06, operands: Vec::new() }, // ICONST_3
+            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] }, // invokespecial
+        ];
+        assert_eq!(
+            compiled_recipe_stack_count(&one_arg_count, 1, "(Lnet/minecraft/item/Item;I)V"),
+            Some(3)
+        );
+
+        let count_and_metadata = vec![
+            Instruction { offset: 0, opcode: 0x10, operands: vec![7] }, // BIPUSH 7 (amount)
+            Instruction { offset: 2, opcode: 0x04, operands: Vec::new() }, // ICONST_1 (metadata)
+            Instruction { offset: 3, opcode: 0xb7, operands: vec![0, 2] },
+        ];
+        assert_eq!(
+            compiled_recipe_stack_count(&count_and_metadata, 2, "(Lnet/minecraft/item/Item;II)V"),
+            Some(7)
+        );
+        assert_eq!(
+            compiled_recipe_stack_count(&count_and_metadata, 2, "(Lnet/minecraft/item/Item;)V"),
+            None
+        );
+    }
+
+    #[test]
+    fn compiled_machine_stack_count_rejects_dynamic_or_invalid_amounts() {
+        use crate::bytecode::Instruction;
+        let dynamic_amount = vec![
+            Instruction { offset: 0, opcode: 0x2a, operands: Vec::new() }, // ALOAD_0
+            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] },
+        ];
+        assert_eq!(
+            compiled_recipe_stack_count(&dynamic_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
+            None
+        );
+
+        let zero_amount = vec![
+            Instruction { offset: 0, opcode: 0x03, operands: Vec::new() }, // ICONST_0
+            Instruction { offset: 1, opcode: 0xb7, operands: vec![0, 1] },
+        ];
+        assert_eq!(
+            compiled_recipe_stack_count(&zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
+            None
+        );
+    }
+
 }
