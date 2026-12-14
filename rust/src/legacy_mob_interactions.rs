@@ -3492,6 +3492,81 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn recovers_compiled_float_attack_default_delay_from_constructor_overloads() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        fn attack_class(descriptor: &str, code: Vec<u8>) -> ClassFile {
+            let mut pool = vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/AttackFactory".into())), // 1
+                Some(ConstantPoolEntry::Class { name_index: 1 }), // 2
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())), // 3
+                Some(ConstantPoolEntry::Class { name_index: 3 }), // 4
+                Some(ConstantPoolEntry::Utf8("net/minecraft/entity/ai/EntityAIFloatAttack".into())), // 5
+                Some(ConstantPoolEntry::Class { name_index: 5 }), // 6
+                Some(ConstantPoolEntry::Utf8("<init>".into())), // 7
+                Some(ConstantPoolEntry::Utf8(descriptor.to_owned())), // 8
+                Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 9 }), // 10
+            ];
+            if descriptor.contains("FF") {
+                pool.push(Some(ConstantPoolEntry::Float(8.0))); // 11
+            }
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: pool,
+                fields: Vec::new(),
+                methods: vec![MemberInfo {
+                    access_flags: 0x0001,
+                    name: "createShootAI".into(),
+                    descriptor: "()V".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 8,
+                        max_locals: 2,
+                        code,
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }],
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        let six_arg = attack_class(
+            "(Ltest/Mob;Ltest/Factory;FFLnet/minecraft/util/SoundEvent;Lnet/minecraft/util/SoundEvent;)V",
+            vec![0x10, 30, 0x12, 11, 0xb7, 0, 10, 0xb1],
+        );
+        assert_eq!(compiled_float_attack_delay_default(&six_arg), Some(30.0));
+
+        let four_arg = attack_class(
+            "(Ltest/Mob;Ltest/Factory;Lnet/minecraft/util/SoundEvent;I)V",
+            vec![0x10, 45, 0xb7, 0, 10, 0xb1],
+        );
+        assert_eq!(compiled_float_attack_delay_default(&four_arg), Some(45.0));
+
+        let short_overload = attack_class(
+            "(Ltest/Mob;Ltest/Factory;)V",
+            vec![0xb7, 0, 10, 0xb1],
+        );
+        assert_eq!(compiled_float_attack_delay_default(&short_overload), Some(20.0));
+
+        let dynamic_delay = attack_class(
+            "(Ltest/Mob;Ltest/Factory;FFLnet/minecraft/util/SoundEvent;Lnet/minecraft/util/SoundEvent;)V",
+            vec![0x2a, 0x2b, 0x15, 2, 0x12, 11, 0xb7, 0, 10, 0xb1],
+        );
+        assert_eq!(compiled_float_attack_delay_default(&dynamic_delay), None);
+    }
+
     #[test]
     fn recovers_compiled_projectile_rewards_from_independent_block_branches() {
         use crate::bytecode::ConstantPoolEntry;
