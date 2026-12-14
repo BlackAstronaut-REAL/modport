@@ -4163,6 +4163,41 @@ mod tests {
     }
 
     #[test]
+    fn inherited_owner_callbacks_are_checked_independently() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("BaseOwner.java"), r#"
+            class BaseOwner implements IOwnerReactive {
+                void maxHealthDamageEffect(Entity attacker, CustomDamageResult result) {
+                    result.setHitMissed();
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("IntermediateOwner.java"), r#"
+            class IntermediateOwner extends BaseOwner {
+                void trueDamageEffect(Entity attacker, CustomDamageResult result) {
+                    applyCustomOwnerReaction(attacker, result);
+                }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ChildOwner.java"), r#"
+            class ChildOwner extends IntermediateOwner {}
+        "#).unwrap();
+
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity("ChildOwner", "sample:child_owner", "IntermediateOwner")],
+            &BTreeMap::new(),
+        );
+        assert!(report.warnings.iter().any(|warning| {
+            warning.contains("ChildOwner")
+                && warning.contains("IOwnerReactive")
+                && warning.contains("owner damage callback")
+        }));
+    }
+
+    #[test]
     fn recovers_source_hit_effect_and_knockback_arithmetic() {
         let temp = tempdir().unwrap();
         fs::write(temp.path().join("EntityReactiveArithmetic.java"), r#"
