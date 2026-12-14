@@ -3334,6 +3334,90 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn recovers_compiled_projectile_rewards_from_independent_block_branches() {
+        use crate::bytecode::ConstantPoolEntry;
+
+        let mut class = compiled_projectile_fixture_class();
+        // Add ItemInit.gem as a second output independent from ItemInit.dust.
+        class.constant_pool.extend([
+            Some(ConstantPoolEntry::Utf8("gem".into())), // 41
+            Some(ConstantPoolEntry::NameAndType { name_index: 41, descriptor_index: 20 }), // 42
+            Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 42 }), // 43
+        ]);
+
+        fn append_spawned_stack(code: &mut Vec<u8>, item_field: u16, amount: &[u8]) {
+            code.extend([0xbb, 0, 12, 0x59, 0xbb, 0, 10, 0x59]);
+            code.extend([0xb2, (item_field >> 8) as u8, item_field as u8]);
+            code.extend_from_slice(amount);
+            code.extend([0xb7, 0, 26, 0xb7, 0, 29, 0xb6, 0, 33]);
+        }
+
+        fn append_guarded_block(
+            code: &mut Vec<u8>,
+            block_field: u16,
+            rewards: &[(u16, Vec<u8>)],
+        ) {
+            code.extend([0xb2, (block_field >> 8) as u8, block_field as u8, 0x01]);
+            let branch_offset = code.len();
+            code.extend([0xa6, 0, 0]); // IF_ACMPNE -> next independent block check
+            for (item_field, amount) in rewards {
+                append_spawned_stack(code, *item_field, amount);
+            }
+            code.extend([
+                0xb2, (block_field >> 8) as u8, block_field as u8,
+                0xb6, 0, 37, // setBlockToAir
+            ]);
+            let displacement = (code.len() as i32 - branch_offset as i32) as i16;
+            code[branch_offset + 1..branch_offset + 3]
+                .copy_from_slice(&displacement.to_be_bytes());
+        }
+
+        let mut bytecode = Vec::new();
+        append_guarded_block(&mut bytecode, 18, &[
+            (22, vec![0x10, 4]), // ItemStack(dust, BIPUSH 4)
+            (43, vec![0x04]),    // ItemStack(gem, ICONST_1)
+        ]);
+        append_guarded_block(&mut bytecode, 40, &[
+            (43, vec![0x05]),    // ItemStack(gem, ICONST_2)
+        ]);
+        bytecode.push(0xb1); // RETURN
+        class.methods[0].code.as_mut().unwrap().code = bytecode;
+
+        let source_entity = entity(
+            "EntityImpactProjectile", "sample:impact_projectile", "EntityThrowable"
+        );
+        let fields = BTreeMap::from([
+            ("ore".to_owned(), BTreeSet::from(["stone_ore".to_owned()])),
+            ("deep_ore".to_owned(), BTreeSet::from(["deep_ore".to_owned()])),
+            ("dust".to_owned(), BTreeSet::from(["raw_dust".to_owned()])),
+            ("gem".to_owned(), BTreeSet::from(["raw_gem".to_owned()])),
+        ]);
+        let drops = discover_compiled_projectile_block_drops(&source_entity, &class, &fields);
+        assert_eq!(drops.len(), 3);
+
+        let ore_dust = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "sample:stone_ore"
+                && drop.drop_item_registry_name == "sample:raw_dust"
+        }).expect("ore branch must retain its dust drop");
+        assert_eq!(ore_dust.drop_count, 4);
+        assert!(ore_dust.removes_block);
+
+        let ore_gem = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "sample:stone_ore"
+                && drop.drop_item_registry_name == "sample:raw_gem"
+        }).expect("second reward in the ore branch must remain attached to that branch");
+        assert_eq!(ore_gem.drop_count, 1);
+
+        let deep_ore_gem = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "sample:deep_ore"
+                && drop.drop_item_registry_name == "sample:raw_gem"
+        }).expect("deep-ore reward must remain attached to its own branch");
+        assert_eq!(deep_ore_gem.drop_count, 2);
+        assert!(drops.iter().all(|drop| drop.removes_block));
+    }
+
     #[test]
     fn recovers_reversed_entity_reactive_damage_multiplier() {
         let temp = tempdir().unwrap();
