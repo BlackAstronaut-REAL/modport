@@ -1312,7 +1312,6 @@ pub fn scan_legacy_special_harvests(
                         replacement_block = registry_id(source_fields, field.as_str());
                         success_effect_supported = replacement_block.is_some();
                     }
-                }
                 } else if let Some(chance) = random_float_chance.captures(&remaining) {
                     let probability = chance.get(1)
                         .and_then(|value| value.as_str().parse::<f64>().ok())
