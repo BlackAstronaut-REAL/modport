@@ -11706,6 +11706,18 @@ mod tests {
     }
 
     #[test]
+    fn generated_combat_runtime_applies_affine_legacy_hit_effects() {
+        let java = generate_combat_damage_java("com.example.ported", "ported");
+        assert!(java.contains("modport_legacy_hit_effect_multiplier"));
+        assert!(java.contains("modport_legacy_hit_effect_additive"));
+        assert!(java.contains("float multiplier = target.getPersistentData().contains"));
+        assert!(java.contains("float additive = target.getPersistentData().contains"));
+        assert!(java.contains("amount = amount * multiplier + additive;"));
+        assert!(java.contains("result.addReduction(beforeReaction - amount)"));
+        assert!(java.contains("result.addAmplification(amount - beforeReaction)"));
+    }
+
+    #[test]
     fn discovers_generic_vampyreon_style_player_drain_aura() {
         let source = r#"
             class ItemDrainArmor {
