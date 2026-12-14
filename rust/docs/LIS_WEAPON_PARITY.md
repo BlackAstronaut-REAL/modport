@@ -1,6 +1,6 @@
 # Lost Infinity weapon parity inventory
 
-Last audited: 2026-12-10
+Last audited: 2026-12-13
 
 This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
 
@@ -70,6 +70,16 @@ The death-save, area-mode, and Pickle Man buff adapters have focused source/gene
 - `220a074`, `9f729f5`, `3860404`, `cf706c9`, `c922f68`, `53b8906`, `8ab2261`, `0c6fda4` — restored Blade of the Forbidden mode-specific sounds and Quantum Mark particles
 - `417c8b4`, `96c52fe`, `e63aa5e` — recovered source/compiled Sniper selection-cycle sound and added generator assertions
 - `f898a75` — fixed the generated death-save sound import
+
+
+## Compiled projectile impact and reaction follow-up (2026-12-13)
+
+- Compiled-only projectile classes now have a conservative block-impact reward fallback. It recovers ItemStack rewards and literal counts, registered or vanilla block targets, EntityItem spawning, and explicit block removal when the impact method contains exactly one distinct block target. Ambiguous multi-block compiled methods remain partial; the source scanner continues to handle independently guarded multi-target branches.
+- Compiled registry field mappings are merged into the same unambiguous registry map used by behavior scanners, so fields that exist only in bytecode can resolve to registered block/item IDs. Duplicate field names remain unresolved when they map to multiple registry IDs.
+- `IConditionalDamage.canBeDamaged` source predicates now recognize both `attacker == owner` and `owner == attacker` operand order. `IEntityReactive.hitEffect` source recovery likewise recognizes scalar multiplication with the incoming damage on either side of the multiplier.
+- The compiled impact fallback recognizes world-spawn calls owned by both `World` and `WorldServer`, and refuses to invent block/drop cross-products when multiple distinct block references are present.
+
+These paths have focused source/bytecode regression coverage. They are not gameplay-certified; generated NeoForge compilation and comparison in a live world are still required.
 
 ## Completion rule
 
