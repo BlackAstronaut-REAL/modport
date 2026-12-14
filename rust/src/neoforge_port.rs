@@ -2404,13 +2404,14 @@ pub fn port_to_neoforge(
     legacy_mob_interactions.warnings.dedup();
     if !legacy_mob_interactions.is_empty() {
         warnings.push(format!(
-            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} simple block-use interaction(s), and {} ISpecialHarvest block contract(s) ({} executable).",
+            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} simple block-use interaction(s), {} ISpecialHarvest block contract(s) ({} executable), and {} projectile block-impact reward branch(es).",
             legacy_mob_interactions.deviator_items.len(),
             legacy_mob_interactions.analyzers.len(),
             legacy_mob_interactions.deviant_entity_inputs.len(),
             legacy_mob_interactions.block_interactions.len(),
             legacy_mob_interactions.special_harvests.len(),
-            legacy_mob_interactions.special_harvests.iter().filter(|harvest| harvest.runtime_supported).count()
+            legacy_mob_interactions.special_harvests.iter().filter(|harvest| harvest.runtime_supported).count(),
+            legacy_mob_interactions.projectile_block_drops.len()
         ));
         warnings.extend(legacy_mob_interactions.warnings.iter().cloned());
         if legacy_mob_interactions.deviator_items.iter().any(|item| item.supermutates) {
@@ -6420,8 +6421,13 @@ fn generate_legacy_mob_interaction_methods_java(
             }
             if let Some(item) = interaction.output_item.as_deref() {
                 let item_field = java_field_name(item, "ITEM");
+                let reward_stack = if interaction.output_count > 1 {
+                    format!("new ItemStack(ModItems.{item_field}.get(), {})", interaction.output_count)
+                } else {
+                    format!("new ItemStack(ModItems.{item_field}.get())")
+                };
                 body.push_str(&format!(
-                    "            ItemStack reward_{index} = new ItemStack(ModItems.{item_field}.get());\n            if (!player.getInventory().add(reward_{index})) {{\n                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 1.0D, pos.getZ() + 0.5D, reward_{index}));\n            }}\n"
+                    "            ItemStack reward_{index} = {reward_stack};\n            if (!player.getInventory().add(reward_{index})) {{\n                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 1.0D, pos.getZ() + 0.5D, reward_{index}));\n            }}\n"
                 ));
             }
             if let Some(block) = interaction.replacement_block.as_deref() {
@@ -6771,9 +6777,25 @@ public final class LegacyItemEvents {{
     for (index, rule) in mob_interactions.projectile_block_drops.iter().enumerate() {
         let entity_field = java_field_name(&rule.projectile_registry_name, "ENTITY");
         let item_field = java_field_name(&rule.drop_item_registry_name, "ITEM");
-        let block_constant = legacy_vanilla_block_constant(&rule.required_block_registry_name);
+        let block_check = if rule.required_block_registry_name.starts_with("minecraft:") {
+            let block_constant = legacy_vanilla_block_constant(&rule.required_block_registry_name);
+            format!("Blocks.{block_constant}")
+        } else {
+            let block_field = java_field_name(&rule.required_block_registry_name, "BLOCK");
+            format!("ModBlocks.{block_field}.get()")
+        };
+        let stack = if rule.drop_count > 1 {
+            format!("new ItemStack(ModItems.{item_field}.get(), {})", rule.drop_count)
+        } else {
+            format!("new ItemStack(ModItems.{item_field}.get())")
+        };
+        let remove_block = if rule.removes_block {
+            "        level.removeBlock(pos, false);\n"
+        } else {
+            ""
+        };
         body.push_str(&format!(
-            "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is(Blocks.{block_constant})) return;\n        ItemEntity drop = new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ(), new ItemStack(ModItems.{item_field}.get()));\n        level.addFreshEntity(drop);\n        level.removeBlock(pos, false);\n    }}\n\n"
+            "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is({block_check})) return;\n        ItemEntity drop = new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ(), {stack});\n        level.addFreshEntity(drop);\n{remove_block}    }}\n\n"
         ));
     }
     body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities));
@@ -18248,6 +18270,64 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(projectile_java.contains("ModPortLegacyDamageDivisor"));
         assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
         assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
+    }
+
+    #[test]
+    fn specific_block_use_events_preserve_output_stack_size() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecificBlockInteraction};
+        let interactions = LegacyMobInteractionReport {
+            block_interactions: vec![LegacySpecificBlockInteraction {
+                registry_name: "present".into(),
+                block_class: "BlockPresent".into(),
+                source_path: "BlockPresent.java".into(),
+                required_item: None,
+                output_item: Some("dark_gift".into()),
+                output_count: 4,
+                replacement_block: None,
+                removes_block: true,
+                consumes_item: false,
+                requires_not_sneaking: false,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("ItemStack reward_0 = new ItemStack(ModItems.DARK_GIFT.get(), 4);"));
+        assert!(java.contains("level.removeBlock(pos, false);"));
+        assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);"));
+    }
+
+    #[test]
+    fn projectile_block_drop_events_support_custom_blocks_multiple_rewards_and_counts() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacyProjectileBlockDrop};
+        let interactions = LegacyMobInteractionReport {
+            projectile_block_drops: vec![
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "minecraft:iron_ore".into(),
+                    drop_item_registry_name: "superheated_ingot".into(),
+                    drop_count: 3,
+                    removes_block: true,
+                },
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "lostinfinity:factory_platform".into(),
+                    drop_item_registry_name: "factory_scrap".into(),
+                    drop_count: 1,
+                    removes_block: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
+        assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
+        assert!(java.contains("level.getBlockState(pos).is(ModBlocks.FACTORY_PLATFORM.get())"));
+        assert!(java.contains("new ItemStack(ModItems.SUPERHEATED_INGOT.get(), 3)"));
+        assert!(java.contains("new ItemStack(ModItems.FACTORY_SCRAP.get())"));
+        assert!(java.contains("level.removeBlock(pos, false);"));
+        assert_eq!(java.matches("level.removeBlock(pos, false);").count(), 1);
     }
 
     #[test]

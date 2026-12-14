@@ -136,11 +136,16 @@ pub struct LegacySpecificBlockInteraction {
     pub source_path: String,
     pub required_item: Option<String>,
     pub output_item: Option<String>,
+    /// Constant output stack size recovered from the ItemStack constructor.
+    #[serde(default = "legacy_block_interaction_default_output_count")]
+    pub output_count: u32,
     pub replacement_block: Option<String>,
     pub removes_block: bool,
     pub consumes_item: bool,
     pub requires_not_sneaking: bool,
 }
+
+fn legacy_block_interaction_default_output_count() -> u32 { 1 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacyProjectileBlockDrop {
@@ -148,8 +153,13 @@ pub struct LegacyProjectileBlockDrop {
     pub projectile_registry_name: String,
     pub required_block_registry_name: String,
     pub drop_item_registry_name: String,
+    /// Constant stack count recovered from the ItemStack constructor.
+    #[serde(default = "legacy_projectile_drop_default_count")]
+    pub drop_count: u32,
     pub removes_block: bool,
 }
+
+fn legacy_projectile_drop_default_count() -> u32 { 1 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacyDeviantEntityInput {
@@ -1058,9 +1068,17 @@ fn scan_specific_block_interaction(
     let required_item = first_resolved_registry_field(&body, &required_item_expr, fields);
 
     let output_expr = Regex::new(
-        r"new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
     ).expect("block reward item regex");
-    let output_item = first_resolved_registry_field(&body, &output_expr, fields);
+    let output_stack = output_expr.captures(&body);
+    let output_item = output_stack.as_ref()
+        .and_then(|capture| capture.get(1))
+        .and_then(|field| registry_id(fields, field.as_str()));
+    let output_count = output_stack.as_ref()
+        .and_then(|capture| capture.get(2))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| (1..=127).contains(value))
+        .unwrap_or(1);
 
     let replacement_expr = Regex::new(
         r"(?:func_175656_a|setBlockState|setBlock)\s*\([^;]{0,700}?BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -1088,6 +1106,7 @@ fn scan_specific_block_interaction(
         source_path: block.source_path.clone(),
         required_item,
         output_item,
+        output_count,
         replacement_block,
         removes_block,
         consumes_item,
@@ -1423,45 +1442,139 @@ fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
 }
 
 
-fn discover_projectile_block_drop(
+fn discover_projectile_block_drops(
     entity: &EntityMetadata,
     classes: &BTreeMap<String, JavaClassSource>,
     source_fields: &RegistryFields,
-) -> Option<LegacyProjectileBlockDrop> {
-    let source = classes.get(simple_class_name(&entity.class_name))?.source.as_str();
-    let body = first_method_body(source, &["onImpact", "func_70184_a"])?;
+) -> Vec<LegacyProjectileBlockDrop> {
+    let Some(source) = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str()) else {
+        return Vec::new();
+    };
+    let Some(body) = first_method_body(source, &["onImpact", "func_70184_a"]) else {
+        return Vec::new();
+    };
     if !body.contains("Type.BLOCK") && !body.contains("field_72313_a") {
-        return None;
+        return Vec::new();
     }
-    let block_field = Regex::new(
-        r"(?is)(?:==|equals\s*\()\s*Blocks\.([A-Za-z_$][A-Za-z0-9_$]*)"
-    ).ok()?.captures(&body)?.get(1)?.as_str().to_owned();
-    let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
-    let block_name = vanilla_fields.lines().find_map(|line| {
-        let (field, name) = line.split_once(',')?;
-        (field == block_field).then_some(name)
-    })?;
-    let drop_field = Regex::new(
-        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
-    ).ok()?.captures(&body)?.get(1)?.as_str();
-    let drop_item_registry_name = registry_id(source_fields, drop_field)?;
-    let removes_block = Regex::new(
+
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").unwrap();
+    let block_reference = Regex::new(
+        r"(?is)\b(Blocks|BlockInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    let stack_reference = Regex::new(
+        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
+    ).unwrap();
+    let removes_block_pattern = Regex::new(
         r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\s*\("
-    ).ok()?.is_match(&body);
-    let spawns_drop = Regex::new(
+    ).unwrap();
+    let spawns_drop_pattern = Regex::new(
         r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
-    ).ok()?.is_match(&body);
-    if !removes_block || !spawns_drop || !body.contains("EntityItem") {
-        return None;
+    ).unwrap();
+    let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
+    let namespace = entity.registry_name.split_once(':')
+        .map(|(namespace, _)| namespace).unwrap_or("mod");
+    let mut rules = Vec::new();
+
+    // Preserve each independently guarded impact branch. A single projectile can
+    // legitimately mine several different blocks, with different drops.
+    for condition_match in if_pattern.find_iter(&body) {
+        let Some(relative_open) = body[condition_match.start()..condition_match.end()].find('(') else {
+            continue;
+        };
+        let condition_open = condition_match.start() + relative_open;
+        let Ok((condition, condition_end)) =
+            crate::source::java::extract_balanced(&body, condition_open, '(', ')')
+        else {
+            continue;
+        };
+        let block_references = block_reference.captures_iter(&condition)
+            .filter_map(|capture| Some((
+                capture.get(1)?.as_str().to_owned(),
+                capture.get(2)?.as_str().to_owned(),
+            )))
+            .collect::<Vec<_>>();
+        if block_references.is_empty() {
+            continue;
+        }
+        let Some(relative_brace) = body[condition_end..].find('{') else {
+            continue;
+        };
+        let branch_open = condition_end + relative_brace;
+        if body[condition_end..branch_open].contains(';') {
+            continue;
+        }
+        let Ok((branch, _)) =
+            crate::source::java::extract_balanced(&body, branch_open, '{', '}')
+        else {
+            continue;
+        };
+        if !branch.contains("EntityItem") || !spawns_drop_pattern.is_match(&branch) {
+            continue;
+        }
+
+        let removes_block = removes_block_pattern.is_match(&branch)
+            || Regex::new(r"(?is)\b(?:setBlock|func_180501_a)\s*\([^;]*?(?:Blocks\.air|Blocks\.field_150350_a)")
+                .unwrap().is_match(&branch);
+        let drop_stacks = stack_reference.captures_iter(&branch)
+            .filter_map(|stack| {
+                let drop_field = stack.get(1)?.as_str();
+                let drop_item_registry_name = registry_id(source_fields, drop_field)?;
+                let drop_count = stack.get(2)
+                    .and_then(|value| value.as_str().parse::<u32>().ok())
+                    .filter(|value| (1..=127).contains(value))
+                    .unwrap_or(1);
+                Some((drop_item_registry_name, drop_count))
+            })
+            .collect::<Vec<_>>();
+        for (block_owner, block_field) in block_references {
+            let required_block_registry_name = if block_owner == "Blocks" {
+                let Some(path) = vanilla_fields.lines().find_map(|line| {
+                    let (field, path) = line.split_once(',')?;
+                    (field == block_field).then_some(path)
+                }) else {
+                    continue;
+                };
+                format!("minecraft:{path}")
+            } else {
+                let Some(path) = registry_id(source_fields, &block_field) else {
+                    continue;
+                };
+                format!("{namespace}:{path}")
+            };
+            for (drop_item_registry_name, drop_count) in &drop_stacks {
+                rules.push(LegacyProjectileBlockDrop {
+                    projectile_class: simple_class_name(&entity.class_name).to_owned(),
+                    projectile_registry_name: entity.registry_name.rsplit(':').next()
+                        .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+                    required_block_registry_name: required_block_registry_name.clone(),
+                    drop_item_registry_name: drop_item_registry_name.clone(),
+                    drop_count: *drop_count,
+                    removes_block,
+                });
+            }
+        }
     }
-    Some(LegacyProjectileBlockDrop {
-        projectile_class: simple_class_name(&entity.class_name).to_owned(),
-        projectile_registry_name: entity.registry_name.rsplit(':').next()
-            .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
-        required_block_registry_name: format!("minecraft:{}", block_name),
-        drop_item_registry_name,
-        removes_block,
-    })
+
+    rules.sort_by(|left, right| {
+        (
+            &left.required_block_registry_name,
+            &left.drop_item_registry_name,
+            left.drop_count,
+            left.removes_block,
+        ).cmp(&(
+            &right.required_block_registry_name,
+            &right.drop_item_registry_name,
+            right.drop_count,
+            right.removes_block,
+        ))
+    });
+    rules.dedup_by(|left, right| {
+        left.required_block_registry_name == right.required_block_registry_name
+            && left.drop_item_registry_name == right.drop_item_registry_name
+            && left.drop_count == right.drop_count
+            && left.removes_block == right.removes_block
+    });
+    rules
 }
 
 pub fn scan_legacy_mob_interactions_with_compiled(
@@ -1485,9 +1598,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
-        if let Some(rule) = discover_projectile_block_drop(entity, &classes, source_fields) {
-            report.projectile_block_drops.push(rule);
-        }
+        report.projectile_block_drops.extend(
+            discover_projectile_block_drops(entity, &classes, source_fields)
+        );
         if class_is_a(&entity.class_name, "EntityDeviantMob", &parents)
             || compiled_class_is_a(&entity.class_name, "EntityDeviantMob", &compiled)
             || entity.superclass == "EntityDeviantMob"
@@ -1506,10 +1619,26 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
     report.projectile_block_drops.sort_by(|left, right| {
-        left.projectile_registry_name.cmp(&right.projectile_registry_name)
+        (
+            &left.projectile_registry_name,
+            &left.required_block_registry_name,
+            &left.drop_item_registry_name,
+            left.drop_count,
+            left.removes_block,
+        ).cmp(&(
+            &right.projectile_registry_name,
+            &right.required_block_registry_name,
+            &right.drop_item_registry_name,
+            right.drop_count,
+            right.removes_block,
+        ))
     });
     report.projectile_block_drops.dedup_by(|left, right| {
         left.projectile_registry_name == right.projectile_registry_name
+            && left.required_block_registry_name == right.required_block_registry_name
+            && left.drop_item_registry_name == right.drop_item_registry_name
+            && left.drop_count == right.drop_count
+            && left.removes_block == right.removes_block
     });
 
     let conditional_damage_interface = Regex::new(
@@ -1925,9 +2054,9 @@ mod tests {
     }
 
     #[test]
-    fn recovers_deviant_fireball_iron_ore_special_drop() {
+    fn recovers_multiple_projectile_block_drops_and_stack_counts() {
         let fireball = entity(
-            "EntityDeviantFireball", "deviant_fireball", "EntityFireball"
+            "EntityDeviantFireball", "lostinfinity:deviant_fireball", "EntityFireball"
         );
         let classes = BTreeMap::from([(
             "EntityDeviantFireball".to_owned(),
@@ -1938,27 +2067,88 @@ mod tests {
                         void onImpact(RayTraceResult result) {
                             if (result.field_72313_a == Type.BLOCK
                                 && world.getBlockState(result.func_178782_a()).getBlock()
-                                    == Blocks.field_150366_p) {
+                                    == Blocks.field_150366_p
+                                    || world.getBlockState(result.func_178782_a()).getBlock()
+                                        == Blocks.field_150347_e) {
                                 EntityItem drop = new EntityItem(world, 0, 0, 0,
-                                    new ItemStack(ItemInit.superheatedIngot));
+                                    new ItemStack(ItemInit.superheatedIngot, 3));
                                 world.func_72838_d(drop);
                                 world.func_175698_g(result.func_178782_a());
+                            }
+                            if (result.field_72313_a == Type.BLOCK
+                                && world.getBlockState(result.func_178782_a()).getBlock()
+                                    == BlockInit.factoryPlatform) {
+                                EntityItem drop = new EntityItem(world, 0, 0, 0,
+                                    new ItemStack(ItemInit.factoryScrap));
+                                world.func_72838_d(drop);
                             }
                         }
                     }
                 "#.to_owned(),
             },
         )]);
-        let fields = BTreeMap::from([(
-            "superheatedIngot".to_owned(),
-            BTreeSet::from(["superheated_ingot".to_owned()]),
-        )]);
-        let rule = discover_projectile_block_drop(&fireball, &classes, &fields).unwrap();
-        assert_eq!(rule.projectile_registry_name, "deviant_fireball");
-        assert_eq!(rule.required_block_registry_name, "minecraft:iron_ore");
-        assert_eq!(rule.drop_item_registry_name, "superheated_ingot");
-        assert!(rule.removes_block);
+        let fields = BTreeMap::from([
+            ("superheatedIngot".to_owned(), BTreeSet::from(["superheated_ingot".to_owned()])),
+            ("factoryScrap".to_owned(), BTreeSet::from(["factory_scrap".to_owned()])),
+            ("factoryPlatform".to_owned(), BTreeSet::from(["factory_platform".to_owned()])),
+        ]);
+        let rules = discover_projectile_block_drops(&fireball, &classes, &fields);
+        assert_eq!(rules.len(), 3, "{rules:?}");
+
+        let iron = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:iron_ore").unwrap();
+        assert_eq!(iron.drop_item_registry_name, "superheated_ingot");
+        assert_eq!(iron.drop_count, 3);
+        assert!(iron.removes_block);
+        let cobblestone = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:cobblestone").unwrap();
+        assert_eq!(cobblestone.drop_item_registry_name, "superheated_ingot");
+        assert_eq!(cobblestone.drop_count, 3);
+        assert!(cobblestone.removes_block);
+
+        let platform = rules.iter().find(|rule| rule.required_block_registry_name == "lostinfinity:factory_platform").unwrap();
+        assert_eq!(platform.drop_item_registry_name, "factory_scrap");
+        assert_eq!(platform.drop_count, 1);
+        assert!(!platform.removes_block);
     }
+
+    #[test]
+    fn projectile_block_drop_scanner_ignores_unrewarded_or_unspawned_branches() {
+        let fireball = entity("EntityDeviantFireball", "deviant_fireball", "EntityFireball");
+        let classes = BTreeMap::from([(
+            "EntityDeviantFireball".to_owned(),
+            JavaClassSource {
+                path: "EntityDeviantFireball.java".to_owned(),
+                source: r#"
+                    class EntityDeviantFireball {
+                        void onImpact(RayTraceResult result) {
+                            if (result.typeOfHit == Type.BLOCK
+                                && world.getBlockState(result.getBlockPos()).getBlock()
+                                    == BlockInit.oreBlock) {
+                                ItemStack stack = new ItemStack(ItemInit.oreDrop);
+                                world.setBlockToAir(result.getBlockPos());
+                            }
+                            if (result.typeOfHit == Type.BLOCK
+                                && world.getBlockState(result.getBlockPos()).getBlock()
+                                    == Blocks.field_150366_p) {
+                                EntityItem drop = new EntityItem(world, 0, 0, 0,
+                                    new ItemStack(ItemInit.ironDrop));
+                                world.spawnEntity(drop);
+                            }
+                        }
+                    }
+                "#.to_owned(),
+            },
+        )]);
+        let fields = BTreeMap::from([
+            ("oreBlock".to_owned(), BTreeSet::from(["ore_block".to_owned()])),
+            ("oreDrop".to_owned(), BTreeSet::from(["ore_drop".to_owned()])),
+            ("ironDrop".to_owned(), BTreeSet::from(["iron_drop".to_owned()])),
+        ]);
+        let rules = discover_projectile_block_drops(&fireball, &classes, &fields);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].required_block_registry_name, "minecraft:iron_ore");
+        assert!(!rules[0].removes_block);
+    }
+
 
     #[test]
     fn recovers_deviation_and_supermutation_rods_from_left_click_hooks() {
@@ -2165,7 +2355,7 @@ mod tests {
                 class BlockPresent extends Block {
                     boolean func_180639_a(World worldIn, BlockPos pos, State state, Player player, Hand hand) {
                         if (!worldIn.isRemote) {
-                            player.addItemStackToInventory(new ItemStack(ItemInit.darkGift));
+                            player.addItemStackToInventory(new ItemStack(ItemInit.darkGift, 4));
                             worldIn.func_175698_g(pos);
                         }
                         return true;
@@ -2195,6 +2385,7 @@ mod tests {
         assert_eq!(actions.len(), 2);
         let present = actions.iter().find(|action| action.registry_name == "present").unwrap();
         assert_eq!(present.output_item.as_deref(), Some("dark_gift"));
+        assert_eq!(present.output_count, 4);
         assert!(present.removes_block);
         let flower = actions.iter().find(|action| action.registry_name == "void_flower").unwrap();
         assert_eq!(flower.required_item.as_deref(), Some("vacuum_container"));

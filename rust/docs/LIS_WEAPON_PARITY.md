@@ -74,3 +74,8 @@ The death-save, area-mode, and Pickle Man buff adapters have focused source/gene
 ## Completion rule
 
 Move a candidate into **Implemented (source-backed)** only after the behavior is recovered from the compiled/decompiled/source class, emitted by the generic Rust porting path, and covered by a focused regression test. Move it to **Verified in-game** only after testing the generated NeoForge port against the original mod. Avoid item-name-specific hardcoding when the behavior can be recovered generically.
+
+
+## Projectile block-impact follow-up
+
+The source-backed projectile impact adapter now retains multiple block targets and reward stacks per impact branch, supports vanilla `Blocks.*` and mod-registered `BlockInit.*` targets, carries constant `ItemStack` counts, and preserves whether the original impact removes the block. Right-click block interactions also retain constant reward-stack counts. Compiled-only recovery and generated-world verification remain separate follow-ups.
