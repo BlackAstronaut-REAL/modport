@@ -11242,9 +11242,14 @@ public final class CombatDamage {{
         }}
         amount = decision.amount();
         if (attacker instanceof LivingEntity
-            && target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")) {{
+            && (target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")
+                || target.getPersistentData().contains("modport_legacy_hit_effect_additive"))) {{
             float beforeReaction = amount;
-            amount *= target.getPersistentData().getFloat("modport_legacy_hit_effect_multiplier");
+            float multiplier = target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")
+                ? target.getPersistentData().getFloat("modport_legacy_hit_effect_multiplier") : 1.0F;
+            float additive = target.getPersistentData().contains("modport_legacy_hit_effect_additive")
+                ? target.getPersistentData().getFloat("modport_legacy_hit_effect_additive") : 0.0F;
+            amount = amount * multiplier + additive;
             if (amount < beforeReaction) result.addReduction(beforeReaction - amount);
             else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
         }}
