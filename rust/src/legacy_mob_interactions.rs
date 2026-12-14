@@ -1627,6 +1627,184 @@ fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
 }
 
 
+#[derive(Clone, Copy)]
+struct CompiledAffineScalar {
+    coefficient: f64,
+    constant: f64,
+    integral: bool,
+}
+
+fn compiled_numeric_constant_is_integral(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> bool {
+    match instruction.opcode {
+        0x02..=0x0a | 0x10 | 0x11 => true,
+        0x12 => class.constant(*instruction.operands.first().unwrap_or(&0) as u16)
+            .is_some_and(|value| matches!(value, ConstantValue::Integer(_) | ConstantValue::Long(_))),
+        0x13 | 0x14 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.constant(index).is_some_and(|value| {
+                matches!(value, ConstantValue::Integer(_) | ConstantValue::Long(_))
+            })
+        }
+        _ => false,
+    }
+}
+
+fn compiled_affine_expression(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> Option<CompiledAffineScalar> {
+    let mut stack = Vec::<CompiledAffineScalar>::new();
+    for instruction in instructions {
+        if let Some(value) = compiled_combat_numeric_constant(class, instruction) {
+            stack.push(CompiledAffineScalar {
+                coefficient: 0.0,
+                constant: value as f64,
+                integral: compiled_numeric_constant_is_integral(class, instruction),
+            });
+            continue;
+        }
+
+        let is_damage_parameter_load = match instruction.opcode {
+            0x17 | 0x18 => instruction.operands.first() == Some(&2),
+            0x24 | 0x27 => true,
+            _ => false,
+        };
+        if is_damage_parameter_load {
+            stack.push(CompiledAffineScalar {
+                coefficient: 1.0,
+                constant: 0.0,
+                integral: false,
+            });
+            continue;
+        }
+
+        match instruction.opcode {
+            0x74..=0x77 => {
+                let value = stack.last_mut()?;
+                value.coefficient = -value.coefficient;
+                value.constant = -value.constant;
+            }
+            0x60..=0x63 | 0x64..=0x67 | 0x68..=0x6b | 0x6c..=0x6f | 0x70..=0x73 => {
+                let right = stack.pop()?;
+                let left = stack.pop()?;
+                let value = match instruction.opcode {
+                    0x60..=0x63 => CompiledAffineScalar {
+                        coefficient: left.coefficient + right.coefficient,
+                        constant: left.constant + right.constant,
+                        integral: left.integral && right.integral,
+                    },
+                    0x64..=0x67 => CompiledAffineScalar {
+                        coefficient: left.coefficient - right.coefficient,
+                        constant: left.constant - right.constant,
+                        integral: left.integral && right.integral,
+                    },
+                    0x68..=0x6b => {
+                        if left.coefficient.abs() > f64::EPSILON
+                            && right.coefficient.abs() > f64::EPSILON
+                        {
+                            return None;
+                        }
+                        CompiledAffineScalar {
+                            coefficient: left.coefficient * right.constant
+                                + right.coefficient * left.constant,
+                            constant: left.constant * right.constant,
+                            integral: left.integral && right.integral,
+                        }
+                    }
+                    0x6c..=0x6f => {
+                        if right.coefficient.abs() > f64::EPSILON
+                            || right.constant.abs() <= f64::EPSILON
+                        {
+                            return None;
+                        }
+                        let (coefficient, constant) = if left.integral && right.integral {
+                            if left.coefficient.abs() > f64::EPSILON { return None; }
+                            (0.0, (left.constant / right.constant).trunc())
+                        } else {
+                            (
+                                left.coefficient / right.constant,
+                                left.constant / right.constant,
+                            )
+                        };
+                        CompiledAffineScalar {
+                            coefficient,
+                            constant,
+                            integral: left.integral && right.integral,
+                        }
+                    }
+                    0x70..=0x73 => {
+                        if left.coefficient.abs() > f64::EPSILON
+                            || right.coefficient.abs() > f64::EPSILON
+                            || right.constant.abs() <= f64::EPSILON
+                        {
+                            return None;
+                        }
+                        let constant = if left.integral && right.integral {
+                            left.constant.trunc() % right.constant.trunc()
+                        } else {
+                            left.constant % right.constant
+                        };
+                        CompiledAffineScalar {
+                            coefficient: 0.0,
+                            constant,
+                            integral: left.integral && right.integral,
+                        }
+                    }
+                    _ => return None,
+                };
+                if !value.coefficient.is_finite() || !value.constant.is_finite() {
+                    return None;
+                }
+                stack.push(value);
+            }
+            // Widening to floating point retains the affine transform.
+            0x86 | 0x87 | 0x89 | 0x8a | 0x8d | 0x90 => {
+                stack.last_mut()?.integral = false;
+            }
+            // Integral conversions are accepted only for constants; casts of
+            // the incoming damage value are nonlinear and remain unsupported.
+            0x88 | 0x8b | 0x8c | 0x8e | 0x8f => {
+                let value = stack.last_mut()?;
+                if value.coefficient.abs() > f64::EPSILON {
+                    return None;
+                }
+                value.constant = value.constant.trunc();
+                value.integral = true;
+            }
+            0x85 => {}
+            _ => return None,
+        }
+    }
+    if stack.len() != 1 { return None; }
+    let value = stack[0];
+    (value.coefficient.is_finite()
+        && value.constant.is_finite()
+        && value.coefficient.abs() <= f32::MAX as f64
+        && value.constant.abs() <= f32::MAX as f64)
+        .then_some(value)
+}
+
+fn compiled_hit_effect_transform(class: &ClassFile) -> Option<(f32, f32)> {
+    let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (return_index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xae | 0xaf) { continue; }
+        let earliest = return_index.saturating_sub(14);
+        for start in (earliest..return_index).rev() {
+            if let Some(value) =
+                compiled_affine_expression(class, &instructions[start..return_index])
+            {
+                return Some((value.coefficient as f32, value.constant as f32));
+            }
+        }
+    }
+    None
+}
+
 fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
     let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
     let code = method.code.as_ref()?;
@@ -2312,7 +2490,12 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                 }
             }
             if hit_effect_multiplier.is_none() {
-                hit_effect_multiplier = compiled_class.and_then(compiled_hit_effect_multiplier);
+                if let Some((multiplier, additive)) =
+                    compiled_class.and_then(compiled_hit_effect_transform)
+                {
+                    hit_effect_multiplier = Some(multiplier);
+                    hit_effect_additive = Some(additive);
+                }
             }
             if hit_effect_multiplier.is_none() {
                 report.warnings.push(format!(
@@ -4064,6 +4247,64 @@ mod tests {
             (compiled_scalar_return(&long_value, "getKnockbackResistance").unwrap() - 12.0).abs()
                 < 0.0001
         );
+    }
+
+    #[test]
+    fn compiled_entity_reactive_recovers_affine_damage_offsets() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        fn reaction_class(code: Vec<u8>) -> ClassFile {
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: vec![
+                    None,
+                    Some(ConstantPoolEntry::Utf8("test/EntityReactive".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 1 }),
+                    Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 3 }),
+                ],
+                fields: Vec::new(),
+                methods: vec![MemberInfo {
+                    access_flags: 0x0001,
+                    name: "hitEffect".into(),
+                    descriptor: "(Lnet/minecraft/entity/Entity;F)F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 3,
+                        max_locals: 3,
+                        code,
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }],
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        // damage * 0.5 + 2
+        let multiplier_then_offset =
+            reaction_class(vec![0x24, 0x0c, 0x6a, 0x0d, 0x62, 0xae]);
+        let transform = compiled_hit_effect_transform(&multiplier_then_offset).unwrap();
+        assert!((transform.0 - 0.5).abs() < 0.0001);
+        assert!((transform.1 - 2.0).abs() < 0.0001);
+
+        // 1 + (2 * damage), with the constant expression on the left.
+        let offset_then_multiplier =
+            reaction_class(vec![0x0c, 0x24, 0x0d, 0x6a, 0x62, 0xae]);
+        let transform = compiled_hit_effect_transform(&offset_then_multiplier).unwrap();
+        assert!((transform.0 - 2.0).abs() < 0.0001);
+        assert!((transform.1 - 1.0).abs() < 0.0001);
+
+        // Constant divided by the variable is nonlinear.
+        let reciprocal = reaction_class(vec![0x0c, 0x24, 0x6e, 0xae]);
+        assert_eq!(compiled_hit_effect_transform(&reciprocal), None);
     }
 
     #[test]
