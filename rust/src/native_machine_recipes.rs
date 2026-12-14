@@ -2225,4 +2225,77 @@ mod tests {
         assert_eq!(plans[0].ingredients[1].count, 3);
     }
 
+    #[test]
+    fn compiled_machine_recipe_binds_counts_to_each_itemstack_slot() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/StackedRecipes".into())), // 1
+                Some(ConstantPoolEntry::Class { name_index: 1 }), // 2
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())), // 3
+                Some(ConstantPoolEntry::Class { name_index: 3 }), // 4
+                Some(ConstantPoolEntry::Utf8("test/Recipe".into())), // 5
+                Some(ConstantPoolEntry::Class { name_index: 5 }), // 6
+                Some(ConstantPoolEntry::Utf8("test/ItemStack".into())), // 7
+                Some(ConstantPoolEntry::Class { name_index: 7 }), // 8
+                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())), // 9
+                Some(ConstantPoolEntry::Class { name_index: 9 }), // 10
+                Some(ConstantPoolEntry::Utf8("result".into())), // 11
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())), // 12
+                Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 }), // 13
+                Some(ConstantPoolEntry::Fieldref { class_index: 10, name_and_type_index: 13 }), // 14
+                Some(ConstantPoolEntry::Utf8("ingredient".into())), // 15
+                Some(ConstantPoolEntry::NameAndType { name_index: 15, descriptor_index: 12 }), // 16
+                Some(ConstantPoolEntry::Fieldref { class_index: 10, name_and_type_index: 16 }), // 17
+                Some(ConstantPoolEntry::Utf8("<init>".into())), // 18
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;I)V".into())), // 19
+                Some(ConstantPoolEntry::NameAndType { name_index: 18, descriptor_index: 19 }), // 20
+                Some(ConstantPoolEntry::Methodref { class_index: 8, name_and_type_index: 20 }), // 21
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/ItemStack;[Lnet/minecraft/item/ItemStack;)V".into())), // 22
+                Some(ConstantPoolEntry::NameAndType { name_index: 18, descriptor_index: 22 }), // 23
+                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 23 }), // 24
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0008,
+                name: "init".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 5,
+                    max_locals: 0,
+                    code: vec![
+                        0xbb, 0, 6, 0x59,
+                        0xbb, 0, 8, 0x59, 0xb2, 0, 14, 0x10, 4, 0xb7, 0, 21,
+                        0xbb, 0, 8, 0x59, 0xb2, 0, 17, 0x05, 0xb7, 0, 21,
+                        0xbb, 0, 8, 0x59, 0xb2, 0, 17, 0x06, 0xb7, 0, 21,
+                        0xb7, 0, 24, 0xb1,
+                    ],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        index.field_registry.insert("test/ItemInit#result".into(), "module_output".into());
+        index.field_registry.insert("test/ItemInit#ingredient".into(), "iron_ingot".into());
+        let entries = compiled_recipe_entries(&class, &index, "converted");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "converted:module_output");
+        assert_eq!(entries[0].1, 4);
+        assert_eq!(entries[0].2.len(), 2);
+        assert_eq!(entries[0].2[0], NativeMachineIngredient { item: Some("converted:iron_ingot".into()), count: 2 });
+        assert_eq!(entries[0].2[1], NativeMachineIngredient { item: Some("converted:iron_ingot".into()), count: 3 });
+    }
+
 }
