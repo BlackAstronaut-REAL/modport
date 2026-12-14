@@ -109,3 +109,8 @@ Focused scanner and generator regression tests cover the recovered patterns. Gen
 ## Compiled scalar combat-expression follow-up
 
 Compiled combat recovery now evaluates constant-only arithmetic used by `IEntityReactive.hitEffect` and `IKnockbackImmunity.getKnockbackResistance`. The evaluator covers integer, float, and double add/subtract/multiply/divide/remainder, unary negation, and primitive numeric conversions. Damage multipliers can be recovered when the constant expression appears before or after the incoming-damage load; damage divided by a computed constant is supported, while the nonlinear reciprocal form (constant divided by damage) remains unsupported. Focused fixtures cover both operand orders, computed divisors, negative scalar returns, and the arithmetic opcodes.
+
+
+## Source scalar-expression follow-up
+
+The generic source scanner now also evaluates constant-only arithmetic and affine expressions in scalar combat callbacks. `IEntityReactive.hitEffect` accepts a linear transform of the incoming damage parameter, including parenthesized constants, addition/subtraction, constant multiplication, and division by a nonzero constant. `IKnockbackImmunity.getKnockbackResistance` accepts constant arithmetic with Java numeric suffixes and exponent notation. Calls, unknown fields/symbols, variable denominators, and nonlinear products remain unsupported rather than guessed. Focused source fixtures cover both multiplier operand orders, computed constants, and rejection of reciprocal damage.
