@@ -1640,9 +1640,13 @@ fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
         let mut recovered = None;
         let start = index.saturating_sub(10);
         for load_index in (start..index).rev() {
-            let load = instructions[load_index].opcode;
-            let is_float_or_double_load = matches!(load, 0x17 | 0x18 | 0x22..=0x29);
-            if !is_float_or_double_load { continue; }
+            let load = &instructions[load_index];
+            let is_damage_parameter_load = match load.opcode {
+                0x17 | 0x18 => load.operands.first() == Some(&2),
+                0x24 | 0x27 => true,
+                _ => false,
+            };
+            if !is_damage_parameter_load { continue; }
             let left = compiled_constant_suffix(class, &instructions, load_index);
             let right = compiled_constant_expression(
                 class,
@@ -4104,6 +4108,15 @@ mod tests {
         // Dividing damage by a computed constant is a valid scalar multiplier.
         let divided = reaction_class(vec![0x24, 0x0d, 0x0c, 0x62, 0x6e, 0xae]);
         assert!((compiled_hit_effect_multiplier(&divided).unwrap() - (1.0 / 3.0)).abs() < 0.0001);
+
+        // Explicit generic FLOAD uses local slot 2 for the float damage argument.
+        let generic_damage_load = reaction_class(vec![0x0c, 0x17, 0x02, 0x6a, 0xae]);
+        assert!((compiled_hit_effect_multiplier(&generic_damage_load).unwrap() - 1.0).abs() < 0.0001);
+
+        // A float load of the attacker object / another local must not be
+        // mistaken for the incoming damage parameter.
+        let unrelated_load = reaction_class(vec![0x0c, 0x23, 0x6a, 0xae]);
+        assert_eq!(compiled_hit_effect_multiplier(&unrelated_load), None);
 
         // A constant divided by damage is nonlinear and must not be inferred as
         // a scalar multiplier.
