@@ -1687,6 +1687,162 @@ fn discover_projectile_block_drops(
     rules
 }
 
+fn compiled_projectile_integer_constant(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<i32> {
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some(instruction.opcode as i32 - 0x03),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 =>
+            Some(i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as i32),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Integer(value) => Some(value),
+            _ => None,
+        },
+        0x13 if instruction.operands.len() >= 2 => match class.constant(
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+        )? {
+            ConstantValue::Integer(value) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Compiled-only fallback for a projectile with a single unambiguous block/drop
+/// pair in its impact handler. Multi-block impact handlers are left to the
+/// source branch scanner so unrelated item and block references are never paired.
+fn discover_compiled_projectile_block_drops(
+    entity: &EntityMetadata,
+    class: &ClassFile,
+    source_fields: &RegistryFields,
+) -> Vec<LegacyProjectileBlockDrop> {
+    let Some(method) = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "onImpact" | "func_70184_a")
+    }) else {
+        return Vec::new();
+    };
+    let Some(code) = method.code.as_ref() else { return Vec::new() };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new() };
+    let namespace = entity.registry_name.split_once(':')
+        .map(|(namespace, _)| namespace).unwrap_or("mod");
+    let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
+    let mut block_ids = BTreeSet::new();
+    let mut drop_stacks = Vec::<(String, u32)>::new();
+    let mut inside_item_stack = false;
+    let mut pending_drop_item = None::<String>;
+    let mut has_entity_item = false;
+    let mut spawns_entity = false;
+    let mut removes_block = false;
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode == 0xbb {
+            if let Some(bytes) = instruction.operands.get(0..2) {
+                let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+                if class.class_name(constant)
+                    .is_some_and(|name| simple_class_name(name) == "EntityItem")
+                {
+                    has_entity_item = true;
+                }
+                if class.class_name(constant)
+                    .is_some_and(|name| simple_class_name(name) == "ItemStack")
+                {
+                    inside_item_stack = true;
+                    pending_drop_item = None;
+                }
+            }
+        }
+
+        if instruction.opcode == 0xb2 {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+            let Some((owner, field, descriptor)) = class.member_reference(constant) else { continue };
+            let owner_name = simple_class_name(&owner);
+            if owner_name == "BlockInit" && descriptor.contains("/block/Block;") {
+                if let Some(path) = registry_id(source_fields, &field) {
+                    block_ids.insert(format!("{namespace}:{path}"));
+                }
+            } else if owner_name == "Blocks" {
+                if let Some(path) = vanilla_fields.lines().find_map(|line| {
+                    let (known_field, path) = line.split_once(',')?;
+                    (known_field == field).then_some(path)
+                }) {
+                    block_ids.insert(format!("minecraft:{path}"));
+                }
+            } else if inside_item_stack && owner_name == "ItemInit"
+                && descriptor.contains("/item/Item;")
+            {
+                pending_drop_item = registry_id(source_fields, &field);
+            }
+        } else if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
+            let Some(bytes) = instruction.operands.get(0..2) else { continue };
+            let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+            let Some((owner, name, descriptor)) = class.member_reference(constant) else { continue };
+            let owner_name = simple_class_name(&owner);
+            if owner_name == "ItemStack" && name == "<init>" && inside_item_stack {
+                if let Some(item) = pending_drop_item.take() {
+                    let count = if descriptor.ends_with("/item/Item;I)V") {
+                        let Some(amount_index) = index.checked_sub(1) else { continue };
+                        let Some(amount) = instructions.get(amount_index)
+                            .and_then(|instruction| compiled_projectile_integer_constant(class, instruction))
+                            .and_then(|value| u32::try_from(value).ok())
+                            .filter(|value| (1..=127).contains(value))
+                        else { 
+                            inside_item_stack = false;
+                            continue;
+                        };
+                        amount
+                    } else if descriptor.ends_with("/item/Item;II)V") {
+                        let Some(amount_index) = index.checked_sub(2) else { continue };
+                        let Some(amount) = instructions.get(amount_index)
+                            .and_then(|instruction| compiled_projectile_integer_constant(class, instruction))
+                            .and_then(|value| u32::try_from(value).ok())
+                            .filter(|value| (1..=127).contains(value))
+                        else {
+                            inside_item_stack = false;
+                            continue;
+                        };
+                        amount
+                    } else if descriptor.ends_with("/item/Item;)V") {
+                        1
+                    } else {
+                        inside_item_stack = false;
+                        continue;
+                    };
+                    drop_stacks.push((item, count));
+                }
+                inside_item_stack = false;
+            }
+            if owner_name == "World" && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
+                spawns_entity = true;
+            }
+            if matches!(name.as_str(), "func_175698_g" | "setBlockToAir" | "removeBlock") {
+                removes_block = true;
+            }
+        }
+    }
+
+    drop_stacks.sort();
+    drop_stacks.dedup();
+    if !has_entity_item || !spawns_entity || block_ids.len() != 1 || drop_stacks.is_empty() {
+        return Vec::new();
+    }
+    let required_block_registry_name = block_ids.into_iter().next().unwrap_or_default();
+    drop_stacks.into_iter().map(|(drop_item_registry_name, drop_count)| {
+        LegacyProjectileBlockDrop {
+            projectile_class: simple_class_name(&entity.class_name).to_owned(),
+            projectile_registry_name: entity.registry_name.rsplit(':').next()
+                .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+            required_block_registry_name: required_block_registry_name.clone(),
+            drop_item_registry_name,
+            drop_count,
+            removes_block,
+        }
+    }).collect()
+}
+
 pub fn scan_legacy_mob_interactions_with_compiled(
     roots: &[PathBuf],
     equipment: &[EquipmentSource],
@@ -1708,9 +1864,15 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     let mut report = LegacyMobInteractionReport::default();
 
     for entity in entities {
-        report.projectile_block_drops.extend(
-            discover_projectile_block_drops(entity, &classes, source_fields)
-        );
+        let mut projectile_drops = discover_projectile_block_drops(entity, &classes, source_fields);
+        if projectile_drops.is_empty() {
+            if let Some(class) = compiled.get(simple_class_name(&entity.class_name)) {
+                projectile_drops.extend(
+                    discover_compiled_projectile_block_drops(entity, class, source_fields)
+                );
+            }
+        }
+        report.projectile_block_drops.extend(projectile_drops);
         if class_is_a(&entity.class_name, "EntityDeviantMob", &parents)
             || compiled_class_is_a(&entity.class_name, "EntityDeviantMob", &compiled)
             || entity.superclass == "EntityDeviantMob"
