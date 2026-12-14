@@ -130,6 +130,9 @@ pub struct LegacySpecialHarvest {
 pub struct LegacyMaxAttackEntityHooks {
     pub entity_class: String,
     pub hit_effect_multiplier: Option<f32>,
+    /// Additive component of an affine IEntityReactive.hitEffect transform.
+    #[serde(default)]
+    pub hit_effect_additive: Option<f32>,
     pub knockback_resistance: Option<f32>,
     /// Some(true): only the owner can damage this entity.
     /// Some(false): the owner is specifically protected from damaging it.
@@ -2285,6 +2288,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         let entity_reactive_implements = source.is_some_and(|source| entity_reactive_interface.is_match(source))
             || compiled_implements_interface(&entity.class_name, "IEntityReactive", &compiled);
         let mut hit_effect_multiplier = None;
+        let mut hit_effect_additive = None;
         if entity_reactive_implements {
             if let Some(source) = source.filter(|source| entity_reactive_interface.is_match(source)) {
                 if let Some(body) = first_method_body(source, &["hitEffect"]) {
@@ -2295,11 +2299,13 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                         if let Some(value) =
                             crate::java_scalar::parse_java_return_expression(&body, Some(parameter))
                         {
-                            if value.constant.abs() <= f64::EPSILON
-                                && value.coefficient.is_finite()
+                            if value.coefficient.is_finite()
                                 && value.coefficient.abs() <= f32::MAX as f64
+                                && value.constant.is_finite()
+                                && value.constant.abs() <= f32::MAX as f64
                             {
                                 hit_effect_multiplier = Some(value.coefficient as f32);
+                                hit_effect_additive = Some(value.constant as f32);
                             }
                         }
                     }
@@ -2364,12 +2370,13 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                 ));
             }
         }
-        if hit_effect_multiplier.is_some() || knockback_resistance.is_some()
-            || conditional_damage_owner_only.is_some()
+        if hit_effect_multiplier.is_some() || hit_effect_additive.is_some()
+            || knockback_resistance.is_some() || conditional_damage_owner_only.is_some()
         {
             report.max_attack_entity_hooks.push(LegacyMaxAttackEntityHooks {
                 entity_class: entity.class_name.clone(),
                 hit_effect_multiplier,
+                hit_effect_additive,
                 knockback_resistance,
                 conditional_damage_owner_only,
             });
@@ -3836,7 +3843,7 @@ mod tests {
         fs::write(temp.path().join("EntityReactiveArithmetic.java"), r#"
             class EntityReactiveArithmetic implements IEntityReactive, IKnockbackImmunity {
                 float hitEffect(EntityLivingBase attacker, float incomingDamage) {
-                    return incomingDamage * (1.0F - 0.25F);
+                    return incomingDamage * (1.0F - 0.25F) + 0.2F;
                 }
                 float getKnockbackResistance(CustomDamageResult result) {
                     return (0.1F + 0.2F) * 1.0F;
@@ -3859,6 +3866,7 @@ mod tests {
             .find(|hooks| hooks.entity_class == "EntityReactiveArithmetic")
             .expect("source arithmetic should produce combat hooks");
         assert!((hooks.hit_effect_multiplier.unwrap() - 0.75).abs() < 0.0001);
+        assert!((hooks.hit_effect_additive.unwrap() - 0.2).abs() < 0.0001);
         assert!((hooks.knockback_resistance.unwrap() - 0.3).abs() < 0.0001);
     }
 
