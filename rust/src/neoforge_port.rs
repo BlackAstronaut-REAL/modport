@@ -10457,6 +10457,12 @@ fn generate_entity_java_with_mutation(
                 multiplier
             ));
         }
+        if let Some(additive) = hooks.hit_effect_additive {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\"modport_legacy_hit_effect_additive\", {:.6}F);\\n",
+                additive
+            ));
+        }
         if let Some(resistance) = hooks.knockback_resistance {
             code.push_str(&format!(
                 "        this.getPersistentData().putFloat(\"modport_legacy_knockback_resistance\", {:.6}F);\n",
