@@ -7,15 +7,16 @@
 pub struct AffineScalar {
     pub coefficient: f64,
     pub constant: f64,
+    integral: bool,
 }
 
 impl AffineScalar {
-    fn constant(value: f64) -> Self {
-        Self { coefficient: 0.0, constant: value }
+    fn constant(value: f64, integral: bool) -> Self {
+        Self { coefficient: 0.0, constant: value, integral }
     }
 
     fn variable() -> Self {
-        Self { coefficient: 1.0, constant: 0.0 }
+        Self { coefficient: 1.0, constant: 0.0, integral: false }
     }
 
     fn is_finite(self) -> bool {
@@ -55,6 +56,7 @@ impl<'a> Parser<'a> {
                 value.coefficient -= right.coefficient;
                 value.constant -= right.constant;
             }
+            value.integral &= right.integral;
             if !value.is_finite() { return None; }
         }
         Some(value)
@@ -78,6 +80,7 @@ impl<'a> Parser<'a> {
                     coefficient: value.coefficient * right.constant
                         + right.coefficient * value.constant,
                     constant: value.constant * right.constant,
+                    integral: value.integral && right.integral,
                 };
             } else {
                 if right.coefficient.abs() > f64::EPSILON
@@ -87,6 +90,11 @@ impl<'a> Parser<'a> {
                 }
                 value.coefficient /= right.constant;
                 value.constant /= right.constant;
+                if value.integral && right.integral {
+                    value.coefficient = value.coefficient.trunc();
+                    value.constant = value.constant.trunc();
+                }
+                value.integral &= right.integral;
             }
             if !value.is_finite() { return None; }
         }
@@ -165,11 +173,18 @@ impl<'a> Parser<'a> {
                     self.position += 1;
                 }
                 let raw = self.chars[start..self.position].iter().collect::<String>();
+                let integral = !raw.contains('.')
+                    && !raw.contains('e')
+                    && !raw.contains('E')
+                    && !raw.contains('f')
+                    && !raw.contains('F')
+                    && !raw.contains('d')
+                    && !raw.contains('D');
                 let number = raw
                     .trim_end_matches(|ch| matches!(ch, 'f' | 'F' | 'd' | 'D' | 'l' | 'L'))
                     .parse::<f64>()
                     .ok()?;
-                number.is_finite().then_some(AffineScalar::constant(number))
+                number.is_finite().then_some(AffineScalar::constant(number, integral))
             }
             _ => None,
         }
@@ -240,6 +255,27 @@ mod tests {
             assert_close(value.coefficient, 0.75);
             assert_close(value.constant, 0.0);
         }
+    }
+
+    #[test]
+    fn preserves_java_integer_division_and_float_promotion() {
+        let integer_division = parse_java_affine_expression(
+            "(1 / 3) * incomingDamage",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!((integer_division.coefficient).abs() < 0.000001);
+
+        let float_division = parse_java_affine_expression(
+            "incomingDamage / 2",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!((float_division.coefficient - 0.5).abs() < 0.000001);
+
+        let decimal_division = parse_java_affine_expression(
+            "(1.0F / 3.0F) * incomingDamage",
+            Some("incomingDamage"),
+        ).unwrap();
+        assert!((decimal_division.coefficient - (1.0 / 3.0)).abs() < 0.000001);
     }
 
     #[test]
