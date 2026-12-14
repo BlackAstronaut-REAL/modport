@@ -9420,6 +9420,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
@@ -9633,6 +9634,9 @@ public final class LegacyMinionHooks {{
         if (candidate == null || candidate == owner || !candidate.isAlive() || candidate.isRemoved()) return false;
         if (candidate instanceof Player player && (player.isCreative() || player.isSpectator())) return false;
         CompoundTag data = candidate.getPersistentData();
+        if (data.getBoolean("modport_legacy_imax_attack_immune")) return false;
+        if (candidate instanceof OwnableEntity ownable
+            && owner.getUUID().equals(ownable.getOwnerUUID())) return false;
         return !data.hasUUID(OWNER_TAG);
     }}
 
@@ -11734,6 +11738,20 @@ mod tests {
         assert!(java.contains("amount = amount * multiplier + additive;"));
         assert!(java.contains("result.addReduction(beforeReaction - amount)"));
         assert!(java.contains("result.addAmplification(amount - beforeReaction)"));
+    }
+
+    #[test]
+    fn minion_targets_exclude_immaterial_entities_and_same_owner_pets() {
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "lostinfinity", &[], &[], &[]
+        );
+        let validator = java.split("private static boolean isValidMinionTarget")
+            .nth(1).unwrap()
+            .split("private static void positionAtPose").next().unwrap();
+        assert!(validator.contains("modport_legacy_imax_attack_immune"));
+        assert!(validator.contains("candidate instanceof OwnableEntity ownable"));
+        assert!(validator.contains("owner.getUUID().equals(ownable.getOwnerUUID())"));
+        assert!(validator.contains("player.isCreative() || player.isSpectator()"));
     }
 
     #[test]
