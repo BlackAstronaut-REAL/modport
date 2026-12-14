@@ -1762,13 +1762,40 @@ fn discover_compiled_projectile_block_drops(
     // so multiple block targets never become a guessed block/drop cross-product.
     let mut branch_drops = Vec::<LegacyProjectileBlockDrop>::new();
     for (branch_index, branch) in instructions.iter().enumerate() {
-        if branch.opcode != 0xa6 || branch.operands.len() < 2 { continue; } // IF_ACMPNE
+        if !matches!(branch.opcode, 0xa5 | 0xa6) || branch.operands.len() < 2 {
+            continue;
+        }
         let displacement = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i32;
         let Some(target_offset) = (branch.offset as i32).checked_add(displacement) else { continue; };
         let Some(target_index) = instructions.iter()
             .position(|candidate| candidate.offset as i32 == target_offset)
         else { continue; };
         if target_index <= branch_index + 1 { continue; }
+
+        // IF_ACMPNE executes the matching case in the fall-through region.
+        // IF_ACMPEQ is accepted only when its taken region ends at a forward GOTO,
+        // so its matching body can be isolated without consuming the following case.
+        let (region_start, region_end) = if branch.opcode == 0xa6 {
+            (branch_index + 1, target_index)
+        } else {
+            let Some(goto_index) = instructions.iter().enumerate()
+                .skip(target_index)
+                .find_map(|(index, candidate)| {
+                    if candidate.opcode != 0xa7 || candidate.operands.len() < 2 {
+                        return None;
+                    }
+                    let offset = i16::from_be_bytes([
+                        candidate.operands[0], candidate.operands[1]
+                    ]) as i32;
+                    let destination = (candidate.offset as i32).checked_add(offset)?;
+                    (destination > candidate.offset as i32
+                        && instructions.iter().any(|next| next.offset as i32 == destination))
+                        .then_some(index)
+                })
+            else { continue; };
+            (target_index, goto_index)
+        };
+        if region_end <= region_start { continue; }
 
         // The compared block field should be immediately adjacent to the branch.
         // Taking the nearest candidate avoids capturing an earlier branch's field
@@ -1777,7 +1804,7 @@ fn discover_compiled_projectile_block_drops(
             .find_map(resolve_block_field)
         else { continue; };
 
-        let region = &instructions[branch_index + 1..target_index];
+        let region = &instructions[region_start..region_end];
         let mut inside_item_stack = false;
         let mut pending_drop_item = None::<String>;
         let mut has_entity_item = false;
