@@ -1,6 +1,6 @@
 # Lost Infinity machine recipe parity
 
-Last audited: 2026-12-10
+Last audited: 2026-12-13
 
 This inventory records source-backed machine recipes recovered from the read-only Lost Infinity 1.12.2 decompile. It describes generic extraction/runtime capabilities; it is not a list of item-name-specific parser rules and is not an in-game certification.
 
@@ -27,6 +27,13 @@ This inventory records source-backed machine recipes recovered from the read-onl
 - Fuel-driven runtime matching now honors the declared input stack count and consumes that count per completed operation instead of always shrinking exactly one item.
 
 The audited LIS classes use unit ingredient stacks. Other compiled machine recipe patterns involving non-unit ingredient counts, NBT-sensitive matching, dynamic outputs, side effects, or custom processing rules must remain explicitly unsupported until their behavior is recovered and tested.
+
+
+## Generic stack-size recovery extension (2026-12-13)
+
+Machine recipe extraction now preserves literal stack amounts for both source and compiled declarations. This includes result stacks and every ingredient slot, including repeated references to the same item with different counts. Compiled recovery accepts the legacy one-count and count-plus-metadata ItemStack constructors, including ICONST/BIPUSH/SIPUSH and LDC/LDC_W integer constants. Dynamic counts, zero/invalid counts, NBT-sensitive matching, and custom processing side effects remain explicitly unsupported instead of being replaced with guessed values.
+
+Focused regression coverage exercises source declarations, compiled bytecode, repeated item IDs with different per-slot counts, output counts, and rejection of dynamic/invalid values. The audited 31 LIS machine recipes listed above still use unit ingredient counts; this extension is generic support for other recovered recipe definitions and does not change that inventory. Generated-world verification remains pending.
 
 ## Verification still required
 
