@@ -1423,8 +1423,9 @@ mod tests {
         let entries = compiled_recipe_entries(&class, &index, "converted");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "converted:module_output");
-        assert_eq!(entries[0].1.len(), 1);
-        assert_eq!(entries[0].1[0].item.as_deref(), Some("converted:iron_ingot"));
+        assert_eq!(entries[0].1, 1);
+        assert_eq!(entries[0].2.len(), 1);
+        assert_eq!(entries[0].2[0].item.as_deref(), Some("converted:iron_ingot"));
     }
 
     #[test]
@@ -2191,6 +2192,37 @@ mod tests {
             compiled_recipe_stack_count(&zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
             None
         );
+    }
+
+    #[test]
+    fn source_machine_recipe_preserves_output_stack_count() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("StackedOutputRecipes.java");
+        let source = r#"
+            class StackedOutputRecipes {
+                static void init() {
+                    new Recipe(new ItemStack(ItemInit.modulePower, 4), new ItemStack[]{
+                        new ItemStack(ItemInit.powerControlDisc, 2),
+                        new ItemStack(ItemInit.overchargedCell, 3)
+                    });
+                }
+                static ItemStack getResult(ItemStack a, ItemStack b) {
+                    if (a != null && b != null) return new ItemStack(ItemInit.modulePower, 4);
+                    return null;
+                }
+            }
+        "#;
+        fs::write(&path, source).unwrap();
+        let fields = BTreeMap::from([
+            ("powerControlDisc".to_owned(), BTreeSet::from(["power_control_disc".to_owned()])),
+            ("overchargedCell".to_owned(), BTreeSet::from(["overcharged_cell".to_owned()])),
+            ("modulePower".to_owned(), BTreeSet::from(["module_power".to_owned()])),
+        ]);
+        let plans = parse_recipe_declarations(&path, source, &fields, &BTreeMap::new(), "oldmod", "newmod");
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].result_count, 4);
+        assert_eq!(plans[0].ingredients[0].count, 2);
+        assert_eq!(plans[0].ingredients[1].count, 3);
     }
 
 }
