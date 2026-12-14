@@ -3175,7 +3175,7 @@ mod tests {
         // receive a guessed cross-product of every block and every drop.
         let mut ambiguous = class.clone();
         ambiguous.methods[0].code.as_mut().unwrap().code.splice(
-            23..23,
+            25..25,
             [0xb2, 0, 40],
         );
         assert!(discover_compiled_projectile_block_drops(
