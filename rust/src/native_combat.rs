@@ -6949,7 +6949,6 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.sounds.SoundSource;
@@ -9480,7 +9479,7 @@ public final class LegacyMinionHooks {{
             CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) return;
 
-            List<Entity> owned = ownedMinions(player);
+            List<Entity> owned = allOwnedMinions(player);
             if (rule.despawnPrevious()) {{
                 for (Entity previous : owned) previous.discard();
                 owned.clear();
@@ -11745,6 +11744,9 @@ mod tests {
             .split("private static List<Entity> allOwnedMinions").next().unwrap();
 
         assert!(java.contains("import net.minecraft.server.level.ServerLevel;"));
+        let summon = java.split("public static void onSummonItemUse").nth(1).unwrap()
+            .split("public static void onOwnerTick").next().unwrap();
+        assert!(summon.contains("allOwnedMinions(player)"));
         assert!(true_damage.contains("allOwnedMinions(player)"));
         assert!(max_health.contains("allOwnedMinions(player)"));
         assert!(java.contains("serverLevel.getAllEntities()"));
