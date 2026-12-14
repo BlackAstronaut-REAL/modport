@@ -1737,6 +1737,159 @@ fn discover_compiled_projectile_block_drops(
     let namespace = entity.registry_name.split_once(':')
         .map(|(namespace, _)| namespace).unwrap_or("mod");
     let vanilla_fields = include_str!("mcp_1710_item_block_fields.csv");
+
+    let resolve_block_field = |instruction: &crate::bytecode::Instruction| -> Option<String> {
+        if instruction.opcode != 0xb2 { return None; }
+        let bytes = instruction.operands.get(0..2)?;
+        let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+        let (owner, field, descriptor) = class.member_reference(constant)?;
+        let owner_name = simple_class_name(&owner);
+        if owner_name == "BlockInit" && descriptor.contains("/block/Block;") {
+            return registry_id(source_fields, &field)
+                .map(|path| format!("{namespace}:{path}"));
+        }
+        if owner_name == "Blocks" {
+            return vanilla_fields.lines().find_map(|line| {
+                let (known_field, path) = line.split_once(',')?;
+                (known_field == field).then(|| format!("minecraft:{path}"))
+            });
+        }
+        None
+    };
+
+    // javac commonly emits IF_ACMPNE to skip the reward logic when the block
+    // comparison fails. Recover each guarded fall-through region independently
+    // so multiple block targets never become a guessed block/drop cross-product.
+    let mut branch_drops = Vec::<LegacyProjectileBlockDrop>::new();
+    for (branch_index, branch) in instructions.iter().enumerate() {
+        if branch.opcode != 0xa6 || branch.operands.len() < 2 { continue; } // IF_ACMPNE
+        let displacement = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i32;
+        let Some(target_offset) = (branch.offset as i32).checked_add(displacement) else { continue; };
+        let Some(target_index) = instructions.iter()
+            .position(|candidate| candidate.offset as i32 == target_offset)
+        else { continue; };
+        if target_index <= branch_index + 1 { continue; }
+
+        // The compared block field should be immediately adjacent to the branch.
+        // Taking the nearest candidate avoids capturing an earlier branch's field
+        // when two independent checks are back-to-back.
+        let Some(block_id) = instructions[..branch_index].iter().rev().take(8)
+            .find_map(resolve_block_field)
+        else { continue; };
+
+        let region = &instructions[branch_index + 1..target_index];
+        let mut inside_item_stack = false;
+        let mut pending_drop_item = None::<String>;
+        let mut has_entity_item = false;
+        let mut spawns_entity = false;
+        let mut removes_block = false;
+        let mut drop_stacks = Vec::<(String, u32)>::new();
+
+        for (region_index, instruction) in region.iter().enumerate() {
+            if instruction.opcode == 0xbb {
+                if let Some(bytes) = instruction.operands.get(0..2) {
+                    let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    if class.class_name(constant)
+                        .is_some_and(|name| simple_class_name(name) == "EntityItem")
+                    {
+                        has_entity_item = true;
+                    }
+                    if class.class_name(constant)
+                        .is_some_and(|name| simple_class_name(name) == "ItemStack")
+                    {
+                        inside_item_stack = true;
+                        pending_drop_item = None;
+                    }
+                }
+            }
+
+            if instruction.opcode == 0xb2 && inside_item_stack {
+                let Some(bytes) = instruction.operands.get(0..2) else { continue };
+                let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+                let Some((owner, field, descriptor)) = class.member_reference(constant) else { continue };
+                if simple_class_name(&owner) == "ItemInit" && descriptor.contains("/item/Item;") {
+                    pending_drop_item = registry_id(source_fields, &field);
+                }
+            } else if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
+                let Some(bytes) = instruction.operands.get(0..2) else { continue };
+                let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
+                let Some((owner, name, descriptor)) = class.member_reference(constant) else { continue };
+                let owner_name = simple_class_name(&owner);
+                if owner_name == "ItemStack" && name == "<init>" && inside_item_stack {
+                    if let Some(item) = pending_drop_item.take() {
+                        let absolute_index = branch_index + 1 + region_index;
+                        let count = if descriptor.ends_with("/item/Item;I)V") {
+                            absolute_index.checked_sub(1)
+                                .and_then(|amount_index| instructions.get(amount_index))
+                                .and_then(|amount| compiled_projectile_integer_constant(class, amount))
+                                .and_then(|value| u32::try_from(value).ok())
+                                .filter(|value| (1..=127).contains(value))
+                        } else if descriptor.ends_with("/item/Item;II)V") {
+                            absolute_index.checked_sub(2)
+                                .and_then(|amount_index| instructions.get(amount_index))
+                                .and_then(|amount| compiled_projectile_integer_constant(class, amount))
+                                .and_then(|value| u32::try_from(value).ok())
+                                .filter(|value| (1..=127).contains(value))
+                        } else if descriptor.ends_with("/item/Item;)V") {
+                            Some(1)
+                        } else {
+                            None
+                        };
+                        if let Some(count) = count {
+                            drop_stacks.push((item, count));
+                        }
+                    }
+                    inside_item_stack = false;
+                }
+                if matches!(owner_name.as_str(), "World" | "WorldServer" | "ServerLevel")
+                    && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
+                    spawns_entity = true;
+                }
+                if matches!(name.as_str(), "func_175698_g" | "setBlockToAir" | "removeBlock") {
+                    removes_block = true;
+                }
+            }
+        }
+
+        drop_stacks.sort();
+        drop_stacks.dedup();
+        if !has_entity_item || !spawns_entity || drop_stacks.is_empty() { continue; }
+        for (drop_item_registry_name, drop_count) in drop_stacks {
+            branch_drops.push(LegacyProjectileBlockDrop {
+                projectile_class: simple_class_name(&entity.class_name).to_owned(),
+                projectile_registry_name: entity.registry_name.rsplit(':').next()
+                    .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+                required_block_registry_name: block_id.clone(),
+                drop_item_registry_name,
+                drop_count,
+                removes_block,
+            });
+        }
+    }
+
+    branch_drops.sort_by(|left, right| (
+        &left.required_block_registry_name,
+        &left.drop_item_registry_name,
+        left.drop_count,
+        left.removes_block,
+    ).cmp(&(
+        &right.required_block_registry_name,
+        &right.drop_item_registry_name,
+        right.drop_count,
+        right.removes_block,
+    )));
+    branch_drops.dedup_by(|left, right| {
+        left.required_block_registry_name == right.required_block_registry_name
+            && left.drop_item_registry_name == right.drop_item_registry_name
+            && left.drop_count == right.drop_count
+            && left.removes_block == right.removes_block
+    });
+    if !branch_drops.is_empty() {
+        return branch_drops;
+    }
+
+    // Conservative compatibility fallback for straight-line compiled methods
+    // with exactly one distinct block target and no branch structure.
     let mut block_ids = BTreeSet::new();
     let mut drop_stacks = Vec::<(String, u32)>::new();
     let mut inside_item_stack = false;
@@ -1764,22 +1917,13 @@ fn discover_compiled_projectile_block_drops(
         }
 
         if instruction.opcode == 0xb2 {
+            if let Some(block_id) = resolve_block_field(instruction) {
+                block_ids.insert(block_id);
+            }
             let Some(bytes) = instruction.operands.get(0..2) else { continue };
             let constant = u16::from_be_bytes([bytes[0], bytes[1]]);
             let Some((owner, field, descriptor)) = class.member_reference(constant) else { continue };
-            let owner_name = simple_class_name(&owner);
-            if owner_name == "BlockInit" && descriptor.contains("/block/Block;") {
-                if let Some(path) = registry_id(source_fields, &field) {
-                    block_ids.insert(format!("{namespace}:{path}"));
-                }
-            } else if owner_name == "Blocks" {
-                if let Some(path) = vanilla_fields.lines().find_map(|line| {
-                    let (known_field, path) = line.split_once(',')?;
-                    (known_field == field).then_some(path)
-                }) {
-                    block_ids.insert(format!("minecraft:{path}"));
-                }
-            } else if inside_item_stack && owner_name == "ItemInit"
+            if inside_item_stack && simple_class_name(&owner) == "ItemInit"
                 && descriptor.contains("/item/Item;")
             {
                 pending_drop_item = registry_id(source_fields, &field);
@@ -1792,38 +1936,27 @@ fn discover_compiled_projectile_block_drops(
             if owner_name == "ItemStack" && name == "<init>" && inside_item_stack {
                 if let Some(item) = pending_drop_item.take() {
                     let count = if descriptor.ends_with("/item/Item;I)V") {
-                        let Some(amount_index) = index.checked_sub(1) else { continue };
-                        let Some(amount) = instructions.get(amount_index)
-                            .and_then(|instruction| compiled_projectile_integer_constant(class, instruction))
+                        index.checked_sub(1)
+                            .and_then(|amount_index| instructions.get(amount_index))
+                            .and_then(|amount| compiled_projectile_integer_constant(class, amount))
                             .and_then(|value| u32::try_from(value).ok())
                             .filter(|value| (1..=127).contains(value))
-                        else { 
-                            inside_item_stack = false;
-                            continue;
-                        };
-                        amount
                     } else if descriptor.ends_with("/item/Item;II)V") {
-                        let Some(amount_index) = index.checked_sub(2) else { continue };
-                        let Some(amount) = instructions.get(amount_index)
-                            .and_then(|instruction| compiled_projectile_integer_constant(class, instruction))
+                        index.checked_sub(2)
+                            .and_then(|amount_index| instructions.get(amount_index))
+                            .and_then(|amount| compiled_projectile_integer_constant(class, amount))
                             .and_then(|value| u32::try_from(value).ok())
                             .filter(|value| (1..=127).contains(value))
-                        else {
-                            inside_item_stack = false;
-                            continue;
-                        };
-                        amount
                     } else if descriptor.ends_with("/item/Item;)V") {
-                        1
+                        Some(1)
                     } else {
-                        inside_item_stack = false;
-                        continue;
+                        None
                     };
-                    drop_stacks.push((item, count));
+                    if let Some(count) = count { drop_stacks.push((item, count)); }
                 }
                 inside_item_stack = false;
             }
-            if matches!(owner_name, "World" | "WorldServer" | "ServerLevel")
+            if matches!(owner_name.as_str(), "World" | "WorldServer" | "ServerLevel")
                 && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
                 spawns_entity = true;
             }
