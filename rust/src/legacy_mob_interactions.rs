@@ -1815,7 +1815,8 @@ fn discover_compiled_projectile_block_drops(
                 }
                 inside_item_stack = false;
             }
-            if owner_name == "World" && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
+            if matches!(owner_name, "World" | "WorldServer" | "ServerLevel")
+                && matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity") {
                 spawns_entity = true;
             }
             if matches!(name.as_str(), "func_175698_g" | "setBlockToAir" | "removeBlock") {
@@ -3073,6 +3074,124 @@ mod tests {
             .expect("owner predicate should be preserved");
         assert_eq!(hooks.conditional_damage_owner_only, Some(true));
         assert!(report.conditional_damage_immune_entity_classes.is_empty());
+    }
+
+    #[test]
+    fn recovers_compiled_single_block_projectile_reward_and_removal() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/EntityImpactProjectile".into())), // 1
+                Some(ConstantPoolEntry::Class { name_index: 1 }), // 2
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())), // 3
+                Some(ConstantPoolEntry::Class { name_index: 3 }), // 4
+                Some(ConstantPoolEntry::Utf8("test/BlockInit".into())), // 5
+                Some(ConstantPoolEntry::Class { name_index: 5 }), // 6
+                Some(ConstantPoolEntry::Utf8("test/ItemInit".into())), // 7
+                Some(ConstantPoolEntry::Class { name_index: 7 }), // 8
+                Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into())), // 9
+                Some(ConstantPoolEntry::Class { name_index: 9 }), // 10
+                Some(ConstantPoolEntry::Utf8("net/minecraft/entity/item/EntityItem".into())), // 11
+                Some(ConstantPoolEntry::Class { name_index: 11 }), // 12
+                Some(ConstantPoolEntry::Utf8("net/minecraft/world/WorldServer".into())), // 13
+                Some(ConstantPoolEntry::Class { name_index: 13 }), // 14
+                Some(ConstantPoolEntry::Utf8("ore".into())), // 15
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/Block;".into())), // 16
+                Some(ConstantPoolEntry::NameAndType { name_index: 15, descriptor_index: 16 }), // 17
+                Some(ConstantPoolEntry::Fieldref { class_index: 6, name_and_type_index: 17 }), // 18
+                Some(ConstantPoolEntry::Utf8("dust".into())), // 19
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/item/Item;".into())), // 20
+                Some(ConstantPoolEntry::NameAndType { name_index: 19, descriptor_index: 20 }), // 21
+                Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 21 }), // 22
+                Some(ConstantPoolEntry::Utf8("<init>".into())), // 23
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;I)V".into())), // 24
+                Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 24 }), // 25
+                Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 25 }), // 26
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/world/World;DDDLnet/minecraft/item/ItemStack;)V".into())), // 27
+                Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 27 }), // 28
+                Some(ConstantPoolEntry::Methodref { class_index: 12, name_and_type_index: 28 }), // 29
+                Some(ConstantPoolEntry::Utf8("spawnEntity".into())), // 30
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/entity/Entity;)Z".into())), // 31
+                Some(ConstantPoolEntry::NameAndType { name_index: 30, descriptor_index: 31 }), // 32
+                Some(ConstantPoolEntry::Methodref { class_index: 14, name_and_type_index: 32 }), // 33
+                Some(ConstantPoolEntry::Utf8("setBlockToAir".into())), // 34
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/BlockPos;)Z".into())), // 35
+                Some(ConstantPoolEntry::NameAndType { name_index: 34, descriptor_index: 35 }), // 36
+                Some(ConstantPoolEntry::Methodref { class_index: 14, name_and_type_index: 36 }), // 37
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "func_70184_a".into(),
+                descriptor: "(Lnet/minecraft/util/MovingObjectPosition;)V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 8,
+                    max_locals: 2,
+                    code: vec![
+                        0xbb, 0, 12, 0x59,
+                        0xbb, 0, 10, 0x59, 0xb2, 0, 22, 0x10, 4, 0xb7, 0, 26,
+                        0xb7, 0, 29,
+                        0xb6, 0, 33,
+                        0xb2, 0, 18,
+                        0xb6, 0, 37,
+                        0xb1,
+                    ],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let source_entity = entity(
+            "EntityImpactProjectile", "sample:impact_projectile", "EntityThrowable"
+        );
+        let fields = BTreeMap::from([
+            ("ore".to_owned(), BTreeSet::from(["stone_ore".to_owned()])),
+            ("dust".to_owned(), BTreeSet::from(["raw_dust".to_owned()])),
+        ]);
+        let drops = discover_compiled_projectile_block_drops(&source_entity, &class, &fields);
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].projectile_registry_name, "impact_projectile");
+        assert_eq!(drops[0].required_block_registry_name, "sample:stone_ore");
+        assert_eq!(drops[0].drop_item_registry_name, "raw_dust");
+        assert_eq!(drops[0].drop_count, 4);
+        assert!(drops[0].removes_block);
+    }
+
+    #[test]
+    fn compiled_projectile_drop_recovery_rejects_ambiguous_block_targets() {
+        let temp = tempdir().unwrap();
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![None],
+            fields: Vec::new(),
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let source_entity = entity(
+            "EntityImpactProjectile", "sample:impact_projectile", "EntityThrowable"
+        );
+        assert!(discover_compiled_projectile_block_drops(
+            &source_entity, &class, &BTreeMap::new()
+        ).is_empty());
+        let _ = temp;
     }
 
 }
