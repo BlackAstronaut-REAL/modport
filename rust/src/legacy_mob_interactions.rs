@@ -99,7 +99,15 @@ pub struct LegacySpecialHarvest {
     pub block_class: String,
     pub source_path: String,
     pub required_item: Option<String>,
+    /// Whether the original harvest predicate specifically reads the offhand tool.
+    #[serde(default)]
+    pub required_item_offhand: bool,
     pub output_item: Option<String>,
+    /// Inclusive count range returned by the original harvest quantity method.
+    #[serde(default = "legacy_harvest_default_count")]
+    pub output_min_count: u32,
+    #[serde(default = "legacy_harvest_default_count")]
+    pub output_max_count: u32,
     pub replacement_block: Option<String>,
     pub always_harvestable: bool,
     /// The legacy metadata value required by isHarvestable, when detected.
@@ -130,15 +138,24 @@ pub struct LegacyMaxAttackEntityHooks {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyBlockInteractionReward {
+    pub item: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LegacySpecificBlockInteraction {
     pub registry_name: String,
     pub block_class: String,
     pub source_path: String,
     pub required_item: Option<String>,
+    /// Backward-compatible first reward. New scans populate all output_items.
     pub output_item: Option<String>,
-    /// Constant output stack size recovered from the ItemStack constructor.
     #[serde(default = "legacy_block_interaction_default_output_count")]
     pub output_count: u32,
+    /// Every independent item stack produced by the activation callback.
+    #[serde(default)]
+    pub output_items: Vec<LegacyBlockInteractionReward>,
     pub replacement_block: Option<String>,
     pub removes_block: bool,
     pub consumes_item: bool,
@@ -1070,15 +1087,19 @@ fn scan_specific_block_interaction(
     let output_expr = Regex::new(
         r"new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
     ).expect("block reward item regex");
-    let output_stack = output_expr.captures(&body);
-    let output_item = output_stack.as_ref()
-        .and_then(|capture| capture.get(1))
-        .and_then(|field| registry_id(fields, field.as_str()));
-    let output_count = output_stack.as_ref()
-        .and_then(|capture| capture.get(2))
-        .and_then(|value| value.as_str().parse::<u32>().ok())
-        .filter(|value| (1..=127).contains(value))
-        .unwrap_or(1);
+    let output_items = output_expr.captures_iter(&body)
+        .filter_map(|capture| {
+            let field = capture.get(1)?.as_str();
+            let item = registry_id(fields, field)?;
+            let count = capture.get(2)
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .filter(|value| (1..=127).contains(value))
+                .unwrap_or(1);
+            Some(LegacyBlockInteractionReward { item, count })
+        })
+        .collect::<Vec<_>>();
+    let output_item = output_items.first().map(|reward| reward.item.clone());
+    let output_count = output_items.first().map(|reward| reward.count).unwrap_or(1);
 
     let replacement_expr = Regex::new(
         r"(?:func_175656_a|setBlockState|setBlock)\s*\([^;]{0,700}?BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -1092,11 +1113,11 @@ fn scan_specific_block_interaction(
         || body.contains("shrinkStack(");
 
     if requires_custom_world_predicate {
-        if required_item.is_some() || output_item.is_some() || replacement_block.is_some() || removes_block {
+        if required_item.is_some() || !output_items.is_empty() || replacement_block.is_some() || removes_block {
             return None;
         }
     }
-    if output_item.is_none() && replacement_block.is_none() && !removes_block {
+    if output_items.is_empty() && replacement_block.is_none() && !removes_block {
         return None;
     }
 
@@ -1107,6 +1128,7 @@ fn scan_specific_block_interaction(
         required_item,
         output_item,
         output_count,
+        output_items,
         replacement_block,
         removes_block,
         consumes_item,
@@ -1153,6 +1175,51 @@ pub fn scan_legacy_specific_block_interactions(
 
 fn legacy_harvest_default_denominator() -> u32 { 1 }
 fn legacy_harvest_default_numerator() -> u32 { 1 }
+fn legacy_harvest_default_count() -> u32 { 1 }
+
+fn legacy_harvest_output_count(source: &str) -> Option<(u32, u32)> {
+    let methods = [
+        "getHarvestCount", "getHarvestAmount", "getHarvestQuantity",
+        "quantityDropped", "quantityDroppedWithBonus", "func_149745_a",
+    ];
+    let constant = Regex::new(r"(?is)^\s*return\s+(\d+)\s*;\s*$").unwrap();
+    let range = Regex::new(
+        r"(?is)^\s*return\s*(\d+)\s*\+\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*;\s*$"
+    ).unwrap();
+    let reverse_range = Regex::new(
+        r"(?is)^\s*return\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*\+\s*(\d+)\s*;\s*$"
+    ).unwrap();
+    for method in methods {
+        let Some(body) = first_method_body(source, &[method]) else { continue; };
+        if let Some(value) = constant.captures(&body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=127).contains(value))
+        {
+            return Some((value, value));
+        }
+        if let Some(capture) = range.captures(&body) {
+            let min = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok());
+            let span = capture.get(2).and_then(|value| value.as_str().parse::<u32>().ok());
+            if let (Some(min), Some(span)) = (min, span) {
+                let max = min.saturating_add(span.saturating_sub(1));
+                if (1..=127).contains(&min) && max <= 127 && max >= min {
+                    return Some((min, max));
+                }
+            }
+        }
+        if let Some(capture) = reverse_range.captures(&body) {
+            let span = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok());
+            let min = capture.get(2).and_then(|value| value.as_str().parse::<u32>().ok());
+            if let (Some(span), Some(min)) = (span, min) {
+                let max = min.saturating_add(span.saturating_sub(1));
+                if (1..=127).contains(&min) && max <= 127 && max >= min {
+                    return Some((min, max));
+                }
+            }
+        }
+    }
+    None
+}
 
 /// Recover the ISpecialHarvest contract used by tool-gated legacy blocks.
 /// Only unconditional harvest predicates and empty/simple replacement hooks are
@@ -1181,7 +1248,10 @@ pub fn scan_legacy_special_harvests(
         r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
     ).unwrap();
     let random_chance = Regex::new(
-        r"(?is)(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*==\s*0"
+        r"(?is)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*(==|<)\s*(\d+)"
+    ).unwrap();
+    let random_float_chance = Regex::new(
+        r"(?is)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:nextFloat|nextDouble)\s*\(\s*\)\s*<\s*((?:0?\.\d+|1(?:\.0+)?))[fFdD]?"
     ).unwrap();
     let empty_if = Regex::new(r"(?is)\bif\s*\(\s*\)\s*\{\s*\}").unwrap();
     let mut results = Vec::new();
@@ -1193,6 +1263,18 @@ pub fn scan_legacy_special_harvests(
         let required_item = returns_field(&source, "getToolNeeded", "ItemInit");
         let output_item = returns_field(&source, "getHarvestResult", "ItemInit");
         let harvest_body = first_method_body(&source, &["isHarvestable"]).unwrap_or_default();
+        let required_item_offhand = harvest_body.contains("getHeldItemOffhand")
+            || harvest_body.contains("getOffhandItem")
+            || harvest_body.contains("func_184592_cb");
+        let harvest_count_methods = [
+            "getHarvestCount", "getHarvestAmount", "getHarvestQuantity",
+            "quantityDropped", "quantityDroppedWithBonus", "func_149745_a",
+        ];
+        let has_harvest_count_method = harvest_count_methods.iter()
+            .any(|method| !method_bodies(&source, method).is_empty());
+        let recovered_output_count = legacy_harvest_output_count(&source);
+        let output_count_supported = !has_harvest_count_method || recovered_output_count.is_some();
+        let (output_min_count, output_max_count) = recovered_output_count.unwrap_or((1, 1));
         let always_harvestable = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$")
             .unwrap().is_match(&harvest_body);
         let required_metadata = metadata_pattern.captures(&harvest_body)
@@ -1203,7 +1285,7 @@ pub fn scan_legacy_special_harvests(
         let failure_body = first_method_body(&source, &["failedHarvest"]).unwrap_or_default();
         let mut replacement_block = None;
         let mut replacement_chance_denominator = 1;
-        let replacement_chance_numerator = 1;
+        let mut replacement_chance_numerator = 1;
         let mut success_effect_supported = success_body.trim().is_empty();
         if let Some(capture) = replacement_call.captures(&success_body) {
             if let Some(field) = capture.get(1) {
@@ -1215,11 +1297,35 @@ pub fn scan_legacy_special_harvests(
                     replacement_chance_denominator = chance.get(1)
                         .and_then(|value| value.as_str().parse::<u32>().ok())
                         .filter(|value| (1..=1_000_000).contains(value)).unwrap_or(0);
+                    let comparator = chance.get(2).map(|value| value.as_str()).unwrap_or("");
+                    let threshold = chance.get(3)
+                        .and_then(|value| value.as_str().parse::<u32>().ok()).unwrap_or(0);
+                    replacement_chance_numerator = match (comparator, threshold) {
+                        ("==", 0) => 1,
+                        ("<", value) if value <= replacement_chance_denominator => value,
+                        _ => 0,
+                    };
                     remaining = random_chance.replace(&remaining, "").to_string();
                     remaining = empty_if.replace_all(&remaining, "").to_string();
-                    if remaining.trim().is_empty() && replacement_chance_denominator > 0 {
+                    if remaining.trim().is_empty() && replacement_chance_denominator > 0
+                        && replacement_chance_numerator > 0 {
                         replacement_block = registry_id(source_fields, field.as_str());
                         success_effect_supported = replacement_block.is_some();
+                    }
+                }
+                } else if let Some(chance) = random_float_chance.captures(&remaining) {
+                    let probability = chance.get(1)
+                        .and_then(|value| value.as_str().parse::<f64>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0);
+                    if let Some(probability) = probability {
+                        replacement_chance_denominator = 10_000;
+                        replacement_chance_numerator = (probability * 10_000.0).round() as u32;
+                        remaining = random_float_chance.replace(&remaining, "").to_string();
+                        remaining = empty_if.replace_all(&remaining, "").to_string();
+                        if remaining.trim().is_empty() && replacement_chance_numerator > 0 {
+                            replacement_block = registry_id(source_fields, field.as_str());
+                            success_effect_supported = replacement_block.is_some();
+                        }
                     }
                 }
             }
@@ -1239,6 +1345,7 @@ pub fn scan_legacy_special_harvests(
         let runtime_supported = required_item.is_some()
             && output_item.is_some()
             && harvest_predicate_supported
+            && output_count_supported
             && success_effect_supported
             && failure_effect_supported;
 
@@ -1246,6 +1353,7 @@ pub fn scan_legacy_special_harvests(
             let mut gaps = Vec::new();
             if required_item.is_none() { gaps.push("required tool"); }
             if output_item.is_none() { gaps.push("harvest result"); }
+            if !output_count_supported { gaps.push("unsupported harvest-result quantity"); }
             if !harvest_predicate_supported {
                 gaps.push(if required_metadata.is_some() { "unsupported metadata-gated harvest predicate" } else { "harvest predicate" });
             }
@@ -1261,7 +1369,10 @@ pub fn scan_legacy_special_harvests(
             block_class: block.class_name.clone(),
             source_path: block.source_path.clone(),
             required_item,
+            required_item_offhand,
             output_item,
+            output_min_count,
+            output_max_count,
             replacement_block,
             always_harvestable,
             required_metadata,
@@ -2353,6 +2464,7 @@ mod tests {
     fn recovers_simple_block_item_rewards_and_blockstate_replacements() {
         let fields = BTreeMap::from([
             ("darkGift".to_owned(), BTreeSet::from(["dark_gift".to_owned()])),
+            ("bonusDust".to_owned(), BTreeSet::from(["bonus_dust".to_owned()])),
             ("vacuumContainer".to_owned(), BTreeSet::from(["vacuum_container".to_owned()])),
             ("voidVacuum".to_owned(), BTreeSet::from(["void_vacuum".to_owned()])),
         ]);
@@ -2366,6 +2478,7 @@ mod tests {
                     boolean func_180639_a(World worldIn, BlockPos pos, State state, Player player, Hand hand) {
                         if (!worldIn.isRemote) {
                             player.addItemStackToInventory(new ItemStack(ItemInit.darkGift, 4));
+                            player.addItemStackToInventory(new ItemStack(ItemInit.bonusDust, 2));
                             worldIn.func_175698_g(pos);
                         }
                         return true;
@@ -2396,6 +2509,10 @@ mod tests {
         let present = actions.iter().find(|action| action.registry_name == "present").unwrap();
         assert_eq!(present.output_item.as_deref(), Some("dark_gift"));
         assert_eq!(present.output_count, 4);
+        assert_eq!(present.output_items, vec![
+            LegacyBlockInteractionReward { item: "dark_gift".into(), count: 4 },
+            LegacyBlockInteractionReward { item: "bonus_dust".into(), count: 2 },
+        ]);
         assert!(present.removes_block);
         let flower = actions.iter().find(|action| action.registry_name == "void_flower").unwrap();
         assert_eq!(flower.required_item.as_deref(), Some("vacuum_container"));
@@ -2436,6 +2553,151 @@ mod tests {
 
 
     #[test]
+    fn special_harvest_output_count_recovers_constant_and_both_random_expression_orders() {
+        assert_eq!(
+            legacy_harvest_output_count("int getHarvestAmount() { return 4; }"),
+            Some((4, 4))
+        );
+        assert_eq!(
+            legacy_harvest_output_count("int getHarvestCount() { return 2 + world.rand.nextInt(3); }"),
+            Some((2, 4))
+        );
+        assert_eq!(
+            legacy_harvest_output_count("int quantityDropped() { return random.nextInt(3) + 2; }"),
+            Some((2, 4))
+        );
+    }
+
+    #[test]
+    fn special_harvest_accepts_full_probability_float_suffix() {
+        let block = BlockSource {
+            class_name: "BlockGuaranteedOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "guaranteed_ore".to_owned(),
+            source_path: "BlockGuaranteedOre.java".to_owned(),
+            source_text: r#"
+                class BlockGuaranteedOre implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) { return true; }
+                    Item getToolNeeded() { return ItemInit.orePickaxe; }
+                    Item getHarvestResult() { return ItemInit.oreShard; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {
+                        if (world.rand.nextFloat() < 1.0F) {
+                            world.setBlockState(pos, BlockInit.oreStone.defaultBlockState());
+                        }
+                    }
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("orePickaxe".to_owned(), BTreeSet::from(["ore_pickaxe".to_owned()])),
+            ("oreShard".to_owned(), BTreeSet::from(["ore_shard".to_owned()])),
+            ("oreStone".to_owned(), BTreeSet::from(["ore_stone".to_owned()])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(harvests[0].runtime_supported);
+        assert_eq!((harvests[0].replacement_chance_denominator,
+            harvests[0].replacement_chance_numerator), (10_000, 10_000));
+    }
+
+    #[test]
+    fn special_harvest_does_not_claim_unsupported_dynamic_yield_as_one_item() {
+        let block = BlockSource {
+            class_name: "BlockVoidOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "void_ore".to_owned(),
+            source_path: "BlockVoidOre.java".to_owned(),
+            source_text: r#"
+                class BlockVoidOre implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) { return true; }
+                    Item getToolNeeded() { return ItemInit.voidPickaxe; }
+                    Item getHarvestResult() { return ItemInit.voidShard; }
+                    int getHarvestAmount() { return getMutation() + 1; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {}
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("voidPickaxe".to_owned(), BTreeSet::from(["void_pickaxe".to_owned()])),
+            ("voidShard".to_owned(), BTreeSet::from(["void_shard".to_owned()])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert_eq!(harvests.len(), 1);
+        assert!(!harvests[0].runtime_supported);
+        assert!(warnings.iter().any(|warning| warning.contains("unsupported harvest-result quantity")));
+    }
+
+    #[test]
+    fn special_harvest_integer_equality_keeps_one_in_n_probability() {
+        let block = BlockSource {
+            class_name: "BlockVoidOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "void_ore".to_owned(),
+            source_path: "BlockVoidOre.java".to_owned(),
+            source_text: r#"
+                class BlockVoidOre implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) { return true; }
+                    Item getToolNeeded() { return ItemInit.voidPickaxe; }
+                    Item getHarvestResult() { return ItemInit.voidShard; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {
+                        if (world.rand.nextInt(10) == 0) {
+                            world.setBlockState(pos, BlockInit.voidStone.defaultBlockState());
+                        }
+                    }
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("voidPickaxe".to_owned(), BTreeSet::from(["void_pickaxe".to_owned()])),
+            ("voidShard".to_owned(), BTreeSet::from(["void_shard".to_owned()])),
+            ("voidStone".to_owned(), BTreeSet::from(["void_stone".to_owned()])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(harvests.len(), 1);
+        assert!(harvests[0].runtime_supported);
+        assert_eq!(harvests[0].replacement_chance_denominator, 10);
+        assert_eq!(harvests[0].replacement_chance_numerator, 1);
+    }
+
+    #[test]
+    fn special_harvest_accepts_fractional_replacement_probability() {
+        let block = BlockSource {
+            class_name: "BlockVoidOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "void_ore".to_owned(),
+            source_path: "BlockVoidOre.java".to_owned(),
+            source_text: r#"
+                class BlockVoidOre implements ISpecialHarvest {
+                    boolean isHarvestable(World world, BlockPos pos, Player player) { return true; }
+                    Item getToolNeeded() { return ItemInit.voidPickaxe; }
+                    Item getHarvestResult() { return ItemInit.voidShard; }
+                    void worldHarvestEffect(World world, BlockPos pos, Player player) {
+                        if (world.rand.nextFloat() < 0.25F) {
+                            world.setBlockState(pos, BlockInit.voidStone.defaultBlockState());
+                        }
+                    }
+                    void failedHarvest(World world, BlockPos pos, Player player) {}
+                }
+            "#.to_owned(),
+        };
+        let fields = BTreeMap::from([
+            ("voidPickaxe".to_owned(), BTreeSet::from(["void_pickaxe".to_owned()])),
+            ("voidShard".to_owned(), BTreeSet::from(["void_shard".to_owned()])),
+            ("voidStone".to_owned(), BTreeSet::from(["void_stone".to_owned()])),
+        ]);
+        let (harvests, warnings) = scan_legacy_special_harvests(&[block], &fields);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(harvests.len(), 1);
+        assert!(harvests[0].runtime_supported);
+        assert_eq!(harvests[0].replacement_chance_denominator, 10_000);
+        assert_eq!(harvests[0].replacement_chance_numerator, 2_500);
+    }
+
+    #[test]
     fn recovers_bool_state_special_harvest_with_randomized_replacement() {
         let block = BlockSource {
             class_name: "BlockAtomiteOre".to_owned(),
@@ -2445,12 +2707,14 @@ mod tests {
             source_text: r#"
                 class BlockAtomiteOre extends BlockBasicBoolState implements ISpecialHarvest {
                     boolean isHarvestable(World world, BlockPos pos, Player player) {
-                        return this.func_176201_c(world.getBlockState(pos)) == 1;
+                        return this.func_176201_c(world.getBlockState(pos)) == 1
+                            && player.getOffhandItem().getItem() == ItemInit.nightmarePickaxe;
                     }
                     Item getToolNeeded() { return ItemInit.nightmarePickaxe; }
                     Item getHarvestResult() { return ItemInit.atomiteFragments; }
+                    int getHarvestAmount() { return 2 + world.rand.nextInt(3); }
                     void worldHarvestEffect(World world, BlockPos pos, Player player) {
-                        if (world.rand.nextInt(10) == 0) {
+                        if (world.rand.nextInt(10) < 3) {
                             world.setBlockState(pos, BlockInit.murkstone.defaultBlockState());
                         }
                     }
@@ -2474,9 +2738,11 @@ mod tests {
         assert_eq!(harvest.required_state_value, Some(true));
         assert_eq!(harvest.required_item.as_deref(), Some("nightmare_pickaxe"));
         assert_eq!(harvest.output_item.as_deref(), Some("atomite_fragments"));
+        assert!(harvest.required_item_offhand);
+        assert_eq!((harvest.output_min_count, harvest.output_max_count), (2, 4));
         assert_eq!(harvest.replacement_block.as_deref(), Some("murkstone"));
         assert_eq!(harvest.replacement_chance_denominator, 10);
-        assert_eq!(harvest.replacement_chance_numerator, 1);
+        assert_eq!(harvest.replacement_chance_numerator, 3);
     }
 
     #[test]

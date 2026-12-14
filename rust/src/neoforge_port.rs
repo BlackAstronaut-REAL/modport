@@ -6419,15 +6419,22 @@ fn generate_legacy_mob_interaction_methods_java(
             if interaction.consumes_item {
                 body.push_str("            held.shrink(1);\n");
             }
-            if let Some(item) = interaction.output_item.as_deref() {
+            let rewards = if interaction.output_items.is_empty() {
+                interaction.output_item.as_deref().map(|item| vec![(
+                    item.to_owned(), interaction.output_count
+                )]).unwrap_or_default()
+            } else {
+                interaction.output_items.iter().map(|reward| (reward.item.clone(), reward.count)).collect()
+            };
+            for (reward_index, (item, count)) in rewards.iter().enumerate() {
                 let item_field = java_field_name(item, "ITEM");
-                let reward_stack = if interaction.output_count > 1 {
-                    format!("new ItemStack(ModItems.{item_field}.get(), {})", interaction.output_count)
+                let reward_stack = if *count > 1 {
+                    format!("new ItemStack(ModItems.{item_field}.get(), {count})")
                 } else {
                     format!("new ItemStack(ModItems.{item_field}.get())")
                 };
                 body.push_str(&format!(
-                    "            ItemStack reward_{index} = {reward_stack};\n            if (!player.getInventory().add(reward_{index})) {{\n                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 1.0D, pos.getZ() + 0.5D, reward_{index}));\n            }}\n"
+                    "            ItemStack reward_{index}_{reward_index} = {reward_stack};\n            if (!player.getInventory().add(reward_{index}_{reward_index})) {{\n                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 1.0D, pos.getZ() + 0.5D, reward_{index}_{reward_index}));\n            }}\n"
                 ));
             }
             if let Some(block) = interaction.replacement_block.as_deref() {
@@ -6748,6 +6755,19 @@ public final class LegacyItemEvents {{
             let block_field = java_field_name(&harvest.registry_name, "BLOCK");
             let tool_field = java_field_name(harvest.required_item.as_deref().unwrap(), "ITEM");
             let drop_field = java_field_name(harvest.output_item.as_deref().unwrap(), "ITEM");
+            let (tool_expression, tool_slot) = if harvest.required_item_offhand {
+                ("player.getOffhandItem()", "OFFHAND")
+            } else {
+                ("player.getMainHandItem()", "MAINHAND")
+            };
+            let count_expression = if harvest.output_min_count == harvest.output_max_count {
+                harvest.output_min_count.to_string()
+            } else {
+                format!(
+                    "net.minecraft.util.Mth.nextInt(level.getRandom(), {}, {})",
+                    harvest.output_min_count, harvest.output_max_count
+                )
+            };
             body.push_str(&format!(
                 "        if (state.is(ModBlocks.{block_field}.get())) {{\n"
             ));
@@ -6761,7 +6781,7 @@ public final class LegacyItemEvents {{
                 ));
             }
             body.push_str(&format!(
-                "            if (!player.getMainHandItem().is(ModItems.{tool_field}.get())) {{ event.setCanceled(true); return; }}\n            event.setCanceled(true);\n            if (!player.getAbilities().instabuild) player.getMainHandItem().hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.MAINHAND);\n"
+                "            if (!{tool_expression}.is(ModItems.{tool_field}.get())) {{ event.setCanceled(true); return; }}\n            event.setCanceled(true);\n            if (!player.getAbilities().instabuild) {tool_expression}.hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.{tool_slot});\n"
             ));
             if let Some(replacement) = harvest.replacement_block.as_deref() {
                 let replacement_field = java_field_name(replacement, "BLOCK");
@@ -6779,7 +6799,7 @@ public final class LegacyItemEvents {{
                 body.push_str("            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);\n");
             }
             body.push_str(&format!(
-                "            net.minecraft.world.level.block.Block.popResource(level, pos, new ItemStack(ModItems.{drop_field}.get()));\n            return;\n        }}\n"
+                "            net.minecraft.world.level.block.Block.popResource(level, pos, new ItemStack(ModItems.{drop_field}.get(), {count_expression}));\n            return;\n        }}\n"
             ));
         }
         body.push_str("    }\n\n");
@@ -18290,6 +18310,71 @@ mod legacy_mob_attack_event_regression_tests {
     }
 
     #[test]
+    fn special_harvest_runtime_uses_offhand_tool_random_count_and_weighted_replacement() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecialHarvest};
+        let interactions = LegacyMobInteractionReport {
+            special_harvests: vec![LegacySpecialHarvest {
+                registry_name: "atomite_ore".into(),
+                block_class: "BlockAtomiteOre".into(),
+                source_path: "BlockAtomiteOre.java".into(),
+                required_item: Some("nightmare_pickaxe".into()),
+                required_item_offhand: true,
+                output_item: Some("atomite_fragments".into()),
+                output_min_count: 2,
+                output_max_count: 4,
+                replacement_block: Some("murkstone".into()),
+                always_harvestable: false,
+                required_metadata: Some(1),
+                required_state_property: Some("active".into()),
+                required_state_value: Some(true),
+                replacement_chance_denominator: 10,
+                replacement_chance_numerator: 3,
+                runtime_supported: true,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("player.getOffhandItem().is(ModItems.ITEM_NIGHTMARE_PICKAXE.get())"));
+        assert!(java.contains("EquipmentSlot.OFFHAND"));
+        assert!(java.contains("net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4)"));
+        assert!(java.contains("level.getRandom().nextInt(10) < 3"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_ATOMITE_FRAGMENTS.get(), net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4))"));
+    }
+
+    #[test]
+    fn specific_block_use_emits_all_item_rewards_before_block_replacement() {
+        use crate::legacy_mob_interactions::{
+            LegacyBlockInteractionReward, LegacyMobInteractionReport, LegacySpecificBlockInteraction
+        };
+        let interactions = LegacyMobInteractionReport {
+            block_interactions: vec![LegacySpecificBlockInteraction {
+                registry_name: "present".into(),
+                block_class: "BlockPresent".into(),
+                source_path: "BlockPresent.java".into(),
+                required_item: None,
+                output_item: Some("dark_gift".into()),
+                output_count: 4,
+                output_items: vec![
+                    LegacyBlockInteractionReward { item: "dark_gift".into(), count: 4 },
+                    LegacyBlockInteractionReward { item: "bonus_dust".into(), count: 2 },
+                ],
+                replacement_block: Some("void_vacuum".into()),
+                removes_block: false,
+                consumes_item: false,
+                requires_not_sneaking: false,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
+        assert!(java.contains("ItemStack reward_0_1 = new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2);"));
+        let first = java.find("reward_0_0 =").unwrap();
+        let second = java.find("reward_0_1 =").unwrap();
+        let replacement = java.find("level.setBlockAndUpdate(pos, ModBlocks.BLOCK_VOID_VACUUM.get().defaultBlockState());").unwrap();
+        assert!(first < second && second < replacement);
+    }
+
+    #[test]
     fn specific_block_use_events_preserve_output_stack_size() {
         use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecificBlockInteraction};
         let interactions = LegacyMobInteractionReport {
@@ -18300,6 +18385,10 @@ mod legacy_mob_attack_event_regression_tests {
                 required_item: None,
                 output_item: Some("dark_gift".into()),
                 output_count: 4,
+                output_items: vec![crate::legacy_mob_interactions::LegacyBlockInteractionReward {
+                    item: "dark_gift".into(),
+                    count: 4,
+                }],
                 replacement_block: None,
                 removes_block: true,
                 consumes_item: false,
@@ -18308,7 +18397,7 @@ mod legacy_mob_attack_event_regression_tests {
             ..Default::default()
         };
         let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
-        assert!(java.contains("ItemStack reward_0 = new ItemStack(ModItems.DARK_GIFT.get(), 4);"));
+        assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("level.removeBlock(pos, false);"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);"));
     }
@@ -18348,10 +18437,10 @@ mod legacy_mob_attack_event_regression_tests {
         let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
         assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
         assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
-        assert!(java.contains("level.getBlockState(pos).is(ModBlocks.FACTORY_PLATFORM.get())"));
-        assert!(java.contains("new ItemStack(ModItems.SUPERHEATED_INGOT.get(), 3)"));
-        assert!(java.contains("new ItemStack(ModItems.BONUS_DUST.get(), 2)"));
-        assert!(java.contains("new ItemStack(ModItems.FACTORY_SCRAP.get())"));
+        assert!(java.contains("level.getBlockState(pos).is(ModBlocks.BLOCK_LOSTINFINITY_FACTORY_PLATFORM.get())"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_SUPERHEATED_INGOT.get(), 3)"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2)"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_FACTORY_SCRAP.get())"));
         assert_eq!(java.matches("new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ()").count(), 3);
         let iron_handler = java.split("private static void onSpecialProjectileBlockDrop1").nth(1).unwrap();
         let iron_handler = iron_handler.split("\n    }").next().unwrap();

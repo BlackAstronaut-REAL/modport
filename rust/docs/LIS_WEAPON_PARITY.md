@@ -79,3 +79,17 @@ Move a candidate into **Implemented (source-backed)** only after the behavior is
 ## Projectile block-impact follow-up
 
 The source-backed projectile impact adapter now retains multiple block targets and reward stacks per impact branch, supports vanilla `Blocks.*` and mod-registered `BlockInit.*` targets, carries constant `ItemStack` counts, and preserves whether the original impact removes the block. Right-click block interactions also retain constant reward-stack counts. Compiled-only recovery and generated-world verification remain separate follow-ups.
+
+
+## Block-use and special-harvest follow-up
+
+The generic 1.12.x block-use adapter now retains multiple independent item rewards and their stack sizes, emitting each reward before the original block replacement/removal. The `ISpecialHarvest` adapter also preserves offhand-only tool checks, damages the matching equipment slot, recognizes constant and randomized inclusive harvest counts (including both common `nextInt` expression orders), and retains weighted replacement chances from integer comparisons and floating-point thresholds. Hotbar-reactive minion targeting now recognizes fireball shooter-owner paths as well as throwable and arrow owners.
+
+These behaviors have focused Rust scanner/generator regression tests. Generated NeoForge compilation and in-game parity verification are still required before marking the behavior gameplay-verified.
+
+
+## Block-use and special-harvest follow-up
+
+The generic 1.12.x block-use adapter now retains multiple independent item rewards and their stack sizes, emitting every reward before the original block replacement or removal. The `ISpecialHarvest` adapter preserves offhand-only tool checks, damages the matching equipment slot, recognizes constant and randomized inclusive harvest counts in both `base + nextInt(n)` and `nextInt(n) + base` forms, and retains weighted replacement chances from `nextInt(n) == 0`, `nextInt(n) < k`, and floating-point random checks. Harvest blocks with a custom quantity method whose return expression is not understood remain partial rather than defaulting to a guessed stack size. Hotbar-reactive minion targeting also recognizes fireball shooter-owner paths alongside throwable and arrow owners.
+
+Focused scanner and generator regression tests cover the recovered patterns. Generated NeoForge compilation and in-game parity verification are still required.

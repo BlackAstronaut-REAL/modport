@@ -3065,15 +3065,28 @@ pub fn discover_hotbar_minion_target_reactions(
                 .collect::<Vec<_>>()).unwrap_or_default();
         let reactive_mode = enum_constants.iter().position(|constant| constant == "REACTIVE")
             .map(|value| value as i32).unwrap_or(1);
-        let unwrap_projectile_owner = (
+        let throwable_owner = (
             (body.contains("EntityThrowable") || source.contains("EntityThrowable"))
                 && (body.contains("func_85052_h") || body.contains("getThrower")
                     || source.contains("func_85052_h") || source.contains("getThrower"))
-        ) || (
+        );
+        let arrow_owner = (
             (body.contains("EntityArrow") || source.contains("EntityArrow"))
                 && (body.contains("field_70250_c") || body.contains("shootingEntity")
                     || source.contains("field_70250_c") || source.contains("shootingEntity"))
         );
+        let fireball_owner = (
+            ["EntityFireball", "EntityLargeFireball", "EntitySmallFireball", "EntityWitherSkull"]
+                .iter().any(|kind| body.contains(kind) || source.contains(kind))
+                && ["shootingEntity", "field_70235_a", "field_70234_an", "getShooter", "getOwner"]
+                    .iter().any(|marker| body.contains(marker) || source.contains(marker))
+        );
+        let modern_projectile_owner = (
+            (body.contains("Projectile") || source.contains("Projectile"))
+                && (body.contains("getOwner") || source.contains("getOwner"))
+        );
+        let unwrap_projectile_owner =
+            throwable_owner || arrow_owner || fireball_owner || modern_projectile_owner;
         if !unwrap_projectile_owner {
             warnings.push(format!("{} IHotbarHit does not expose a recognized projectile-shooter unwrap path.", item.class_name));
             continue;
@@ -12280,6 +12293,71 @@ mod tests {
     }
 
     #[test]
+    fn discovers_fireball_shooter_for_hotbar_minion_retargeting() {
+        let minions = vec![NativeOwnerReactiveMinionRule {
+            registry_name: "deviant_minion".into(),
+            entity_class: "EntityDeviantMinion".into(),
+            owner_reactive: false,
+            max_health_reactive: false,
+            maximum_lives: 1,
+            initial_lives: 1,
+            follows_owner: false,
+            mode_tag: None,
+            standby_mode: 0,
+            reactive_mode: 0,
+            target_mode: 0,
+            genocide_mode: 0,
+            pose_count: 0,
+            attack_divisor: 0,
+            attack_cooldown_millis: 0,
+            attack_speed: 0.0,
+            genocide_radius: 0.0,
+            attack_damage_classes: Vec::new(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "reactive_command_blade".into(),
+            class_name: "ItemReactiveCommandBlade".into(),
+            source_text: r#"
+                class ItemReactiveCommandBlade extends Item implements IHotbarHit {
+                    int getMode(ItemStack stack) {
+                        return stack.getTagCompound().getInteger("blade_mode");
+                    }
+                    void hitReaction(EntityPlayer player, Entity attacker,
+                        CustomDamageResult result, ItemStack stack) {
+                        if (this.getMode(stack) == BladeMode.REACTIVE) {
+                            if (attacker instanceof EntityFireball) {
+                                attacker = ((EntityFireball) attacker).shootingEntity;
+                            }
+                            if (attacker instanceof EntityLivingBase) {
+                                EntityLivingBase living = (EntityLivingBase) attacker;
+                                for (EntityMinion minion : this.getCurrentMinion(player)) {
+                                    if (minion instanceof EntityDeviantMinion) {
+                                        ((EntityDeviantMinion) minion).setTarget(living);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    enum BladeMode { STANDBY, REACTIVE, TARGET }
+                }
+            "#.into(),
+        }];
+        let (rules, warnings) = discover_hotbar_minion_target_reactions(&items, &minions);
+        assert_eq!(rules.len(), 1, "{warnings:?}");
+        assert_eq!(rules[0].item_registry_name, "reactive_command_blade");
+        assert_eq!(rules[0].minion_registry_name, "deviant_minion");
+        assert_eq!(rules[0].mode_tag, "blade_mode");
+        assert_eq!(rules[0].reactive_mode, 1);
+        assert!(rules[0].unwrap_projectile_owner);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "ported", &minions, &[], &rules
+        );
+        assert!(java.contains("resolved instanceof Projectile projectile"));
+        assert!(java.contains("projectile.getOwner()"));
+    }
+
+    #[test]
     fn recovers_lost_blades_hotbar_reactive_target_and_six_minion_summon() {
         let entities = vec![NativeHeldItemReductionInput {
             registry_name: "lost_blade".to_owned(),
@@ -12381,7 +12459,7 @@ mod tests {
         assert!(java.contains("spawnIndex < spawnCount"));
         assert!(java.contains(", true, 6, true, true, true, true)"));
         assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
-        assert!(java.contains("tickCommandMinion(owner, minion, rule)"));
+        assert!(java.contains("tickCommandMinion(player, minion, rule)"));
         assert!(java.contains("projectile.getOwner()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage"));
         assert!(java.contains("itemData.getInt(rule.modeTag()) == rule.reactiveMode()"));
