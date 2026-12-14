@@ -3460,30 +3460,61 @@ mod tests {
             Some(ConstantPoolEntry::Utf8("gem".into())), // 41
             Some(ConstantPoolEntry::NameAndType { name_index: 41, descriptor_index: 20 }), // 42
             Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 42 }), // 43
+            Some(ConstantPoolEntry::Utf8("net/minecraft/init/Blocks".into())), // 44
+            Some(ConstantPoolEntry::Class { name_index: 44 }), // 45
+            Some(ConstantPoolEntry::Utf8("field_150348_b".into())), // 46
+            Some(ConstantPoolEntry::NameAndType { name_index: 46, descriptor_index: 16 }), // 47
+            Some(ConstantPoolEntry::Fieldref { class_index: 45, name_and_type_index: 47 }), // 48
+            Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;II)V".into())), // 49
+            Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 49 }), // 50
+            Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 50 }), // 51
+            Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/Item;)V".into())), // 52
+            Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 52 }), // 53
+            Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 53 }), // 54
+            Some(ConstantPoolEntry::Utf8("net/minecraft/world/World".into())), // 55
+            Some(ConstantPoolEntry::Class { name_index: 55 }), // 56
+            Some(ConstantPoolEntry::NameAndType { name_index: 30, descriptor_index: 31 }), // 57
+            Some(ConstantPoolEntry::Methodref { class_index: 56, name_and_type_index: 57 }), // 58
+            Some(ConstantPoolEntry::Integer(12)), // 59
         ]);
 
-        fn append_spawned_stack(code: &mut Vec<u8>, item_field: u16, amount: &[u8]) {
+        fn append_spawned_stack(
+            code: &mut Vec<u8>,
+            item_field: u16,
+            amount: &[u8],
+            stack_constructor: u16,
+            spawn_method: u16,
+        ) {
             code.extend([0xbb, 0, 12, 0x59, 0xbb, 0, 10, 0x59]);
             code.extend([0xb2, (item_field >> 8) as u8, item_field as u8]);
             code.extend_from_slice(amount);
-            code.extend([0xb7, 0, 26, 0xb7, 0, 29, 0xb6, 0, 33]);
+            code.extend([
+                0xb7, (stack_constructor >> 8) as u8, stack_constructor as u8,
+                0xb7, 0, 29,
+                0xb6, (spawn_method >> 8) as u8, spawn_method as u8,
+            ]);
         }
 
         fn append_guarded_block(
             code: &mut Vec<u8>,
             block_field: u16,
-            rewards: &[(u16, Vec<u8>)],
+            rewards: &[(u16, Vec<u8>, u16, u16)],
+            removes_block: bool,
         ) {
             code.extend([0xb2, (block_field >> 8) as u8, block_field as u8, 0x01]);
             let branch_offset = code.len();
             code.extend([0xa6, 0, 0]); // IF_ACMPNE -> next independent block check
-            for (item_field, amount) in rewards {
-                append_spawned_stack(code, *item_field, amount);
+            for (item_field, amount, stack_constructor, spawn_method) in rewards {
+                append_spawned_stack(
+                    code, *item_field, amount, *stack_constructor, *spawn_method
+                );
             }
-            code.extend([
-                0xb2, (block_field >> 8) as u8, block_field as u8,
-                0xb6, 0, 37, // setBlockToAir
-            ]);
+            if removes_block {
+                code.extend([
+                    0xb2, (block_field >> 8) as u8, block_field as u8,
+                    0xb6, 0, 37, // setBlockToAir
+                ]);
+            }
             let displacement = (code.len() as i32 - branch_offset as i32) as i16;
             code[branch_offset + 1..branch_offset + 3]
                 .copy_from_slice(&displacement.to_be_bytes());
@@ -3492,7 +3523,8 @@ mod tests {
         fn append_taken_guarded_block(
             code: &mut Vec<u8>,
             block_field: u16,
-            rewards: &[(u16, Vec<u8>)],
+            rewards: &[(u16, Vec<u8>, u16, u16)],
+            removes_block: bool,
         ) {
             code.extend([0xb2, (block_field >> 8) as u8, block_field as u8, 0x01]);
             let branch_offset = code.len();
@@ -3500,13 +3532,17 @@ mod tests {
             let skip_offset = code.len();
             code.extend([0xa7, 0, 0]); // non-match skips the body
             let body_offset = code.len();
-            for (item_field, amount) in rewards {
-                append_spawned_stack(code, *item_field, amount);
+            for (item_field, amount, stack_constructor, spawn_method) in rewards {
+                append_spawned_stack(
+                    code, *item_field, amount, *stack_constructor, *spawn_method
+                );
             }
-            code.extend([
-                0xb2, (block_field >> 8) as u8, block_field as u8,
-                0xb6, 0, 37, // setBlockToAir
-            ]);
+            if removes_block {
+                code.extend([
+                    0xb2, (block_field >> 8) as u8, block_field as u8,
+                    0xb6, 0, 37, // setBlockToAir
+                ]);
+            }
             let exit_offset = code.len();
             code.extend([0xa7, 0, 0]); // matching body rejoins after the case
             let end_offset = code.len();
@@ -3523,15 +3559,21 @@ mod tests {
 
         let mut bytecode = Vec::new();
         append_guarded_block(&mut bytecode, 18, &[
-            (22, vec![0x10, 4]), // ItemStack(dust, BIPUSH 4)
-            (43, vec![0x04]),    // ItemStack(gem, ICONST_1)
-        ]);
+            (22, vec![0x10, 4], 26, 33), // BIPUSH count, WorldServer spawn
+            (43, vec![0x04], 26, 33),    // ICONST_1 second reward
+        ], true);
         append_guarded_block(&mut bytecode, 40, &[
-            (43, vec![0x05]),    // ItemStack(gem, ICONST_2)
-        ]);
+            (43, vec![0x05], 26, 33),    // ICONST_2
+        ], true);
         append_taken_guarded_block(&mut bytecode, 18, &[
-            (43, vec![0x06]),    // ItemStack(gem, ICONST_3) through IF_ACMPEQ
-        ]);
+            (43, vec![0x06], 26, 33),    // ICONST_3 through IF_ACMPEQ
+        ], true);
+        append_guarded_block(&mut bytecode, 40, &[
+            (22, vec![0x12, 59, 0x03], 51, 33), // LDC 12, metadata ICONST_0, three-arg ItemStack
+        ], true);
+        append_guarded_block(&mut bytecode, 48, &[
+            (43, Vec::new(), 54, 58), // one-arg ItemStack, vanilla Blocks, World.spawnEntity
+        ], false);
         bytecode.push(0xb1); // RETURN
         class.methods[0].code.as_mut().unwrap().code = bytecode;
 
@@ -3545,7 +3587,7 @@ mod tests {
             ("gem".to_owned(), BTreeSet::from(["raw_gem".to_owned()])),
         ]);
         let drops = discover_compiled_projectile_block_drops(&source_entity, &class, &fields);
-        assert_eq!(drops.len(), 4);
+        assert_eq!(drops.len(), 6);
 
         let ore_dust = drops.iter().find(|drop| {
             drop.required_block_registry_name == "sample:stone_ore"
@@ -3572,7 +3614,23 @@ mod tests {
                 && drop.drop_count == 3
         }).expect("IF_ACMPEQ taken branch must be retained as its own guarded case");
         assert!(ore_gem_three.removes_block);
-        assert!(drops.iter().all(|drop| drop.removes_block));
+
+        let deep_ore_large_dust = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "sample:deep_ore"
+                && drop.drop_item_registry_name == "raw_dust"
+                && drop.drop_count == 12
+        }).expect("LDC amounts and the metadata ItemStack constructor must be preserved");
+        assert!(deep_ore_large_dust.removes_block);
+
+        let vanilla_stone = drops.iter().find(|drop| {
+            drop.required_block_registry_name == "minecraft:stone"
+                && drop.drop_item_registry_name == "raw_gem"
+                && drop.drop_count == 1
+        }).expect("vanilla Blocks and one-argument ItemStack targets must be recovered");
+        assert!(!vanilla_stone.removes_block);
+        assert!(drops.iter().filter(|drop| {
+            drop.required_block_registry_name != "minecraft:stone"
+        }).all(|drop| drop.removes_block));
     }
 
     #[test]
