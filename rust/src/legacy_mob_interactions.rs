@@ -330,12 +330,12 @@ fn source_class_implements_interface(
 ) -> bool {
     let declaration_for = |name: &str| {
         Regex::new(&format!(
-            r"(?is)\\b(?:class|interface|enum|record)\\s+{}\\b([^{{}}]*)\\{{",
+            r"(?is)\b(?:class|interface|enum|record)\s+{}\b([^{{}}]*)\{{",
             regex::escape(name)
         )).expect("source class declaration regex")
     };
     let interface_relation = Regex::new(&format!(
-        r"(?is)\\b(?:implements|extends)\\b[^{{}}]*\\b{}\\b",
+        r"(?is)\b(?:implements|extends)\b[^{{}}]*\b{}\b",
         regex::escape(interface_name)
     )).expect("source interface relation regex");
     let mut cursor = simple_class_name(class_name).to_owned();
