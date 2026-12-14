@@ -6954,6 +6954,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.component.DataComponents;
@@ -9672,7 +9673,7 @@ public final class LegacyMinionHooks {{
         if (player == null || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
         for (OwnerRule rule : OWNER_RULES) {{
             if (!rule.maxHealthReactive()) continue;
-            for (Entity minion : ownedMinions(player)) {{
+            for (Entity minion : allOwnedMinions(player)) {{
                 if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
                 CompoundTag data = minion.getPersistentData();
                 int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
@@ -9688,7 +9689,7 @@ public final class LegacyMinionHooks {{
         if (!(target instanceof Player player) || player.level().isClientSide || OWNER_RULES.isEmpty()) return;
         for (OwnerRule rule : OWNER_RULES) {{
             if (!rule.ownerReactive()) continue;
-            for (Entity minion : ownedMinions(player)) {{
+            for (Entity minion : allOwnedMinions(player)) {{
                 if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
                 CompoundTag data = minion.getPersistentData();
                 int currentLives = data.contains(LIVES_TAG) ? data.getInt(LIVES_TAG) : rule.initialLives();
@@ -9698,6 +9699,19 @@ public final class LegacyMinionHooks {{
                 if (remainingLives <= 0) minion.discard();
             }}
         }}
+    }}
+
+    /** Loaded owner-linked entities are tracked independently of player distance. */
+    private static List<Entity> allOwnedMinions(Player player) {{
+        if (!(player.level() instanceof ServerLevel serverLevel)) return List.of();
+        List<Entity> owned = new ArrayList<>();
+        for (Entity candidate : serverLevel.getAllEntities()) {{
+            CompoundTag data = candidate.getPersistentData();
+            if (data.hasUUID(OWNER_TAG) && player.getUUID().equals(data.getUUID(OWNER_TAG))) {{
+                owned.add(candidate);
+            }}
+        }}
+        return owned;
     }}
 
     private static List<Entity> ownedMinions(Player player) {{
@@ -11715,6 +11729,29 @@ mod tests {
         assert!(java.contains("amount = amount * multiplier + additive;"));
         assert!(java.contains("result.addReduction(beforeReaction - amount)"));
         assert!(java.contains("result.addAmplification(amount - beforeReaction)"));
+    }
+
+    #[test]
+    fn owner_reactive_damage_checks_minions_beyond_the_local_radius() {
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "lostinfinity", &[], &[], &[]
+        );
+        let true_damage = java.split("public static void applyTrueDamageOwnerReactions")
+            .nth(1).unwrap()
+            .split("public static void applyMaxHealthOwnerReactions").next().unwrap();
+        let max_health = java.split("public static void applyMaxHealthOwnerReactions")
+            .nth(1).unwrap()
+            .split("private static List<Entity> allOwnedMinions").next().unwrap();
+
+        assert!(true_damage.contains("allOwnedMinions(player)"));
+        assert!(max_health.contains("allOwnedMinions(player)"));
+        assert!(java.contains("serverLevel.getAllEntities()"));
+        // The per-tick follower path keeps its local lookup to avoid scanning
+        // every loaded entity for each player tick.
+        let owner_tick = java.split("public static void onOwnerTick").nth(1).unwrap()
+            .split("private static ItemStack findTrackedStack").next().unwrap();
+        assert!(owner_tick.contains("ownedMinions(player)"));
+        assert!(!owner_tick.contains("allOwnedMinions(player)"));
     }
 
     #[test]
