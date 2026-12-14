@@ -3169,6 +3169,7 @@ mod tests {
         );
         let fields = BTreeMap::from([
             ("ore".to_owned(), BTreeSet::from(["stone_ore".to_owned()])),
+            ("deep_ore".to_owned(), BTreeSet::from(["deep_ore".to_owned()])),
             ("dust".to_owned(), BTreeSet::from(["raw_dust".to_owned()])),
         ]);
         let drops = discover_compiled_projectile_block_drops(&source_entity, &class, &fields);
