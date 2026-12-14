@@ -1748,8 +1748,9 @@ mod tests {
         let entries = compiled_recipe_entries(&class, &index, "converted");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "converted:vampyreon_prime_helmet");
-        assert_eq!(entries[0].1.len(), 1);
-        assert_eq!(entries[0].1[0].item.as_deref(), Some("converted:iron_ingot"));
+        assert_eq!(entries[0].1, 1);
+        assert_eq!(entries[0].2.len(), 1);
+        assert_eq!(entries[0].2[0].item.as_deref(), Some("converted:iron_ingot"));
     }
 
     #[test]
