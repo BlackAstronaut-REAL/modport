@@ -1535,7 +1535,15 @@ fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
         if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) || index == 0 {
             continue;
         }
-        let constant = compiled_combat_numeric_constant(class, &instructions[index - 1])?;
+        let preceding = &instructions[index - 1];
+        // javac may emit either operand order for a commutative scalar multiply:
+        // the literal can be immediately before FMUL, or before the value load.
+        let constant = compiled_combat_numeric_constant(class, preceding)
+            .or_else(|| {
+                let is_value_load = matches!(preceding.opcode, 0x15..=0x2d);
+                if !is_value_load || index < 2 { return None; }
+                compiled_combat_numeric_constant(class, &instructions[index - 2])
+            })?;
         if !constant.is_finite() { return None; }
         return match instruction.opcode {
             0x6a | 0x6b => Some(constant),
@@ -3214,6 +3222,45 @@ mod tests {
             .find(|hooks| hooks.entity_class == "EntityReactiveArmor")
             .expect("IEntityReactive should produce a scalar hit hook");
         assert!((hooks.hit_effect_multiplier.unwrap() - 0.65).abs() < 0.0001);
+    }
+
+    #[test]
+    fn recovers_reversed_compiled_entity_reactive_damage_multiplier() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/EntityReactive".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                Some(ConstantPoolEntry::Class { name_index: 3 }),
+                Some(ConstantPoolEntry::Float(0.65)),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "hitEffect".into(),
+                descriptor: "(Lnet/minecraft/entity/Entity;F)F".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 2,
+                    max_locals: 3,
+                    code: vec![0x12, 5, 0x24, 0x6a, 0xae],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert!((compiled_hit_effect_multiplier(&class).unwrap() - 0.65).abs() < 0.0001);
     }
 
 }
