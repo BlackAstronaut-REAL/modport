@@ -691,6 +691,26 @@ fn simple_class_name(name: &str) -> &str {
     name.rsplit(['/', '.', '$']).next().unwrap_or(name)
 }
 
+fn compiled_class_with_method<'a>(
+    class: &'a ClassFile,
+    method_name: &str,
+    compiled: &'a HashMap<String, ClassFile>,
+) -> Option<&'a ClassFile> {
+    let mut current = class;
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if current.methods.iter().any(|method| method.name == method_name) {
+            return Some(current);
+        }
+        let parent = current.super_name().map(simple_class_name)?.to_owned();
+        if !visited.insert(parent.clone()) {
+            return None;
+        }
+        current = compiled.get(&parent)?;
+    }
+    None
+}
+
 fn compiled_class_is_a(
     class_name: &str,
     ancestor: &str,
@@ -2490,8 +2510,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                 }
             }
             if hit_effect_multiplier.is_none() {
-                if let Some((multiplier, additive)) =
-                    compiled_class.and_then(compiled_hit_effect_transform)
+                if let Some((multiplier, additive)) = compiled_class
+                    .and_then(|class| compiled_class_with_method(class, "hitEffect", &compiled))
+                    .and_then(compiled_hit_effect_transform)
                 {
                     hit_effect_multiplier = Some(multiplier);
                     hit_effect_additive = Some(additive);
@@ -2517,6 +2538,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             }
             if knockback_resistance.is_none() {
                 knockback_resistance = compiled_class
+                    .and_then(|class| {
+                        compiled_class_with_method(class, "getKnockbackResistance", &compiled)
+                    })
                     .and_then(|class| compiled_scalar_return(class, "getKnockbackResistance"));
             }
             if knockback_resistance.is_none() {
@@ -4124,6 +4148,71 @@ mod tests {
         assert!((compiled_hit_effect_multiplier(&class).unwrap() - 0.65).abs() < 0.0001);
     }
 
+
+    #[test]
+    fn compiled_scalar_callbacks_are_resolved_from_inherited_classes() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        fn fixture_class(
+            class_name: &str,
+            parent_name: &str,
+            methods: Vec<MemberInfo>,
+        ) -> ClassFile {
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: vec![
+                    None,
+                    Some(ConstantPoolEntry::Utf8(class_name.into())),
+                    Some(ConstantPoolEntry::Class { name_index: 1 }),
+                    Some(ConstantPoolEntry::Utf8(parent_name.into())),
+                    Some(ConstantPoolEntry::Class { name_index: 3 }),
+                ],
+                fields: Vec::new(),
+                methods,
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        let base = fixture_class(
+            "test/BaseReactive",
+            "java/lang/Object",
+            vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "getKnockbackResistance".into(),
+                descriptor: "()F".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 1,
+                    max_locals: 1,
+                    code: vec![0x0c, 0xae],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+        );
+        let child = fixture_class("test/ChildReactive", "test/BaseReactive", Vec::new());
+        let compiled = HashMap::from([
+            ("BaseReactive".to_owned(), base),
+            ("ChildReactive".to_owned(), child.clone()),
+        ]);
+        let inherited = compiled_class_with_method(
+            compiled.get("ChildReactive").unwrap(),
+            "getKnockbackResistance",
+            &compiled,
+        ).expect("inherited callback should be found in the parent class");
+        assert_eq!(inherited.this_name(), Some("test/BaseReactive"));
+        assert_eq!(
+            compiled_scalar_return(inherited, "getKnockbackResistance"),
+            Some(1.0)
+        );
+    }
 
     #[test]
     fn compiled_scalar_reactions_evaluate_constant_arithmetic() {
