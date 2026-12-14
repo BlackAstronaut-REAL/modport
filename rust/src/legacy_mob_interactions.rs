@@ -3877,4 +3877,130 @@ mod tests {
         assert!((compiled_hit_effect_multiplier(&class).unwrap() - 0.65).abs() < 0.0001);
     }
 
+
+    #[test]
+    fn compiled_scalar_reactions_evaluate_constant_arithmetic() {
+        use crate::bytecode::{CodeAttribute, MemberInfo};
+
+        fn class_with_return(code: Vec<u8>) -> ClassFile {
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: vec![
+                    None,
+                    Some(crate::bytecode::ConstantPoolEntry::Utf8("test/Reaction".into())),
+                    Some(crate::bytecode::ConstantPoolEntry::Class { name_index: 1 }),
+                    Some(crate::bytecode::ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                    Some(crate::bytecode::ConstantPoolEntry::Class { name_index: 3 }),
+                ],
+                fields: Vec::new(),
+                methods: vec![MemberInfo {
+                    access_flags: 0x0001,
+                    name: "getKnockbackResistance".into(),
+                    descriptor: "()F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 4,
+                        max_locals: 1,
+                        code,
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }],
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        let cases = [
+            // ICONST_3 + ICONST_2, followed by integer addition.
+            (vec![0x06, 0x05, 0x60, 0x86, 0xae], 5.0),
+            (vec![0x06, 0x05, 0x64, 0x86, 0xae], 1.0),
+            (vec![0x06, 0x05, 0x68, 0x86, 0xae], 6.0),
+            (vec![0x06, 0x05, 0x6c, 0x86, 0xae], 1.0),
+            (vec![0x06, 0x05, 0x70, 0x86, 0xae], 1.0),
+            // Float arithmetic, including a computed fractional constant.
+            (vec![0x0c, 0x0d, 0x62, 0xae], 3.0),
+            (vec![0x0d, 0x0c, 0x66, 0xae], 1.0),
+            (vec![0x0d, 0x0c, 0x6a, 0xae], 2.0),
+            (vec![0x0c, 0x0d, 0x6e, 0xae], 0.5),
+            (vec![0x0d, 0x0c, 0x72, 0xae], 0.0),
+            // Double arithmetic, conversion, and unary sign.
+            (vec![0x0f, 0x0f, 0x63, 0x90, 0xae], 2.0),
+            (vec![0x0c, 0x0d, 0x6e, 0x76, 0xae], -0.5),
+        ];
+
+        for (code, expected) in cases {
+            let class = class_with_return(code);
+            let recovered = compiled_scalar_return(&class, "getKnockbackResistance")
+                .expect("constant scalar return should be evaluated");
+            assert!(
+                (recovered - expected).abs() < 0.0001,
+                "expected {expected}, got {recovered}"
+            );
+        }
+    }
+
+    #[test]
+    fn compiled_entity_reactive_multiplier_evaluates_constant_expressions() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        fn reaction_class(code: Vec<u8>) -> ClassFile {
+            ClassFile {
+                minor_version: 0,
+                major_version: 52,
+                access_flags: 0,
+                this_class: 2,
+                super_class: 4,
+                interfaces: Vec::new(),
+                constant_pool: vec![
+                    None,
+                    Some(ConstantPoolEntry::Utf8("test/EntityReactive".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 1 }),
+                    Some(ConstantPoolEntry::Utf8("java/lang/Object".into())),
+                    Some(ConstantPoolEntry::Class { name_index: 3 }),
+                ],
+                fields: Vec::new(),
+                methods: vec![MemberInfo {
+                    access_flags: 0x0001,
+                    name: "hitEffect".into(),
+                    descriptor: "(Lnet/minecraft/entity/Entity;F)F".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 4,
+                        max_locals: 3,
+                        code,
+                        exception_table: Vec::new(),
+                        attributes: Vec::new(),
+                        line_numbers: Vec::new(),
+                    }),
+                }],
+                attributes: Vec::new(),
+                bootstrap_methods: Vec::new(),
+            }
+        }
+
+        // The divisor is folded before the incoming damage load.
+        let constant_first = reaction_class(vec![0x0c, 0x0d, 0x6e, 0x24, 0x6a, 0xae]);
+        assert!((compiled_hit_effect_multiplier(&constant_first).unwrap() - 0.5).abs() < 0.0001);
+
+        // Equivalent bytecode with the damage load first.
+        let damage_first = reaction_class(vec![0x24, 0x0c, 0x0d, 0x6e, 0x6a, 0xae]);
+        assert!((compiled_hit_effect_multiplier(&damage_first).unwrap() - 0.5).abs() < 0.0001);
+
+        // Dividing damage by a computed constant is a valid scalar multiplier.
+        let divided = reaction_class(vec![0x24, 0x0d, 0x0c, 0x62, 0x6e, 0xae]);
+        assert!((compiled_hit_effect_multiplier(&divided).unwrap() - 0.2).abs() < 0.0001);
+
+        // A constant divided by damage is nonlinear and must not be inferred as
+        // a scalar multiplier.
+        let reciprocal = reaction_class(vec![0x0c, 0x24, 0x6e, 0xae]);
+        assert_eq!(compiled_hit_effect_multiplier(&reciprocal), None);
+    }
+
 }
