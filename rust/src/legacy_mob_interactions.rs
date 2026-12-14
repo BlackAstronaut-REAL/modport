@@ -901,6 +901,40 @@ fn compiled_float_attack_sounds(
     (None, None)
 }
 
+fn compiled_float_attack_delay_default(class: &ClassFile) -> Option<f64> {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb7 { continue; }
+            let Some(bytes) = instruction.operands.get(0..2) else { continue; };
+            let Some((owner, name, descriptor)) =
+                class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+            else { continue; };
+            if simple_class_name(&owner) != "EntityAIFloatAttack" || name != "<init>" {
+                continue;
+            }
+            let Some(parameter_count) = descriptor_parameter_count(&descriptor) else { continue; };
+            let delay = match parameter_count {
+                0..=3 => Some(20.0),
+                4 => instructions[..index].iter().rev().take(24)
+                    .find_map(|candidate| compiled_numeric_constant(class, candidate)),
+                _ => {
+                    let mut constants = instructions[..index].iter().rev().take(24)
+                        .filter_map(|candidate| compiled_numeric_constant(class, candidate))
+                        .collect::<Vec<_>>();
+                    constants.reverse();
+                    constants.get(constants.len().checked_sub(2)?).copied()
+                }
+            };
+            if let Some(delay) = delay.filter(|value| value.is_finite() && (1.0..=1200.0).contains(value)) {
+                return Some(delay);
+            }
+        }
+    }
+    None
+}
+
 fn compiled_supermutation_ai_behavior(
     entity_class: &str,
     class: &ClassFile,
@@ -948,7 +982,8 @@ fn compiled_supermutation_ai_behavior(
         movement_speed_per_mutation: movement_speed.map(|value| value.1),
         ranged_attack_delay_base: attack_delay.map(|value| value.0),
         ranged_attack_delay_per_mutation: attack_delay.map(|value| value.1),
-        ranged_attack_delay_default: None,
+        ranged_attack_delay_default: lineage.iter()
+            .find_map(|candidate| compiled_float_attack_delay_default(candidate)),
         ranged_projectile_class: None,
         ranged_projectile_explosion_power: None,
         ranged_projectile_damage_divisor: None,
