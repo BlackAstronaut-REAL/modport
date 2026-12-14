@@ -3471,20 +3471,20 @@ mod tests {
 
         let ore_dust = drops.iter().find(|drop| {
             drop.required_block_registry_name == "sample:stone_ore"
-                && drop.drop_item_registry_name == "sample:raw_dust"
+                && drop.drop_item_registry_name == "raw_dust"
         }).expect("ore branch must retain its dust drop");
         assert_eq!(ore_dust.drop_count, 4);
         assert!(ore_dust.removes_block);
 
         let ore_gem = drops.iter().find(|drop| {
             drop.required_block_registry_name == "sample:stone_ore"
-                && drop.drop_item_registry_name == "sample:raw_gem"
+                && drop.drop_item_registry_name == "raw_gem"
         }).expect("second reward in the ore branch must remain attached to that branch");
         assert_eq!(ore_gem.drop_count, 1);
 
         let deep_ore_gem = drops.iter().find(|drop| {
             drop.required_block_registry_name == "sample:deep_ore"
-                && drop.drop_item_registry_name == "sample:raw_gem"
+                && drop.drop_item_registry_name == "raw_gem"
         }).expect("deep-ore reward must remain attached to its own branch");
         assert_eq!(deep_ore_gem.drop_count, 2);
         assert!(drops.iter().all(|drop| drop.removes_block));
