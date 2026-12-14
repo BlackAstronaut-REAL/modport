@@ -1902,7 +1902,7 @@ fn discover_compiled_projectile_block_drops(
                 let owner_name = simple_class_name(&owner);
                 if owner_name == "ItemStack" && name == "<init>" && inside_item_stack {
                     if let Some(item) = pending_drop_item.take() {
-                        let absolute_index = branch_index + 1 + region_index;
+                        let absolute_index = region_start + region_index;
                         let count = if descriptor.ends_with("/item/Item;I)V") {
                             absolute_index.checked_sub(1)
                                 .and_then(|amount_index| instructions.get(amount_index))
@@ -3608,7 +3608,7 @@ mod tests {
             (43, vec![0x05], 26, 33),    // ICONST_2
         ], true);
         append_taken_guarded_block(&mut bytecode, 18, &[
-            (43, vec![0x06], 26, 33),    // ICONST_3 through IF_ACMPEQ
+            (43, vec![0x10, 3, 0x04], 51, 33), // BIPUSH 3 + metadata through IF_ACMPEQ
         ], true);
         append_guarded_block(&mut bytecode, 40, &[
             (22, vec![0x12, 59, 0x03], 51, 33), // LDC 12, metadata ICONST_0, three-arg ItemStack
