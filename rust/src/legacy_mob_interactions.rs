@@ -1541,55 +1541,120 @@ fn compiled_combat_numeric_constant(class: &ClassFile, instruction: &crate::byte
     }
 }
 
-fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
-    let method = class.methods.iter().find(|method| method.name == method_name)?;
-    let code = method.code.as_ref()?;
-    let instructions = decode_instructions(&code.code).ok()?;
-    for (index, instruction) in instructions.iter().enumerate() {
-        if !matches!(instruction.opcode, 0xae | 0xaf) || index == 0 { continue; }
-        let preceding = &instructions[index - 1];
-        if matches!(preceding.opcode, 0x6a | 0x6b) && index >= 2 {
-            let constant = compiled_combat_numeric_constant(class, &instructions[index - 2])?;
-            return match preceding.opcode {
-                0x6a | 0x6b => Some(constant),
-                _ => None,
-            };
+fn compiled_constant_expression(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> Option<f32> {
+    let mut stack = Vec::<f64>::new();
+    for instruction in instructions {
+        if let Some(value) = compiled_combat_numeric_constant(class, instruction) {
+            stack.push(value as f64);
+            continue;
         }
-        if let Some(value) = compiled_combat_numeric_constant(class, preceding) {
+        match instruction.opcode {
+            // Unary integer, float, and double negation.
+            0x74..=0x77 => {
+                let value = stack.last_mut()?;
+                *value = -*value;
+            }
+            // Integer/long/float/double arithmetic. Long values are represented
+            // as f64 here because these combat callbacks return scalar values.
+            0x60..=0x63 | 0x64..=0x67 | 0x68..=0x6b | 0x6c..=0x6f
+            | 0x70..=0x73 => {
+                let right = stack.pop()?;
+                let left = stack.pop()?;
+                let value = match instruction.opcode {
+                    0x60..=0x63 => left + right,
+                    0x64..=0x67 => left - right,
+                    0x68..=0x6b => left * right,
+                    0x6c..=0x6f if right.abs() > f64::EPSILON => left / right,
+                    0x70..=0x73 if right.abs() > f64::EPSILON => left % right,
+                    _ => return None,
+                };
+                if !value.is_finite() { return None; }
+                stack.push(value);
+            }
+            // Numeric primitive conversions do not change the recovered scalar.
+            0x85..=0x90 => {}
+            _ => return None,
+        }
+    }
+    if stack.len() != 1 { return None; }
+    let value = stack[0];
+    (value.is_finite() && value.abs() <= f32::MAX as f64).then_some(value as f32)
+}
+
+fn compiled_constant_suffix(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    end: usize,
+) -> Option<f32> {
+    let earliest = end.saturating_sub(10);
+    for start in (earliest..end).rev() {
+        if let Some(value) = compiled_constant_expression(class, &instructions[start..end]) {
             return Some(value);
         }
     }
     None
 }
 
+fn compiled_scalar_return(class: &ClassFile, method_name: &str) -> Option<f32> {
+    let method = class.methods.iter().find(|method| method.name == method_name)?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xae | 0xaf) { continue; }
+        if let Some(value) = compiled_constant_suffix(class, &instructions, index) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+
 fn compiled_hit_effect_multiplier(class: &ClassFile) -> Option<f32> {
     let method = class.methods.iter().find(|method| method.name == "hitEffect")?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
     for (index, instruction) in instructions.iter().enumerate() {
-        if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) || index == 0 {
+        if !matches!(instruction.opcode, 0x6a | 0x6b | 0x6e | 0x6f) {
             continue;
         }
-        let preceding = &instructions[index - 1];
-        // javac may emit either operand order for a commutative scalar multiply:
-        // the literal can be immediately before FMUL, or before the value load.
-        let constant = compiled_combat_numeric_constant(class, preceding)
-            .or_else(|| {
-                let is_value_load = matches!(preceding.opcode, 0x15..=0x2d);
-                if !is_value_load || index < 2 { return None; }
-                compiled_combat_numeric_constant(class, &instructions[index - 2])
-            })?;
-        if !constant.is_finite() { return None; }
-        return match instruction.opcode {
-            0x6a | 0x6b => Some(constant),
-            0x6e | 0x6f if constant.abs() > f32::EPSILON => Some(1.0 / constant),
-            _ => None,
-        };
-    }
-    if instructions.iter().any(|instruction| {
-        matches!(instruction.opcode, 0x0b) 
-    }) && instructions.last().is_some_and(|instruction| instruction.opcode == 0xae) {
-        return Some(0.0);
+
+        // Only accept a multiplication/division where one operand is the
+        // incoming damage parameter and the other is a constant-only expression.
+        // Searching a short suffix allows javac's FCONST/FDIV/FLOAD/FMUL form
+        // without treating unrelated method constants as damage multipliers.
+        let mut recovered = None;
+        let start = index.saturating_sub(10);
+        for load_index in (start..index).rev() {
+            let load = instructions[load_index].opcode;
+            let is_float_or_double_load = matches!(load, 0x17 | 0x18 | 0x22..=0x29);
+            if !is_float_or_double_load { continue; }
+            let left = compiled_constant_suffix(class, &instructions, load_index);
+            let right = compiled_constant_expression(
+                class,
+                &instructions[load_index + 1..index],
+            );
+            match (left, right) {
+                (Some(value), None) if instruction.opcode == 0x6a || instruction.opcode == 0x6b => {
+                    recovered = Some(value);
+                    break;
+                }
+                (None, Some(value)) => {
+                    recovered = match instruction.opcode {
+                        0x6a | 0x6b => Some(value),
+                        0x6e | 0x6f if value.abs() > f32::EPSILON => Some(1.0 / value),
+                        _ => None,
+                    };
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(value) = recovered.filter(|value| value.is_finite()) {
+            return Some(value);
+        }
     }
     None
 }
