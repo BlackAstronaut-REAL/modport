@@ -9526,6 +9526,11 @@ public final class LegacyMinionHooks {{
         for (OwnerRule rule : OWNER_RULES) {{
             for (Entity minion : ownedMinions(player)) {{
                 if (!BuiltInRegistries.ENTITY_TYPE.getKey(minion.getType()).equals(rule.entity())) continue;
+                CompoundTag minionData = minion.getPersistentData();
+                if (minionData.contains(TRACKED_ITEM_TAG) && findTrackedStack(player, minion).isEmpty()) {{
+                    minion.discard();
+                    continue;
+                }}
                 if (rule.modeTag() != null && rule.poseCount() > 1 && rule.attackDivisor() > 0) {{
                     tickCommandMinion(player, minion, rule);
                 }} else if (rule.followsOwner()) {{
@@ -11729,6 +11734,18 @@ mod tests {
         assert!(java.contains("amount = amount * multiplier + additive;"));
         assert!(java.contains("result.addReduction(beforeReaction - amount)"));
         assert!(java.contains("result.addAmplification(amount - beforeReaction)"));
+    }
+
+    #[test]
+    fn owner_tick_despawns_tracked_minions_when_their_item_is_lost() {
+        let java = generate_owner_reactive_minion_hooks_java(
+            "com.example", "lostinfinity", &[], &[], &[]
+        );
+        let owner_tick = java.split("public static void onOwnerTick").nth(1).unwrap()
+            .split("private static ItemStack findTrackedStack").next().unwrap();
+        assert!(owner_tick.contains("minionData.contains(TRACKED_ITEM_TAG)"));
+        assert!(owner_tick.contains("findTrackedStack(player, minion).isEmpty()"));
+        assert!(owner_tick.contains("minion.discard()"));
     }
 
     #[test]
