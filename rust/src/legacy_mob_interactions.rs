@@ -2237,7 +2237,6 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     let owner_conditional_reversed = Regex::new(
         r"(?is)^\s*return\s*(?:this\s*\.\s*)?owner\s*([!=]=)\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;\s*$"
     ).unwrap();
-    let literal = r"(-?(?:\d+(?:\.\d*)?|\.\d+)[fFdD]?)";
     let hit_effect_parameter = Regex::new(
         r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
@@ -2289,35 +2288,15 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                         .and_then(|capture| capture.get(1))
                         .map(|value| value.as_str())
                     {
-                        let multiply = Regex::new(&format!(
-                            r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
-                            regex::escape(parameter), literal
-                        )).unwrap();
-                        let divide = Regex::new(&format!(
-                            r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
-                            regex::escape(parameter), literal
-                        )).unwrap();
-                        let reverse_multiply = Regex::new(&format!(
-                            r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
-                            literal, regex::escape(parameter)
-                        )).unwrap();
-                        if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
-                            hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
-                        } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
-                            let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
-                            hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
-                        } else if let Some(value) = reverse_multiply.captures(&body).and_then(|capture| capture.get(1)) {
-                            hit_effect_multiplier = value.as_str()
-                                .trim_end_matches(['f', 'F', 'd', 'D'])
-                                .parse::<f32>().ok();
-                        } else if Regex::new(&format!(
-                            r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
-                        )).unwrap().is_match(&body) {
-                            hit_effect_multiplier = Some(1.0);
-                        } else if Regex::new(r"(?is)^\s*return\s+0(?:\.0*)?[fFdD]?\s*;\s*$")
-                            .unwrap().is_match(&body)
+                        if let Some(value) =
+                            crate::java_scalar::parse_java_return_expression(&body, Some(parameter))
                         {
-                            hit_effect_multiplier = Some(0.0);
+                            if value.constant.abs() <= f64::EPSILON
+                                && value.coefficient.is_finite()
+                                && value.coefficient.abs() <= f32::MAX as f64
+                            {
+                                hit_effect_multiplier = Some(value.coefficient as f32);
+                            }
                         }
                     }
                 }
@@ -2339,10 +2318,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         if knockback_implements {
             if let Some(source) = source.filter(|source| knockback_interface.is_match(source)) {
                 if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
-                    let expression = Regex::new(&format!(r"(?is)^\s*return\s+{}\s*;\s*$", literal)).unwrap();
-                    knockback_resistance = expression.captures(&body)
-                        .and_then(|capture| capture.get(1))
-                        .and_then(|value| value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok())
+                    knockback_resistance = crate::java_scalar::parse_java_constant_return(&body)
                         .filter(|value| value.is_finite());
                 }
             }
