@@ -557,12 +557,12 @@ fn compiled_recipe_entries(
             if compiled_simple_name(allocated_class) != "Recipe" { continue; }
 
             let mut fields = Vec::<Option<String>>::new();
-            // Counts are queued by resolved item ID in the same order as their
-            // ItemStack constructors. This preserves repeated ingredients with
-            // different amounts instead of collapsing them into one item map.
-            let mut stack_counts = BTreeMap::<String, Vec<u32>>::new();
+            // Track each ItemStack constructor against the exact recipe argument
+            // field it initializes. This keeps duplicate ingredient IDs with
+            // different amounts distinct.
+            let mut field_counts = Vec::<u32>::new();
             let mut inside_item_stack = false;
-            let mut pending_stack_item = None::<String>;
+            let mut pending_stack_field = None::<usize>;
             let mut pending_armor_set = None::<String>;
             let mut constructor_found = false;
             for (candidate_index, candidate) in instructions.iter().enumerate().skip(start + 1) {
@@ -571,7 +571,7 @@ fn compiled_recipe_entries(
                         let allocated = u16::from_be_bytes([bytes[0], bytes[1]]);
                         if class.class_name(allocated).is_some_and(|name| compiled_simple_name(name) == "ItemStack") {
                             inside_item_stack = true;
-                            pending_stack_item = None;
+                            pending_stack_field = None;
                             pending_armor_set = None;
                         }
                     }
@@ -594,10 +594,13 @@ fn compiled_recipe_entries(
                         || index.field_registry.contains_key(&format!("{owner}#{field}"));
                     if !empty_stack && !registered_item { continue; }
                     if let Some(item) = compiled_recipe_item_field(index, &owner, &field, target_modid) {
-                        if inside_item_stack {
-                            pending_stack_item = item.as_ref().cloned();
-                        }
+                        let item_is_present = item.is_some();
+                        let field_index = fields.len();
                         fields.push(item);
+                        field_counts.push(if item_is_present { 1 } else { 0 });
+                        if inside_item_stack && item_is_present {
+                            pending_stack_field = Some(field_index);
+                        }
                     }
                 } else if candidate.opcode == 0xb4 {
                     let Some(bytes) = candidate.operands.get(0..2) else { continue };
@@ -608,10 +611,12 @@ fn compiled_recipe_entries(
                             && (descriptor.contains("/item/Item") || descriptor.ends_with("/Item;"))
                         {
                             let item = compiled_armor_set_piece_item(&set_field, &field, target_modid);
-                            if inside_item_stack {
-                                pending_stack_item = Some(item.clone());
-                            }
+                            let field_index = fields.len();
                             fields.push(Some(item));
+                            field_counts.push(1);
+                            if inside_item_stack {
+                                pending_stack_field = Some(field_index);
+                            }
                         }
                     }
                 } else if candidate.opcode == 0xb7 {
@@ -619,9 +624,11 @@ fn compiled_recipe_entries(
                     let constant_index = u16::from_be_bytes([bytes[0], bytes[1]]);
                     if let Some((owner, name, descriptor)) = class.member_reference(constant_index) {
                         if compiled_simple_name(&owner) == "ItemStack" && name == "<init>" && inside_item_stack {
-                            if let Some(item) = pending_stack_item.take() {
+                            if let Some(field_index) = pending_stack_field.take() {
                                 if let Some(count) = compiled_recipe_stack_count(&instructions, candidate_index, &descriptor) {
-                                    stack_counts.entry(item).or_default().push(count);
+                                    if let Some(recovered_count) = field_counts.get_mut(field_index) {
+                                        *recovered_count = count;
+                                    }
                                 }
                             }
                             inside_item_stack = false;
@@ -637,17 +644,11 @@ fn compiled_recipe_entries(
             if !constructor_found { continue; }
             let Some(result_position) = fields.iter().position(Option::is_some) else { continue };
             let result_item = fields.remove(result_position).unwrap();
-            let result_count = stack_counts.get_mut(&result_item)
-                .and_then(|counts| (!counts.is_empty()).then(|| counts.remove(0)))
-                .unwrap_or(1);
+            let result_count = field_counts.remove(result_position).max(1);
             let ingredients: Vec<NativeMachineIngredient> = fields.into_iter()
-                .map(|item| match item {
-                    Some(item) => {
-                        let count = stack_counts.get_mut(&item)
-                            .and_then(|counts| (!counts.is_empty()).then(|| counts.remove(0)))
-                            .unwrap_or(1);
-                        NativeMachineIngredient { item: Some(item), count }
-                    }
+                .zip(field_counts.into_iter())
+                .map(|(item, count)| match item {
+                    Some(item) => NativeMachineIngredient { item: Some(item), count: count.max(1) },
                     None => NativeMachineIngredient { item: None, count: 0 },
                 })
                 .collect();
