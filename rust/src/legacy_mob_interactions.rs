@@ -4290,7 +4290,7 @@ mod tests {
 
         // damage * 0.5 + 2
         let multiplier_then_offset =
-            reaction_class(vec![0x24, 0x0c, 0x6a, 0x0d, 0x62, 0xae]);
+            reaction_class(vec![0x24, 0x0c, 0x0d, 0x6e, 0x6a, 0x0d, 0x62, 0xae]);
         let transform = compiled_hit_effect_transform(&multiplier_then_offset).unwrap();
         assert!((transform.0 - 0.5).abs() < 0.0001);
         assert!((transform.1 - 2.0).abs() < 0.0001);
