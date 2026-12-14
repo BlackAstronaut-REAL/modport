@@ -6488,6 +6488,16 @@ fn generate_legacy_item_events_java(
     } else {
         format!("import {package}.registry.ModEntities;\nimport net.minecraft.world.entity.item.ItemEntity;\nimport net.minecraft.world.phys.BlockHitResult;\nimport net.neoforged.neoforge.event.entity.ProjectileImpactEvent;")
     };
+    let mut projectile_block_drop_groups = BTreeMap::<
+        (String, String),
+        Vec<&crate::legacy_mob_interactions::LegacyProjectileBlockDrop>,
+    >::new();
+    for rule in &mob_interactions.projectile_block_drops {
+        projectile_block_drop_groups.entry((
+            rule.projectile_registry_name.clone(),
+            rule.required_block_registry_name.clone(),
+        )).or_default().push(rule);
+    }
     let mut body = format!(r#"package {package}.event;
 
 import java.util.Set;
@@ -6576,7 +6586,7 @@ public final class LegacyItemEvents {{
     if mob_interactions.special_harvests.iter().any(|harvest| harvest.runtime_supported) {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecialHarvest);\n");
     }
-    for index in 0..mob_interactions.projectile_block_drops.len() {
+    for index in 0..projectile_block_drop_groups.len() {
         body.push_str(&format!(
             "        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecialProjectileBlockDrop{index});\n"
         ));
@@ -6774,9 +6784,9 @@ public final class LegacyItemEvents {{
         }
         body.push_str("    }\n\n");
     }
-    for (index, rule) in mob_interactions.projectile_block_drops.iter().enumerate() {
+    for (index, ((_projectile, _block), rules)) in projectile_block_drop_groups.iter().enumerate() {
+        let Some(rule) = rules.first() else { continue; };
         let entity_field = java_field_name(&rule.projectile_registry_name, "ENTITY");
-        let item_field = java_field_name(&rule.drop_item_registry_name, "ITEM");
         let block_check = if rule.required_block_registry_name.starts_with("minecraft:") {
             let block_constant = legacy_vanilla_block_constant(&rule.required_block_registry_name);
             format!("Blocks.{block_constant}")
@@ -6784,18 +6794,25 @@ public final class LegacyItemEvents {{
             let block_field = java_field_name(&rule.required_block_registry_name, "BLOCK");
             format!("ModBlocks.{block_field}.get()")
         };
-        let stack = if rule.drop_count > 1 {
-            format!("new ItemStack(ModItems.{item_field}.get(), {})", rule.drop_count)
-        } else {
-            format!("new ItemStack(ModItems.{item_field}.get())")
-        };
-        let remove_block = if rule.removes_block {
+        let mut drop_code = String::new();
+        for (drop_index, drop_rule) in rules.iter().enumerate() {
+            let item_field = java_field_name(&drop_rule.drop_item_registry_name, "ITEM");
+            let stack = if drop_rule.drop_count > 1 {
+                format!("new ItemStack(ModItems.{item_field}.get(), {})", drop_rule.drop_count)
+            } else {
+                format!("new ItemStack(ModItems.{item_field}.get())")
+            };
+            drop_code.push_str(&format!(
+                "        ItemEntity reward_{drop_index} = new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ(), {stack});\n        level.addFreshEntity(reward_{drop_index});\n"
+            ));
+        }
+        let remove_block = if rules.iter().any(|drop_rule| drop_rule.removes_block) {
             "        level.removeBlock(pos, false);\n"
         } else {
             ""
         };
         body.push_str(&format!(
-            "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is({block_check})) return;\n        ItemEntity drop = new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ(), {stack});\n        level.addFreshEntity(drop);\n{remove_block}    }}\n\n"
+            "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is({block_check})) return;\n{drop_code}{remove_block}    }}\n\n"
         ));
     }
     body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities));
@@ -18317,6 +18334,14 @@ mod legacy_mob_attack_event_regression_tests {
                     drop_count: 1,
                     removes_block: false,
                 },
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "minecraft:iron_ore".into(),
+                    drop_item_registry_name: "bonus_dust".into(),
+                    drop_count: 2,
+                    removes_block: true,
+                },
             ],
             ..Default::default()
         };
@@ -18325,7 +18350,15 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
         assert!(java.contains("level.getBlockState(pos).is(ModBlocks.FACTORY_PLATFORM.get())"));
         assert!(java.contains("new ItemStack(ModItems.SUPERHEATED_INGOT.get(), 3)"));
+        assert!(java.contains("new ItemStack(ModItems.BONUS_DUST.get(), 2)"));
         assert!(java.contains("new ItemStack(ModItems.FACTORY_SCRAP.get())"));
+        assert_eq!(java.matches("new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ()").count(), 3);
+        let iron_handler = java.split("private static void onSpecialProjectileBlockDrop1").nth(1).unwrap();
+        let iron_handler = iron_handler.split("\n    }").next().unwrap();
+        let first_reward = iron_handler.find("reward_0").unwrap();
+        let second_reward = iron_handler.find("reward_1").unwrap();
+        let removal = iron_handler.find("level.removeBlock(pos, false);").unwrap();
+        assert!(first_reward < second_reward && second_reward < removal);
         assert!(java.contains("level.removeBlock(pos, false);"));
         assert_eq!(java.matches("level.removeBlock(pos, false);").count(), 1);
     }

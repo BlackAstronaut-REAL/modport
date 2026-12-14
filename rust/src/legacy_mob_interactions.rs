@@ -2073,6 +2073,9 @@ mod tests {
                                 EntityItem drop = new EntityItem(world, 0, 0, 0,
                                     new ItemStack(ItemInit.superheatedIngot, 3));
                                 world.func_72838_d(drop);
+                                EntityItem bonus = new EntityItem(world, 0, 0, 0,
+                                    new ItemStack(ItemInit.bonusDust, 2));
+                                world.func_72838_d(bonus);
                                 world.func_175698_g(result.func_178782_a());
                             }
                             if (result.field_72313_a == Type.BLOCK
@@ -2089,20 +2092,27 @@ mod tests {
         )]);
         let fields = BTreeMap::from([
             ("superheatedIngot".to_owned(), BTreeSet::from(["superheated_ingot".to_owned()])),
+            ("bonusDust".to_owned(), BTreeSet::from(["bonus_dust".to_owned()])),
             ("factoryScrap".to_owned(), BTreeSet::from(["factory_scrap".to_owned()])),
             ("factoryPlatform".to_owned(), BTreeSet::from(["factory_platform".to_owned()])),
         ]);
         let rules = discover_projectile_block_drops(&fireball, &classes, &fields);
-        assert_eq!(rules.len(), 3, "{rules:?}");
+        assert_eq!(rules.len(), 5, "{rules:?}");
 
-        let iron = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:iron_ore").unwrap();
+        let iron = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:iron_ore"
+            && rule.drop_item_registry_name == "superheated_ingot").unwrap();
         assert_eq!(iron.drop_item_registry_name, "superheated_ingot");
         assert_eq!(iron.drop_count, 3);
         assert!(iron.removes_block);
-        let cobblestone = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:cobblestone").unwrap();
+        assert!(rules.iter().any(|rule| rule.required_block_registry_name == "minecraft:iron_ore"
+            && rule.drop_item_registry_name == "bonus_dust" && rule.drop_count == 2));
+        let cobblestone = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:cobblestone"
+            && rule.drop_item_registry_name == "superheated_ingot").unwrap();
         assert_eq!(cobblestone.drop_item_registry_name, "superheated_ingot");
         assert_eq!(cobblestone.drop_count, 3);
         assert!(cobblestone.removes_block);
+        assert!(rules.iter().any(|rule| rule.required_block_registry_name == "minecraft:cobblestone"
+            && rule.drop_item_registry_name == "bonus_dust" && rule.drop_count == 2));
 
         let platform = rules.iter().find(|rule| rule.required_block_registry_name == "lostinfinity:factory_platform").unwrap();
         assert_eq!(platform.drop_item_registry_name, "factory_scrap");
