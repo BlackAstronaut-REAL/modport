@@ -1994,11 +1994,19 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                             r"(?is)^\s*return\s+{}\s*/\s*{}\s*;\s*$",
                             regex::escape(parameter), literal
                         )).unwrap();
+                        let reverse_multiply = Regex::new(&format!(
+                            r"(?is)^\s*return\s+{}\s*\*\s*{}\s*;\s*$",
+                            literal, regex::escape(parameter)
+                        )).unwrap();
                         if let Some(value) = multiply.captures(&body).and_then(|capture| capture.get(1)) {
                             hit_effect_multiplier = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
                         } else if let Some(value) = divide.captures(&body).and_then(|capture| capture.get(1)) {
                             let divisor = value.as_str().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok();
                             hit_effect_multiplier = divisor.filter(|value| *value > 0.0).map(|value| 1.0 / value);
+                        } else if let Some(value) = reverse_multiply.captures(&body).and_then(|capture| capture.get(1)) {
+                            hit_effect_multiplier = value.as_str()
+                                .trim_end_matches(['f', 'F', 'd', 'D'])
+                                .parse::<f32>().ok();
                         } else if Regex::new(&format!(
                             r"(?is)^\s*return\s+{}\s*;\s*$", regex::escape(parameter)
                         )).unwrap().is_match(&body) {
@@ -3183,5 +3191,28 @@ mod tests {
         ).is_empty());
     }
 
+
+    #[test]
+    fn recovers_reversed_entity_reactive_damage_multiplier() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityReactiveArmor.java"), r#"
+            class EntityReactiveArmor implements IEntityReactive {
+                float hitEffect(Entity attacker, float incomingDamage) {
+                    return 0.65F * incomingDamage;
+                }
+            }
+        "#).unwrap();
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[temp.path().to_path_buf()],
+            &[],
+            &BTreeMap::new(),
+            &[entity("EntityReactiveArmor", "reactive_armor", "EntityLiving")],
+            &BTreeMap::new(),
+        );
+        let hooks = report.max_attack_entity_hooks.iter()
+            .find(|hooks| hooks.entity_class == "EntityReactiveArmor")
+            .expect("IEntityReactive should produce a scalar hit hook");
+        assert!((hooks.hit_effect_multiplier.unwrap() - 0.65).abs() < 0.0001);
+    }
 
 }
