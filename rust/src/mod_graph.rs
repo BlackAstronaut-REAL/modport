@@ -1108,6 +1108,42 @@ fn compiled_entity_spawn_behavior(class: &ClassFile) -> SpawnBehavior {
     result
 }
 
+/// Recover compiled legacy navigation malus assignments such as
+/// func_184644_a(PathNodeType.WATER, -1.0F).
+fn compiled_pathfinding_malus(class: &ClassFile) -> BTreeMap<String, f64> {
+    let mut result = BTreeMap::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+            let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let Some((_, name, _)) = class.member_reference(cp_index) else { continue; };
+            if !matches!(name.as_str(), "func_184644_a" | "setPathfindingMalus") { continue; }
+
+            let start = index.saturating_sub(6);
+            let window = &instructions[start..index];
+            let node_type = window.iter().rev().find_map(|previous| {
+                if previous.opcode != 0xb2 { return None; }
+                let field_index = compiled_u16(&previous.operands, 0)?;
+                let (owner, field, _) = class.member_reference(field_index)?;
+                let owner = simple_name(&owner);
+                matches!(owner, "PathNodeType" | "PathType").then(|| field)
+            });
+            let malus = window.iter().rev().find_map(|previous| {
+                match compiled_constant(class, previous) {
+                    Some(CompiledValue::Number(value)) if value.is_finite() => Some(value),
+                    _ => None,
+                }
+            });
+            if let (Some(node_type), Some(malus)) = (node_type, malus) {
+                result.insert(node_type, malus);
+            }
+        }
+    }
+    result
+}
+
 fn compiled_local(instruction: &Instruction) -> Option<(usize, bool)> {
     let op = instruction.opcode;
     let load = match op {
@@ -1854,6 +1890,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
         .iter().any(|token| superclass.contains(token));
     metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
     metadata.behavior.taming = compiled_taming_rules(class);
+    metadata.behavior.pathfinding_malus = compiled_pathfinding_malus(class);
     metadata.behavior.breeding_items = compiled_breeding_items(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
@@ -2862,6 +2899,67 @@ mod tests {
         assert_eq!((metadata.width, metadata.height), (1.2, 1.4));
         assert_eq!(metadata.health, 42.0);
         assert!(metadata.ai_classes.contains(&"EntityAIAttackMelee".to_owned()));
+    }
+
+    #[test]
+    fn recovers_compiled_pathfinding_malus() {
+        use crate::bytecode::{CodeAttribute, MemberInfo};
+        use crate::bytecode::classfile::ConstantPoolEntry as Cp;
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(Cp::Utf8("demo/EntityWaterAvoider".into())), // 1
+                Some(Cp::Class { name_index: 1 }), // 2
+                Some(Cp::Utf8("net/minecraft/entity/EntityMob".into())), // 3
+                Some(Cp::Class { name_index: 3 }), // 4
+                Some(Cp::Utf8("net/minecraft/pathfinding/PathNodeType".into())), // 5
+                Some(Cp::Class { name_index: 5 }), // 6
+                Some(Cp::Utf8("WATER".into())), // 7
+                Some(Cp::Utf8("Lnet/minecraft/pathfinding/PathNodeType;".into())), // 8
+                Some(Cp::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+                Some(Cp::Fieldref { class_index: 6, name_and_type_index: 9 }), // 10
+                Some(Cp::Utf8("demo/EntityWaterAvoider".into())), // 11
+                Some(Cp::Class { name_index: 11 }), // 12
+                Some(Cp::Utf8("func_184644_a".into())), // 13
+                Some(Cp::Utf8("(Lnet/minecraft/pathfinding/PathNodeType;F)V".into())), // 14
+                Some(Cp::NameAndType { name_index: 13, descriptor_index: 14 }), // 15
+                Some(Cp::Methodref { class_index: 12, name_and_type_index: 15 }), // 16
+                Some(Cp::Utf8("applyPathing".into())), // 17
+                Some(Cp::Utf8("()V".into())), // 18
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0,
+                name: "applyPathing".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 3,
+                    max_locals: 1,
+                    code: vec![
+                        0xb2, 0x00, 0x0a, // GETSTATIC PathNodeType.WATER
+                        0x0b,             // FCONST_M1
+                        0xb6, 0x00, 0x10, // func_184644_a(WATER, -1.0F)
+                        0xb1,
+                    ],
+                    ..Default::default()
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+
+        assert_eq!(
+            compiled_pathfinding_malus(&class).get("WATER"),
+            Some(&-1.0)
+        );
     }
 
     #[test]
