@@ -314,10 +314,10 @@ pub fn write_compiled(
         java.insert_str(close, &method);
         if !java.contains(&format!("import {package}.registry.LegacyDrops;")) {
             java = java.replacen(
-                "\\npublic final class",
-                &format!("\\nimport {package}.registry.LegacyDrops;\\n\\npublic final class"),
+                "\npublic final class",
+                &format!("\nimport {package}.registry.LegacyDrops;\n\npublic final class"),
                 1,
-            ).replace("\\n", "\n");
+            );
         }
         fs::write(&target, java)?;
         written += 1;
@@ -540,7 +540,7 @@ mod tests {
         class.methods[0].code.as_mut().unwrap().code = vec![
             0x2a,
             0x03,             // ICONST_0
-            0x99, 0x00, 0x09, // IFEQ -> branch
+            0x99, 0x00, 0x0c, // IFEQ -> branch
             0x2a,
             0xb2, 0x00, 0x0a,
             0x05,
