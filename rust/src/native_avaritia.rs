@@ -46,7 +46,7 @@ public abstract class AvaritiaInfinitySwordMixin {{
         );
         // Any target that survives LIS evaluation must also survive Avaritia's endless-mode
         // follow-up. This covers life saves, death saves, invulnerability and explicit denials.
-        if (victim.isAlive() && !result.wasTargetKilled()) {{
+        if (victim.isAlive()) {{
             victim.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
         }}
         callback.setReturnValue(result.didSuccessfulHit());
@@ -69,7 +69,7 @@ public abstract class AvaritiaInfinitySwordMixin {{
                 ? dragon.hurt(part, damageSource, appliedAmount)
                 : target.hurt(damageSource, appliedAmount)
         );
-        if (dragon.isAlive() && !result.wasTargetKilled()) {{
+        if (dragon.isAlive()) {{
             dragon.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
         }}
         return result.didSuccessfulHit();
@@ -249,7 +249,7 @@ mod tests {
         let sword = generate_infinity_sword_mixin_java("com.example");
         assert!(sword.contains("InfinitySwordItem"));
         assert!(sword.contains("CombatDamage.dealExternalDamage"));
-        assert!(sword.contains("victim.isAlive() && !result.wasTargetKilled()"));
+        assert!(sword.contains("if (victim.isAlive())"));
         assert!(sword.contains("EnderDragonPart"));
         assert!(sword.contains("modport$routeDragonPartDamage"));
         assert!(sword.contains("modport$honorSavedLife"));
