@@ -211,14 +211,24 @@ impl LocalizationCatalog {
 
 
 #[derive(Debug, Clone, Default)]
+pub struct CustomCreativeTab {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct CreativeTabCatalog {
     class_tabs: BTreeMap<String, String>,
     class_parents: BTreeMap<String, String>,
+    class_custom_tabs: BTreeMap<String, String>,
+    custom_fields: BTreeMap<String, String>,
+    pub custom_tabs: BTreeMap<String, CustomCreativeTab>,
 }
 
 impl CreativeTabCatalog {
     pub fn load(roots: &[PathBuf]) -> Self {
         let mut catalog = Self::default();
+        let mut class_bodies = Vec::<(String, String)>::new();
         let class_header = crate::regex_cache::cached_regex(
             r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w.$]*))?"
         ).expect("Java class header regex");
@@ -253,13 +263,90 @@ impl CreativeTabCatalog {
                             if let Some(tab) = direct_creative_tab(&body) {
                                 catalog.class_tabs.entry(child.to_owned()).or_insert(tab);
                             }
+                            class_bodies.push((child.to_owned(), body));
                         }
                     }
                 }
             }
         }
 
-        // Propagate direct assignments through source-only inheritance chains.
+        // Legacy custom tabs commonly look like:
+        //   public static final CreativeTabs RUBY = new CreativeTabs("ruby") { ... };
+        // Some mods wrap CreativeTabs in a named subclass whose constructor calls
+        // super("ruby"). Recover both forms before resolving item field references.
+        let tab_super = crate::regex_cache::cached_regex(
+            r#"(?s)\bsuper\s*\(\s*"([^"]+)"\s*\)"#
+        ).expect("custom creative tab constructor regex");
+        let legacy_tab_field = crate::regex_cache::cached_regex(
+            r#"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+(?:[A-Za-z_$][\w$.]*\.)?(?:CreativeTabs?|CreativeModeTab)\s*\(\s*"([^"]+)""#
+        ).expect("legacy creative tab field regex");
+        let legacy_tab_wrapper = crate::regex_cache::cached_regex(
+            r#"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+([A-Za-z_$][\w$.]*)\s*\("#
+        ).expect("wrapped creative tab field regex");
+        let modern_tab_field = crate::regex_cache::cached_regex(
+            r#"\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$.]*register\s*\(\s*"([^"]+)"\s*,[\s\S]{0,500}?\bCreativeModeTab\.builder\s*\("#
+        ).expect("modern creative tab registration regex");
+        let registry_tab_field = crate::regex_cache::cached_regex(
+            r#"\b([A-Za-z_$][\w$]*)\s*=\s*CreativeTabRegistry\.register\s*\(\s*"([^"]+)""#
+        ).expect("legacy creative tab registry regex");
+
+        let mut custom_tab_classes = BTreeMap::<String, String>::new();
+        for (class_name, body) in &class_bodies {
+            let parent_is_tab = catalog.class_parents.get(class_name).is_some_and(|parent| {
+                parent.ends_with("CreativeTabs") || parent.ends_with("CreativeTab")
+                    || parent.ends_with("CreativeModeTab")
+            });
+            if parent_is_tab {
+                if let Some(capture) = tab_super.captures(body) {
+                    if let Some(raw_id) = capture.get(1).map(|value| value.as_str()) {
+                        if let Some(id) = normalize_custom_tab_id(raw_id) {
+                            custom_tab_classes.insert(class_name.clone(), id.clone());
+                            catalog.custom_tabs.entry(id.clone()).or_insert_with(|| CustomCreativeTab {
+                                title: creative_tab_display_title(&id),
+                                id,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        for (owner, body) in &class_bodies {
+            let mut register_field = |field: &str, raw_id: &str| {
+                let Some(id) = normalize_custom_tab_id(raw_id) else { return };
+                catalog.custom_fields.entry(format!("{owner}.{field}")).or_insert(id.clone());
+                catalog.custom_fields.entry(field.to_owned()).or_insert(id.clone());
+                catalog.custom_tabs.entry(id.clone()).or_insert_with(|| CustomCreativeTab {
+                    title: creative_tab_display_title(&id),
+                    id,
+                });
+            };
+
+            for capture in legacy_tab_field.captures_iter(body) {
+                register_field(&capture[1], &capture[2]);
+            }
+            for capture in legacy_tab_wrapper.captures_iter(body) {
+                let wrapper = simple_java_name(&capture[2]);
+                if let Some(id) = custom_tab_classes.get(&wrapper) {
+                    register_field(&capture[1], id);
+                }
+            }
+            for capture in modern_tab_field.captures_iter(body) {
+                register_field(&capture[1], &capture[2]);
+            }
+            for capture in registry_tab_field.captures_iter(body) {
+                register_field(&capture[1], &capture[2]);
+            }
+        }
+
+        // Resolve custom tab selections from both constructor calls and
+        // getCreativeTab() overrides, then propagate them through inheritance.
+        for (class_name, body) in &class_bodies {
+            if let Some(tab) = direct_custom_creative_tab(body, &catalog.custom_fields) {
+                catalog.class_custom_tabs.entry(class_name.clone()).or_insert(tab);
+            }
+        }
+
         for _ in 0..24 {
             let mut additions = Vec::new();
             for (child, parent) in &catalog.class_parents {
@@ -273,7 +360,40 @@ impl CreativeTabCatalog {
                 catalog.class_tabs.entry(child).or_insert(tab);
             }
         }
+        for _ in 0..24 {
+            let mut additions = Vec::new();
+            for (child, parent) in &catalog.class_parents {
+                if catalog.class_custom_tabs.contains_key(child) { continue; }
+                if let Some(tab) = catalog.class_custom_tabs.get(parent) {
+                    additions.push((child.clone(), tab.clone()));
+                }
+            }
+            if additions.is_empty() { break; }
+            for (child, tab) in additions {
+                catalog.class_custom_tabs.entry(child).or_insert(tab);
+            }
+        }
         catalog
+    }
+
+    /// Resolve a source-defined tab selected by an item or inherited from its parent.
+    /// Vanilla selections remain handled by resolve() so existing MCreator behavior
+    /// continues to use its supported tab names.
+    pub fn resolve_custom(&self, class_name: &str, source_text: &str) -> Option<String> {
+        if let Some(tab) = direct_custom_creative_tab(source_text, &self.custom_fields) {
+            return Some(tab);
+        }
+        let mut current = simple_java_name(class_name);
+        let mut visited = BTreeSet::new();
+        for _ in 0..24 {
+            if current.is_empty() || !visited.insert(current.clone()) { break; }
+            if let Some(tab) = self.class_custom_tabs.get(&current) {
+                return Some(tab.clone());
+            }
+            let Some(parent) = self.class_parents.get(&current) else { break };
+            current = parent.clone();
+        }
+        None
     }
 
     pub fn resolve(&self, class_name: &str, source_text: &str) -> Option<String> {
@@ -292,6 +412,58 @@ impl CreativeTabCatalog {
         }
         None
     }
+}
+
+fn normalize_custom_tab_id(value: &str) -> Option<String> {
+    let tail = value.trim().rsplit([':', '.', '/']).next().unwrap_or(value.trim());
+    let mut id = String::new();
+    let mut separator = false;
+    for ch in tail.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if separator && !id.is_empty() { id.push('_'); }
+            id.push(ch.to_ascii_lowercase());
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    (!id.is_empty()).then_some(id)
+}
+
+fn creative_tab_display_title(id: &str) -> String {
+    id.split(|ch| ch == '_' || ch == '-')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn direct_custom_creative_tab(source: &str, fields: &BTreeMap<String, String>) -> Option<String> {
+    let assignment = crate::regex_cache::cached_regex(
+        r"(?s)\b(?:setCreativeTab|func_77637_a|func_149647_a)\s*\(\s*([A-Za-z_$][\w.$]*)"
+    ).ok()?;
+    let returned = crate::regex_cache::cached_regex(
+        r"(?s)\bgetCreativeTabs?\s*\([^)]*\)\s*\{[^}]*?\breturn\s+([A-Za-z_$][\w.$]*)"
+    ).ok()?;
+    let reference = assignment.captures(source).or_else(|| returned.captures(source))?
+        .get(1)?.as_str();
+    if let Some(id) = fields.get(reference) {
+        return Some(id.clone());
+    }
+    let parts: Vec<&str> = reference.split('.').collect();
+    if parts.len() >= 2 {
+        let qualified = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+        if let Some(id) = fields.get(&qualified) {
+            return Some(id.clone());
+        }
+    }
+    fields.get(parts.last().copied().unwrap_or(reference)).cloned()
 }
 
 fn simple_java_name(value: &str) -> String {
