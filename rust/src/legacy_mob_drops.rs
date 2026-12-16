@@ -199,6 +199,136 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
     Some(text)
 }
 
+fn compiled_integer_constant(class: &crate::bytecode::ClassFile, instruction: &crate::bytecode::Instruction) -> Option<i32> {
+    use crate::bytecode::classfile::ConstantValue;
+    match instruction.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some((instruction.opcode - 0x03) as i32),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i32),
+        0x11 if instruction.operands.len() >= 2 => Some(i16::from_be_bytes([
+            instruction.operands[0], instruction.operands[1]
+        ]) as i32),
+        0x12 => match class.constant(*instruction.operands.first()? as u16)? {
+            ConstantValue::Integer(value) => Some(value),
+            _ => None,
+        },
+        0x13 => {
+            let index = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
+            match class.constant(index)? {
+                ConstantValue::Integer(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Conservative compiled-only mob drops: carry over unconditional literal vanilla
+/// Item/Block rewards from simple dropFewItems bodies. Methods with branches,
+/// random gates, dynamic counts, or unresolved item fields remain explicitly partial.
+fn compiled_drop_rewards(
+    class: &crate::bytecode::ClassFile,
+) -> Option<Vec<(String, i32)>> {
+    use crate::bytecode::decode_instructions;
+    let method = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70628_a" | "dropFewItems")
+    })?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x99..=0xa8 | 0xaa | 0xab | 0xc6 | 0xc7)
+    }) {
+        return None;
+    }
+
+    let mut rewards = Vec::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+        let call_index = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
+        let Some((_, name, descriptor)) = class.member_reference(call_index) else { continue; };
+        if !matches!(name.as_str(), "func_145779_a" | "dropItem")
+            || !descriptor.contains("Lnet/minecraft/item/Item;")
+            || !descriptor.contains("I)") {
+            continue;
+        }
+
+        let start = index.saturating_sub(5);
+        let window = &instructions[start..index];
+        let item_field = window.iter().rev().find_map(|previous| {
+            if previous.opcode != 0xb2 { return None; }
+            let field_index = u16::from_be_bytes([*previous.operands.first()?, *previous.operands.get(1)?]);
+            let (owner, field, _) = class.member_reference(field_index)?;
+            let owner = owner.rsplit('/').next().unwrap_or(&owner);
+            matches!(owner, "Items" | "Blocks").then(|| format!("{owner}.{field}"))
+        });
+        let quantity = window.iter().rev()
+            .find_map(|previous| compiled_integer_constant(class, previous));
+        let (Some(item_field), Some(quantity)) = (item_field, quantity) else { return None; };
+        let Some(item_id) = crate::legacy_recipes::vanilla_item_for_field(&item_field) else {
+            return None;
+        };
+        if quantity <= 0 { continue; }
+        rewards.push((item_id, quantity));
+    }
+    if rewards.is_empty() { None } else { Some(rewards) }
+}
+
+/// Add a straight-line compiled-only death-drop body to its generated native entity.
+/// Source-backed entities are handled by write() above to preserve their complete code.
+pub fn write_compiled(
+    output_root: &Path,
+    package: &str,
+    java_files: &BTreeMap<String, PathBuf>,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Result<(usize, usize)> {
+    let package_path = package.replace('.', "/");
+    let entity_dir = output_root.join("src/main/java").join(&package_path).join("entity");
+    let mut written = 0usize;
+    let mut skipped = 0usize;
+    for (class_name, class_path) in class_files {
+        if java_files.contains_key(class_name) { continue; }
+        let Ok(bytes) = fs::read(class_path) else { continue; };
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
+        if !class.methods.iter().any(|method| {
+            matches!(method.name.as_str(), "func_70628_a" | "dropFewItems")
+        }) {
+            continue;
+        }
+        let Some(rewards) = compiled_drop_rewards(&class) else {
+            skipped += 1;
+            continue;
+        };
+        let target = entity_dir.join(format!("Converted{class_name}.java"));
+        let Ok(mut java) = fs::read_to_string(&target) else { continue; };
+        if java.contains("dropCustomDeathLoot") {
+            continue;
+        }
+        let body = rewards.iter().map(|(id, count)| format!(
+            "        LegacyDrops.drop(this, \"{id}\", {count});\\n"
+        )).collect::<String>();
+        let method = format!(
+            "\\n    @Override\\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\\n        LegacyDrops.begin();\\n{body}        LegacyDrops.flush(this);\\n    }}\\n"
+        ).replace("\\n", "\n");
+        let Some(close) = java.rfind('}') else { continue; };
+        java.insert_str(close, &method);
+        if !java.contains("import " + &format!("{package}.registry.LegacyDrops;")) {
+            java = java.replacen(
+                "\\npublic final class",
+                &format!("\\nimport {package}.registry.LegacyDrops;\\n\\npublic final class"),
+                1,
+            ).replace("\\n", "\n");
+        }
+        fs::write(&target, java)?;
+        written += 1;
+    }
+    if written > 0 {
+        let registry = output_root.join("src/main/java").join(&package_path).join("registry");
+        fs::create_dir_all(&registry)?;
+        fs::write(registry.join("LegacyDrops.java"), helper_java(package, "converted"))?;
+    }
+    Ok((written, skipped))
+}
+
 pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let texts = registration_texts(java_files);
     let resolver = build_resolver(&texts, output_root, mod_id)?;
