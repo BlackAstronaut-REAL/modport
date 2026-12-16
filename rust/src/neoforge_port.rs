@@ -42,7 +42,7 @@ use crate::native_combat::NativeCombatPlan;
 use crate::native_multilife::NativeMultiLifePlan;
 use crate::native_machine_recipes::{discover_compiled_native_machine_recipes, discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
-use crate::localization::CreativeTabCatalog;
+use crate::localization::{CreativeTabCatalog, CustomCreativeTab};
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
 use crate::legacy_api_dictionary::{map_legacy_api_methods, map_legacy_api_usages, LegacyApiMethodMapping};
 use crate::source_version::{detect_source_version, SourceVersionDetection};
@@ -2391,7 +2391,7 @@ pub fn port_to_neoforge(
     );
     if !creative_tab_assignments.is_empty() {
         warnings.push(format!(
-            "Assigned {} generated item(s) to recovered legacy/modern vanilla creative tabs.",
+            "Assigned {} generated item(s) to recovered legacy/modern vanilla and custom creative tabs.",
             creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
         ));
     }
@@ -2569,6 +2569,7 @@ pub fn port_to_neoforge(
         &native_recipes.brewing,
         &native_projectile_records,
         &creative_tab_assignments,
+        &creative_tab_catalog.custom_tabs,
         &native_guis,
         native_health_overlay.as_ref(),
         native_multi_life.as_ref(),
@@ -5161,6 +5162,12 @@ fn add_creative_tab_assignment(
     fallback_tab: &str,
     item_field: String,
 ) {
+    if let Some(custom_tab) = catalog.resolve_custom(class_name, source_text) {
+        assignments.entry(format!("CUSTOM::{custom_tab}"))
+            .or_default()
+            .insert(item_field);
+        return;
+    }
     let legacy_tab = catalog.resolve(class_name, source_text)
         .unwrap_or_else(|| fallback_tab.to_owned());
     assignments.entry(creative_mode_tab_key(&legacy_tab).to_owned())
@@ -5230,23 +5237,39 @@ fn generate_creative_tabs_java(
     package: &str,
     assignments: &BTreeMap<String, BTreeSet<String>>,
     fluids: &[NativeFluidSource],
+    custom_tabs: &BTreeMap<String, CustomCreativeTab>,
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import java.util.function.Supplier;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class ModCreativeTabs {{
+    private static final DeferredRegister<CreativeModeTab> CREATIVE_TABS =
+        DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID);
+
     private ModCreativeTabs() {{}}
+
+    public static void register(IEventBus modEventBus) {{
+        CREATIVE_TABS.register(modEventBus);
+    }}
 
     @SubscribeEvent
     public static void addConvertedItems(BuildCreativeModeTabContentsEvent event) {{
 "#);
     for (tab, fields) in assignments {
+        if tab.starts_with("CUSTOM::") { continue; }
         body.push_str(&format!(
             "        if (event.getTabKey().equals(CreativeModeTabs.{tab})) {{\n"
         ));
@@ -5254,6 +5277,21 @@ public final class ModCreativeTabs {{
             body.push_str(&format!("            event.accept(ModItems.{field}.get());\n"));
         }
         body.push_str("        }\n");
+    }
+    for (id, tab) in custom_tabs {
+        let assignment_key = format!("CUSTOM::{id}");
+        let Some(fields) = assignments.get(&assignment_key) else { continue };
+        let Some(icon_field) = fields.iter().next() else { continue };
+        let registry_id = serde_json::to_string(id).unwrap_or_else(|_| "\"custom_tab\"".to_owned());
+        let title = serde_json::to_string(&tab.title).unwrap_or_else(|_| "\"Custom Tab\"".to_owned());
+        let field_name = java_field_name(id, "TAB");
+        body.push_str(&format!(
+            "    public static final Supplier<CreativeModeTab> {field_name} = CREATIVE_TABS.register({registry_id}, () -> CreativeModeTab.builder()\n    .title(Component.literal({title}))\n    .icon(() -> new ItemStack(ModItems.{icon_field}.get()))\n    .displayItems((parameters, output) -> {{\n"
+        ));
+        for field in fields {
+            body.push_str(&format!("        output.accept(ModItems.{field}.get());\n"));
+        }
+        body.push_str("    }).build());\n\n");
     }
     if !fluids.is_empty() {
         body.push_str("        if (event.getTabKey().equals(CreativeModeTabs.INGREDIENTS)) {\n");
@@ -5266,7 +5304,6 @@ public final class ModCreativeTabs {{
     body.push_str("    }\n}\n");
     body
 }
-
 
 fn deduplicate_items(items: &mut Vec<ItemRecord>, warnings: &mut Vec<String>) {
     items.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
@@ -5424,6 +5461,7 @@ fn write_native_registries(
     brewing_recipes: &[NativeBrewingRecipe],
     projectiles: &[ProjectileRecord],
     creative_tabs: &BTreeMap<String, BTreeSet<String>>,
+    custom_creative_tabs: &BTreeMap<String, CustomCreativeTab>,
     guis: &[NativeGuiPlan],
     health_overlay: Option<&NativeHealthOverlayPlan>,
     multi_life: Option<&NativeMultiLifePlan>,
@@ -5484,12 +5522,26 @@ fn write_native_registries(
     if !creative_tabs.is_empty() || !fluids.is_empty() {
         fs::write(
             registry_root.join("ModCreativeTabs.java"),
-            generate_creative_tabs_java(package, creative_tabs, fluids),
+            generate_creative_tabs_java(package, creative_tabs, fluids, custom_creative_tabs),
         )?;
         generated.push(format!(
             "src/main/java/{}/registry/ModCreativeTabs.java",
             package.replace('.', "/")
         ));
+        let entrypoint = java_base.join("NeoForgeMod.java");
+        if let Ok(source) = fs::read_to_string(&entrypoint) {
+            let registration = "        ModCreativeTabs.register(modEventBus);";
+            if !source.contains(registration) {
+                let updated = source.replacen(
+                    "        ModBlockEntities.register(modEventBus);",
+                    &format!("        ModBlockEntities.register(modEventBus);\n{registration}"),
+                    1,
+                );
+                if updated != source {
+                    fs::write(&entrypoint, updated)?;
+                }
+            }
+        }
     }
 
     if !brewing_recipes.is_empty() {
@@ -15853,7 +15905,7 @@ mod tests {
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
 
-        let generated = generate_creative_tabs_java("com.example", &assignments, &[]);
+        let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
         assert!(generated.contains("CreativeModeTabs.COMBAT"));
         assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
