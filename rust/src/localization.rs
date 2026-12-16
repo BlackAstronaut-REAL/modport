@@ -646,6 +646,7 @@ mod tests {
         let tabs = CreativeTabCatalog::load(&[temp.path().to_path_buf()]);
         assert_eq!(tabs.custom_tabs.get("ruby_gems").map(|tab| tab.title.as_str()), Some("Ruby Gems"));
         assert_eq!(tabs.custom_tabs.get("magic_items").map(|tab| tab.title.as_str()), Some("Magic Items"));
+        assert_eq!(tabs.custom_item_fields.get("magic_items"), Some(&BTreeSet::from(["AMETHYST_SHARD".to_owned()])));
         assert_eq!(tabs.resolve_custom("BaseRubyItem", ""), Some("ruby_gems".to_owned()));
         assert_eq!(tabs.resolve_custom("RubyItem", ""), Some("ruby_gems".to_owned()));
         assert_eq!(tabs.resolve_custom("MagicItem", ""), Some("magic_items".to_owned()));
