@@ -5580,16 +5580,26 @@ fn write_native_registries(
         ));
         let entrypoint = java_base.join("NeoForgeMod.java");
         if let Ok(source) = fs::read_to_string(&entrypoint) {
+            let import_statement = format!("import {package}.registry.ModCreativeTabs;");
             let registration = "        ModCreativeTabs.register(modEventBus);";
-            if !source.contains(registration) {
-                let updated = source.replacen(
+            let mut updated = source.clone();
+            if !updated.contains(&import_statement) {
+                let existing_import = format!("import {package}.registry.ModBlockEntities;");
+                updated = updated.replacen(
+                    &existing_import,
+                    &format!("{existing_import}\n{import_statement}"),
+                    1,
+                );
+            }
+            if !updated.contains(registration) {
+                updated = updated.replacen(
                     "        ModBlockEntities.register(modEventBus);",
                     &format!("        ModBlockEntities.register(modEventBus);\n{registration}"),
                     1,
                 );
-                if updated != source {
-                    fs::write(&entrypoint, updated)?;
-                }
+            }
+            if updated != source {
+                fs::write(&entrypoint, updated)?;
             }
         }
     }
