@@ -261,8 +261,10 @@ fn compiled_drop_rewards(
             let owner = owner.rsplit('/').next().unwrap_or(&owner);
             matches!(owner, "Items" | "Blocks").then(|| format!("{owner}.{field}"))
         });
-        let quantity = window.iter().rev()
-            .find_map(|previous| compiled_integer_constant(class, previous));
+        // The count must be a literal immediately before the call. Do not
+        // mistake a nearby random bound or arithmetic operand for a fixed drop count.
+        let quantity = index.checked_sub(1)
+            .and_then(|previous| compiled_integer_constant(class, &instructions[previous]));
         let (Some(item_field), Some(quantity)) = (item_field, quantity) else { return None; };
         let Some(item_id) = crate::legacy_recipes::vanilla_item_for_field(&item_field) else {
             return None;
@@ -532,6 +534,22 @@ mod tests {
             compiled_drop_rewards(&compiled_drop_fixture()),
             Some(vec![("minecraft:wheat".to_owned(), 2)])
         );
+    }
+
+    #[test]
+    fn rejects_compiled_drop_counts_built_from_expressions() {
+        let mut class = compiled_drop_fixture();
+        class.methods[0].code.as_mut().unwrap().code = vec![
+            0x2a,
+            0xb2, 0x00, 0x0a, // GETSTATIC Items.wheat
+            0x04,             // ICONST_1
+            0x05,             // ICONST_2
+            0x60,             // IADD
+            0xb6, 0x00, 0x10, // dropItem(Items.wheat, 1 + 2)
+            0x57,
+            0xb1,
+        ];
+        assert_eq!(compiled_drop_rewards(&class), None);
     }
 
     #[test]
