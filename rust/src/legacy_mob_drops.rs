@@ -561,6 +561,24 @@ mod tests {
     }
 
     #[test]
+    fn resolves_compiled_modded_item_drops_from_static_registry_fields() {
+        let mut class = compiled_drop_fixture();
+        if let Some(Cp::Utf8(owner)) = class.constant_pool[5].as_mut() {
+            *owner = "demo/ItemInit".to_owned();
+        }
+        if let Some(Cp::Utf8(field)) = class.constant_pool[7].as_mut() {
+            *field = "specialDrop".to_owned();
+        }
+        let field_registry = BTreeMap::from([
+            ("demo/ItemInit#specialDrop".to_owned(), "special_drop".to_owned()),
+        ]);
+        assert_eq!(
+            compiled_drop_rewards(&class, "lostinfinity", &field_registry),
+            Some(vec![("lostinfinity:special_drop".to_owned(), 2)])
+        );
+    }
+
+    #[test]
     fn leaves_compiled_random_or_branching_drop_tables_unsupported() {
         let mut class = compiled_drop_fixture();
         class.methods[0].code.as_mut().unwrap().code = vec![
