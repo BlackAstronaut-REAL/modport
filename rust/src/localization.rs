@@ -345,7 +345,12 @@ impl CreativeTabCatalog {
                 // Modern tabs own their item list in displayItems(), unlike legacy
                 // items which carry an individual setCreativeTab() call.
                 let registration_end = capture.get(0).map(|value| value.end()).unwrap_or(0);
-                if let Some(relative_display) = body[registration_end..].find(".displayItems") {
+                let remaining = &body[registration_end..];
+                let next_registration = modern_tab_field.find(remaining)
+                    .map(|matched| matched.start())
+                    .unwrap_or(remaining.len());
+                let this_registration = &remaining[..next_registration];
+                if let Some(relative_display) = this_registration.find(".displayItems") {
                     let display_marker = registration_end + relative_display;
                     if let Some(relative_open) = body[display_marker..].find('(') {
                         let open = display_marker + relative_open;
