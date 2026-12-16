@@ -449,8 +449,11 @@ fn build_gradle() -> &'static str {
 version = mod_version
 group = mod_group_id
 
+def mixinRefmapDir = layout.buildDirectory.dir('generated/mixin')
+
 sourceSets.main.resources {
     srcDir('src/generated/resources')
+    srcDir(mixinRefmapDir)
 }
 
 repositories {
@@ -504,6 +507,11 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.compilerArgs += ["-AoutRefMapFile=${mixinRefmapDir.get().file('modport.refmap.json').asFile.absolutePath}"]
+}
+
+tasks.named('processResources') {
+    dependsOn tasks.named('compileJava')
 }
 "#
 }
