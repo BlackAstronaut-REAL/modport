@@ -133,6 +133,24 @@ import java.util.function.Predicate;
 public abstract class AvaritiaToolUtilsMixin {{
     @Unique private static final ThreadLocal<Entity> modport$activeAoeAttacker = new ThreadLocal<>();
 
+    private static DamageSource modport$infinitySource(Entity attacker, LivingEntity victim) {{
+        if (attacker != null) {{
+            try {{
+                Class<?> sourceTypes = Class.forName(
+                    "committee.nova.mods.avaritia.init.registry.ModDamageTypes"
+                );
+                java.lang.reflect.Method factory = sourceTypes.getMethod("causeRandomDamage", Entity.class);
+                Object source = factory.invoke(null, attacker);
+                if (source instanceof DamageSource damageSource) return damageSource;
+            }} catch (ReflectiveOperationException ignored) {{
+                // Fall back when an Avaritia build changes or omits its helper.
+            }}
+        }}
+        return attacker instanceof Player player
+            ? player.damageSources().playerAttack(player)
+            : victim.damageSources().magic();
+    }}
+
     private static final String AOE_METHOD =
         "aoeAttack(Lnet/minecraft/world/entity/player/Player;FFZZLjava/util/function/Predicate;)V";
 
@@ -194,9 +212,7 @@ public abstract class AvaritiaToolUtilsMixin {{
     )
     private static void modport$routeAoeDragonExecution(EnderDragon victim, float ignoredHealth) {{
         Entity attacker = modport$activeAoeAttacker.get();
-        DamageSource source = attacker instanceof Player player
-            ? player.damageSources().playerAttack(player)
-            : victim.damageSources().magic();
+        DamageSource source = modport$infinitySource(attacker, victim);
         CombatDamage.dealExternalDamage(attacker, victim, source, 1_000_000.0F, "infinity",
             (target, damageSource, amount) -> target == victim
                 ? victim.hurt(victim.head, damageSource, amount)
@@ -260,6 +276,8 @@ mod tests {
         assert!(aoe.contains("WitherBoss;hurt"));
         assert!(aoe.contains("EnderDragon;setHealth"));
         assert!(aoe.contains("victim.head"));
+        assert!(aoe.contains("causeRandomDamage"));
+        assert!(aoe.contains("ModDamageTypes"));
         assert!(aoe.contains("source.getEntity()"));
 
         let config = generate_avaritia_mixin_config("com.example");
