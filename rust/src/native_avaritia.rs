@@ -63,9 +63,16 @@ public abstract class AvaritiaInfinitySwordMixin {{
     private boolean modport$routeDragonPartDamage(
         EnderDragon dragon, EnderDragonPart part, DamageSource source, float amount
     ) {{
-        boolean accepted = dragon.hurt(part, source, amount);
-        if (dragon.isAlive()) dragon.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
-        return accepted;
+        DamageResult result = CombatDamage.dealExternalDamage(
+            source == null ? null : source.getEntity(), dragon, source, amount, "infinity",
+            (target, damageSource, appliedAmount) -> target == dragon
+                ? dragon.hurt(part, damageSource, appliedAmount)
+                : target.hurt(damageSource, appliedAmount)
+        );
+        if (dragon.isAlive() && !result.wasTargetKilled()) {{
+            dragon.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
+        }}
+        return result.didSuccessfulHit();
     }}
 
     /**
@@ -93,9 +100,9 @@ public abstract class AvaritiaInfinitySwordMixin {{
     private void modport$clearSavedLifeMarker(
         ItemStack stack, Player player, Entity target, CallbackInfoReturnable<Boolean> callback
     ) {{
-        if (target instanceof LivingEntity victim) {
+        if (target instanceof LivingEntity victim) {{
             victim.getPersistentData().remove(modport$SAVED_LIFE_KEY);
-        }
+        }}
     }}
 }}
 "#)
@@ -190,7 +197,10 @@ public abstract class AvaritiaToolUtilsMixin {{
         DamageSource source = attacker instanceof Player player
             ? player.damageSources().playerAttack(player)
             : victim.damageSources().magic();
-        CombatDamage.dealExternalDamage(attacker, victim, source, 1_000_000.0F, "infinity");
+        CombatDamage.dealExternalDamage(attacker, victim, source, 1_000_000.0F, "infinity",
+            (target, damageSource, amount) -> target == victim
+                ? victim.hurt(victim.head, damageSource, amount)
+                : target.hurt(damageSource, amount));
     }}
 }}
 "#)
@@ -249,6 +259,7 @@ mod tests {
         assert!(aoe.contains("ToolUtils"));
         assert!(aoe.contains("WitherBoss;hurt"));
         assert!(aoe.contains("EnderDragon;setHealth"));
+        assert!(aoe.contains("victim.head"));
         assert!(aoe.contains("source.getEntity()"));
 
         let config = generate_avaritia_mixin_config("com.example");
@@ -265,8 +276,11 @@ mod tests {
         let adapter = &java[start..end];
         assert!(adapter.contains("DamagePolicyRegistry.evaluate"));
         assert!(adapter.contains("EquipmentDamageReduction.apply"));
+        assert!(adapter.contains("EquipmentDamageReduction.applyTrueDamage"));
         assert!(adapter.contains("PlayerLifeEvents.applyMaxHealthMitigation"));
+        assert!(adapter.contains("LegacyDamageRouting.redirectTarget"));
+        assert!(adapter.contains("LegacyMinionHooks.applyTrueDamageOwnerReactions"));
         assert!(adapter.contains("HotbarDeathSave.trySave"));
-        assert!(adapter.contains("target.hurt(source, amount)"));
+        assert!(adapter.contains("damageApplier.apply(target, source, amount)"));
     }
 }
