@@ -479,13 +479,22 @@ fn normalize_custom_tab_id(value: &str) -> Option<String> {
     let tail = value.trim().rsplit(|ch| matches!(ch, ':' | '.' | '/')).next().unwrap_or(value.trim());
     let mut id = String::new();
     let mut separator = false;
+    let mut previous = None;
     for ch in tail.chars() {
         if ch.is_ascii_alphanumeric() {
+            // CamelCase legacy tab labels should become stable registry ids too.
+            if ch.is_ascii_uppercase()
+                && previous.is_some_and(|prior: char| prior.is_ascii_lowercase() || prior.is_ascii_digit())
+            {
+                separator = true;
+            }
             if separator && !id.is_empty() { id.push('_'); }
             id.push(ch.to_ascii_lowercase());
             separator = false;
+            previous = Some(ch);
         } else {
             separator = true;
+            previous = Some(ch);
         }
     }
     (!id.is_empty()).then_some(id)
