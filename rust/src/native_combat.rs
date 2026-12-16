@@ -2920,6 +2920,353 @@ pub fn discover_owner_reactive_minions(
 }
 
 
+fn compiled_class_path_for_name<'a>(
+    class_name: &str,
+    class_files: &'a BTreeMap<String, PathBuf>,
+) -> Option<&'a PathBuf> {
+    let simple = simple_java_class_name(class_name);
+    class_files.get(simple).or_else(|| {
+        class_files.iter().find(|(name, path)| {
+            simple_java_class_name(name) == simple
+                || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple)
+        }).map(|(_, path)| path)
+    })
+}
+
+fn compiled_class_hierarchy(
+    class_name: &str,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<ClassFile> {
+    let mut hierarchy = Vec::new();
+    let mut pending = class_name.to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        let simple = simple_java_class_name(&pending).to_owned();
+        if simple.is_empty() || !visited.insert(simple.clone()) { break; }
+        let Some(path) = compiled_class_path_for_name(&simple, class_files) else { break; };
+        let Ok(bytes) = fs::read(path) else { break; };
+        let Ok(class) = ClassFile::parse(&bytes) else { break; };
+        let Some(parent) = class.super_name().map(str::to_owned) else {
+            hierarchy.push(class);
+            break;
+        };
+        hierarchy.push(class);
+        if simple_java_class_name(&parent) == "Object" { break; }
+        pending = parent;
+    }
+    hierarchy
+}
+
+fn compiled_hierarchy_implements(
+    hierarchy: &[ClassFile],
+    interface_name: &str,
+) -> bool {
+    hierarchy.iter().any(|class| class.interfaces_contain(interface_name))
+}
+
+fn compiled_method_named<'a>(
+    hierarchy: &'a [ClassFile],
+    names: &[&str],
+) -> Option<(&'a ClassFile, &'a crate::bytecode::MemberInfo)> {
+    hierarchy.iter().find_map(|class| {
+        class.methods.iter().find(|method| names.contains(&method.name.as_str()))
+            .map(|method| (class, method))
+    })
+}
+
+fn compiled_method_has_call(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    call_names: &[&str],
+) -> bool {
+    compiled_method_member_calls(class, method).iter()
+        .any(|(_, name, _)| call_names.contains(&name.as_str()))
+}
+
+fn compiled_method_integer_argument(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    call_name: &str,
+) -> Option<i32> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+            || instruction.operands.len() < 2 { continue; }
+        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        if class.member_reference(reference).is_none_or(|(_, name, _)| name != call_name) {
+            continue;
+        }
+        if let Some(value) = instructions[..index].iter().rev().take(5)
+            .find_map(|candidate| compiled_attack_integer(class, candidate)) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn compiled_method_integer_return(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<i32> {
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    for (index, instruction) in instructions.iter().enumerate().rev() {
+        if instruction.opcode != 0xac { continue; } // IRETURN
+        if let Some(value) = instructions[..index].iter().rev().take(8)
+            .find_map(|candidate| compiled_attack_integer(class, candidate)) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn compiled_constant_integer_field(class: &ClassFile, field_name: &str) -> Option<i32> {
+    let field = class.fields.iter().find(|field| field.name == field_name)?;
+    let attribute = field.attributes.iter().find(|attribute| attribute.name == "ConstantValue")?;
+    if attribute.info.len() != 2 { return None; }
+    let index = u16::from_be_bytes([attribute.info[0], attribute.info[1]]);
+    match class.constant(index)? {
+        ConstantValue::Integer(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn compiled_owner_callback_supported(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> bool {
+    let calls = compiled_method_member_calls(class, method);
+    let has_cancel = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "setHitMissed" | "markMissed")
+    });
+    let has_remove_one_life = compiled_method_integer_argument(class, method, "removeLives") == Some(1);
+    let has_life_check = calls.iter().any(|(_, name, _)| name == "getLives");
+    let removes_at_zero = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "setDead" | "discard" | "func_70106_y")
+    });
+    has_cancel && has_remove_one_life && has_life_check && removes_at_zero
+}
+
+fn compiled_method_field_names(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> BTreeSet<String> {
+    let Some(code) = method.code.as_ref() else { return BTreeSet::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return BTreeSet::new(); };
+    instructions.iter().filter_map(|instruction| {
+        if !matches!(instruction.opcode, 0xb2 | 0xb3 | 0xb4 | 0xb5)
+            || instruction.operands.len() < 2 { return None; }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(index).map(|(_, name, _)| name)
+    }).collect()
+}
+
+/// Extend owner-linked minion recovery to compiled classes. Source remains the
+/// preferred path; bytecode fills only the registrations/callbacks which source
+/// scanning cannot see in a compiled-only jar.
+pub fn discover_owner_reactive_minions_with_classes(
+    roots: &[PathBuf],
+    entities: &[NativeHeldItemReductionInput],
+    items: &[NativeHeldItemReductionInput],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
+    let (mut minion_rules, mut summon_rules, mut warnings) =
+        discover_owner_reactive_minions(entities, items);
+
+    for entity in entities {
+        let hierarchy = compiled_class_hierarchy(&entity.class_name, class_files);
+        if hierarchy.is_empty() { continue; }
+        let compiled_minion = hierarchy.iter().any(|class| {
+            class.super_name().is_some_and(|parent| simple_java_class_name(parent) == "EntityMinion")
+                || class.this_name().is_some_and(|name| simple_java_class_name(name) == "EntityMinion")
+        }) || class_is_derived_from(&entity.class_name, "EntityMinion", roots, class_files);
+        let compiled_owner_reactive = compiled_hierarchy_implements(&hierarchy, "IOwnerReactive");
+        if !compiled_minion && !compiled_owner_reactive { continue; }
+
+        let true_callback = compiled_method_named(
+            &hierarchy, &["trueDamageEffect"]
+        );
+        let max_health_callback = compiled_method_named(
+            &hierarchy, &["maxHealthDamageEffect"]
+        );
+        let owner_reactive = true_callback.is_some_and(|(class, method)| {
+            compiled_owner_callback_supported(class, method)
+        });
+        let max_health_reactive = max_health_callback.is_some_and(|(class, method)| {
+            compiled_owner_callback_supported(class, method)
+        });
+
+        if compiled_owner_reactive {
+            let prefix = format!("{} implements IOwnerReactive", entity.class_name);
+            warnings.retain(|warning| !warning.starts_with(&prefix));
+            for (name, callback, supported) in [
+                ("trueDamageEffect", true_callback, owner_reactive),
+                ("maxHealthDamageEffect", max_health_callback, max_health_reactive),
+            ] {
+                if callback.is_some() && !supported {
+                    warnings.push(format!(
+                        "{} implements IOwnerReactive, but its compiled {} callback is not the generic life-consuming cancellation pattern.",
+                        entity.class_name, name
+                    ));
+                }
+            }
+        }
+
+        let maximum_lives = hierarchy.iter().find_map(|class| {
+            compiled_constant_integer_field(class, "MAX_LIVES")
+                .or_else(|| compiled_constant_integer_field(class, "NUMBER_OF_LIVES"))
+        }).or_else(|| {
+            compiled_method_named(&hierarchy, &["numberOfLives", "getMaxLives", "getMaximumLives"])
+                .and_then(|(class, method)| compiled_method_integer_return(class, method))
+        }).filter(|value| (1..=128).contains(value))
+            .map(|value| value as u32).unwrap_or(1);
+        let initial_lives = compiled_method_named(
+            &hierarchy, &["entityInit", "func_70088_a", "defineSynchedData"]
+        ).and_then(|(class, method)| {
+            compiled_method_integer_argument(class, method, "set")
+                .or_else(|| compiled_method_integer_argument(class, method, "define"))
+        }).filter(|value| (0..=128).contains(value))
+            .map(|value| value as u32).unwrap_or(1).min(maximum_lives);
+
+        let follows_owner = compiled_method_named(&hierarchy, &["livingUpdate", "tick"])
+            .is_some_and(|(class, method)| compiled_method_has_call(class, method, &["updatePosition"]))
+            && compiled_method_named(&hierarchy, &["updatePosition"])
+                .is_some_and(|(class, method)| {
+                    let fields = compiled_method_field_names(class, method);
+                    let calls = compiled_method_member_calls(class, method);
+                    let has_owner = fields.iter().any(|field| field.to_ascii_lowercase().contains("owner"));
+                    let has_x = fields.iter().any(|field| matches!(field.as_str(), "posX" | "field_70165_t"))
+                        || calls.iter().any(|(_, name, _)| matches!(name.as_str(), "getX" | "func_70026_G"));
+                    let has_y = fields.iter().any(|field| matches!(field.as_str(), "posY" | "field_70163_u"))
+                        || calls.iter().any(|(_, name, _)| name == "getY");
+                    let has_z = fields.iter().any(|field| matches!(field.as_str(), "posZ" | "field_70161_v"))
+                        || calls.iter().any(|(_, name, _)| name == "getZ");
+                    has_owner && has_x && has_y && has_z
+                });
+
+        let mode_tag = compiled_method_named(&hierarchy, &["getMode"])
+            .and_then(|(class, method)| compiled_method_strings(class, method).into_iter()
+                .find(|value| value.to_ascii_lowercase().contains("mode")));
+
+        let simple_class = simple_java_class_name(&entity.class_name).to_owned();
+        let registry_name = entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name)
+            .trim().to_ascii_lowercase();
+        if let Some(existing) = minion_rules.iter_mut().find(|rule| rule.registry_name == registry_name) {
+            existing.owner_reactive |= owner_reactive;
+            existing.max_health_reactive |= max_health_reactive;
+            if existing.maximum_lives <= 1 && maximum_lives > 1 { existing.maximum_lives = maximum_lives; }
+            if existing.initial_lives <= 1 && initial_lives > 1 { existing.initial_lives = initial_lives; }
+            existing.follows_owner |= follows_owner;
+            if existing.mode_tag.is_none() { existing.mode_tag = mode_tag; }
+        } else {
+            minion_rules.push(NativeOwnerReactiveMinionRule {
+                registry_name,
+                entity_class: simple_class,
+                owner_reactive,
+                max_health_reactive,
+                maximum_lives,
+                initial_lives,
+                follows_owner,
+                mode_tag,
+                standby_mode: 0,
+                reactive_mode: 1,
+                target_mode: 2,
+                genocide_mode: 3,
+                pose_count: 0,
+                attack_divisor: 0,
+                attack_cooldown_millis: 0,
+                attack_speed: 0.0,
+                genocide_radius: 0.0,
+                attack_damage_classes: Vec::new(),
+            });
+        }
+    }
+
+    for item in items {
+        let item_registry_name = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase();
+        if summon_rules.iter().any(|rule| rule.item_registry_name == item_registry_name) { continue; }
+        let hierarchy = compiled_class_hierarchy(&item.class_name, class_files);
+        if !compiled_hierarchy_implements(&hierarchy, "ISummon") { continue; }
+        let Some((use_class, use_method)) = compiled_method_named(
+            &hierarchy, &["func_77659_a", "onItemRightClick", "use", "useItem"]
+        ) else {
+            warnings.push(format!(
+                "{} implements compiled ISummon but has no recoverable right-click method.",
+                item.class_name
+            ));
+            continue;
+        };
+        let calls = compiled_method_member_calls(use_class, use_method);
+        let has_owner = calls.iter().any(|(_, name, _)| {
+            matches!(name.as_str(), "setOwner" | "setOwnerId")
+        });
+        let has_spawn = calls.iter().any(|(_, name, _)| {
+            matches!(name.as_str(), "spawnEntity" | "func_72838_d" | "addFreshEntity")
+        });
+        if !has_owner || !has_spawn { continue; }
+
+        let Some(code) = use_method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let spawned_class = instructions.iter().find_map(|instruction| {
+            if instruction.opcode != 0xbb || instruction.operands.len() < 2 { return None; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            use_class.class_name(index).map(simple_java_class_name).map(str::to_owned)
+        });
+        let Some(spawned_class) = spawned_class else { continue; };
+        let Some(minion_index) = minion_rules.iter().position(|rule| rule.entity_class == spawned_class) else {
+            continue;
+        };
+
+        let initial_lives = compiled_method_integer_argument(use_class, use_method, "setLives")
+            .map(|value| value.max(0) as u32)
+            .unwrap_or(minion_rules[minion_index].initial_lives)
+            .min(minion_rules[minion_index].maximum_lives);
+        let added_lives = compiled_method_integer_argument(use_class, use_method, "addLives")
+            .map(|value| value.max(0) as u32)
+            .unwrap_or(0)
+            .min(minion_rules[minion_index].maximum_lives);
+        let cooldown_millis = compiled_method_named(&hierarchy, &["getCooldown"])
+            .and_then(|(class, method)| compiled_method_integer_return(class, method))
+            .filter(|value| *value > 0)
+            .map(|value| value as u64)
+            .unwrap_or(5_000);
+        let spawn_count = 1;
+        minion_rules[minion_index].pose_count = minion_rules[minion_index].pose_count.max(spawn_count);
+        summon_rules.push(NativeMinionSummonRule {
+            item_registry_name,
+            entity_registry_name: minion_rules[minion_index].registry_name.clone(),
+            maximum_lives: minion_rules[minion_index].maximum_lives,
+            initial_lives,
+            added_lives,
+            cooldown_millis,
+            despawn_previous: calls.iter().any(|(_, name, _)| name == "despawnPrevious"),
+            spawn_count,
+            sets_pose: calls.iter().any(|(_, name, _)| name == "setPose"),
+            tracks_item_stack: calls.iter().any(|(_, name, _)| name == "setTrackedItemStack"),
+            sets_hand: calls.iter().any(|(_, name, _)| name == "setHand"),
+            sets_last_slot: calls.iter().any(|(_, name, _)| name == "setLastSlot"),
+        });
+    }
+
+    minion_rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    minion_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    summon_rules.sort_by(|left, right| left.item_registry_name.cmp(&right.item_registry_name));
+    summon_rules.dedup_by(|left, right| left.item_registry_name == right.item_registry_name);
+    for rule in &minion_rules {
+        if rule.owner_reactive && !summon_rules.iter().any(|summon| summon.entity_registry_name == rule.registry_name) {
+            warnings.push(format!(
+                "Owner-reactive minion '{}' was recovered, but no registered ISummon item creates it; owner UUID binding remains unavailable.",
+                rule.registry_name
+            ));
+        }
+    }
+    warnings.sort();
+    warnings.dedup();
+    (minion_rules, summon_rules, warnings)
+}
+
 /// Recover multiple-life relay and mount routing contracts from registered entities.
 pub fn discover_damage_redirect_rules(
     entities: &[NativeHeldItemReductionInput],
