@@ -316,6 +316,7 @@ impl CreativeTabCatalog {
             }
         }
 
+        let mut pending_custom_item_fields = BTreeMap::<String, BTreeSet<String>>::new();
         for (owner, body) in &class_bodies {
             let mut register_field = |field: &str, raw_id: &str| {
                 let Some(id) = normalize_custom_tab_id(raw_id) else { return };
@@ -352,7 +353,7 @@ impl CreativeTabCatalog {
                             body, open, '(', ')'
                         ) {
                             if let Some(id) = id {
-                                let fields = catalog.custom_item_fields.entry(id).or_default();
+                                let fields = pending_custom_item_fields.entry(id).or_default();
                                 for accepted in accepted_item_field.captures_iter(&display_body) {
                                     if let Some(field) = accepted.get(1) {
                                         fields.insert(field.as_str().to_owned());
@@ -366,6 +367,10 @@ impl CreativeTabCatalog {
             for capture in registry_tab_field.captures_iter(body) {
                 register_field(&capture[1], &capture[2]);
             }
+        }
+
+        for (id, fields) in pending_custom_item_fields {
+            catalog.custom_item_fields.entry(id).or_default().extend(fields);
         }
 
         // Resolve custom tab selections from both constructor calls and
