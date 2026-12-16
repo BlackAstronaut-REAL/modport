@@ -2895,6 +2895,8 @@ mod tests {
             Some(Cp::Methodref { class_index: 18, name_and_type_index: 21 }), // 22
             Some(Cp::Utf8("interact".into())), // 23
             Some(Cp::Utf8("()V".into())), // 24
+            Some(Cp::Utf8("isBreedingItem".into())), // 25
+            Some(Cp::Utf8("(Lnet/minecraft/item/ItemStack;)Z".into())), // 26
         ];
         let class = ClassFile {
             minor_version: 0,
@@ -2923,6 +2925,22 @@ mod tests {
                     ],
                     ..Default::default()
                 }),
+                MemberInfo {
+                    access_flags: 0,
+                    name: "isBreedingItem".into(),
+                    descriptor: "(Lnet/minecraft/item/ItemStack;)Z".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute {
+                        max_stack: 1,
+                        max_locals: 2,
+                        code: vec![
+                            0xb2, 0x00, 0x0a, // GETSTATIC Items.wheat
+                            0x04,             // ICONST_1
+                            0xac,             // IRETURN
+                        ],
+                        ..Default::default()
+                    }),
+                },
             }],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
@@ -2932,6 +2950,10 @@ mod tests {
             compiled_taming_rules(&class),
             vec![("Items.wheat".to_owned(), 3)]
         );
+        assert_eq!(compiled_breeding_items(&class), vec!["minecraft:wheat"]);
+        let metadata = parse_entity_class_metadata_from_class(&class, "EntityCompiledTameable", Some("compiled_tameable"));
+        assert_eq!(metadata.behavior.taming, vec![("Items.wheat".to_owned(), 3)]);
+        assert_eq!(metadata.behavior.breeding_items, vec!["minecraft:wheat"]);
     }
 
     #[test]
