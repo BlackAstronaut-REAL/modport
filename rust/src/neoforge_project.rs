@@ -547,6 +547,12 @@ tasks.withType(JavaCompile).configureEach {
     }
 }
 
+tasks.named('compileJava', JavaCompile) {
+    // Track the annotation processor's generated resource so Gradle cache restores
+    // cannot report compileJava FROM-CACHE while omitting the refmap.
+    outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })
+}
+
 tasks.named('processResources') {
     dependsOn tasks.named('compileJava')
 }
