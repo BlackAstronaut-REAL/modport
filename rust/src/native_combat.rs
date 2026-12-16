@@ -11333,8 +11333,10 @@ public final class CombatDamage {{
             ? List.of("external")
             : "infinity".equals(damageTypePath)
                 ? List.of("infinity", "true_damage") : List.of(damageTypePath);
+        float safeMaximum = Float.MAX_VALUE / 1024.0F;
         float intended = Float.isFinite(incomingAmount)
-            ? Math.min(1_000_000.0F, Math.max(0.0F, incomingAmount)) : 0.0F;
+            ? Math.min(safeMaximum, Math.max(0.0F, incomingAmount))
+            : incomingAmount > 0.0F ? safeMaximum : 0.0F;
         DamageResult result = new DamageResult(attacker, target, intended, classifications);
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
