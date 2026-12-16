@@ -289,7 +289,6 @@ pub fn write_compiled(
     let mut written = 0usize;
     let mut skipped = 0usize;
     for (class_name, class_path) in class_files {
-        if java_files.contains_key(class_name) { continue; }
         let Ok(bytes) = fs::read(class_path) else { continue; };
         let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { continue; };
         if !class.methods.iter().any(|method| {
@@ -314,10 +313,11 @@ pub fn write_compiled(
         ).replace("\\n", "\n");
         let Some(close) = java.rfind('}') else { continue; };
         java.insert_str(close, &method);
-        if !java.contains(&format!("import {package}.registry.LegacyDrops;")) {
+        let legacy_drops_import = format!("import {package}.registry.LegacyDrops;");
+        if !java.contains(legacy_drops_import.as_str()) {
             java = java.replacen(
                 "\npublic final class",
-                &format!("\nimport {package}.registry.LegacyDrops;\n\npublic final class"),
+                &format!("\n{legacy_drops_import}\n\npublic final class"),
                 1,
             );
         }
