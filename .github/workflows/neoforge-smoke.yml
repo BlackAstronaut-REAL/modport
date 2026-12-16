@@ -628,8 +628,16 @@ jobs:
           finally {
               Pop-Location
           }
+          $refmapPath = Join-Path $output "build/generated/mixin/modport.refmap.json"
+          if (!(Test-Path $refmapPath)) {
+              throw "Mixin annotation processing did not generate modport.refmap.json."
+          }
           $jar = Get-ChildItem (Join-Path $output "build/libs") -Filter "*.jar" | Select-Object -First 1
           if ($null -eq $jar) { throw "Gradle succeeded without producing the converted mod JAR." }
+          $jarEntries = & jar tf $jar.FullName
+          if ($LASTEXITCODE -ne 0 -or $jarEntries -notcontains "modport.refmap.json") {
+              throw "The generated mod JAR does not contain its configured Mixin refmap."
+          }
           Write-Host "Generated smoke-test mod: $($jar.FullName)"
       - name: Upload the generated test mod
         uses: actions/upload-artifact@v4
