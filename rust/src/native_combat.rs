@@ -11381,7 +11381,11 @@ public final class CombatDamage {{
             return result;
         }}
 
-        float amount = decision.amount();
+        float amount = EquipmentDamageReduction.apply(target, decision.amount(), result);
+        if (!result.wasHitValid() || amount <= 0.0F) {{
+            result.markMissed();
+            return result;
+        }}
         if (attacker instanceof LivingEntity
             && (target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")
                 || target.getPersistentData().contains("modport_legacy_hit_effect_additive"))) {{
