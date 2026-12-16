@@ -15936,7 +15936,10 @@ mod tests {
                 public static final Supplier<CreativeModeTab> MODERN_RUBY_TAB =
                     CREATIVE_TABS.register("modern_ruby", () -> CreativeModeTab.builder()
                         .title(Component.literal("Modern Ruby"))
-                        .displayItems((params, output) -> output.accept(ModItems.RUBY_GEM.get()))
+                        .displayItems((params, output) -> {
+                            output.accept(ModItems.RUBY_GEM.get());
+                            output.accept(ModItems.RUBY_BLADE.get());
+                        })
                         .build());
             }
             class RubyGem extends Item {
@@ -15981,12 +15984,17 @@ mod tests {
 
         let assignments = native_creative_tab_assignments(
             &catalog, &items, &[], &blocks, &[], &[], &block_sources,
-            &BTreeMap::from([("RUBY_GEM".to_owned(), BTreeSet::from(["ruby_gem".to_owned()]))]),
+            &BTreeMap::from([
+                ("RUBY_GEM".to_owned(), BTreeSet::from(["ruby_gem".to_owned()])),
+                ("RUBY_BLADE".to_owned(), BTreeSet::from(["ruby_blade".to_owned()])),
+            ]),
         );
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
         assert!(assignments["CUSTOM::ruby_gems"].contains("ITEM_RUBY_GEM"));
         assert!(assignments["CUSTOM::modern_ruby"].contains("ITEM_RUBY_GEM"));
+        assert!(assignments["CUSTOM::modern_ruby"].contains("ITEM_RUBY_BLADE"));
+        assert!(!assignments.get("COMBAT").is_some_and(|fields| fields.contains("ITEM_RUBY_BLADE")));
 
         let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
