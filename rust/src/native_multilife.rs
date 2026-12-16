@@ -831,7 +831,22 @@ mod tests {
         )).unwrap();
         assert_eq!(
             compiled_final_death_spawn(&class),
-            Some(("EntityAzross".to_owned(), 20, 10, true, true))
+            Some((
+                "EntityAzross".to_owned(), 20, 10, true, true,
+                Some(NativeFinalDeathParticle {
+                    particle: "DRAGON_BREATH".to_owned(),
+                    count: 10,
+                    spread_x: 1.5,
+                    spread_y: 0.3,
+                    spread_z: 1.5,
+                    speed: 0.15,
+                }),
+                Some(NativeFinalDeathChat {
+                    message: "Prime Deviant Azross: Stop killing my kind!".to_owned(),
+                    color: "DARK_AQUA".to_owned(),
+                    radius: 25.0,
+                }),
+            ))
         );
     }
 
@@ -864,6 +879,17 @@ mod tests {
         assert_eq!(final_spawn.roll_value, 10);
         assert!(final_spawn.succeeds_when_equal);
         assert!(final_spawn.overworld_only);
+        let particle = final_spawn.particle.as_ref().unwrap();
+        assert_eq!(particle.particle, "DRAGON_BREATH");
+        assert_eq!(particle.count, 10);
+        assert_eq!(particle.spread_x, 1.5);
+        assert_eq!(particle.spread_y, 0.3);
+        assert_eq!(particle.spread_z, 1.5);
+        assert_eq!(particle.speed, 0.15);
+        let chat = final_spawn.chat.as_ref().unwrap();
+        assert_eq!(chat.message, "Prime Deviant Azross: Stop killing my kind!");
+        assert_eq!(chat.color, "DARK_AQUA");
+        assert_eq!(chat.radius, 25.0);
     }
 
     #[test]
@@ -902,6 +928,15 @@ mod tests {
                     roll_value: 10,
                     succeeds_when_equal: true,
                     overworld_only: true,
+                    particle: Some(NativeFinalDeathParticle {
+                        particle: "DRAGON_BREATH".to_owned(),
+                        count: 10, spread_x: 1.5, spread_y: 0.3, spread_z: 1.5, speed: 0.15,
+                    }),
+                    chat: Some(NativeFinalDeathChat {
+                        message: "Prime Deviant Azross: Stop killing my kind!".to_owned(),
+                        color: "DARK_AQUA".to_owned(),
+                        radius: 25.0,
+                    }),
                 }),
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
@@ -912,6 +947,11 @@ mod tests {
         assert!(java.contains("serverLevel.getRandom().nextInt(20) == 10"));
         assert!(java.contains("ModEntities.ENTITY_AZROSS.get().create(serverLevel)"));
         assert!(java.contains("serverLevel.addFreshEntity(finalDeathSpawn)"));
+        assert!(java.contains("ParticleTypes.DRAGON_BREATH"));
+        assert!(java.contains("sendParticles(ParticleTypes.DRAGON_BREATH"));
+        assert!(java.contains("getBoundingBox().inflate(25D)"));
+        assert!(java.contains("Prime Deviant Azross: Stop killing my kind!"));
+        assert!(java.contains("ChatFormatting.DARK_AQUA"));
     }
 
     #[test]
