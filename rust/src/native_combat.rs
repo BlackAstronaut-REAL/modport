@@ -10038,6 +10038,7 @@ pub fn write_native_combat(
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
+    let avaritia_mixin_java = crate::native_avaritia::write_avaritia_mixins(output_root, resources_root, package)?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
     fs::write(
         java_root.join("DamagePolicyRegistry.java"),
@@ -10222,6 +10223,7 @@ pub fn write_native_combat(
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    generated_java.extend(avaritia_mixin_java);
     if !plan.projectile_trails.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/LegacyLaserFizzleParticle.java", package.replace('.', "/")));
         generated_java.push(format!("src/main/java/{}/combat/LegacyProjectileTrails.java", package.replace('.', "/")));
@@ -10248,7 +10250,7 @@ pub fn write_native_combat(
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
     }
 
-    let mut generated_resources = Vec::new();
+    let mut generated_resources = vec!["modport.mixins.json".to_owned()];
     if plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle") {
         let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
         fs::create_dir_all(&particle_dir)?;
@@ -11305,6 +11307,62 @@ public final class CombatDamage {{
         return result;
     }}
 
+
+    /**
+     * Routes direct-health damage from external mods through LIS damage defenses before
+     * invoking the original DamageSource through Minecraft's normal hurt pipeline.
+     */
+    public static DamageResult dealExternalDamage(
+        Entity attacker, LivingEntity target, DamageSource source, float incomingAmount, String damageTypePath
+    ) {{
+        List<String> classifications = damageTypePath == null || damageTypePath.isBlank()
+            ? List.of("external") : List.of(damageTypePath);
+        float intended = Float.isNaN(incomingAmount) ? 0.0F : Math.min(1_000_000.0F, Math.max(0.0F, incomingAmount));
+        DamageResult result = new DamageResult(attacker, target, intended, classifications);
+        if (target == null || target.isRemoved() || !target.isAlive()
+            || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
+            || target.level().isClientSide || source == null || intended <= 0.0F
+            || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
+            result.markInvalid();
+            return result;
+        }}
+
+        DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
+            target, attacker, damageTypePath == null ? "external" : damageTypePath, classifications, intended
+        );
+        if (decision.reductionAmount() > 0.0F) result.addReduction(decision.reductionAmount());
+        if (decision.amplificationAmount() > 0.0F) result.addAmplification(decision.amplificationAmount());
+        if (!decision.allowed()) {{
+            result.markMissed();
+            return result;
+        }}
+
+        float amount = EquipmentDamageReduction.apply(target, decision.amount(), result);
+        if (!result.wasHitValid() || amount <= 0.0F) {{
+            result.markMissed();
+            return result;
+        }}
+        amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
+        if (!Float.isFinite(amount) || amount <= 0.0F) {{
+            result.markMissed();
+            return result;
+        }}
+
+        if (HotbarDamageCharge.apply(target, amount)) {{
+            result.markMissed();
+            return result;
+        }}
+        if (target instanceof Player player && target.getHealth() - amount <= 0.0F
+            && HotbarDeathSave.trySave(player, attacker, amount)) {{
+            result.markMissed();
+            return result;
+        }}
+
+        float before = target.getHealth();
+        boolean accepted = target.hurt(source, amount);
+        result.finish(before, target.getHealth(), accepted, amount);
+        return result;
+    }}
 
     public static DamageResult dealDamageWithType(
         Entity attacker, LivingEntity target, float amount, String damageTypePath

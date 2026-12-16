@@ -73,6 +73,7 @@ pub mod native_combat;
 pub mod native_nullable;
 pub mod native_tool_charges;
 pub mod native_multilife;
+pub mod native_avaritia;
 pub mod native_pickle_buff;
 pub mod native_world_splitter;
 pub mod native_life;

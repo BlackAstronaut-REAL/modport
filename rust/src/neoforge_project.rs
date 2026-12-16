@@ -65,6 +65,15 @@ pub fn create_neoforge_project(
             ("@NEO_VERSION@", neoforge_version),
         ],
     )));
+    files.push(("src/main/resources/modport.mixins.json".to_owned(), r#"{
+  "required": false,
+  "minVersion": "0.8",
+  "refmap": "modport.refmap.json",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "injectors": { "defaultRequire": 0 }
+}
+"#.to_owned()));
     files.push(("src/main/resources/pack.mcmeta".to_owned(), format!(
         "{{\n  \"pack\": {{\n    \"description\": {},\n    \"pack_format\": 34\n  }}\n}}\n",
         serde_json::to_string(&format!("{mod_name} resources"))?
@@ -490,6 +499,7 @@ configurations {
 
 dependencies {
     implementation "net.neoforged:neoforge:$neo_version"
+    annotationProcessor "org.spongepowered:mixin:0.8.7:processor"
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -525,6 +535,9 @@ fn mod_toml() -> &'static str {
     r#"modLoader="javafml"
 loaderVersion="[1,)"
 license="MIT"
+
+[[mixins]]
+config="modport.mixins.json"
 
 [[mods]]
 modId="@MOD_ID@"
