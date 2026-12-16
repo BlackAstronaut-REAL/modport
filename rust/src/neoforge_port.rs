@@ -10145,7 +10145,6 @@ import net.minecraft.world.level.Level;
 {split_methods}}}
 "#,
         impact_methods=generate_projectile_impact_methods(projectile),
-        fireball_impact_call=fireball_impact_call,
         split_imports=split_imports,
         split_methods=generate_projectile_split_methods(package, projectile),
         projectile_base_imports=projectile_base_imports,
