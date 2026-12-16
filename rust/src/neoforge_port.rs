@@ -2596,9 +2596,25 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     apply_source_armor_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
-    let migrated_language = crate::localization::migrate_legacy_language_entries(
+    let mut migrated_language = crate::localization::migrate_legacy_language_entries(
         roots, &source_mod_id, &target_mod_id
     );
+    for (tab_id, tab) in &creative_tab_catalog.custom_tabs {
+        let key = format!("itemGroup.{target_mod_id}.{tab_id}");
+        if !migrated_language.contains_key(&key) {
+            let legacy_key = format!("itemGroup.{target_mod_id}.tab_{tab_id}");
+            let title = migrated_language.get(&legacy_key).cloned().unwrap_or_else(|| tab.title.clone());
+            migrated_language.insert(key, title);
+        }
+    }
+    for gui in &native_guis {
+        migrated_language.entry(format!("container.{target_mod_id}.{}", gui.key))
+            .or_insert_with(|| display_name_from_id(&gui.key));
+    }
+    for effect in &legacy_potion_effects {
+        migrated_language.entry(format!("effect.{target_mod_id}.{}", effect.registry_name))
+            .or_insert_with(|| display_name_from_id(&effect.registry_name));
+    }
     if !migrated_language.is_empty() {
         let lang_path = resources_root.join("assets").join(&target_mod_id).join("lang/en_us.json");
         if let Some(parent) = lang_path.parent() { fs::create_dir_all(parent)?; }
@@ -10986,7 +11002,8 @@ fn generate_entity_java_with_mutation(
     // Some legacy monsters inherit their attack and target selectors from
     // EntityMob/EntityDeviantMob. Those parent tasks are not repeated in every
     // concrete class, so recover a conservative melee/player-target fallback.
-    let hostile_melee_fallback = hostile_mob && entity.attack_damage > 0.0 && !has_melee && !has_ranged;
+    let hostile_melee_fallback = hostile_mob && entity.attack_damage > 0.0
+        && !has_melee && !has_ranged && ranged_delay.is_none();
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
         let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t))
@@ -17328,6 +17345,27 @@ mod tests {
         assert!(java.contains("MeleeAttackGoal(this, 1.0D, true)"));
         assert!(java.contains("NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)"));
         assert!(java.contains("HurtByTargetGoal(this)"));
+    }
+
+    #[test]
+    fn initializes_multiversal_ghost_owner_and_pose_in_synched_entity_data() {
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        let ghost = EntityMetadata {
+            class_name: "EntityMultiverseGhost".into(),
+            display_name: "Multiverse Ghost".into(),
+            registry_name: "multiverse_ghost".into(),
+            superclass: "EntityMob".into(),
+            width: 0.6, height: 1.8, health: 10.0,
+            movement_speed: 0.3, attack_damage: 0.0, armor: 0.0,
+            follow_range: 16.0, xp: 0, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let java = generate_entity_java("com.example", &ghost, None, None);
+        assert!(java.contains("implements com.example.combat.RightClickTrueDamage.MultiversalGhostOwner"));
+        assert!(java.contains("initializeMultiversalOwner(String ownerId, int pose)"));
+        assert!(java.contains("entityData.set(MODPORT_GHOST_OWNER, ownerId)"));
+        assert!(java.contains("entityData.set(MODPORT_GHOST_POSE"));
     }
 
     #[test]

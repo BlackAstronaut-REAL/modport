@@ -13452,6 +13452,8 @@ mod tests {
         assert!(java.contains("LivingEntity.class, searchBounds"));
         assert!(java.contains("selectedTarget.getMaxHealth() * rule.multiplier()"));
         assert!(java.contains("boolean targetPlayersOnly"));
+        assert!(java.contains("interface MultiversalGhostOwner"));
+        assert!(java.contains("ghostOwner.initializeMultiversalOwner(player.getStringUUID(), player.getRandom().nextInt(3))"));
     }
 
     #[test]
