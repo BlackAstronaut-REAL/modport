@@ -530,6 +530,21 @@ tasks.withType(JavaCompile).configureEach {
             "-AoutRefMapFile=${mixinRefmapDir.get().file('modport.refmap.json').asFile.absolutePath}"
         ]
     }
+    doLast {
+        def refmap = mixinRefmapDir.get().file('modport.refmap.json').asFile
+        if (!refmap.exists()) {
+            def hasMixinSource = fileTree('src/main/java').matching {
+                include '**/*.java'
+            }.files.any { javaFile ->
+                (javaFile.getText('UTF-8') =~ /@\\s*(?:org\\.spongepowered\\.asm\\.mixin\\.)?Mixin\\b/).find()
+            }
+            if (hasMixinSource) {
+                throw new GradleException('Mixin classes are present, but annotation processing did not generate modport.refmap.json.')
+            }
+            refmap.parentFile.mkdirs()
+            refmap.text = '{ }\\n'
+        }
+    }
 }
 
 tasks.named('processResources') {
