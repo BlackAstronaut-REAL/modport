@@ -12,6 +12,8 @@ use crate::mod_graph::{EntityMetadata, ModGraph};
 pub struct NativeFinalDeathSpawn {
     pub registry_name: String,
     pub chance_one_in: u32,
+    pub roll_value: i32,
+    pub succeeds_when_equal: bool,
     pub overworld_only: bool,
 }
 
@@ -37,7 +39,7 @@ struct SourceClass {
     has_multi_life_state: bool,
     persistent_fields: BTreeMap<String, String>,
     compiled_max_lives: Option<u32>,
-    final_death_spawn: Option<(String, u32, bool)>,
+    final_death_spawn: Option<(String, u32, i32, bool, bool)>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -165,7 +167,7 @@ fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
 /// Recover a supported final-death spawn pattern from the mod's explicit
 /// trueDeathAction hook. Only entity construction followed by a world spawn call
 /// is emitted; the random gate and optional vanilla dimension guard are preserved.
-fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, bool)> {
+fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, i32, bool, bool)> {
     let method = class.methods.iter().find(|method| method.name == "trueDeathAction")?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
@@ -198,25 +200,38 @@ fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, bool)> 
         });
         let Some(spawned_class) = spawned else { continue; };
 
-        let chance_one_in = (start..spawn_index).rev().find_map(|candidate| {
-            let call = &instructions[candidate];
-            if !matches!(call.opcode, 0xb6..=0xb9) { return None; }
-            let call_index = u16::from_be_bytes([*call.operands.first()?, *call.operands.get(1)?]);
-            let (_, name, descriptor) = class.member_reference(call_index)?;
-            if name != "nextInt" || descriptor != "(I)I" { return None; }
-            let bound = (candidate.saturating_sub(5)..candidate).rev()
+        let random_call = (start..spawn_index).rev().find(|candidate| {
+            let call = &instructions[*candidate];
+            if !matches!(call.opcode, 0xb6..=0xb9) { return false; }
+            let call_index = u16::from_be_bytes([call.operands[0], call.operands[1]]);
+            class.member_reference(call_index).is_some_and(|(_, method_name, descriptor)| {
+                method_name == "nextInt" && descriptor == "(I)I"
+            })
+        });
+        let (chance_one_in, roll_value, succeeds_when_equal) = if let Some(random_call) = random_call {
+            let bound = (random_call.saturating_sub(5)..random_call).rev()
                 .find_map(|previous| compiled_integer_constant(class, &instructions[previous]))
-                .filter(|value| *value > 0)?;
-            Some(bound as u32)
-        }).unwrap_or(1);
+                .filter(|value| *value > 0)? as u32;
+            let comparator = (random_call + 1..(random_call + 4).min(spawn_index))
+                .find(|candidate| matches!(instructions[*candidate].opcode, 0x9f | 0xa0))?;
+            let roll_value = compiled_integer_constant(class, &instructions[comparator - 1])?;
+            let branch = &instructions[comparator];
+            let relative = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as isize;
+            let branch_target = branch.offset as isize + relative;
+            let branch_skips_spawn = branch_target > instructions[spawn_index].offset as isize;
+            let equal_opcode = branch.opcode == 0x9f;
+            (bound, roll_value, equal_opcode != branch_skips_spawn)
+        } else {
+            (1, 0, true)
+        };
 
-        return Some((spawned_class, chance_one_in, overworld_only));
+        return Some((spawned_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only));
     }
     None
 }
 
 /// Decompiled-source counterpart to the compiled trueDeathAction recognizer.
-fn source_final_death_spawn(source: &str) -> Option<(String, u32, bool)> {
+fn source_final_death_spawn(source: &str) -> Option<(String, u32, i32, bool, bool)> {
     let method = Regex::new(r"(?is)\btrueDeathAction\s*\([^)]*\)\s*\{").ok()?;
     let found = method.find(source)?;
     let open = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset)?;
@@ -225,12 +240,20 @@ fn source_final_death_spawn(source: &str) -> Option<(String, u32, bool)> {
         .ok()?.is_match(&body) { return None; }
     let spawned = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Entity[A-Za-z0-9_$]*)\s*\(")
         .ok()?.captures(&body)?.get(1)?.as_str().to_owned();
-    let chance = Regex::new(r"\bnextInt\s*\(\s*(\d+)\s*\)")
-        .ok()?.captures(&body).and_then(|capture| capture.get(1))
-        .and_then(|value| value.as_str().parse::<u32>().ok()).filter(|value| *value > 0)
-        .unwrap_or(1);
+    let random = Regex::new(
+        r"(?is)\bif\s*\([^)]*nextInt\s*\(\s*(\d+)\s*\)\s*(==|!=)\s*(-?\d+)[^)]*\)\s*\{"
+    ).ok()?.captures(&body);
+    let (chance, roll, succeeds_when_equal) = if let Some(check) = random {
+        (
+            check.get(1)?.as_str().parse::<u32>().ok().filter(|value| *value > 0)?,
+            check.get(3)?.as_str().parse::<i32>().ok()?,
+            check.get(2)?.as_str() == "==",
+        )
+    } else {
+        (1, 0, true)
+    };
     let overworld_only = body.contains("DimensionType.OVERWORLD");
-    Some((simple_name(&spawned).to_owned(), chance, overworld_only))
+    Some((simple_name(&spawned).to_owned(), chance, roll, succeeds_when_equal, overworld_only))
 }
 
 fn looks_like_multiple_life_base(name: &str) -> bool {
@@ -340,7 +363,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             }
             let Some(class) = sources.get(&current) else { break; };
             if final_death_spawn.is_none() {
-                if let Some((spawn_class, chance_one_in, overworld_only)) = &class.final_death_spawn {
+                if let Some((spawn_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only)) = &class.final_death_spawn {
                     let registry_name = graph.registry_names.get(spawn_class)
                         .or_else(|| graph.registry_names.get(simple_name(spawn_class)))
                         .or_else(|| graph.entities.get(spawn_class).map(|entity| &entity.registry_name));
@@ -348,6 +371,8 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                         final_death_spawn = Some(NativeFinalDeathSpawn {
                             registry_name: registry_name.clone(),
                             chance_one_in: *chance_one_in,
+                            roll_value: *roll_value,
+                            succeeds_when_equal: *succeeds_when_equal,
                             overworld_only: *overworld_only,
                         });
                     }
@@ -444,15 +469,16 @@ public final class MultiLifeEvents {{
         let dimension_gate = if spawn.overworld_only {{
             " && serverLevel.dimension() == Level.OVERWORLD"
         }} else {{ "" }};
+        let comparison = if spawn.succeeds_when_equal {{ "==" }} else {{ "!=" }};
         format!(r#"            if (nextUsed >= maxLives && entity.level() instanceof ServerLevel serverLevel{dimension_gate}
-                    && serverLevel.getRandom().nextInt({}) == 0) {{
+                    && serverLevel.getRandom().nextInt({}) {comparison} {}) {{
                 Entity finalDeathSpawn = ModEntities.{}.get().create(serverLevel);
                 if (finalDeathSpawn != null) {{
                     finalDeathSpawn.moveTo(entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
                     serverLevel.addFreshEntity(finalDeathSpawn);
                 }}
             }}
-"#, spawn.chance_one_in, entity_field(&spawn.registry_name))
+"#, spawn.chance_one_in, spawn.roll_value, entity_field(&spawn.registry_name))
     }}).unwrap_or_default()));
     }
     java.push_str("    }\n}\n");
@@ -660,7 +686,7 @@ mod tests {
         )).unwrap();
         assert_eq!(
             compiled_final_death_spawn(&class),
-            Some(("EntityAzross".to_owned(), 20, true))
+            Some(("EntityAzross".to_owned(), 20, 10, true, true))
         );
     }
 
@@ -690,6 +716,8 @@ mod tests {
         let final_spawn = plan.entities[0].final_death_spawn.as_ref().unwrap();
         assert_eq!(final_spawn.registry_name, "azross");
         assert_eq!(final_spawn.chance_one_in, 20);
+        assert_eq!(final_spawn.roll_value, 10);
+        assert!(final_spawn.succeeds_when_equal);
         assert!(final_spawn.overworld_only);
     }
 
@@ -726,6 +754,8 @@ mod tests {
                 final_death_spawn: Some(NativeFinalDeathSpawn {
                     registry_name: "azross".to_owned(),
                     chance_one_in: 20,
+                    roll_value: 10,
+                    succeeds_when_equal: true,
                     overworld_only: true,
                 }),
             }],
@@ -734,7 +764,7 @@ mod tests {
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("nextUsed >= maxLives"));
         assert!(java.contains("serverLevel.dimension() == Level.OVERWORLD"));
-        assert!(java.contains("serverLevel.getRandom().nextInt(20) == 0"));
+        assert!(java.contains("serverLevel.getRandom().nextInt(20) == 10"));
         assert!(java.contains("ModEntities.ENTITY_AZROSS.get().create(serverLevel)"));
         assert!(java.contains("serverLevel.addFreshEntity(finalDeathSpawn)"));
     }
