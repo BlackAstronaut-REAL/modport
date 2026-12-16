@@ -10050,17 +10050,9049 @@ fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
 
 /// Map recovered legacy Forge or Mojmap goal registrations to NeoForge 1.21.1.
 /// Returns (Java expression, note); unsupported tasks remain visible as TODO comments and in analysis.
+/// Translate an explicit vanilla legacy entity class literal into its 1.21.1
+/// Mojmap type. Unknown/mod-owned targets deliberately stay LivingEntity.
+fn legacy_target_entity_class(name: &str) -> &'static str {
+    match name.rsplit(['.', '/', '
 fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     let numbers: Vec<f64> = task.args.iter().filter_map(|arg| arg.parse::<f64>().ok()).collect();
     let class_arg = task.args.iter().find(|arg| {
         arg.starts_with("Entity") || arg.ends_with("Player") || arg.ends_with("Villager")
     });
-    let target_class = match class_arg.map(|value| value.to_ascii_lowercase()) {
-        Some(value) if value.contains("player") => "net.minecraft.world.entity.player.Player.class",
-        Some(value) if value.contains("villager") => "net.minecraft.world.entity.npc.Villager.class",
-        Some(value) if value.contains("animal") => "net.minecraft.world.entity.animal.Animal.class",
-        Some(value) if value.ends_with("mob") => "net.minecraft.world.entity.monster.Monster.class",
+    let target_class = match class_arg {
+        Some(value) => legacy_target_entity_class(value),
+        None => "net.minecraft.world.entity.LivingEntity.class",
+    };
+    let g = "net.minecraft.world.entity.ai.goal";
+    let name = task.class_name.as_str();
+    let lower = name.to_ascii_lowercase();
+    let speed = |index: usize, default: f64| numbers.get(index).copied().unwrap_or(default);
+
+    let expression = if task.target {
+        match name {
+            "EntityAIHurtByTarget" | "HurtByTargetGoal" =>
+                Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            // Tamed companions go after rival (untamed) members of their own kind within range.
+            "MyEntityAIJealousy" if numbers.len() >= 2 =>
+                Some(format!(
+                    "new {g}.target.NearestAttackableTargetGoal<net.minecraft.world.entity.LivingEntity>(this, net.minecraft.world.entity.LivingEntity.class, {}, true, false, rival -> ((net.minecraft.world.entity.Entity) this) instanceof net.minecraft.world.entity.TamableAnimal self && self.isTame() && !self.isOrderedToSit() && self.getOwner() != null && rival.getClass() == this.getClass() && rival instanceof net.minecraft.world.entity.TamableAnimal other && !other.isTame() && this.distanceToSqr(rival) < {:?}D)",
+                    numbers[1] as i32, numbers[0] * numbers[0])),
+            // Girlfriend turns on players/Boyfriends on Valentine's Day (Feb 14) unless she has "feelingBetter".
+            "MyValentineTarget" => {
+                let want_player = task.args.iter().any(|arg| arg.contains("EntityPlayer") || arg.contains("Player"));
+                let range = numbers.first().copied().unwrap_or(16.0);
+                let check = if want_player { "t instanceof net.minecraft.world.entity.player.Player".to_owned() }
+                    else { "net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(t.getType()).getPath().equals(\"boyfriend\")".to_owned() };
+                Some(format!(
+                    "new {g}.target.NearestAttackableTargetGoal<net.minecraft.world.entity.LivingEntity>(this, net.minecraft.world.entity.LivingEntity.class, 0, true, true, t -> java.time.LocalDate.now().getMonthValue() == 2 && java.time.LocalDate.now().getDayOfMonth() == 14 && {check} && this.distanceToSqr(t) < {:?}D)",
+                    range * range))
+            }
+            "EntityAINearestAttackableTarget" | "EntityAINearestAttackableTargetOld" |
+            "NearestAttackableTargetGoal" =>
+                Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
+            _ if lower.contains("hurtby") =>
+                Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            _ if lower.contains("nearestattackabletarget") || lower.contains("targetgoal") =>
+                Some(format!("new {g}.target.NearestAttackableTargetGoal<>(this, {target_class}, true)")),
+            _ => None,
+        }
+    } else {
+        match name {
+            "EntityAISwimming" | "FloatGoal" =>
+                Some(format!("new {g}.FloatGoal(this)")),
+            "EntityAIWander" | "RandomStrollGoal" =>
+                Some(format!("new {g}.RandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIWanderAvoidWater" | "WaterAvoidingRandomStrollGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomStrollGoal(this, {:?}D)", speed(0, 1.0))),
+            "WaterAvoidingRandomFlyingGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomFlyingGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIRandomFly" | "RandomFlyingGoal" =>
+                Some(format!("new {g}.WaterAvoidingRandomFlyingGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIWatchClosest" | "EntityAIWatchClosest2" | "LookAtPlayerGoal" =>
+                Some(format!("new {g}.LookAtPlayerGoal(this, {target_class}, {:?}F)", speed(0, 8.0))),
+            "EntityAILookAround" | "EntityAILookIdle" | "RandomLookAroundGoal" =>
+                Some(format!("new {g}.RandomLookAroundGoal(this)")),
+            "EntityAIPanic" | "PanicGoal" =>
+                Some(format!("new {g}.PanicGoal(this, {:?}D)", speed(0, 1.25))),
+            "EntityAIAttackOnCollide" | "EntityAIAttackMelee" | "MeleeAttackGoal" =>
+                Some(format!("new {g}.MeleeAttackGoal(this, {:?}D, true)", speed(0, 1.0))),
+            "MyEntityAIFollowOwner" | "EntityAIFollowOwner" | "FollowOwnerGoal" =>
+                Some(format!("new {g}.FollowOwnerGoal(this, {:?}D, {:?}F, {:?}F)", speed(0, 1.0), speed(1, 10.0), speed(2, 2.0))),
+            "EntityAIMate" | "BreedGoal" =>
+                Some(format!("new {g}.BreedGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIMoveThroughVillage" | "MoveThroughVillageGoal" =>
+                Some(format!(
+                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveThroughVillageGoal(this, {:?}D, {}, 4, () -> false) : new {g}.RandomLookAroundGoal(this)",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0)),
+            "EntityAIMoveIndoors" | "MoveIndoorsGoal" =>
+                Some(format!(
+                    "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveTowardsRestrictionGoal(this, 1.0D) : new {g}.RandomLookAroundGoal(this)")),
+            "EntityAITempt" | "TemptGoal" => {
+                // Keep the real Items/Blocks field from source or bytecode. An unresolved
+                // item is not silently replaced with an unrelated vanilla food.
+                let item = task.args.iter().find_map(|arg| {
+                    if arg == "Blocks.field_150328_O" || arg == "field_150328_O" {
+                        return Some("minecraft:poppy".to_owned());
+                    }
+                    if arg.starts_with("Items.") || arg.starts_with("Blocks.") {
+                        return crate::legacy_recipes::vanilla_item_for_field(arg);
+                    }
+                    let start = arg.find("field_")?;
+                    let field: String = arg[start..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    if field == "field_150328_O" { return Some("minecraft:poppy".to_owned()); }
+                    crate::legacy_recipes::vanilla_item_for_field(&field)
+                });
+                item.map(|item| format!(
+                    "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse({item:?}))), {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0))
+            }
+            "EntityAIOpenDoor" | "OpenDoorGoal" =>
+                Some(format!("new {g}.OpenDoorGoal(this, true)")),
+            "EntityAIMoveTowardsRestriction" | "MoveTowardsRestrictionGoal" =>
+                Some(format!("new {g}.MoveTowardsRestrictionGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIMoveTowardsTarget" | "MoveTowardsTargetGoal" =>
+                Some(format!("new {g}.MoveTowardsTargetGoal(this, {:?}D, {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(8.0) as i32)),
+            "EntityAIFollowParent" | "FollowParentGoal" =>
+                Some(format!("new {g}.FollowParentGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAISit" | "SitWhenOrderedToGoal" =>
+                Some(format!("new {g}.SitWhenOrderedToGoal(this)")),
+            "EntityAIFleeSun" | "FleeSunGoal" =>
+                Some(format!("new {g}.FleeSunGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAILeapAtTarget" | "LeapAtTargetGoal" =>
+                Some(format!("new {g}.LeapAtTargetGoal(this, {:?}F)", speed(0, 0.4))),
+            "EntityAIAvoidEntity" | "MyEntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
+                Some(format!("new {g}.AvoidEntityGoal<>(this, {target_class}, {:?}F, {:?}D, {:?}D)",
+                    numbers[0], numbers[1], numbers[2])),
+            "EntityAISwimming" | "RandomSwimmingGoal" =>
+                Some(format!("new {g}.RandomSwimmingGoal(this, {:?}D, {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(40.0) as i32)),
+            "EatBlockGoal" =>
+                Some(format!("new {g}.EatBlockGoal(this)")),
+            _ if lower.contains("wander") || lower.contains("stroll") =>
+                Some(format!("new {g}.RandomStrollGoal(this, 1.0D)")),
+            _ if lower.contains("attack") || lower.contains("melee") =>
+                Some(format!("new {g}.MeleeAttackGoal(this, 1.0D, true)")),
+            _ if lower.contains("swim") =>
+                Some(format!("new {g}.FloatGoal(this)")),
+            _ => None,
+        }
+    };
+
+    let note = match &expression {
+        Some(_) if name.starts_with("EntityAI") || name.ends_with("Goal") => String::new(),
+        Some(_) => format!(" // approximates custom AI {name}"),
+        None => format!(" // TODO: no 1.21 equivalent mapped for {name}"),
+    };
+    (expression, note)
+}
+
+
+
+fn generate_raw_cube_entity_java(
+    package: &str,
+    entity: &EntityMetadata,
+    pickup: &NativeRawCubePickupPlan,
+) -> String {
+    let class_name = generated_entity_class(entity);
+    let default_item = pickup.item_ids.first().cloned().unwrap_or_default();
+    let mut item_cases = String::new();
+    for item_id in &pickup.item_ids {
+        let field = java_field_name(item_id, "ITEM");
+        item_cases.push_str(&format!(
+            "            case \"{item_id}\" -> new ItemStack(ModItems.{field}.get(), this.getRawCubeCount());\n"
+        ));
+    }
+    format!(r#"package {package}.entity;
+
+import {package}.registry.ModItems;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+public final class {class_name} extends PathfinderMob {{
+    private static final EntityDataAccessor<String> RAW_CUBE_ITEM =
+        SynchedEntityData.defineId({class_name}.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Integer> RAW_CUBE_COUNT =
+        SynchedEntityData.defineId({class_name}.class, EntityDataSerializers.INT);
+
+    public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
+        super(entityType, level);
+        this.setNoAi(true);
+        // Keep vanilla gravity so dropped raw cubes fall and settle naturally.
+        this.setInvulnerable(true);
+    }}
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {{
+        super.defineSynchedData(builder);
+        builder.define(RAW_CUBE_ITEM, "{default_item}");
+        builder.define(RAW_CUBE_COUNT, 1);
+    }}
+
+    public void setRawCubeItemId(String itemId) {{
+        this.entityData.set(RAW_CUBE_ITEM, itemId == null ? "{default_item}" : itemId);
+    }}
+
+    public String getRawCubeItemId() {{
+        return this.entityData.get(RAW_CUBE_ITEM);
+    }}
+
+    public void setRawCubeCount(int count) {{
+        this.entityData.set(RAW_CUBE_COUNT, Math.max(1, Math.min(64, count)));
+    }}
+
+    public int getRawCubeCount() {{
+        return this.entityData.get(RAW_CUBE_COUNT);
+    }}
+
+    private ItemStack createRawCubeStack() {{
+        return switch (this.getRawCubeItemId()) {{
+{item_cases}            default -> ItemStack.EMPTY;
+        }};
+    }}
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {{
+        super.addAdditionalSaveData(tag);
+        tag.putString("RawCubeItem", this.getRawCubeItemId());
+        tag.putInt("RawCubeCount", this.getRawCubeCount());
+    }}
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {{
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("RawCubeItem")) this.setRawCubeItemId(tag.getString("RawCubeItem"));
+        if (tag.contains("RawCubeCount")) this.setRawCubeCount(tag.getInt("RawCubeCount"));
+    }}
+
+    @Override
+    public InteractionResult mobInteract(Player player, InteractionHand hand) {{
+        if (this.level().isClientSide) return InteractionResult.SUCCESS;
+        ItemStack stack = this.createRawCubeStack();
+        if (stack.isEmpty()) {{
+            this.discard();
+            return InteractionResult.CONSUME;
+        }}
+        boolean inserted = player.getInventory().add(stack);
+        if (inserted || stack.isEmpty()) {{
+            this.discard();
+        }} else {{
+            this.setRawCubeCount(stack.getCount());
+        }}
+        return InteractionResult.CONSUME;
+    }}
+
+    @Override
+    public boolean isPickable() {{
+        return !this.isRemoved();
+    }}
+
+    @Override
+    protected void registerGoals() {{
+        // The original pickup cube is stationary and has no AI goals.
+    }}
+}}
+"#)
+}
+
+fn generate_raw_cube_item_java(
+    package: &str,
+    entity: &EntityMetadata,
+    _pickup: &NativeRawCubePickupPlan,
+) -> String {
+    let class_name = generated_entity_class(entity);
+    let entity_field = java_field_name(&entity.registry_name, "ENTITY");
+    format!(r#"package {package}.item;
+
+import {package}.entity.{class_name};
+import {package}.registry.ModEntities;
+import java.util.List;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
+
+public final class RawCubeItem extends Item {{
+    private final String rawCubeId;
+    private final List<Component> legacyLore;
+
+    public RawCubeItem(Item.Properties properties, String rawCubeId, List<Component> legacyLore) {{
+        super(properties);
+        this.rawCubeId = rawCubeId;
+        this.legacyLore = List.copyOf(legacyLore);
+    }}
+
+    @Override
+    public boolean hasCustomEntity(ItemStack stack) {{
+        return true;
+    }}
+
+    @Override
+    public Entity createEntity(Level level, Entity location, ItemStack stack) {{
+        {class_name} cube = new {class_name}(ModEntities.{entity_field}.get(), level);
+        cube.setRawCubeItemId(this.rawCubeId);
+        cube.setRawCubeCount(stack.getCount());
+        cube.moveTo(location.getX(), location.getY(), location.getZ(), location.getYRot(), 0.0F);
+        cube.setDeltaMovement(location.getDeltaMovement());
+        cube.hasImpulse = true;
+        return cube;
+    }}
+
+    @Override
+    public void appendHoverText(
+        ItemStack stack,
+        Item.TooltipContext context,
+        List<Component> tooltipComponents,
+        TooltipFlag tooltipFlag
+    ) {{
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(this.legacyLore);
+    }}
+}}
+"#)
+}
+
+fn generate_entity_java(
+    package: &str,
+    entity: &EntityMetadata,
+    raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
+    deviant_input: Option<&LegacyDeviantEntityInput>,
+) -> String {
+    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None)
+}
+
+fn generate_entity_java_with_mutation(
+    package: &str,
+    entity: &EntityMetadata,
+    raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
+    deviant_input: Option<&LegacyDeviantEntityInput>,
+    has_mutation_state: bool,
+    is_imax_attack_immune: bool,
+    is_conditional_damage_immune: bool,
+    max_attack_entity_hooks: Option<&crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks>,
+    mutation_attack: Option<&LegacyMutationAttackBehavior>,
+    supermutation_ai: Option<&crate::legacy_mob_interactions::LegacySupermutationAiBehavior>,
+    ranged_projectile: Option<&ProjectileRecord>,
+) -> String {
+    if let Some(pickup) = raw_cube_pickup {
+        return generate_raw_cube_entity_java(package, entity, pickup);
+    }
+    let class_name = generated_entity_class(entity);
+    let multiversal_ghost = compact(&entity.class_name).contains("multiverseghost");
+    let multiversal_ghost_members = if multiversal_ghost {
+        r#"
+    private static final net.minecraft.network.syncher.EntityDataAccessor<String> MODPORT_GHOST_OWNER =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.STRING);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_GHOST_POSE =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private final java.util.Set<java.util.UUID> modportGhostHits = new java.util.HashSet<>();
+
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(MODPORT_GHOST_OWNER, "");
+        builder.define(MODPORT_GHOST_POSE, 0);
+    }
+
+    public int getMultiversalPose() {
+        return this.entityData.get(MODPORT_GHOST_POSE);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level().isClientSide()) return;
+        net.minecraft.nbt.CompoundTag data = this.getPersistentData();
+        if (this.tickCount >= 30) {
+            this.discard();
+            return;
+        }
+        String ownerId = data.getString("modport_multiversal_owner");
+        if (!ownerId.isEmpty() && this.entityData.get(MODPORT_GHOST_OWNER).isEmpty()) {
+            this.entityData.set(MODPORT_GHOST_OWNER, ownerId);
+            this.entityData.set(MODPORT_GHOST_POSE, this.getRandom().nextInt(3));
+        }
+        net.minecraft.world.phys.Vec3 motion = new net.minecraft.world.phys.Vec3(
+            data.getDouble("modport_multiversal_motion_x"),
+            data.getDouble("modport_multiversal_motion_y"),
+            data.getDouble("modport_multiversal_motion_z")
+        );
+        this.setDeltaMovement(motion);
+        this.hasImpulse = true;
+        data.putDouble("modport_multiversal_motion_x", motion.x * 1.15D);
+        data.putDouble("modport_multiversal_motion_y", motion.y * 1.15D);
+        data.putDouble("modport_multiversal_motion_z", motion.z * 1.15D);
+        if (ownerId.isEmpty()) return;
+        java.util.UUID ownerUuid;
+        try {
+            ownerUuid = java.util.UUID.fromString(ownerId);
+        } catch (IllegalArgumentException ignored) {
+            return;
+        }
+        net.minecraft.world.entity.player.Player owner = this.level().getPlayerByUUID(ownerUuid);
+        if (owner == null) return;
+        for (net.minecraft.world.entity.LivingEntity target : this.level().getEntitiesOfClass(
+            net.minecraft.world.entity.LivingEntity.class, this.getBoundingBox().inflate(0.45D)
+        )) {
+            if (target == owner || target == this || !this.modportGhostHits.add(target.getUUID())) continue;
+            PACKAGE_NAME.combat.CombatDamage.dealTrueDamage(
+                owner, target, (float)(target.getMaxHealth() * 0.7D)
+            );
+        }
+    }
+"#.replace("CLASS_NAME", &class_name).replace("PACKAGE_NAME", package)
+    } else {
+        String::new()
+    };
+    let imax_attack_immune_constructor = if is_imax_attack_immune {
+        "        this.getPersistentData().putBoolean(\"modport_legacy_imax_attack_immune\", true);\n"
+    } else {
+        ""
+    };
+    let conditional_damage_immune_constructor = if is_conditional_damage_immune {
+        "        this.getPersistentData().putBoolean(\"modport_legacy_conditional_damage_immune\", true);\n"
+    } else { "" };
+    let max_attack_entity_hooks_constructor = max_attack_entity_hooks.map(|hooks| {
+        let mut code = String::new();
+        if let Some(multiplier) = hooks.hit_effect_multiplier {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\"modport_legacy_hit_effect_multiplier\", {:.6}F);\n",
+                multiplier
+            ));
+        }
+        if let Some(additive) = hooks.hit_effect_additive {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\"modport_legacy_hit_effect_additive\", {:.6}F);\n",
+                additive
+            ));
+        }
+        if let Some(resistance) = hooks.knockback_resistance {
+            code.push_str(&format!(
+                "        this.getPersistentData().putFloat(\"modport_legacy_knockback_resistance\", {:.6}F);\n",
+                resistance
+            ));
+        }
+        if let Some(owner_only) = hooks.conditional_damage_owner_only {
+            code.push_str(&format!(
+                "        this.getPersistentData().putBoolean(\"modport_legacy_conditional_damage_owner_only\", {});\n",
+                owner_only
+            ));
+        }
+        code
+    }).unwrap_or_default();
+    let ghost_constructor = if multiversal_ghost {
+        "        this.setNoAi(true);\n        this.setNoGravity(true);\n        this.setInvulnerable(true);\n        this.noPhysics = true;\n".to_owned()
+    } else {
+        String::new()
+    };
+    let mutation_state = if has_mutation_state {
+        r#"
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LEGACY_MUTATION =
+        net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(LEGACY_MUTATION, 0);
+    }
+
+    public int getLegacyMutation() {
+        return this.entityData.get(LEGACY_MUTATION);
+    }
+
+    public void setLegacyMutation(int mutation) {
+        int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
+        this.entityData.set(LEGACY_MUTATION, value);
+        if (!this.level().isClientSide()) {
+            this.getPersistentData().putInt("modport_legacy_mutation", value);
+        }
+    }
+
+    @Override
+    public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt("LegacyMutation", this.getLegacyMutation());
+    }
+
+    @Override
+    public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        this.setLegacyMutation(tag.contains("LegacyMutation")
+            ? tag.getInt("LegacyMutation") : tag.getInt("modport_legacy_mutation"));
+    }
+"#.replace("CLASS_NAME", &class_name)
+    } else { String::new() };
+    let behavior = &entity.behavior;
+    let ranged_delay = supermutation_ai.and_then(|ai| {
+        Some((
+            ai.ranged_attack_delay_base?,
+            ai.ranged_attack_delay_per_mutation?,
+            ai.ranged_attack_delay_default.unwrap_or(ai.ranged_attack_delay_base?),
+        ))
+    }).filter(|_| has_mutation_state);
+    let ranged_attack_goal_members = if ranged_delay.is_some() {
+        r#"
+    private static final class LegacyMutableRangedAttackGoal extends net.minecraft.world.entity.ai.goal.Goal {
+        private final net.minecraft.world.entity.Mob mob;
+        private final java.util.function.IntSupplier attackDelay;
+        private final java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack;
+        private final Runnable beforeShoot;
+        private final double maxDistance;
+        private int attackTimer;
+
+        private LegacyMutableRangedAttackGoal(
+            net.minecraft.world.entity.Mob mob,
+            java.util.function.IntSupplier attackDelay,
+            double maxDistance,
+            java.util.function.Consumer<net.minecraft.world.entity.LivingEntity> attack,
+            Runnable beforeShoot
+        ) {
+            this.mob = mob;
+            this.attackDelay = attackDelay;
+            this.maxDistance = maxDistance;
+            this.attack = attack;
+            this.beforeShoot = beforeShoot;
+            this.setFlags(java.util.EnumSet.noneOf(net.minecraft.world.entity.ai.goal.Goal.Flag.class));
+        }
+
+        @Override
+        public boolean canUse() {
+            return this.mob.getTarget() != null;
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            return this.mob.getTarget() != null;
+        }
+
+        @Override
+        public void start() {
+            this.attackTimer = 0;
+        }
+
+        @Override
+        public void stop() {
+            this.mob.setTarget(null);
+        }
+
+        @Override
+        public void tick() {
+            net.minecraft.world.entity.LivingEntity target = this.mob.getTarget();
+            if (target == null) return;
+            int delay = Math.max(1, this.attackDelay.getAsInt());
+            if (Math.sqrt(this.mob.distanceToSqr(target)) < this.maxDistance
+                    && this.mob.getSensing().hasLineOfSight(target)) {
+                ++this.attackTimer;
+                if (this.attackTimer == delay - 10) this.beforeShoot.run();
+                if (this.attackTimer == delay) {
+                    this.attack.accept(target);
+                    this.attackTimer = delay * -2;
+                }
+            } else if (this.attackTimer > 0) {
+                --this.attackTimer;
+            }
+        }
+    }
+
+"#.to_owned()
+    } else {
+        String::new()
+    };
+    let ranged_before_shoot_method = supermutation_ai
+        .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
+        .and_then(|sound| legacy_sound_event_expression(package, sound))
+        .map(|sound_expression| format!(
+            "    private void playLegacyRangedBeforeShootSound() {{\n        net.minecraft.sounds.SoundEvent beforeSound = {sound_expression};\n        if (beforeSound != null) {{\n            float beforePitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch);\n        }}\n    }}\n",
+        ))
+        .unwrap_or_default();
+    let ranged_attack_projectile_method = if ranged_delay.is_some() {
+        let shot_sound = supermutation_ai
+            .and_then(|behavior| behavior.ranged_attack_sound.as_deref())
+            .and_then(|sound| legacy_sound_event_expression(package, sound))
+            .map(|sound_expression| format!(
+                "        net.minecraft.sounds.SoundEvent shotSound = {sound_expression};\n        if (shotSound != null) {{\n            float shotPitch = (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.2F + 1.0F;\n            this.level().playSound(null, this.blockPosition(), shotSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, shotPitch);\n        }}\n",
+            ))
+            .unwrap_or_default();
+        let factory_arguments = supermutation_ai
+            .map(|behavior| behavior.ranged_projectile_factory_arguments.as_slice())
+            .unwrap_or(&[]);
+        let factory_prefix_supported = factory_arguments.len() >= 7
+            && (factory_arguments[0].to_ascii_lowercase().contains("world")
+                || factory_arguments[0].contains("field_70170_p"))
+            && (factory_arguments[1].contains("parent") || factory_arguments[1].contains("owner"))
+            && factory_arguments[2].trim() == "x"
+            && factory_arguments[3].trim() == "y"
+            && factory_arguments[4].trim() == "z";
+        let factory_comment = if factory_arguments.is_empty() {
+            "// Original projectile factory was unavailable (compiled-only or unsupported); using the generated fallback.\n".to_owned()
+        } else {
+            format!(
+                "// Recovered source projectile factory arguments: {}\n",
+                factory_arguments.join(", ").replace("*/", "* /").replace('\r', " ").replace('\n', " ")
+            )
+        };
+        let spawn_expression = ranged_projectile
+            .filter(|projectile| projectile.is_fireball && factory_prefix_supported)
+            .map(|projectile| {
+                let generated_class = generated_projectile_class(projectile);
+                let field = projectile_entity_field(projectile);
+                let power = supermutation_ai
+                    .and_then(|behavior| behavior.ranged_projectile_explosion_power)
+                    .unwrap_or(4);
+                let divisor = supermutation_ai
+                    .and_then(|behavior| behavior.ranged_projectile_damage_divisor)
+                    .unwrap_or(0);
+                format!(
+                    "        {generated_class} projectile = new {generated_class}({package}.registry.ModEntities.{field}.get(), this.level(), this, direction, {power}, {divisor});\n"
+                )
+            })
+            .unwrap_or_else(|| {
+                "        net.minecraft.world.entity.projectile.LargeFireball projectile = new net.minecraft.world.entity.projectile.LargeFireball(this.level(), this, direction, 4);\n".to_owned()
+            });
+        format!(
+            r#"
+    private void fireLegacyRangedProjectile(net.minecraft.world.entity.LivingEntity target) {{
+        if (this.level().isClientSide()) return;
+        net.minecraft.world.phys.Vec3 look = this.getLookAngle();
+        double spawnX = this.getX() + look.x * 4.0D;
+        double spawnY = this.getY() + this.getBbHeight() / 2.0D + 0.5D;
+        double spawnZ = this.getZ() + look.z * 4.0D;
+        net.minecraft.world.phys.Vec3 direction = new net.minecraft.world.phys.Vec3(
+            target.getX() - spawnX,
+            target.getY() + target.getBbHeight() / 2.0D - spawnY,
+            target.getZ() - spawnZ
+        );
+{shot_sound}{factory_comment}{spawn_expression}        projectile.setPos(spawnX, spawnY, spawnZ);
+        this.level().addFreshEntity(projectile);
+    }}
+"#,
+            spawn_expression = spawn_expression,
+            shot_sound = shot_sound,
+            factory_comment = factory_comment
+        )
+    } else {
+        String::new()
+    };
+    let mutation_attack_code = mutation_attack.map(|attack| {
+        if attack.deals_true_damage {
+            format!(
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * this.getLegacyMutation())));\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
+                base = attack.divisor_base,
+                per = attack.divisor_per_mutation,
+            )
+        } else {
+            format!(
+                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
+                base = attack.divisor_base,
+                per = attack.divisor_per_mutation,
+            )
+        }
+    }).unwrap_or_default();
+    let mut goals = String::new();
+    if behavior.tasks.is_empty() {
+        let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
+        let has_melee = ["melee", "attackoncollide", "attackmelee"].iter().any(|t| ai.contains(t));
+        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee;
+        let g = "net.minecraft.world.entity.ai.goal";
+        goals.push_str(&format!("        this.goalSelector.addGoal(0, new {g}.FloatGoal(this));\n"));
+        if has_melee { goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n")); }
+        goals.push_str(&format!("        this.goalSelector.addGoal(5, new {g}.RandomStrollGoal(this, 1.0D));\n"));
+        goals.push_str(&format!("        this.goalSelector.addGoal(6, new {g}.LookAtPlayerGoal(this, net.minecraft.world.entity.player.Player.class, 8.0F));\n"));
+        goals.push_str(&format!("        this.goalSelector.addGoal(7, new {g}.RandomLookAroundGoal(this));\n"));
+        if has_target {
+            goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
+            goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
+        }
+    } else {
+        for task in &behavior.tasks {
+            let (expr, note) = map_ai_task(task);
+            let selector = if task.target { "targetSelector" } else { "goalSelector" };
+            let expr = expr.filter(|e| {
+                (!e.contains("FollowOwnerGoal") || behavior.tameable)
+                    && (!e.contains("SitWhenOrderedToGoal") || behavior.tameable)
+                    && (!e.contains("BreedGoal") || behavior.breedable)
+                    && (!e.contains("FollowParentGoal") || behavior.breedable)
+            });
+            match expr {
+                Some(expr) => goals.push_str(&format!("        this.{selector}.addGoal({}, {expr});{note}\n", task.priority)),
+                None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
+            }
+        }
+    }
+    if let Some((base, per_mutation, default_delay)) = ranged_delay {
+        let before_callback = if supermutation_ai
+            .and_then(|behavior| behavior.ranged_before_shoot_sound.as_deref())
+            .and_then(|sound| legacy_sound_event_expression(package, sound))
+            .is_some() {
+                "this::playLegacyRangedBeforeShootSound"
+            } else {
+                "() -> {}"
+            };
+        goals.push_str(&format!(
+            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile, {before_callback}));\\n",
+        ));
+    }
+    let mut sounds = String::new();
+    let sound_method = |value: &Option<String>, signature: &str| -> String {
+        if let Some(constant) = value.as_deref().and_then(crate::legacy_sounds::vanilla_sound_constant) {
+            return format!(
+                "\n    @Override\n    {signature} {{\n        return {package}.registry.LegacySounds.vanilla(\"{constant}\");\n    }}\n"
+            );
+        }
+        match value.as_deref().and_then(entity_sound_id) {
+            Some(id) => format!(
+                "\n    @Override\n    {signature} {{\n        return {package}.registry.ModEntities.{}.get();\n    }}\n",
+                entity_sound_field(&id)
+            ),
+            None => String::new(),
+        }
+    };
+    sounds.push_str(&sound_method(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()"));
+    sounds.push_str(&sound_method(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)"));
+    sounds.push_str(&sound_method(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()"));
+    let (movement_members, movement_ctor) = if entity.flying_mob {
+        goals = goals.replace(
+            "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
+            "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal(this, 1.0D)",
+        );
+        if !goals.contains("WaterAvoidingRandomFlyingGoal") {
+            goals.push_str("        this.goalSelector.addGoal(5, new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal(this, 1.0D));\n");
+        }
+        ("
+    @Override
+    protected net.minecraft.world.entity.ai.navigation.PathNavigation createNavigation(Level level) {
+        net.minecraft.world.entity.ai.navigation.FlyingPathNavigation navigation =
+            new net.minecraft.world.entity.ai.navigation.FlyingPathNavigation(this, level);
+        navigation.setCanOpenDoors(false);
+        navigation.setCanFloat(true);
+        navigation.setCanPassDoors(true);
+        return navigation;
+    }
+
+    @Override
+    public boolean isNoGravity() {
+        return true;
+    }
+
+    @Override
+    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {
+        return false;
+    }
+
+    @Override
+    protected void checkFallDamage(double y, boolean onGround, net.minecraft.world.level.block.state.BlockState state, net.minecraft.core.BlockPos pos) {
+    }
+".to_owned(), "        this.moveControl = new net.minecraft.world.entity.ai.control.FlyingMoveControl(this, 20, true);\n".to_owned())
+    } else if entity.water_mob {
+        goals = goals.replace(
+            "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
+            "new net.minecraft.world.entity.ai.goal.RandomSwimmingGoal(this, 1.0D, 40)",
+        );
+        if !goals.contains("RandomSwimmingGoal") {
+            goals.push_str("        this.goalSelector.addGoal(5, new net.minecraft.world.entity.ai.goal.RandomSwimmingGoal(this, 1.0D, 40));\n");
+        }
+        ("
+    @Override
+    protected net.minecraft.world.entity.ai.navigation.PathNavigation createNavigation(Level level) {
+        net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation navigation =
+            new net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation(this, level);
+        navigation.setCanFloat(true);
+        return navigation;
+    }
+".to_owned(),
+"        this.moveControl = new net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl(this, 85, 10, 1.0F, 1.0F, false);\n".to_owned())
+    } else { (String::new(), String::new()) };
+
+    let supported_path_types = [
+        "BLOCKED", "OPEN", "WALKABLE", "WATER", "LAVA", "DANGER_FIRE", "DAMAGE_FIRE",
+        "DANGER_OTHER", "DAMAGE_OTHER", "DOOR_WOOD_CLOSED", "DOOR_IRON_CLOSED",
+        "FENCE", "RAIL", "UNPASSABLE_RAIL", "POWDER_SNOW"
+    ];
+    let pathfinding_malus = behavior.pathfinding_malus.iter()
+        .filter(|(kind, value)| supported_path_types.contains(&kind.as_str()) && value.is_finite())
+        .map(|(kind, value)| format!(
+            "        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.{kind}, {value}F);\n"
+        )).collect::<String>();
+
+    let deviant_interaction = if let Some(trade) = deviant_input {
+        let input_field = java_field_name(&trade.input_item, "ITEM");
+        let output_field = java_field_name(&trade.output_item, "ITEM");
+        let source = r#"
+    @Override
+    public net.minecraft.world.InteractionResult mobInteract(
+        net.minecraft.world.entity.player.Player player,
+        net.minecraft.world.InteractionHand hand
+    ) {
+        net.minecraft.world.item.ItemStack input = player.getItemInHand(hand);
+        if (this.getPersistentData().getInt("modport_legacy_mutation") >= 3
+                && input.is(__INPUT_ITEM__)) {
+            if (!this.level().isClientSide()) {
+                this.spawnAtLocation(new net.minecraft.world.item.ItemStack(__OUTPUT_ITEM__));
+                this.setLegacyMutation(1);
+            }
+            input.shrink(1);
+            return net.minecraft.world.InteractionResult.sidedSuccess(this.level().isClientSide());
+        }
+        return super.mobInteract(player, hand);
+    }
+"#;
+        source
+            .replace("__INPUT_ITEM__", &format!("{package}.registry.ModItems.{input_field}.get()"))
+            .replace("__OUTPUT_ITEM__", &format!("{package}.registry.ModItems.{output_field}.get()"))
+    } else {
+        String::new()
+    };
+    let (base_import, base_class, base_members) = if behavior.tameable {
+        ("net.minecraft.world.entity.TamableAnimal", "TamableAnimal", "")
+    } else if behavior.breedable {
+        ("net.minecraft.world.entity.animal.Animal", "Animal", "")
+    } else {
+        ("net.minecraft.world.entity.PathfinderMob", "PathfinderMob", "")
+    };
+    let _ = base_members;
+    let breed_offspring = if behavior.tameable || behavior.breedable {
+        let breeding_food = if behavior.breeding_items.is_empty() {
+            "false".to_owned()
+        } else {
+            behavior.breeding_items.iter().map(|item| format!(
+                "stack.is(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse({item:?})))"
+            )).collect::<Vec<_>>().join(" || ")
+        };
+        format!(r#"
+    @Override
+    public boolean isFood(net.minecraft.world.item.ItemStack stack) {{
+        return {breeding_food};
+    }}
+
+    @Override
+    public net.minecraft.world.entity.AgeableMob getBreedOffspring(net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.AgeableMob partner) {{
+        net.minecraft.world.entity.Entity child = this.getType().create(level);
+        return child instanceof net.minecraft.world.entity.AgeableMob ageable ? ageable : null;
+    }}
+"#)
+    } else { String::new() };
+    let sound_cue_code = {
+        let mut attack = String::new();
+        let mut ambient = String::new();
+        for cue in &behavior.sound_cues {
+            let event = if let Some(constant) = crate::legacy_sounds::vanilla_sound_constant(&cue.sound) {
+                format!("{package}.registry.LegacySounds.vanilla(\"{constant}\")")
+            } else if let Some(id) = entity_sound_id(&cue.sound) {
+                format!("{package}.registry.ModEntities.{}.get()", entity_sound_field(&id))
+            } else { continue };
+            let play = |at: &str| format!(
+                "this.level().playSound(null, {at}, {event}, net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F)",
+                cue.volume, cue.pitch
+            );
+            if cue.on_attack {
+                attack.push_str(&format!(
+                    "            if (this.random.nextFloat() < {:?}F) {play};\n", cue.chance, play = play("target.blockPosition()")
+                ));
+            } else {
+                let guard = if cue.requires_passenger { "this.isVehicle() && " } else { "" };
+                ambient.push_str(&format!(
+                    "        if ({guard}this.random.nextFloat() < {:?}F) {play};\n", cue.chance, play = play("this.blockPosition()")
+                ));
+            }
+        }
+        let mut code = String::new();
+        if !attack.is_empty() || !mutation_attack_code.is_empty() {
+            code.push_str(&format!(r#"
+    @Override
+    public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {{
+        boolean hit = super.doHurtTarget(target);
+        if (!this.level().isClientSide()) {{
+{mutation_attack_code}        }}
+        if (hit && !this.level().isClientSide()) {{
+{attack}        }}
+        return hit;
+    }}
+"#));
+        }
+        if !ambient.is_empty() {
+            code.push_str(&format!(r#"
+    @Override
+    public void customServerAiStep() {{
+        super.customServerAiStep();
+{ambient}    }}
+"#));
+        }
+        code
+    };
+    let taming_interaction = if behavior.tameable && !behavior.taming.is_empty() && deviant_interaction.is_empty() {
+        let mut checks = String::new();
+        for (token, chance) in &behavior.taming {
+            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(token) {
+                checks.push_str(&format!(
+                    "        if (!this.isTame() && stack.is(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{id}\")))) {{\n            return this.legacyTameAttempt(player, stack, {chance});\n        }}\n"
+                ));
+            }
+        }
+        if checks.is_empty() { String::new() } else {
+            format!(r#"
+    @Override
+    public net.minecraft.world.InteractionResult mobInteract(net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {{
+        net.minecraft.world.item.ItemStack stack = player.getItemInHand(hand);
+{checks}        return super.mobInteract(player, hand);
+    }}
+
+    private net.minecraft.world.InteractionResult legacyTameAttempt(net.minecraft.world.entity.player.Player player, net.minecraft.world.item.ItemStack stack, int oneIn) {{
+        if (!this.level().isClientSide()) {{
+            if (this.random.nextInt(oneIn) == 0) {{
+                this.tame(player);
+                this.heal(this.getMaxHealth());
+                this.level().broadcastEntityEvent(this, (byte) 7);
+            }} else {{
+                this.level().broadcastEntityEvent(this, (byte) 6);
+            }}
+        }}
+        if (!player.getAbilities().instabuild) stack.shrink(1);
+        return net.minecraft.world.InteractionResult.sidedSuccess(this.level().isClientSide());
+    }}
+"#)
+        }
+    } else { String::new() };
+    format!(r#"package {package}.entity;
+
+import net.minecraft.world.entity.EntityType;
+import {base_import};
+import net.minecraft.world.level.Level;
+
+public final class {class_name} extends {base_class} {{
+{mutation_state}{multiversal_ghost_members}{ranged_attack_goal_members}
+    public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
+        super(entityType, level);
+{movement_ctor}{ghost_constructor}{imax_attack_immune_constructor}{conditional_damage_immune_constructor}{max_attack_entity_hooks_constructor}{pathfinding_malus}    }}
+{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
+{deviant_interaction}{ranged_attack_projectile_method}{ranged_before_shoot_method}
+    @Override
+    protected void registerGoals() {{
+        super.registerGoals();
+{goals}    }}
+{sounds}}}
+"#,
+        ranged_attack_goal_members = ranged_attack_goal_members,
+        ranged_before_shoot_method = ranged_before_shoot_method,
+        max_attack_entity_hooks_constructor = max_attack_entity_hooks_constructor,
+        conditional_damage_immune_constructor = conditional_damage_immune_constructor,
+    )
+}
+
+fn generate_entity_spawn_placements_java(package: &str, entities: &[EntityMetadata]) -> String {
+    let mut body = format!(r#"package {package}.entity;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModEntities;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.SpawnPlacementTypes;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.RegisterSpawnPlacementsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+public final class ModEntitySpawnPlacements {{
+    private ModEntitySpawnPlacements() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterSpawnPlacementsEvent event) {{
+"#);
+    for entity in entities {
+        let field = java_field_name(&entity.registry_name, "ENTITY");
+        let (placement, heightmap) = if entity.flying_mob {
+            ("NO_RESTRICTIONS", "WORLD_SURFACE")
+        } else if entity.water_mob {
+            ("IN_WATER", "OCEAN_FLOOR")
+        } else {
+            ("ON_GROUND", "MOTION_BLOCKING_NO_LEAVES")
+        };
+        let mut conditions = vec![
+            "Mob.checkMobSpawnRules(type, level, reason, pos, random)".to_owned()
+        ];
+        let spawn = &entity.behavior.spawn_rules;
+        if spawn.reject_peaceful {
+            conditions.push("level.getDifficulty() != Difficulty.PEACEFUL".to_owned());
+        }
+        if spawn.dimension_id == Some(0) {
+            conditions.push("level.getLevel().dimension() == Level.OVERWORLD".to_owned());
+        }
+        if let Some(chance) = spawn.random_chance_one_in.filter(|value| *value > 0) {
+            conditions.push(format!("random.nextInt({chance}) == 0"));
+        }
+        let predicate = conditions.join(" &&\n                ");
+        body.push_str(&format!(
+            "        event.register(ModEntities.{field}.get(), SpawnPlacementTypes.{placement}, Heightmap.Types.{heightmap},\n            (type, level, reason, pos, random) -> {predicate},\n            RegisterSpawnPlacementsEvent.Operation.REPLACE);\n"
+        ));
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
+fn generate_entity_attributes_java(package: &str, entities: &[EntityMetadata]) -> String {
+    let mut body = format!(r#"package {package}.entity;
+
+import {package}.registry.ModEntities;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+
+public final class ModEntityAttributes {{
+    private ModEntityAttributes() {{}}
+
+    public static void createAttributes(EntityAttributeCreationEvent event) {{
+"#);
+    for entity in entities {
+        let field = java_field_name(&entity.registry_name, "ENTITY");
+        let health = entity.health.clamp(1.0, 2048.0);
+        let speed = entity.movement_speed.clamp(0.0, 10.0);
+        let attack = entity.attack_damage.clamp(0.0, 2048.0);
+        let follow = entity.follow_range.clamp(0.0, 2048.0);
+        let armor = entity.armor.clamp(0.0, 2048.0);
+        body.push_str(&format!(
+            r#"        event.put(ModEntities.{field}.get(), Mob.createMobAttributes()
+                .add(Attributes.MAX_HEALTH, {health}D)
+                .add(Attributes.MOVEMENT_SPEED, {speed}D)
+                .add(Attributes.ATTACK_DAMAGE, {attack}D)
+                .add(Attributes.FOLLOW_RANGE, {follow}D)
+                .add(Attributes.ARMOR, {armor}D)
+{flying}                .build());
+"#, flying = if entity.flying_mob { format!("                .add(Attributes.FLYING_SPEED, {}D)\n", speed.max(0.4)) } else { String::new() }));
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
+
+fn native_projectile_sprite_model(
+    class_name: &str,
+    width: u32,
+    height: u32,
+) -> crate::model::ParsedModel {
+    let height = height.max(1) as f64;
+    let width = width.max(1) as f64;
+    let side_y = 16.0;
+    let side_x = (16.0 * width / height).clamp(6.0, 32.0);
+    let cube = crate::model::Cube {
+        x: -side_x / 2.0,
+        y: -side_y / 2.0,
+        z: -0.35,
+        dx: side_x,
+        dy: side_y,
+        dz: 0.7,
+        uv_x: 0,
+        uv_y: 0,
+        mirror: false,
+        inflate: 0.0,
+        name: "projectile_sprite".to_owned(),
+    };
+    let make_part = |name: &str, rotation: [f64; 3], index: usize| crate::model::Part {
+        name: name.to_owned(),
+        variable: name.to_owned(),
+        parent_variable: "root".to_owned(),
+        offset: [0.0; 3],
+        rotation,
+        cubes: vec![cube.clone()],
+        parent: None,
+        children: Vec::new(),
+        source_index: index,
+        source_name: name.to_owned(),
+        render_instance_index: 0,
+        render_instance_spec: Value::Null,
+        origin: [0.0; 3],
+        group_uuid: String::new(),
+    };
+    crate::model::ParsedModel::new(
+        class_name.to_owned(),
+        width as u32,
+        height as u32,
+        vec![
+            make_part("projectile_front_back", [0.0, 0.0, 0.0], 0),
+            make_part("projectile_cross_plane", [0.0, std::f64::consts::FRAC_PI_2, 0.0], 1),
+        ],
+        Vec::new(),
+    )
+}
+
+fn write_projectile_placeholder_texture(path: &Path) -> Result<()> {
+    let width = 16u32;
+    let height = 16u32;
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) * 4) as usize;
+            let value = if (x / 4 + y / 4) % 2 == 0 { 170 } else { 85 };
+            pixels[index..index + 4].copy_from_slice(&[value, value, value, 255]);
+        }
+    }
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    let file = fs::File::create(path)?;
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&pixels)?;
+    Ok(())
+}
+
+fn collect_native_projectile_models(
+    graph: &crate::mod_graph::ModGraph,
+    projectiles: &[ProjectileRecord],
+    roots: &[PathBuf],
+    resources_root: &Path,
+    source_modid: &str,
+    mod_id: &str,
+    package: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<NativeProjectileModelSource> {
+    let texture_index = crate::texture::TextureIndex::new(roots, &graph.source_roots).ok();
+    let mut output = Vec::new();
+    for projectile in projectiles {
+        let registration = graph.registrations.iter()
+            .filter(|entry| compact(&entry.entity_class) == compact(&projectile.class_name))
+            .max_by_key(|entry| {
+                (
+                    (!entry.model_class.is_empty()) as u8,
+                    (!entry.texture_refs.is_empty()) as u8,
+                )
+            });
+        let Some(registration) = registration else { continue; };
+        let mut model_class = registration.model_class.clone();
+        if model_class.is_empty() {
+            let renderer_path = graph.java_files.iter()
+                .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+                .map(|(_, path)| path);
+            if let Some(path) = renderer_path {
+                if let Ok(source) = fs::read_to_string(path) {
+                    let regex = crate::regex_cache::cached_regex(
+                        r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\("
+                    ).expect("static projectile renderer model regex");
+                    if let Some(capture) = regex.captures(&source).and_then(|capture| capture.get(1)) {
+                        model_class = capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()).to_owned();
+                    }
+                }
+            }
+        }
+        let source_model = if model_class.is_empty() {
+            None
+        } else {
+            graph.class_files.iter()
+                .find(|(name, _)| compact(name) == compact(&model_class))
+                .map(|(_, path)| path.clone())
+                .or_else(|| graph.java_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&model_class))
+                    .map(|(_, path)| path.clone()))
+        };
+
+        let explicit_texture = registration.texture_refs.iter().find_map(|reference| {
+            let (namespace, raw) = reference.split_once(':')
+                .map(|(namespace, value)| (namespace, value))
+                .unwrap_or((source_modid, reference.as_str()));
+            let mut relative = raw.replace('\\', "/");
+            while relative.starts_with("./") { relative = relative[2..].to_owned(); }
+            if let Some(rest) = relative.strip_prefix("assets/") {
+                relative = rest.split_once('/').map(|(_, tail)| tail).unwrap_or(rest).to_owned();
+            }
+            if Path::new(&relative).extension().is_none() {
+                relative.push_str(".png");
+            }
+            roots.iter().flat_map(|root| [
+                root.join("assets").join(namespace).join(&relative),
+                root.join("src/main/resources/assets").join(namespace).join(&relative),
+                root.join(&relative),
+            ]).find(|candidate| candidate.is_file())
+        });
+        let resolved_texture = explicit_texture.or_else(|| {
+            source_model.as_ref().and_then(|model_path| {
+                texture_index.as_ref().and_then(|index| {
+                    index.resolve_set(
+                        model_path, &model_class, None, 16
+                    ).ok().and_then(|textures| textures.primary)
+                })
+            })
+        });
+
+        let generated_class = format!(
+            "ConvertedProjectile{}Model", java_type_identifier(&projectile.class_name)
+        );
+        let parsed = if let Some(source_model) = source_model.as_ref() {
+            match crate::mcreator_model::parse_model_source_with_args(
+                source_model, &registration.model_args
+            ) {
+                Ok(model) => model,
+                Err(error) => {
+                    warnings.push(format!(
+                        "Projectile model '{}' for '{}' could not be parsed: {error:#}",
+                        model_class, projectile.class_name
+                    ));
+                    continue;
+                }
+            }
+        } else if resolved_texture.is_some() {
+            let (width, height) = resolved_texture.as_ref()
+                .and_then(|path| png_dimensions(path))
+                .unwrap_or((16, 16));
+            native_projectile_sprite_model(&generated_class, width, height)
+        } else {
+            if !model_class.is_empty() {
+                warnings.push(format!(
+                    "Projectile renderer model '{}' for '{}' was not found and no texture was resolved.",
+                    model_class, projectile.class_name
+                ));
+            }
+            continue;
+        };
+
+        let legacy_class = source_model.as_ref().and_then(|source| {
+            graph.class_files.iter()
+                .find(|(name, _)| compact(name) == compact(&model_class))
+                .and_then(|(_, path)| fs::read(path).ok())
+                .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+        });
+        let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+            &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
+        ) {
+            Ok(generated) => generated,
+            Err(error) => {
+                warnings.push(format!(
+                    "Projectile model '{}' for '{}' could not be emitted for NeoForge: {error:#}",
+                    model_class, projectile.class_name
+                ));
+                continue;
+            }
+        };
+
+        let file_stem = normalized_id(&projectile.class_name)
+            .replace('/', "_").replace('-', "_");
+        let texture_relative = format!("textures/entity/projectiles/{file_stem}.png");
+        let target_texture = resources_root.join("assets").join(mod_id).join(&texture_relative);
+        if let Some(source_texture) = resolved_texture.as_ref() {
+            if let Some(parent) = target_texture.parent() {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    warnings.push(format!("Could not create projectile texture directory for '{}': {error}", projectile.class_name));
+                    continue;
+                }
+            }
+            if let Err(error) = fs::copy(source_texture, &target_texture) {
+                warnings.push(format!("Could not copy projectile texture for '{}': {error}", projectile.class_name));
+                continue;
+            }
+            let source_meta = PathBuf::from(format!("{}.mcmeta", source_texture.to_string_lossy()));
+            if source_meta.is_file() {
+                if let Err(error) = fs::copy(
+                    &source_meta, PathBuf::from(format!("{}.mcmeta", target_texture.to_string_lossy()))
+                ) {
+                    warnings.push(format!("Could not copy projectile animation metadata for '{}': {error}", projectile.class_name));
+                }
+            }
+        } else {
+            if let Err(error) = write_projectile_placeholder_texture(&target_texture) {
+                warnings.push(format!("Could not write a placeholder projectile texture for '{}': {error}", projectile.class_name));
+                continue;
+            }
+            warnings.push(format!(
+                "Projectile model '{}' for '{}' has no texture mapping; a checker texture was written so the recovered geometry remains visible.",
+                model_class, projectile.class_name
+            ));
+        }
+        output.push(NativeProjectileModelSource {
+            registry_name: projectile.id.clone(),
+            generated_class: generated.class_name,
+            texture_path: texture_relative,
+            model_java: generated.source,
+            animation_java: generated.animation_source,
+        });
+    }
+    output.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    output
+}
+
+
+fn collect_native_entity_models(
+    graph: &crate::mod_graph::ModGraph,
+    entities: &[EntityMetadata],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    mod_id: &str,
+    package: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<NativeEntityModelSource> {
+    let mut output = Vec::new();
+    for entity in entities {
+        let registrations: Vec<&crate::mod_graph::RendererRegistration> = graph.registrations.iter()
+            .filter(|registration| compact(&registration.entity_class) == compact(&entity.class_name))
+            .collect();
+        let mut recovered = false;
+        for registration in registrations {
+            let mut resolved_model_class = registration.model_class.clone();
+            if resolved_model_class.is_empty() {
+                let renderer_path = graph.java_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+                    .map(|(_, path)| path);
+                if let Some(renderer_path) = renderer_path {
+                    if let Ok(renderer_source) = fs::read_to_string(renderer_path) {
+                        let model_reference = crate::regex_cache::cached_regex(r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\(")
+                            .expect("static renderer model fallback regex");
+                        if let Some(found) = model_reference.captures(&renderer_source)
+                            .and_then(|capture| capture.get(1)) {
+                            resolved_model_class = found.as_str().rsplit('.').next().unwrap_or(found.as_str()).to_owned();
+                        }
+                    }
+                }
+            }
+            if resolved_model_class.is_empty() {
+                // Compiled renderer: its constructor builds the model.
+                let compiled_info = graph.class_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+                    .and_then(|(_, path)| fs::read(path).ok())
+                    .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+                    .map(|class| crate::mod_graph::renderer_model_info(&class));
+                if let Some((Some(model), _)) = compiled_info { resolved_model_class = model; }
+            }
+            if resolved_model_class.is_empty() {
+                warnings.push(format!(
+                    "Renderer '{}' was linked to entity '{}', but no model class reference could be recovered.",
+                    registration.renderer_class, entity.registry_name
+                ));
+                continue;
+            }
+            // Prefer the compiled class: only it yields the keyframe clips and the motion translation, and
+            // the decompiled .java supplies identical cubes.
+            let source = graph.class_files.iter()
+                .find(|(name, _)| compact(name) == compact(&resolved_model_class))
+                .map(|(_, path)| path)
+                .or_else(|| graph.java_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&resolved_model_class))
+                    .map(|(_, path)| path));
+            let Some(source) = source else {
+                warnings.push(format!(
+                    "Renderer '{}' references model '{}' for entity '{}', but that source/class file was not found.",
+                    registration.renderer_class, resolved_model_class, entity.registry_name
+                ));
+                continue;
+            };
+            let parsed = match crate::mcreator_model::parse_model_source_with_args(source, &registration.model_args) {
+                Ok(model) => model,
+                Err(error) => {
+                    warnings.push(format!(
+                        "Mob model '{}' for entity '{}' was discovered but could not be parsed: {error:#}",
+                        resolved_model_class, entity.registry_name
+                    ));
+                    continue;
+                }
+            };
+            let generated_class = format!("{}Model", generated_entity_class(entity));
+            let legacy_class = if source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("class")) {
+                fs::read(source).ok().and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+            } else {
+                // A decompiled .java model supplies the cubes, but its motion code is only translated from
+                // the compiled class, so look that up as well when both roots were supplied.
+                graph.class_files.iter()
+                    .find(|(name, _)| compact(name) == compact(&resolved_model_class))
+                    .and_then(|(_, path)| fs::read(path).ok())
+                    .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+            };
+            let is_raw_cube_pickup = raw_cube_pickups.iter().any(|pickup| {
+                pickup.entity_registry_name == normalized_id(&entity.registry_name)
+            });
+            let generated_result = if is_raw_cube_pickup {
+                crate::mcreator_model::generate_neoforge_static_entity_model_sources(
+                    &parsed, &generated_class, mod_id, package
+                )
+            } else {
+                crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+                    &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
+                )
+            };
+            let generated = match generated_result {
+                Ok(generated) => generated,
+                Err(error) => {
+                    warnings.push(format!(
+                        "Mob model '{}' for entity '{}' could not be emitted as a NeoForge model: {error:#}",
+                        resolved_model_class, entity.registry_name
+                    ));
+                    continue;
+                }
+            };
+            let mut model_warnings = Vec::new();
+            if is_raw_cube_pickup {
+                model_warnings.push("Raw-cube pickup renderer is intentionally static; entity motion is gravity-driven and has no model animation.".to_owned());
+            } else if generated.animation_records.is_empty() {
+                model_warnings.push("No translatable keyframe animation clips were recovered; the generated model retains its recovered bind pose and any procedural root rotations.".to_owned());
+            }
+            let plan = NativeEntityModelPlan {
+                entity_registry_name: normalized_id(&entity.registry_name),
+                source_entity_class: registration.entity_class.clone(),
+                source_renderer_class: registration.renderer_class.clone(),
+                source_model_class: resolved_model_class.clone(),
+                source_path: source.to_string_lossy().to_string(),
+                generated_class: generated.class_name.clone(),
+                animation_count: generated.animation_records.len(),
+                part_count: generated.part_count,
+                cube_count: generated.cube_count,
+                warnings: model_warnings,
+            };
+            output.push(NativeEntityModelSource {
+                plan,
+                shadow_size: registration.shadow_size,
+                model_java: generated.source,
+                animation_java: generated.animation_source,
+                mutation_texture_refs: registration.mutation_texture_refs.clone(),
+            });
+            recovered = true;
+            break;
+        }
+        if !recovered && !graph.registrations.iter()
+            .any(|registration| compact(&registration.entity_class) == compact(&entity.class_name)) {
+            warnings.push(format!(
+                "No renderer registration was found for mob '{}'; generated a generic fallback renderer.",
+                entity.registry_name
+            ));
+        }
+    }
+    output.sort_by(|a, b| a.plan.entity_registry_name.cmp(&b.plan.entity_registry_name));
+    output
+}
+
+fn generate_entity_renderers_java(
+    package: &str,
+    mod_id: &str,
+    resources_root: &Path,
+    entities: &[EntityMetadata],
+    projectiles: &[ProjectileRecord],
+    models: &[NativeEntityModelSource],
+    projectile_models: &[NativeProjectileModelSource],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    renderer_registrations: &[crate::mod_graph::RendererRegistration],
+) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.entity.*;
+import {package}.registry.ModEntities;
+"#);
+    if !models.is_empty() || !projectile_models.is_empty() {
+        body.push_str(&format!("import {package}.client.model.*;\n"));
+    }
+    body.push_str(r#"import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
+import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.renderer.entity.MobRenderer;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
+import net.minecraft.client.renderer.entity.ArrowRenderer;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModEntityRenderers {
+    private ModEntityRenderers() {}
+
+    // Legacy ModelBiped textures are 64x32; the vanilla player layer expects a 64x64 skin
+    // and would sample empty space for the left limbs. Fallback humanoids bake one
+    // of these layers, picked from the texture's real height.
+    public static final ModelLayerLocation LEGACY_BIPED_64X32 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x32"), "main");
+    public static final ModelLayerLocation LEGACY_BIPED_64X64 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x64"), "main");
+
+    @SubscribeEvent
+    public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
+        event.registerLayerDefinition(LEGACY_BIPED_64X32, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 32));
+        event.registerLayerDefinition(LEGACY_BIPED_64X64, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 64));
+"#);
+    for model in models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
+            class_name = model.plan.generated_class
+        ));
+    }
+    for model in projectile_models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
+            class_name = model.generated_class
+        ));
+    }
+    body.push_str("    }\n\n    @SubscribeEvent\n    public static void register(EntityRenderersEvent.RegisterRenderers event) {\n");
+    for entity in entities {
+        let field = java_field_name(&entity.registry_name, "ENTITY");
+        let class_name = generated_entity_class(entity);
+        let raw_pickup = raw_cube_pickups.iter()
+            .find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
+        let texture_path = entity_texture_from_hint(resources_root, mod_id, entity)
+            .or_else(|| find_entity_texture(resources_root, mod_id, entity));
+        // Never borrow the zombie/player skin for an unrelated custom entity.
+        // A dedicated checker texture makes missing source skins obvious.
+        let texture = texture_path.as_ref()
+            .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
+            .unwrap_or_else(|| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"textures/entity/missing.png\")"));
+        // `getTexture()` skins: resolve every candidate and pick one per entity (stable by UUID).
+        let variant_paths: Vec<String> = if texture_path.is_none() {
+            let root = resources_root.join("assets").join(mod_id);
+            entity.behavior.texture_variants.iter().filter_map(|raw| {
+                let raw = raw.replace('\\', "/");
+                let name = raw.rsplit('/').next().unwrap_or(&raw).to_owned();
+                let source = find_case_insensitive_file(&root, &name)
+                    .or_else(|| find_case_insensitive_file(&root.join("textures/entity"), &name))?;
+                stage_loose_entity_texture(&root, &source)
+            }).collect::<BTreeSet<_>>().into_iter().collect()
+        } else { Vec::new() };
+        let texture = if let (None, Some(first)) = (texture_path.as_ref(), variant_paths.first()) {
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{first}\")")
+        } else { texture };
+        let texture_return = if raw_pickup.is_none() && variant_paths.len() > 1 {
+            let list = variant_paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", new String[]{{{list}}}[Math.floorMod(entity.getUUID().hashCode(), {})])", variant_paths.len())
+        } else if let Some(pickup) = raw_pickup {
+            let default_path = pickup.texture_paths.values().next()
+                .cloned().unwrap_or_else(|| "textures/stone/cube_duality.png".to_owned());
+            let mut arms = String::new();
+            for item_id in &pickup.item_ids {
+                let path = pickup.texture_paths.get(item_id).unwrap_or(&default_path);
+                arms.push_str(&format!(
+                    "                    case \"{item_id}\" -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                ));
+            }
+            format!(
+                "switch (entity.getRawCubeItemId()) {{\n{arms}                    default -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{default_path}\");\n                }}"
+            )
+        } else {
+            texture.clone()
+        };
+        let render_scale = raw_pickup.map(|pickup| pickup.visual_scale)
+            .or(entity.behavior.render_scale)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0)
+            .clamp(0.01, 8.0);
+        let scale_override = if (render_scale - 1.0).abs() > 1e-6 {
+            format!(
+                r#"
+            @Override
+            protected void scale({class_name} entity, PoseStack poseStack, float partialTickTime) {{
+                poseStack.scale({render_scale}F, {render_scale}F, {render_scale}F);
+            }}
+"#)
+        } else {
+            String::new()
+        };
+        let biped_layer = match texture_path.as_ref() {
+            None => "LEGACY_BIPED_64X64",
+            Some(path) => match png_dimensions(&resources_root.join("assets").join(mod_id).join(path)) {
+                Some((width, height)) if height >= width => "LEGACY_BIPED_64X64",
+                _ => "LEGACY_BIPED_64X32",
+            },
+        };
+        let mutation_texture_refs = models.iter()
+            .find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name))
+            .map(|model| &model.mutation_texture_refs)
+            .filter(|references| !references.is_empty())
+            .or_else(|| renderer_registrations.iter()
+                .find(|registration| {
+                    compact(&registration.entity_class) == compact(&entity.class_name)
+                        && !registration.mutation_texture_refs.is_empty()
+                })
+                .map(|registration| &registration.mutation_texture_refs));
+        let texture_return = if let Some(references) = mutation_texture_refs {
+            let mut cases = String::new();
+            for (stage, raw_path) in references {
+                let raw_path = raw_path.split_once(':').map(|(_, path)| path).unwrap_or(raw_path);
+                let raw_path = raw_path.trim_start_matches('/');
+                let path = if raw_path.starts_with("textures/") {
+                    raw_path.to_owned()
+                } else {
+                    format!("textures/entity/{raw_path}")
+                };
+                cases.push_str(&format!(
+                    "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                ));
+            }
+            format!("switch (entity.getLegacyMutation()) {{\n{cases}                    default -> {texture_return};\n                }}")
+        } else {
+            texture_return
+        };
+        if compact(&entity.class_name).contains("multiverseghost") {
+            body.push_str(&format!(r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> {{
+            net.minecraft.client.model.PlayerModel<{class_name}> ghostModel =
+                new net.minecraft.client.model.PlayerModel<>(context.bakeLayer(net.minecraft.client.model.geom.ModelLayers.PLAYER), false) {{
+                    @Override
+                    public void setupAnim({class_name} entity, float limbSwing, float limbSwingAmount,
+                            float ageInTicks, float netHeadYaw, float headPitch) {{
+                        super.setupAnim(entity, limbSwing, 0.0F, ageInTicks, netHeadYaw, headPitch);
+                        switch (entity.getMultiversalPose()) {{
+                            case 0 -> {{ this.rightArm.xRot = -1.1F; this.leftArm.xRot = -1.1F; }}
+                            case 1 -> {{ this.rightArm.xRot = -2.3F; this.leftArm.xRot = -2.3F; }}
+                            default -> {{ this.rightArm.xRot = -1.8F; this.leftArm.xRot = 0.35F; this.body.xRot = 0.12F; }}
+                        }}
+                    }}
+                }};
+            return new net.minecraft.client.renderer.entity.MobRenderer<{class_name}, net.minecraft.client.model.PlayerModel<{class_name}>>(context, ghostModel, 0.5F) {{
+                {{
+                    this.addLayer(new net.minecraft.client.renderer.entity.layers.ItemInHandLayer<>(
+                        this, context.getItemInHandRenderer()
+                    ));
+                }}
+                @Override
+                public ResourceLocation getTextureLocation({class_name} entity) {{
+                    return ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
+                }}
+                @Override
+                protected net.minecraft.client.renderer.RenderType getRenderType({class_name} entity,
+                        boolean bodyVisible, boolean translucent, boolean glowing) {{
+                    return net.minecraft.client.renderer.RenderType.entityTranslucent(this.getTextureLocation(entity));
+                }}
+            }};
+        }});
+"#, field = field, class_name = class_name));
+            continue;
+        }
+        if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#,
+                model_class = model.plan.generated_class,
+                shadow = model.shadow_size.clamp(0.0, 8.0),
+                texture_return = texture_return,
+            ));
+        } else if let Some((vanilla_class, layer)) = match entity.behavior.vanilla_model.as_deref() {
+            Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
+            Some("ModelPig") => Some(("PigModel", "ModelLayers.PIG")),
+            Some("ModelChicken") => Some(("ChickenModel", "ModelLayers.CHICKEN")),
+            Some("ModelCreeper") => Some(("CreeperModel", "ModelLayers.CREEPER")),
+            Some("ModelSpider") => Some(("SpiderModel", "ModelLayers.SPIDER")),
+            Some("ModelSlime") => Some(("SlimeModel", "ModelLayers.SLIME")),
+            Some("ModelWitch") => Some(("WitchModel", "ModelLayers.WITCH")),
+            Some("ModelBlaze") => Some(("BlazeModel", "ModelLayers.BLAZE")),
+            Some("ModelGhast") => Some(("GhastModel", "ModelLayers.GHAST")),
+            _ => None,
+        } {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}<{class_name}>>(context, new net.minecraft.client.model.{vanilla_class}<>(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#
+            ));
+        } else {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, HumanoidModel<{class_name}>>(context, new HumanoidModel<>(context.bakeLayer({biped_layer})), 0.5F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#
+            ));
+        }
+    }
+    for projectile in projectiles {
+        let field = projectile_entity_field(projectile);
+        let class_name = generated_projectile_class(projectile);
+        if let Some(model) = projectile_models.iter()
+            .find(|model| model.registry_name == projectile.id) {
+            let energy_burst_axis_fix = if compact(&projectile.class_name).contains("energyburst") {
+                "                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));\n"
+            } else {
+                ""
+            };
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new net.minecraft.client.renderer.entity.EntityRenderer<{class_name}>(context) {{
+            private final {model_class}<{class_name}> model = new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION));
+            private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath("{mod_id}", "{texture_path}");
+
+            @Override
+            public void render({class_name} entity, float entityYaw, float partialTicks, PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource, int packedLight) {{
+                poseStack.pushPose();
+                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
+                poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
+{energy_burst_axis_fix}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
+                this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
+                poseStack.popPose();
+                super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
+            }}
+
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return this.texture;
+            }}
+        }});
+"#,
+                model_class = model.generated_class,
+                texture_path = model.texture_path,
+                energy_burst_axis_fix = energy_burst_axis_fix,
+            ));
+        } else if projectile.is_arrow {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new ArrowRenderer<{class_name}>(context) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return ResourceLocation.withDefaultNamespace("textures/entity/projectiles/arrow.png");
+            }}
+        }});
+"#
+            ));
+        } else {
+            body.push_str(&format!(
+                "        event.registerEntityRenderer(ModEntities.{field}.get(), ThrownItemRenderer<{class_name}>::new);\n"
+            ));
+        }
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
+
+/// Width and height from a PNG's IHDR chunk.
+fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut header = [0u8; 24];
+    fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    if &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" { return None; }
+    Some((
+        u32::from_be_bytes([header[16], header[17], header[18], header[19]]),
+        u32::from_be_bytes([header[20], header[21], header[22], header[23]]),
+    ))
+}
+
+/// Texture named by the mod's own renderer, if that file was copied into assets.
+/// Legacy mods often keep mob skins loose in `assets/<modid>/` with mixed-case names, which
+/// 1.21 cannot load (paths must be lowercase and normally live under `textures/`). Copy such a
+/// skin to `textures/entity/<lowercase>.png` and return the new resource path.
+fn stage_loose_entity_texture(namespace_root: &Path, source: &Path) -> Option<String> {
+    let file_name = source.file_name()?.to_str()?.to_ascii_lowercase().replace(' ', "_");
+    let relative = format!("textures/entity/{file_name}");
+    let destination = namespace_root.join(&relative);
+    if !destination.is_file() {
+        fs::create_dir_all(destination.parent()?).ok()?;
+        fs::copy(source, &destination).ok()?;
+    }
+    Some(relative)
+}
+
+fn find_case_insensitive_file(directory: &Path, wanted_name: &str) -> Option<PathBuf> {
+    let wanted = wanted_name.to_ascii_lowercase();
+    fs::read_dir(directory).ok()?.filter_map(|entry| entry.ok()).map(|entry| entry.path())
+        .find(|path| path.is_file() && path.file_name().and_then(|n| n.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase() == wanted))
+}
+
+fn entity_texture_from_hint(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
+    let hint = entity.behavior.texture_hint.as_deref()?.replace('\\', "/");
+    let raw = hint.split_once(':').map(|(_, rest)| rest).unwrap_or(&hint).to_owned();
+    let path = raw.to_ascii_lowercase();
+    let root = resources_root.join("assets").join(mod_id);
+    if root.join(&path).is_file() && path.starts_with("textures/") { return Some(path); }
+    // Loose or mixed-case skin: look beside the namespace root and in legacy texture folders.
+    let trimmed = raw.trim_start_matches("textures/");
+    let (directory, name) = match trimmed.rsplit_once('/') {
+        Some((dir, name)) => (root.join(dir), name),
+        None => (root.clone(), trimmed),
+    };
+    let source = find_case_insensitive_file(&directory, name)
+        .or_else(|| find_case_insensitive_file(&root.join("textures"), name))?;
+    stage_loose_entity_texture(&root, &source)
+}
+
+fn find_entity_texture(resources_root: &Path, mod_id: &str, entity: &EntityMetadata) -> Option<String> {
+    let namespace_root = resources_root.join("assets").join(mod_id);
+    let texture_root = namespace_root.join("textures/entity");
+    let wanted = BTreeSet::from([compact(&entity.registry_name), compact(&entity.class_name)]);
+    let loose_wanted: BTreeSet<String> = wanted.iter()
+        .flat_map(|stem| [stem.clone(), format!("{stem}texture"), format!("{stem}1")]).collect();
+    let loose = fs::read_dir(&namespace_root).ok().and_then(|entries| {
+        let mut files: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path())
+            .filter(|path| path.is_file() && path.extension().and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("png")))
+            .filter(|path| loose_wanted.contains(&compact(path.file_stem().and_then(|v| v.to_str()).unwrap_or(""))))
+            .collect();
+        files.sort();
+        files.into_iter().next()
+    });
+    if !texture_root.is_dir() {
+        return loose.and_then(|path| stage_loose_entity_texture(&namespace_root, &path));
+    }
+    let mut paths: Vec<PathBuf> = WalkDir::new(&texture_root).follow_links(false).into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| entry.path().extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("png")))
+        .filter(|entry| wanted.contains(&compact(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""))))
+        .map(|entry| entry.into_path()).collect();
+    paths.sort();
+    let Some(path) = paths.first() else {
+        return loose.and_then(|path| stage_loose_entity_texture(&namespace_root, &path));
+    };
+    Some(path.strip_prefix(&namespace_root).ok()?.to_string_lossy().replace('\\', "/"))
+}
+
+fn generate_mod_entrypoint(
+    package: &str,
+    mod_id: &str,
+    has_armors: bool,
+    has_entities: bool,
+    has_entity_registry: bool,
+    has_block_entities: bool,
+    has_guis: bool,
+    has_fluids: bool,
+    has_multi_life: bool,
+    has_damage_policy_bootstrap: bool,
+    has_held_item_hooks: bool,
+    has_legacy_particles: bool,
+) -> String {
+    let mut body = format!(r#"package {package};
+
+import {package}.registry.ModBlocks;
+import {package}.registry.ModItems;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+"#);
+    if has_entity_registry {
+        body.push_str(&format!("import {package}.registry.ModEntities;\n"));
+    }
+    if has_block_entities {
+        body.push_str(&format!("import {package}.registry.ModBlockEntities;\n"));
+    }
+    if has_armors {
+        body.push_str(&format!("import {package}.registry.ModArmorMaterials;\n"));
+    }
+    if has_entities {
+        body.push_str(&format!("import {package}.entity.ModEntityAttributes;\n"));
+    }
+    if has_guis {
+        body.push_str(&format!("import {package}.registry.ModMenus;\n"));
+    }
+    if has_fluids {
+        body.push_str(&format!("import {package}.registry.ModFluids;\n"));
+    }
+    if has_multi_life {
+        body.push_str(&format!("import {package}.combat.MultiLifeEvents;\n"));
+    }
+    if has_damage_policy_bootstrap {
+        body.push_str(&format!("import {package}.combat.DamagePolicyBootstrap;\n"));
+    }
+    if has_held_item_hooks {
+        body.push_str(&format!("import {package}.item.LegacyHeldItemEvents;\n"));
+    }
+    if has_legacy_particles {
+        body.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\n"));
+    }
+    body.push_str(&format!(r#"
+@Mod("{mod_id}")
+public final class NeoForgeMod {{
+    public static final String MOD_ID = "{mod_id}";
+
+    public NeoForgeMod(IEventBus modEventBus) {{
+        ModBlocks.register(modEventBus);
+"#));
+    if has_fluids {
+        body.push_str("        ModFluids.register(modEventBus);\n");
+    }
+    if has_armors {
+        body.push_str("        ModArmorMaterials.register(modEventBus);\n");
+    }
+    body.push_str("        ModItems.register(modEventBus);\n");
+    if has_entity_registry {
+        body.push_str("        ModEntities.register(modEventBus);\n");
+    }
+    if has_block_entities {
+        body.push_str("        ModBlockEntities.register(modEventBus);\n");
+    }
+    if has_entities {
+        body.push_str("        modEventBus.addListener(ModEntityAttributes::createAttributes);\n");
+    }
+    if has_guis {
+        body.push_str("        ModMenus.register(modEventBus);\n");
+    }
+    if has_multi_life {
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MultiLifeEvents::onLivingDeath);\n");
+    }
+    if has_damage_policy_bootstrap {
+        body.push_str("        DamagePolicyBootstrap.register();\n");
+    }
+    if has_held_item_hooks {
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onPlayerTick);\n");
+        body.push_str("        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(LegacyHeldItemEvents::onEntityTick);\n");
+    }
+    if has_legacy_particles {
+        body.push_str("        LegacyParticleRegistry.register(modEventBus);\n");
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
+
+fn generate_mod_fluids_java(package: &str, mod_id: &str, fluids: &[NativeFluidSource]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.fluids.BaseFlowingFluid;
+import net.neoforged.neoforge.fluids.FluidType;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+import {package}.NeoForgeMod;
+
+public final class ModFluids {{
+    public static final DeferredRegister<FluidType> FLUID_TYPES =
+        DeferredRegister.create(NeoForgeRegistries.FLUID_TYPES, NeoForgeMod.MOD_ID);
+    public static final DeferredRegister<Fluid> FLUIDS =
+        DeferredRegister.create(Registries.FLUID, NeoForgeMod.MOD_ID);
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(NeoForgeMod.MOD_ID);
+"#);
+    for fluid in fluids {
+        let type_field = java_field_name(&fluid.registry_name, "FLUID_TYPE");
+        let source_field = java_field_name(&fluid.registry_name, "FLUID");
+        let flowing_field = java_field_name(&fluid.registry_name, "FLOWING_FLUID");
+        let block_field = java_field_name(&fluid.block_registry_name, "FLUID_BLOCK");
+        let bucket_field = java_field_name(&fluid.registry_name, "FLUID_BUCKET");
+        let flowing_id = format!("flowing_{}", fluid.registry_name);
+        body.push_str(&format!(r#"
+    public static final DeferredHolder<FluidType, FluidType> {type_field};
+    public static final DeferredHolder<Fluid, BaseFlowingFluid.Source> {source_field};
+    public static final DeferredHolder<Fluid, BaseFlowingFluid.Flowing> {flowing_field};
+    public static final DeferredBlock<LiquidBlock> {block_field};
+    public static final DeferredItem<BucketItem> {bucket_field};
+    public static final BaseFlowingFluid.Properties {properties_field};
+
+    static {{
+        {type_field} = FLUID_TYPES.register("{fluid_id}", () -> new FluidType(
+            FluidType.Properties.create()
+                .descriptionId("fluid.{mod_id}.{fluid_id}")
+                .canConvertToSource(true)
+        ));
+        {source_field} = FLUIDS.register("{fluid_id}", ModFluids::{source_factory});
+        {flowing_field} = FLUIDS.register("{flowing_id}", ModFluids::{flowing_factory});
+        {block_field} = BLOCKS.register("{block_id}", () -> new LiquidBlock(
+            ModFluids.{source_field}.get(),
+            BlockBehaviour.Properties.of()
+                .mapColor(MapColor.WATER)
+                .replaceable()
+                .noCollission()
+                .strength(100.0F)
+                .pushReaction(PushReaction.DESTROY)
+                .noLootTable()
+        ));
+        {bucket_field} = ITEMS.register("{bucket_id}", () -> new BucketItem(
+            ModFluids.{source_field}.get(),
+            new Item.Properties().stacksTo(1).craftRemainder(Items.BUCKET)
+        ));
+        {properties_field} = new BaseFlowingFluid.Properties(
+            ModFluids.{type_field},
+            () -> ModFluids.{source_field}.get(),
+            () -> ModFluids.{flowing_field}.get()
+        ).block(() -> ModFluids.{block_field}.get())
+         .bucket(() -> ModFluids.{bucket_field}.get());
+    }}
+
+    private static BaseFlowingFluid.Source {source_factory}() {{
+        return new BaseFlowingFluid.Source({properties_field});
+    }}
+
+    private static BaseFlowingFluid.Flowing {flowing_factory}() {{
+        return new BaseFlowingFluid.Flowing({properties_field});
+    }}
+"#,
+            properties_field = format!("{}_PROPERTIES", java_field_name(&fluid.registry_name, "FLUID")),
+            source_factory = format!("createSource_{}", java_field_name(&fluid.registry_name, "FLUID")),
+            flowing_factory = format!("createFlowing_{}", java_field_name(&fluid.registry_name, "FLUID")),
+            fluid_id = fluid.registry_name,
+            block_id = fluid.block_registry_name,
+            bucket_id = fluid.bucket_registry_name,
+        ));
+    }
+    body.push_str(r#"
+    private ModFluids() {}
+
+    public static void register(IEventBus modEventBus) {
+        FLUID_TYPES.register(modEventBus);
+        FLUIDS.register(modEventBus);
+        BLOCKS.register(modEventBus);
+        ITEMS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+fn generate_mod_fluid_client_java(package: &str, fluids: &[NativeFluidSource]) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModFluids;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModFluidClient {{
+    private ModFluidClient() {{}}
+
+    @SubscribeEvent
+    public static void registerFluidExtensions(RegisterClientExtensionsEvent event) {{
+"#);
+    for fluid in fluids {
+        let type_field = java_field_name(&fluid.registry_name, "FLUID_TYPE");
+        body.push_str(&format!(r#"
+        event.registerFluidType(new IClientFluidTypeExtensions() {{
+            @Override
+            public ResourceLocation getStillTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{still}");
+            }}
+
+            @Override
+            public ResourceLocation getFlowingTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{flowing}");
+            }}
+"#,
+            still = fluid.still_texture,
+            flowing = fluid.flowing_texture
+        ));
+        if let Some(overlay) = fluid.overlay_texture.as_deref() {
+            body.push_str(&format!(r#"
+            @Override
+            public ResourceLocation getOverlayTexture() {{
+                return ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "{overlay}");
+            }}
+"#, overlay = overlay));
+        }
+        body.push_str(&format!(r#"
+        }}, ModFluids.{type_field});
+"#));
+    }
+    body.push_str(r#"    }
+}
+"#);
+    body
+}
+
+fn generate_blocks_java(
+    package: &str,
+    _mod_id: &str,
+    blocks: &[BlockRecord],
+    block_entities: &[NativeBlockEntityPlan],
+    tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
+) -> String {
+    let starforge_replenishment_ore_fields = tool_charge_systems.iter()
+        .filter(|plan| plan.depleted_ore_registry_name.is_some())
+        .flat_map(|plan| plan.replenishment_ore_registry_names.iter())
+        .map(|ore| java_field_name(ore, "BLOCK"))
+        .collect::<BTreeSet<_>>();
+    let has_starforge_depleted_ore = tool_charge_systems.iter().any(|plan| {
+        plan.depleted_ore_registry_name.as_ref().is_some_and(|depleted| {
+            blocks.iter().any(|block| normalized_id(&block.id) == normalized_id(depleted))
+        }) && !plan.replenishment_ore_registry_names.is_empty()
+    });
+    let depleted_ore_ids = tool_charge_systems.iter()
+        .filter_map(|plan| plan.depleted_ore_registry_name.as_deref())
+        .map(normalized_id)
+        .collect::<BTreeSet<_>>();
+    let starforge_random_tick_imports = if has_starforge_depleted_ore {
+        "import net.minecraft.server.level.ServerLevel;\nimport net.minecraft.util.RandomSource;\n"
+    } else {
+        ""
+    };
+    let starforge_depleted_class = if has_starforge_depleted_ore && !starforge_replenishment_ore_fields.is_empty() {
+        let ore_fields = starforge_replenishment_ore_fields.iter()
+            .map(|field| format!("ModBlocks.{field}.get()"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(r#"    public static final class StarforgeDepletedOreBlock extends Block {{
+        public StarforgeDepletedOreBlock(BlockBehaviour.Properties properties) {{
+            super(properties.randomTicks());
+        }}
+
+        @Override
+        public void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {{
+            Block[] ores = new Block[] {{ {ore_fields} }};
+            if (ores.length == 0) return;
+            level.setBlock(pos, ores[random.nextInt(ores.length)].defaultBlockState(), 3);
+        }}
+    }}
+
+"#, ore_fields=ore_fields)
+    } else {
+        String::new()
+    };
+    let gravity_imports = if blocks.iter().any(|block| block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false)) {
+        "import net.minecraft.util.ColorRGBA;\nimport net.minecraft.world.level.block.ColoredFallingBlock;\n"
+    } else {
+        ""
+    };
+    let integer_state_imports = if blocks.iter().any(|block| block.shape == "integer_property") {
+        "import net.minecraft.world.level.block.state.properties.IntegerProperty;\n"
+    } else {
+        ""
+    };
+
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
+{starforge_random_tick_imports}
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+{gravity_imports}
+{integer_state_imports}
+public final class ModBlocks {{
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(NeoForgeMod.MOD_ID);
+"#);
+    for block in blocks {
+        let field = java_field_name(&block.id, "BLOCK");
+        let hardness = block.properties.get("hardness").and_then(Value::as_f64).unwrap_or(1.0).clamp(-1.0, 3600000.0);
+        let resistance = block.properties.get("resistance").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 3600000.0);
+        let friction = block.properties.get("friction").and_then(Value::as_f64).map(|value| value.clamp(0.0, 1.0));
+        let speed_factor = block.properties.get("speed_factor").and_then(Value::as_f64).map(|value| value.clamp(0.0, 100.0));
+        let jump_factor = block.properties.get("jump_factor").and_then(Value::as_f64).map(|value| value.clamp(0.0, 100.0));
+        let light = block.properties.get("light_level").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 15.0) as u32;
+        let requires_tool = block.properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false);
+        let is_starforge_depleted_block = depleted_ore_ids.contains(&normalized_id(&block.id))
+            && has_starforge_depleted_ore;
+        let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false)
+            || is_starforge_depleted_block;
+        let light_opacity = block.properties.get("light_opacity").and_then(Value::as_i64)
+            .map(|value| value.clamp(0, 15));
+        let sound = block.properties.get("step_sound").and_then(Value::as_str)
+            .map(java_block_sound_type).unwrap_or("STONE");
+
+        let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
+        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop");
+        let no_collision = block.properties.get("no_collision").and_then(Value::as_bool)
+            .unwrap_or(block.plant_like || non_solid_model);
+        // Cross/crop models are alpha-cutout planes: they must not be treated
+        // as an occluding full cube, even when the class name is generic.
+        // Light opacity remains independent and is emitted by getLightBlock.
+        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
+            .unwrap_or(block.plant_like || non_solid_model);
+        let light_opacity_override = light_opacity.map(|value| format!(
+            r#" {{
+        @Override
+        protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos) {{
+            return {value};
+        }}
+    }}"#
+        )).unwrap_or_default();
+        let mut properties = format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)");
+        if let Some(friction) = friction { properties.push_str(&format!(".friction({friction}F)")); }
+        if let Some(speed_factor) = speed_factor { properties.push_str(&format!(".speedFactor({speed_factor}F)")); }
+        if let Some(jump_factor) = jump_factor { properties.push_str(&format!(".jumpFactor({jump_factor}F)")); }
+        if light > 0 { properties.push_str(&format!(".lightLevel(state -> {light})")); }
+        if requires_tool { properties.push_str(".requiresCorrectToolForDrops()"); }
+        if random_ticks { properties.push_str(".randomTicks()"); }
+        if no_collision { properties.push_str(".noCollission()"); }
+        if no_occlusion { properties.push_str(".noOcclusion()"); }
+        if block.properties.get("ignited_by_lava").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".ignitedByLava()");
+        }
+        if block.properties.get("replaceable").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".replaceable()");
+        }
+        if block.properties.get("is_air").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".air()");
+        }
+        if block.properties.get("force_solid_on").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".forceSolidOn()");
+        }
+        if block.properties.get("force_solid_off").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".forceSolidOff()");
+        }
+        if block.properties.get("no_terrain_particles").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".noTerrainParticles()");
+        }
+        if block.properties.get("dynamic_shape").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".dynamicShape()");
+        }
+        if block.properties.get("liquid").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".liquid()");
+        }
+        if block.properties.get("no_loot_table").and_then(Value::as_bool).unwrap_or(false) {
+            properties.push_str(".noLootTable()");
+        }
+        for (key, method) in [
+            ("emissive_rendering", "emissiveRendering"),
+            ("is_suffocating", "isSuffocating"),
+            ("is_view_blocking", "isViewBlocking"),
+            ("is_redstone_conductor", "isRedstoneConductor"),
+            ("has_post_process", "hasPostProcess"),
+        ] {
+            if let Some(value) = block.properties.get(key).and_then(Value::as_bool) {
+                properties.push_str(&format!(".{method}((state, level, pos) -> {value})"));
+            }
+        }
+        if let Some(value) = block.properties.get("is_valid_spawn").and_then(Value::as_bool) {
+            properties.push_str(&format!(".isValidSpawn((state, level, pos, entityType) -> {value})"));
+        }
+        if let Some(value) = block.properties.get("map_color").and_then(Value::as_str) {
+            let value = value.trim();
+            let enum_type = value.split('.').rev().nth(1);
+            let enum_value = value.rsplit('.').next().unwrap_or(value);
+            if !enum_value.is_empty()
+                && enum_value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_')
+            {
+                let target_type = match enum_type {
+                    Some("DyeColor") => Some("net.minecraft.world.item.DyeColor"),
+                    Some("MapColor") | None => Some("net.minecraft.world.level.material.MapColor"),
+                    _ => None,
+                };
+                if let Some(target_type) = target_type {
+                    properties.push_str(&format!(".mapColor({target_type}.{enum_value})"));
+                }
+            }
+        }
+        if let Some(value) = block.properties.get("push_reaction").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
+        {
+            properties.push_str(&format!(".pushReaction(net.minecraft.world.level.material.PushReaction.{value})"));
+        }
+        if let Some(value) = block.properties.get("instrument").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_'))
+        {
+            properties.push_str(&format!(".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.{value})"));
+        }
+        if let Some(value) = block.properties.get("offset_type").and_then(Value::as_str)
+            .filter(|value| matches!(*value, "NONE" | "XZ" | "XYZ"))
+        {
+            properties.push_str(&format!(".offsetType(BlockBehaviour.OffsetType.{value})"));
+        }
+        properties.push_str(&format!(".sound(SoundType.{sound})"));
+
+        let entity = block_entities.iter()
+            .find(|candidate| candidate.associated_blocks.iter().any(|id| id == &block.id));
+        let is_facing_block = matches!(block.shape.as_str(), "directional" | "horizontal_directional" | "active")
+            || block.shape == "integer_property";
+        let facing_class = if entity.is_some() {
+            generated_entity_block_class(&block.id)
+        } else {
+            generated_facing_block_class(&block.id)
+        };
+        let block_class = if let Some(entity) = entity {
+            generated_entity_block_class(&block.id)
+        } else {
+            facing_class.clone()
+        };
+        let facing_members = if block.shape == "integer_property" {
+            integer_property_block_members(block)
+        } else if is_facing_block {
+            facing_block_members(&block.shape)
+        } else {
+            String::new()
+        };
+        let block_parent = if has_gravity {
+            "ColoredFallingBlock"
+        } else {
+            match block.shape.as_str() {
+                "slab" => "SlabBlock",
+                "stairs" => "StairBlock",
+                "pillar" => "RotatedPillarBlock",
+                "fence" => "FenceBlock",
+                "wall" => "WallBlock",
+                "crop" => "CropBlock",
+                _ => "Block",
+            }
+        };
+        let constructor_super = if has_gravity {
+            "super(new ColorRGBA(0xFFFFFFFF), properties);"
+        } else {
+            match block.shape.as_str() {
+                "stairs" => "super(Blocks.STONE_STAIRS.defaultBlockState(), properties);",
+                _ => "super(properties);",
+            }
+        };
+        let block_constructor = if block.shape == "integer_property" {
+            integer_property_block_constructor(&block_class, block)
+        } else if is_facing_block {
+            facing_block_constructor(&block_class, &block.shape)
+        } else {
+            format!("        public {block_class}(BlockBehaviour.Properties properties) {{ {constructor_super} }}")
+        };
+        let block_factory = if is_starforge_depleted_block {
+            format!("new StarforgeDepletedOreBlock({properties}){light_opacity_override}")
+        } else if has_gravity {
+            format!("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), {properties}){light_opacity_override}")
+        } else {
+            match block.shape.as_str() {
+                "slab" => format!("new SlabBlock({properties}){light_opacity_override}"),
+                "stairs" => format!("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(), {properties}){light_opacity_override}"),
+                "pillar" => format!("new RotatedPillarBlock({properties}){light_opacity_override}"),
+                "fence" => format!("new FenceBlock({properties}){light_opacity_override}"),
+                "wall" => format!("new WallBlock({properties}){light_opacity_override}"),
+                "crop" => format!("new CropBlock({properties}){light_opacity_override}"),
+                _ => format!("new Block({properties}){light_opacity_override}"),
+            }
+        };
+        if let Some(entity) = entity {
+            let block_class = generated_entity_block_class(&block.id);
+            let be_field = java_field_name(&entity.registry_name, "BLOCK_ENTITY");
+            body.push_str(&format!(
+                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> new {block_class}({properties}));\n",
+                id = block.id
+            ));
+            body.push_str(&format!(
+                r#"    public static final class {block_class} extends {block_parent} implements EntityBlock {{
+{block_constructor}
+{facing_members}
+{light_opacity_override}
+
+        @Override
+        public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {{
+            return new {entity_class}(ModBlockEntities.{be_field}.get(), pos, state);
+        }}
+"#,
+                entity_class = format!("{package}.blockentity.{}", entity.generated_class),
+                block_constructor = block_constructor,
+                facing_members = facing_members,
+                light_opacity_override = light_opacity_override
+            ));
+            if entity.gui.is_some() {
+                body.push_str(&format!(r#"
+        @Override
+        public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {{
+            if (level.isClientSide()) return null;
+            return (tickerLevel, tickerPos, tickerState, blockEntity) -> (({entity_class}) blockEntity).serverTick();
+        }}
+"#, entity_class = format!("{package}.blockentity.{}", entity.generated_class)));
+                body.push_str(r#"
+        @Override
+        public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer
+                    && level.getBlockEntity(pos) instanceof MenuProvider provider) {
+                serverPlayer.openMenu(provider);
+            }
+            return InteractionResult.sidedSuccess(level.isClientSide);
+        }
+"#);
+            }
+            body.push_str("    }\n");
+        } else if is_facing_block {
+            body.push_str(&format!(
+                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> new {facing_class}({properties}));\n",
+                id = block.id,
+                facing_class = facing_class
+            ));
+            body.push_str(&format!(
+                r#"    public static final class {class_name} extends Block {{
+{block_constructor}
+{facing_members}
+{light_opacity_override}
+    }}
+"#,
+                class_name = facing_class,
+                block_constructor = block_constructor,
+                facing_members = facing_members,
+                light_opacity_override = light_opacity_override
+            ));
+        } else {
+            body.push_str(&format!(
+                "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> {block_factory});\n",
+                id = block.id
+            ));
+        }
+    }
+    body.push_str(&starforge_depleted_class);
+    body.push_str(r#"
+    private ModBlocks() {}
+
+    public static void register(IEventBus modEventBus) {
+        BLOCKS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+fn generated_gui_menu_class(gui: &NativeGuiPlan) -> String {
+    format!("Converted{}Menu", java_type_identifier(&gui.key))
+}
+
+fn generated_gui_screen_class(gui: &NativeGuiPlan) -> String {
+    format!("Converted{}Screen", java_type_identifier(&gui.key))
+}
+
+fn generated_gui_menu_field(gui: &NativeGuiPlan) -> String {
+    java_field_name(&gui.key, "MENU")
+}
+
+fn generated_gui_slot_count(gui: &NativeGuiPlan) -> usize {
+    gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0)
+}
+
+fn generate_native_brewing_recipes_java(
+    package: &str,
+    mod_id: &str,
+    recipes: &[NativeBrewingRecipe],
+) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.brewing.IBrewingRecipe;
+import net.neoforged.neoforge.event.brewing.RegisterBrewingRecipesEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class ModBrewingRecipes {{
+    private record Entry(String input, String ingredient, String result) {{}}
+    private static final List<Entry> RECIPES = List.of(
+"#);
+    for (index, recipe) in recipes.iter().enumerate() {
+        body.push_str(&format!(
+            "        new Entry(\"{}\", \"{}\", \"{}\"){}",
+            recipe.input, recipe.ingredient, recipe.result,
+            if index + 1 == recipes.len() { "" } else { "," }
+        ));
+        body.push('\n');
+    }
+    body.push_str(r#"
+    );
+
+    private ModBrewingRecipes() {}
+
+    private static Item item(String id) {
+        return BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
+    }
+
+    @SubscribeEvent
+    public static void register(RegisterBrewingRecipesEvent event) {
+        for (Entry recipe : RECIPES) {
+            event.getBuilder().addRecipe(new IBrewingRecipe() {
+                @Override
+                public boolean isInput(ItemStack input) {
+                    return input.is(item(recipe.input()));
+                }
+
+                @Override
+                public boolean isIngredient(ItemStack ingredient) {
+                    return ingredient.is(item(recipe.ingredient()));
+                }
+
+                @Override
+                public ItemStack getOutput(ItemStack input, ItemStack ingredient) {
+                    if (!isInput(input) || !isIngredient(ingredient)) return ItemStack.EMPTY;
+                    return new ItemStack(item(recipe.result()));
+                }
+            });
+        }
+    }
+}
+"#);
+    let _ = mod_id;
+    body
+}
+
+fn generate_sequence_menu_target_java(package: &str) -> String {
+    format!(r#"package {package}.blockentity;
+
+public interface ModSequenceMenuTarget {{
+    void addSequenceValue(int value);
+    void resetSequence();
+}}
+"#)
+}
+
+fn generate_menu_registry_java(package: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import {package}.blockentity.ModSequenceMenuTarget;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.flag.FeatureFlags;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class ModMenus {{
+    public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
+"#);
+    for gui in guis {
+        let menu_class = generated_gui_menu_class(gui);
+        let field = generated_gui_menu_field(gui);
+        let slot_count = generated_gui_slot_count(gui);
+        // GUIs no block opens (recovered from the handler alone) stay open for
+        // anyone who reaches them through the generated recovery command.
+        let still_valid = match gui.associated_blocks.first() {
+            Some(block) => format!(
+                "AbstractContainerMenu.stillValid(this.access, player, ModBlocks.{}.get())",
+                java_field_name(block, "BLOCK")
+            ),
+            None => "true".to_owned(),
+        };
+        body.push_str(&format!(r#"
+    public static final DeferredHolder<MenuType<?>, MenuType<{menu_class}>> {field} =
+        MENUS.register("{key}", () -> new MenuType<>({menu_class}::new, FeatureFlags.DEFAULT_FLAGS));
+
+    public static final class {menu_class} extends AbstractContainerMenu {{
+        private final Container backing;
+        private final ContainerLevelAccess access;
+
+        public {menu_class}(int containerId, Inventory playerInventory) {{
+            this(containerId, playerInventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL);
+        }}
+
+        public {menu_class}(int containerId, Inventory playerInventory, Container backing, ContainerLevelAccess access) {{
+            super({field}.get(), containerId);
+            this.backing = backing;
+            this.access = access;
+"#, key = gui.key));
+        for slot in &gui.slots {
+            body.push_str(&format!(
+                "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
+                slot.index, slot.x, slot.y, slot.index
+            ));
+        }
+        let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
+                for (int column = 0; column < 9; column++) {
+                    this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
+                }
+            }
+            for (int column = 0; column < 9; column++) {
+                this.addSlot(new Slot(playerInventory, column, 8 + column * 18, 142));
+            }
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return STILL_VALID_REPLACE;
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int index) {
+            if (index < 0 || index >= this.slots.size()) return ItemStack.EMPTY;
+            Slot slot = this.slots.get(index);
+            if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
+            ItemStack stack = slot.getItem();
+            ItemStack original = stack.copy();
+            int backingSize = this.backing.getContainerSize();
+            if (index < backingSize) {
+                if (!this.moveItemStackTo(stack, backingSize, this.slots.size(), true)) return ItemStack.EMPTY;
+            } else if (!this.moveItemStackTo(stack, 0, Math.max(0, backingSize - 1), false)) {
+                return ItemStack.EMPTY;
+            }
+            if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
+            else slot.setChanged();
+            return original;
+        }
+"#.replace("STILL_VALID_REPLACE", &still_valid);
+        body.push_str(&player_inventory_slots);
+        if crate::native_gui::has_selection_sequence_buttons(gui) {
+            body.push_str(r#"
+        @Override
+        public boolean clickMenuButton(Player player, int id) {
+            if (id == 9) {
+                final boolean[] handled = {false};
+                this.access.execute((level, pos) -> {
+                    if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                        target.resetSequence();
+                        handled[0] = true;
+                    }
+                });
+                return handled[0];
+            }
+            if (id < 0 || id > 2) return false;
+            final boolean[] handled = {false};
+            this.access.execute((level, pos) -> {
+                if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                    target.addSequenceValue(id);
+                    handled[0] = true;
+                }
+            });
+            return handled[0];
+        }
+"#);
+        }
+        body.push_str("    }\n");
+    }
+    body.push_str(r#"
+    private ModMenus() {}
+
+    public static void register(IEventBus modEventBus) {
+        MENUS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+/// `/<modid>_gui <key>` opens every recovered GUI that no block could be tied to,
+/// so those screens are reachable in game instead of being dropped.
+fn generate_gui_recovery_commands_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ModGuiCommands {{
+    private ModGuiCommands() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterCommandsEvent event) {{
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        var root = Commands.literal("{mod_id}_gui").requires(source -> source.hasPermission(2));
+"#);
+    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty()) {
+        body.push_str(&format!(
+            "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
+            ServerPlayer player = context.getSource().getPlayerOrException();\n\
+            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.literal(\"{title}\")));\n\
+            return 1;\n\
+        }}));\n",
+            key = gui.key,
+            menu = generated_gui_menu_class(gui),
+            slots = generated_gui_slot_count(gui),
+            title = gui.source_gui_id.replace('"', ""),
+        ));
+    }
+    body.push_str("        dispatcher.register(root);\n    }\n}\n");
+    body
+}
+
+fn generate_screens_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModMenus;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Inventory;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModScreens {{
+    private ModScreens() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterMenuScreensEvent event) {{
+"#);
+    for gui in guis {
+        body.push_str(&format!(
+            "        event.register(ModMenus.{field}.get(), {screen}::new);\n",
+            field = generated_gui_menu_field(gui),
+            screen = generated_gui_screen_class(gui),
+        ));
+    }
+    body.push_str("    }\n");
+    for gui in guis {
+        let menu_class = generated_gui_menu_class(gui);
+        let screen_class = generated_gui_screen_class(gui);
+        let texture = gui.texture_path.as_ref().map(|path| {
+            let (namespace, path) = path.split_once(':').unwrap_or((mod_id, path.as_str()));
+            format!("    private static final ResourceLocation TEXTURE_{} = ResourceLocation.fromNamespaceAndPath(\"{}\", \"{}\");\n",
+                java_field_name(&gui.key,"GUI"), namespace, path)
+        }).unwrap_or_default();
+        body.push_str(&format!(r#"
+    public static final class {screen_class} extends AbstractContainerScreen<ModMenus.{menu_class}> {{
+{texture}        public {screen_class}(ModMenus.{menu_class} menu, Inventory playerInventory, Component title) {{
+            super(menu, playerInventory, title);
+            this.imageWidth = {width};
+            this.imageHeight = {height};
+        }}
+
+        @Override
+        protected void init() {{
+            super.init();
+{sequence_buttons}        }}
+
+{sequence_removed}
+        @Override
+        protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {{
+"#,
+            width = gui.image_width,
+            height = gui.image_height,
+            sequence_buttons = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                let mut controls = String::new();
+                let mut emitted_button_ids = BTreeSet::new();
+                for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
+                    if !emitted_button_ids.insert(button.id) {
+                        continue;
+                    }
+                    controls.push_str(&format!(
+                        r#"            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();
+            sequenceButton{index}.setAlpha(0.0F);
+            this.addRenderableWidget(sequenceButton{index});
+"#,
+                        index = button.id, id = button.id, x = button.x, y = button.y, width = button.width, height = button.height
+                    ));
+                }
+                controls
+            } else { String::new() },
+            sequence_removed = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                r#"        @Override
+        public void removed() {
+            if (this.minecraft != null && this.minecraft.gameMode != null) {
+                this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, 9);
+            }
+            super.removed();
+        }
+"#
+            } else { "" }
+        ));
+        if gui.texture_path.is_some() {
+            body.push_str(&format!(
+                "            graphics.blit(TEXTURE_{}, this.leftPos, this.topPos, 0, 0, this.imageWidth, this.imageHeight);\n",
+                java_field_name(&gui.key, "GUI")
+            ));
+        } else {
+            body.push_str("            graphics.fill(this.leftPos, this.topPos, this.leftPos + this.imageWidth, this.topPos + this.imageHeight, 0xFF202020);\n");
+        }
+        body.push_str("        }\n    }\n");
+    }
+    body.push_str("}\n");
+    body
+}
+
+fn generated_gui_block_entity_class(block_id: &str) -> String {
+    format!("ConvertedGuiBlockEntity{}", java_type_identifier(block_id))
+}
+
+fn generated_block_entity_class(source_class: &str) -> String {
+    let simple = source_class.rsplit('.').next().unwrap_or(source_class);
+    format!("Converted{}", java_type_identifier(simple))
+}
+
+fn generated_entity_block_class(block_id: &str) -> String {
+    format!("EntityBlock{}", java_type_identifier(block_id))
+}
+
+fn generated_facing_block_class(block_id: &str) -> String {
+    format!("FacingBlock{}", java_type_identifier(block_id))
+}
+
+fn integer_property_block_spec(block: &BlockRecord) -> (String, i32, i32) {
+    let property = block.properties.get("native_state_property")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty()
+            && value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
+        .unwrap_or("amount")
+        .to_owned();
+    let minimum = block.properties.get("native_state_min")
+        .and_then(Value::as_i64).unwrap_or(0).clamp(0, i32::MAX as i64) as i32;
+    let maximum = block.properties.get("native_state_max")
+        .and_then(Value::as_i64).unwrap_or(15).clamp(minimum as i64, i32::MAX as i64) as i32;
+    (property, minimum, maximum)
+}
+
+fn integer_property_block_members(block: &BlockRecord) -> String {
+    let (property, minimum, maximum) = integer_property_block_spec(block);
+    let constant = property.to_ascii_uppercase();
+    format!(r#"
+        private static final IntegerProperty {constant} = IntegerProperty.create("{property}", {minimum}, {maximum});
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {{
+            builder.add({constant});
+        }}
+"#)
+}
+
+fn integer_property_block_constructor(class_name: &str, block: &BlockRecord) -> String {
+    let (property, minimum, _) = integer_property_block_spec(block);
+    let constant = property.to_ascii_uppercase();
+    format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue({constant}, {minimum}));
+        }}"#)
+}
+
+fn facing_block_members(shape: &str) -> String {
+    if shape == "active" {
+        return r#"
+        private static final BooleanProperty ACTIVE = BooleanProperty.create("active");
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            builder.add(ACTIVE);
+        }
+"#.to_owned();
+    }
+    let property = if shape == "directional" {
+        "BlockStateProperties.FACING"
+    } else {
+        "BlockStateProperties.HORIZONTAL_FACING"
+    };
+    let placement = if shape == "directional" {
+        "context.getClickedFace()"
+    } else {
+        "context.getHorizontalDirection().getOpposite()"
+    };
+    format!(r#"
+        private static final DirectionProperty FACING = {property};
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {{
+            builder.add(FACING);
+        }}
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext context) {{
+            return this.defaultBlockState().setValue(FACING, {placement});
+        }}
+"#)
+}
+
+fn facing_block_constructor(class_name: &str, shape: &str) -> String {
+    if shape == "active" {
+        return format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue(ACTIVE, false));
+        }}"#);
+    }
+    let default_direction = if shape == "directional" { "Direction.UP" } else { "Direction.NORTH" };
+    format!(r#"        public {class_name}(BlockBehaviour.Properties properties) {{
+            super(properties);
+            this.registerDefaultState(this.stateDefinition.any().setValue(FACING, {default_direction}));
+        }}"#)
+}
+
+fn java_block_sound_type(value: &str) -> &'static str {
+    match value.to_ascii_uppercase().as_str() {
+        "WOOD" => "WOOD",
+        "GLASS" => "GLASS",
+        "GRAVEL" => "GRAVEL",
+        "METAL" => "METAL",
+        "GRASS" => "GRASS",
+        "LEAVES" => "GRASS",
+        "SAND" => "SAND",
+        "SNOW" | "POWDER_SNOW" => "SNOW",
+        "WOOL" => "WOOL",
+        "LADDER" => "LADDER",
+        "ANVIL" => "ANVIL",
+        "SLIME" => "SLIME_BLOCK",
+        "HONEY" => "HONEY_BLOCK",
+        "NETHERRACK" => "NETHERRACK",
+        "NETHER_BRICKS" => "NETHER_BRICKS",
+        "BONE" => "BONE_BLOCK",
+        "NETHERITE" => "NETHERITE_BLOCK",
+        "BAMBOO" => "BAMBOO",
+        "PLANT" => "CROP",
+        "GROUND" | "ROOTED_DIRT" => "ROOTED_DIRT",
+        "SCULK" => "SCULK",
+        "CANDLE" => "CANDLE",
+        "AMETHYST" => "AMETHYST",
+        "COPPER" => "COPPER",
+        "PISTON" => "STONE",
+        _ => "STONE",
+    }
+}
+
+
+fn generate_items_java(
+    package: &str,
+    _mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    blocks: &[BlockRecord],
+    armors: &[ArmorSetRecord],
+    projectiles: &[ProjectileRecord],
+    item_actions: &[LegacyItemActionPlan],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
+"#);
+    if !raw_cube_pickups.is_empty() {
+        body.push_str(&format!("import {package}.item.RawCubeItem;\n"));
+        body.push_str("import java.util.List;\n");
+        body.push_str("import net.minecraft.ChatFormatting;\n");
+        body.push_str("import net.minecraft.network.chat.Component;\n");
+    }
+    if items.iter().any(|item| item.food.is_some()) {
+        body.push_str("import net.minecraft.world.food.FoodProperties;\n");
+    }
+    if items.iter().any(|item| item.food.as_ref().is_some_and(|food| !food.effects.is_empty())) {
+        body.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+        body.push_str("import net.minecraft.world.effect.MobEffects;\n");
+    }
+    if items.iter().any(|item| item.rarity.is_some()) {
+        body.push_str("import net.minecraft.world.item.Rarity;\n");
+    }
+    if items.iter().any(|item| item.craft_remainder.is_some()) {
+        body.push_str("import net.minecraft.world.item.Items;\n");
+    }
+    if !armors.is_empty() {
+        body.push_str("import net.minecraft.world.item.ArmorItem;\n");
+        body.push_str(&format!("import {package}.registry.ModArmorMaterials;\n"));
+    }
+    let tiered_tools = tools.iter().any(|tool| matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe"));
+    if tiered_tools {
+        body.push_str("import net.minecraft.world.item.SwordItem;\n");
+        body.push_str("import net.minecraft.world.item.AxeItem;\n");
+        body.push_str("import net.minecraft.world.item.PickaxeItem;\n");
+        body.push_str("import net.minecraft.world.item.ShovelItem;\n");
+        body.push_str("import net.minecraft.world.item.HoeItem;\n");
+    }
+    if tools.iter().any(|tool| tool.kind == "Bow") {
+        body.push_str("import net.minecraft.world.item.BowItem;\n");
+        if tools.iter().any(|tool| tool.kind == "Bow" && tool.class_name.to_ascii_lowercase().contains("crossbow")) {
+            body.push_str("import net.minecraft.world.item.CrossbowItem;\n");
+        }
+    }
+    if tools.iter().any(|tool| tool.kind == "Fishing Rod") {
+        body.push_str("import net.minecraft.world.item.FishingRodItem;\n");
+    }
+    if tools.iter().any(|tool| tool.kind == "Shears") {
+        body.push_str("import net.minecraft.world.item.ShearsItem;\n");
+    }
+    if tiered_tools {
+        body.push_str(&format!("import {package}.registry.ModToolTiers;\n"));
+    }
+    body.push_str(r#"
+public final class ModItems {
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(NeoForgeMod.MOD_ID);
+"#);
+    for item in items {
+        let field = java_field_name(&item.id, "ITEM");
+        let properties = item_properties_java(item);
+        if raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id)) {
+            let components: Vec<String> = item.lore.iter()
+                .flat_map(|line| lore_component_expressions(line))
+                .collect();
+            let lore_expression = if components.is_empty() {
+                "List.of()".to_owned()
+            } else {
+                format!("List.of({})", components.join(", "))
+            };
+            body.push_str(&format!(
+                "    public static final DeferredItem<RawCubeItem> {field} = ITEMS.register(\"{id}\", () -> new RawCubeItem({properties}, \"{id}\", {lore_expression}));\n",
+                id = item.id
+            ));
+            continue;
+        }
+        if let Some(rule) = max_health_attack_items.iter().find(|rule| rule.registry_name == item.id) {
+            let class_name = max_health_attack_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id,
+                properties = properties
+            ));
+            continue;
+        }
+        if item.projectile_entity.is_none()
+            && item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
+            let class_name = legacy_action_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id
+            ));
+            continue;
+        }
+        if let Some(projectile_id) = item.projectile_entity.as_deref() {
+            if projectiles.iter().any(|projectile| projectile.id == projectile_id) {
+                let class_name = projectile_launcher_class(&item.id);
+                body.push_str(&format!(
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                    id = item.id,
+                    properties = properties
+                ));
+                continue;
+            }
+        }
+        if item.lore.is_empty() {
+            body.push_str(&format!(
+                "    public static final DeferredItem<Item> {field} = ITEMS.registerSimpleItem(\"{id}\", {properties});\n",
+                id = item.id,
+                properties = properties
+            ));
+        } else {
+            let class_name = lore_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id,
+                properties = properties
+            ));
+        }
+    }
+    for tool in tools {
+        body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items));
+    }
+    for block in blocks {
+        let field = java_field_name(&block.id, "BLOCK_ITEM");
+        let block_field = java_field_name(&block.id, "BLOCK");
+        body.push_str(&format!(
+            r#"    public static final DeferredItem<BlockItem> {field} = ITEMS.register("{id}", () -> new BlockItem(ModBlocks.{block_field}.get(), new Item.Properties()));
+"#,
+            id = block.id
+        ));
+    }
+    for armor in armors {
+        let material_field = java_field_name(&armor.material_id, "ARMOR_MATERIAL");
+        for piece in &armor.pieces {
+            let field = java_field_name(&piece.id, "ARMOR");
+            let item_type = armor_item_type(&piece.part);
+            if piece.generated_model_class.is_some() || !piece.lore.is_empty() {
+                let class_name = if piece.generated_model_class.is_some() {
+                    custom_armor_item_class_name(&piece.id)
+                } else {
+                    lore_class_name(&piece.id)
+                };
+                body.push_str(&format!(
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability})));\n",
+                    id = piece.id, durability = piece.durability
+                ));
+            } else {
+                body.push_str(&format!(
+                    r#"    public static final DeferredItem<ArmorItem> {field} = ITEMS.register("{id}", () -> new ArmorItem(
+        ModArmorMaterials.{material_field},
+        ArmorItem.Type.{item_type},
+        new Item.Properties().stacksTo(1).durability({durability})
+    ));
+"#,
+                    id = piece.id,
+                    durability = piece.durability
+                ));
+            }
+        }
+    }
+    body.push_str(r#"
+    private ModItems() {}
+
+    public static void register(IEventBus modEventBus) {
+        ITEMS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+fn write_missing_entity_texture(resources_root: &Path, mod_id: &str) -> Result<Vec<String>> {
+    const PNG: &[u8] = &[
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,16,0,0,0,16,8,6,0,0,0,31,243,255,97,
+        0,0,0,39,73,68,65,84,120,218,99,248,207,240,255,63,50,22,16,16,64,193,132,228,25,134,129,
+        1,164,106,64,151,31,14,6,140,166,131,209,116,0,196,0,0,148,22,31,144,162,242,70,0,0,0,
+        0,73,69,78,68,174,66,96,130,
+    ];
+    let path = resources_root.join("assets").join(mod_id).join("textures/entity/missing.png");
+    if !path.is_file() {
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&path, PNG)?;
+    }
+    Ok(vec![relative_to(resources_root, &path)])
+}
+
+fn item_sprite_texture_references(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+) -> Vec<String> {
+    if !textures.exists { return Vec::new(); }
+    let enriched = source_with_compiled_texture_references(source_path, source_text);
+    let mut references = texture_references_from_source(&enriched, false);
+    references.extend(compiled_texture_string_constants(source_path));
+    let mut resolved = Vec::<String>::new();
+    for reference in references {
+        let (namespace, raw) = reference.split_once(':').unwrap_or((mod_id, reference.as_str()));
+        if namespace.eq_ignore_ascii_case("minecraft") { continue; }
+        let mut path = raw.trim().replace('\\', "/").to_ascii_lowercase();
+        if let Some(index) = path.rfind("textures/") {
+            path = path[index + "textures/".len()..].to_owned();
+        }
+        if path.ends_with(".png") { path.truncate(path.len() - 4); }
+        let mut candidates = vec![path.clone()];
+        if let Some(rest) = path.strip_prefix("items/") { candidates.push(format!("item/{rest}")); }
+        if let Some(rest) = path.strip_prefix("item/") { candidates.push(format!("items/{rest}")); }
+        if !path.contains('/') {
+            candidates.push(format!("items/{path}"));
+            candidates.push(format!("item/{path}"));
+        }
+        for candidate in candidates {
+            let key = format!("{candidate}.png").to_ascii_lowercase();
+            let Some(actual) = textures.by_lower.get(&key) else { continue; };
+            let lower = actual.to_ascii_lowercase();
+            if !(lower.starts_with("items/") || lower.starts_with("item/")) { continue; }
+            let relative = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
+            let value = format!("{mod_id}:{}", relative.replace('\\', "/"));
+            if !resolved.iter().any(|existing| existing.eq_ignore_ascii_case(&value)) {
+                resolved.push(value);
+            }
+            break;
+        }
+    }
+    resolved
+}
+
+fn write_one_mode_item_model(
+    resources_root: &Path,
+    namespace_root: &Path,
+    textures: &TextureIndex,
+    mod_id: &str,
+    id: &str,
+    source_path: &str,
+    source_text: &str,
+    parent: &str,
+    mode_count: usize,
+    written: &mut Vec<String>,
+) -> Result<()> {
+    let model_path = namespace_root.join(format!("models/item/{id}.json"));
+    if !model_path.is_file() { return Ok(()); }
+    let mut model = serde_json::from_slice::<Value>(&fs::read(&model_path)?)?;
+    let mut overrides = model.get("overrides").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    // Legacy mods often registered their own item-property names (for example
+    // lostinfinity:mode or lostinfinity:cloaking). Those properties do not
+    // exist in 1.21.1. Preserve the original override model instead of replacing
+    // it with a flat texture-only model, and drive the same override through
+    // the modern custom_model_data component written by the recovered ability.
+    let mut legacy_predicate_counts = BTreeMap::<String, i64>::new();
+    for entry in &mut overrides {
+        let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let legacy_keys = predicate.keys()
+            .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
+            .cloned().collect::<Vec<_>>();
+        let Some(legacy_property) = legacy_keys.first().cloned() else { continue; };
+        for key in legacy_keys {
+            predicate.remove(&key);
+        }
+        if !predicate.contains_key("custom_model_data") {
+            let value = legacy_predicate_counts.entry(legacy_property).or_default();
+            *value += 1;
+            predicate.insert("custom_model_data".to_owned(), json!(*value));
+        }
+    }
+
+    // Keep this fallback for source-backed mode switches that only change a
+    // texture and do not ship their own legacy model overrides.
+    if legacy_predicate_counts.is_empty() && mode_count >= 2 {
+        let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
+        let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
+            .and_then(Value::as_str).map(str::to_owned);
+        let mut alternate = Vec::<String>::new();
+        for reference in references {
+            if base_texture.as_deref().is_some_and(|base| base.eq_ignore_ascii_case(&reference)) { continue; }
+            if !alternate.iter().any(|existing| existing.eq_ignore_ascii_case(&reference)) {
+                alternate.push(reference);
+            }
+        }
+        for (index, texture) in alternate.into_iter().take(mode_count.saturating_sub(1)).enumerate() {
+            let custom_model_data = (index + 1) as i64;
+            let variant_id = format!("{id}_mode_{custom_model_data}");
+            let variant_path = namespace_root.join(format!("models/item/{variant_id}.json"));
+            write_json_file(&variant_path, &json!({
+                "parent": parent,
+                "textures": { "layer0": texture }
+            }))?;
+            written.push(relative_to(resources_root, &variant_path));
+            let exists = overrides.iter().any(|entry| {
+                entry.get("predicate").and_then(|value| value.get("custom_model_data"))
+                    .and_then(Value::as_i64) == Some(custom_model_data)
+            });
+            if !exists {
+                overrides.push(json!({
+                    "predicate": { "custom_model_data": custom_model_data },
+                    "model": format!("{mod_id}:item/{variant_id}")
+                }));
+            }
+        }
+    }
+
+    if !overrides.is_empty() {
+        model["overrides"] = Value::Array(overrides);
+        write_json_file(&model_path, &model)?;
+        written.push(relative_to(resources_root, &model_path));
+    }
+    Ok(())
+}
+
+fn write_mode_item_model_variants(
+    resources_root: &Path,
+    mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    mode_variants: &BTreeMap<String, usize>,
+) -> Result<Vec<String>> {
+    let namespace_root = resources_root.join("assets").join(mod_id);
+    let textures = TextureIndex::build(&namespace_root.join("textures"));
+    let mut written = Vec::new();
+    for item in items {
+        let count = mode_variants.get(&normalized_id(&item.id)).copied().unwrap_or(1);
+        write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
+            &item.id, &item.source_path, &item.source_text, "minecraft:item/generated",
+            count, &mut written)?;
+    }
+    for tool in tools {
+        let count = mode_variants.get(&normalized_id(&tool.id)).copied().unwrap_or(1);
+        let parent = match tool.kind.as_str() {
+            "Bow" => "minecraft:item/bow",
+            "Fishing Rod" => "minecraft:item/handheld_rod",
+            "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe" | "Shears" => "minecraft:item/handheld",
+            _ => "minecraft:item/generated",
+        };
+        write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
+            &tool.id, &tool.source_path, &tool.source_text, parent, count, &mut written)?;
+    }
+    written.sort();
+    written.dedup();
+    Ok(written)
+}
+
+/// Armor pieces have no registry display-name entry from bytecode alone; take the
+/// `addNameForObject(Field, "en_US", "Name")` text from the sources instead of the
+/// texture-derived fallback.
+fn apply_source_armor_names(
+    roots: &[PathBuf], source_mod_id: &str, resources_root: &Path, mod_id: &str, armors: &[ArmorSetRecord],
+) {
+    let lang = resources_root.join("assets").join(mod_id).join("lang/en_us.json");
+    let Ok(bytes) = fs::read(&lang) else { return; };
+    let Some(mut map) = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.as_object().cloned()) else { return; };
+    let field_map = crate::recipe_bridge::source_field_registered_names(roots, source_mod_id);
+    let catalog = crate::localization::LocalizationCatalog::load(roots, &field_map);
+    let mut changed = false;
+    for armor in armors {
+        for piece in &armor.pieces {
+            let Some(name) = catalog.exact_name(&piece.id) else { continue; };
+            let key = format!("item.{mod_id}.{}", piece.id);
+            if map.get(&key).and_then(Value::as_str) != Some(name.as_str()) {
+                map.insert(key, json!(name));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) { let _ = fs::write(&lang, text); }
+    }
+}
+
+fn write_native_resources(
+    resources_root: &Path,
+    mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    blocks: &[BlockRecord],
+    armors: &[ArmorSetRecord],
+    fluids: &[NativeFluidSource],
+) -> Result<Vec<String>> {
+    let namespace_root = resources_root.join("assets").join(mod_id);
+    let textures_root = namespace_root.join("textures");
+    let texture_index = TextureIndex::build(&textures_root);
+    let mut written = Vec::new();
+
+    let lang = namespace_root.join("lang/en_us.json");
+    if let Some(parent) = lang.parent() { fs::create_dir_all(parent)?; }
+    let mut localization = if lang.is_file() {
+        serde_json::from_slice::<Value>(&fs::read(&lang)?).ok()
+            .and_then(|value| value.as_object().cloned()).unwrap_or_default()
+    } else { Map::new() };
+
+    for item in items {
+        let key = format!("item.{mod_id}.{}", item.id);
+        localize_generated_entry(&mut localization, key, mod_id, "item", &item.id, &item.source_text);
+        let model_path = namespace_root.join(format!("models/item/{}.json", item.id));
+        if !model_path.exists() {
+            let texture = find_explicit_icon_hint(&texture_index, mod_id, &item.source_text)
+                .or_else(|| find_item_sprite_reference_for_source_indexed(
+                    &texture_index, mod_id, &item.source_path, &item.source_text, false
+                )).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &item.id, &item.class_name))
+                .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
+            write_json_file(&model_path, &json!({
+                "parent": "minecraft:item/generated",
+                "textures": {"layer0": texture}
+            }))?;
+            written.push(relative_to(resources_root, &model_path));
+        }
+    }
+
+    for tool in tools {
+        let key = format!("item.{mod_id}.{}", tool.id);
+        localize_generated_entry(&mut localization, key, mod_id, "item", &tool.id, &tool.source_text);
+        let model_path = namespace_root.join(format!("models/item/{}.json", tool.id));
+        if !model_path.exists() {
+            let texture = find_explicit_icon_hint(&texture_index, mod_id, &tool.source_text).or_else(|| find_item_sprite_reference_for_source_indexed(
+                &texture_index, mod_id, &tool.source_path, &tool.source_text, false
+            )).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &tool.id, &tool.class_name))
+                .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
+            let parent = match tool.kind.as_str() {
+                "Bow" => "minecraft:item/bow",
+                "Fishing Rod" => "minecraft:item/handheld_rod",
+                "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe" | "Shears" => "minecraft:item/handheld",
+                _ => "minecraft:item/generated",
+            };
+            write_json_file(&model_path, &json!({
+                "parent": parent,
+                "textures": {"layer0": texture}
+            }))?;
+            written.push(relative_to(resources_root, &model_path));
+        }
+    }
+
+    for block in blocks {
+        let key = format!("block.{mod_id}.{}", block.id);
+        localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
+
+        let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
+        let block_state = namespace_root.join(format!("blockstates/{}.json", block.id));
+        // Use the real copied blockstate/model resources for registered blocks.
+        // A block's source_path points at Java or bytecode, not at its JSON model.
+        // When a blockstate exists but cannot be resolved, preserve an obvious
+        // missing-texture marker instead of guessing from unrelated class literals.
+        let texture = if block_state.is_file() {
+            find_block_texture_from_blockstate(&texture_index, mod_id, &namespace_root, &block.id)
+                .unwrap_or_else(|| "minecraft:missingno".to_owned())
+        } else {
+            find_icon_hint_preferring(&texture_index, mod_id, &block.source_text, "block/").or_else(|| find_item_sprite_reference_for_source_indexed(
+                &texture_index, mod_id, &block.source_path, &block.source_text, true
+            )).or_else(|| find_texture_reference_indexed(
+                &texture_index, mod_id, &block.id, &block.class_name
+            )).unwrap_or_else(|| "minecraft:missingno".to_owned())
+        };
+
+        match block.shape.as_str() {
+            "slab" => {
+                if !block_state.exists() {
+                    let mut variants = Map::new();
+                    variants.insert("type=bottom".to_owned(), json!({"model":format!("{mod_id}:block/{}", block.id)}));
+                    variants.insert("type=top".to_owned(), json!({"model":format!("{mod_id}:block/{}_top", block.id)}));
+                    variants.insert("type=double".to_owned(), json!({"model":format!("{mod_id}:block/{}_double", block.id)}));
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                let models = [
+                    (block_model.clone(), json!({"parent":"minecraft:block/slab","textures":{"bottom":texture,"top":texture,"side":texture}})),
+                    (namespace_root.join(format!("models/block/{}_top.json", block.id)), json!({"parent":"minecraft:block/slab_top","textures":{"bottom":texture,"top":texture,"side":texture}})),
+                    (namespace_root.join(format!("models/block/{}_double.json", block.id)), json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}})),
+                ];
+                for (path, model) in models {
+                    if !path.exists() {
+                        write_json_file(&path, &model)?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "stairs" => {
+                let mut variants = Map::new();
+                for facing in ["east", "west", "south", "north"] {
+                    let y = match facing { "east" => 0, "south" => 90, "west" => 180, _ => 270 };
+                    for half in ["bottom", "top"] {
+                        let x = if half == "top" { 180 } else { 0 };
+                        for shape in ["straight", "inner_left", "inner_right", "outer_left", "outer_right"] {
+                            let suffix = match shape {
+                                "inner_left" | "inner_right" => "_inner",
+                                "outer_left" | "outer_right" => "_outer",
+                                _ => "",
+                            };
+                            let model = format!("{mod_id}:block/{}{suffix}", block.id);
+                            let key = format!("facing={facing},half={half},shape={shape}");
+                            variants.insert(key, json!({"model":model,"x":x,"y":y,"uvlock":true}));
+                        }
+                    }
+                }
+                if !block_state.exists() {
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                let base_textures = json!({"bottom":texture,"top":texture,"side":texture});
+                let models = [
+                    (block_model.clone(), json!({"parent":"minecraft:block/stairs","textures":base_textures})),
+                    (namespace_root.join(format!("models/block/{}_inner.json", block.id)), json!({"parent":"minecraft:block/inner_stairs","textures":{"bottom":texture,"top":texture,"side":texture}})),
+                    (namespace_root.join(format!("models/block/{}_outer.json", block.id)), json!({"parent":"minecraft:block/outer_stairs","textures":{"bottom":texture,"top":texture,"side":texture}})),
+                ];
+                for (path, model) in models {
+                    if !path.exists() {
+                        write_json_file(&path, &model)?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "pillar" => {
+                if !block_state.exists() {
+                    let model = format!("{mod_id}:block/{}", block.id);
+                    write_json_file(&block_state, &json!({"variants":{
+                        "axis=x":{"model":model,"x":90,"y":90},
+                        "axis=y":{"model":model},
+                        "axis=z":{"model":model,"x":90}
+                    }}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    write_json_file(&block_model, &json!({
+                        "parent":"minecraft:block/cube_column",
+                        "textures":{"side":texture,"end":texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+            "fence" => {
+                if !block_state.exists() {
+                    let post = format!("{mod_id}:block/{}_post", block.id);
+                    let side = format!("{mod_id}:block/{}_side", block.id);
+                    let mut multipart = vec![json!({"apply":{"model":post}})];
+                    for (direction, rotation) in [("north",0),("east",90),("south",180),("west",270)] {
+                        let mut when = Map::new();
+                        when.insert(direction.to_owned(), json!("true"));
+                        multipart.push(json!({
+                            "when":Value::Object(when),
+                            "apply":{"model":side,"y":rotation,"uvlock":true}
+                        }));
+                    }
+                    write_json_file(&block_state, &json!({"multipart":multipart}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                for (suffix,parent) in [("_post","minecraft:block/fence_post"),("_side","minecraft:block/fence_side")] {
+                    let path = namespace_root.join(format!("models/block/{}{suffix}.json", block.id));
+                    if !path.exists() {
+                        write_json_file(&path, &json!({"parent":parent,"textures":{"texture":texture}}))?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "wall" => {
+                if !block_state.exists() {
+                    let post = format!("{mod_id}:block/{}_post", block.id);
+                    let side = format!("{mod_id}:block/{}_side", block.id);
+                    let side_tall = format!("{mod_id}:block/{}_side_tall", block.id);
+                    let mut multipart = vec![json!({"when":{"up":"true"},"apply":{"model":post}})];
+                    for direction in ["north","east","south","west"] {
+                        let mut low_when = Map::new();
+                        low_when.insert(direction.to_owned(), json!("low"));
+                        multipart.push(json!({"when":Value::Object(low_when),"apply":{"model":side}}));
+                        let mut tall_when = Map::new();
+                        tall_when.insert(direction.to_owned(), json!("tall"));
+                        multipart.push(json!({"when":Value::Object(tall_when),"apply":{"model":side_tall}}));
+                    }
+                    write_json_file(&block_state, &json!({"multipart":multipart}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                for (suffix,parent) in [
+                    ("_post","minecraft:block/wall_post"),
+                    ("_side","minecraft:block/wall_side"),
+                    ("_side_tall","minecraft:block/wall_side_tall")
+                ] {
+                    let path = namespace_root.join(format!("models/block/{}{suffix}.json", block.id));
+                    if !path.exists() {
+                        write_json_file(&path, &json!({"parent":parent,"textures":{"wall":texture}}))?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+            }
+            "crop" => {
+                if !block_state.exists() {
+                    let mut variants = Map::new();
+                    for age in 0..=7 {
+                        variants.insert(
+                            format!("age={age}"),
+                            json!({"model":format!("{mod_id}:block/{}", block.id)}),
+                        );
+                    }
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    write_json_file(&block_model, &json!({
+                        "parent":"minecraft:block/crop",
+                        "textures":{"crop":texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+            "directional" | "horizontal_directional" => {
+                if !block_state.exists() {
+                    let model = format!("{mod_id}:block/{}", block.id);
+                    let mut variants = Map::new();
+                    let entries: &[(&str,i64,i64)] = if block.shape == "directional" {
+                        &[("down",90,0),("up",270,0),("north",0,0),("south",0,180),("west",0,270),("east",0,90)]
+                    } else {
+                        &[("north",0,0),("south",0,180),("west",0,270),("east",0,90)]
+                    };
+                    for (facing,x,y) in entries {
+                        variants.insert(
+                            format!("facing={facing}"),
+                            json!({"model":model,"x":x,"y":y,"uvlock":true}),
+                        );
+                    }
+                    write_json_file(&block_state, &json!({"variants":variants}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    let mut model = json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}});
+                    if let Some(kind) = block.properties.get("legacy_render_type") { model["render_type"] = kind.clone(); }
+                    write_json_file(&block_model, &model)?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+            _ => {
+                if !block_state.exists() {
+                    write_json_file(&block_state, &json!({"variants":{"":{"model":format!("{mod_id}:block/{}", block.id)}}}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                if !block_model.exists() {
+                    let mut model = if block.plant_like || block.shape == "cross" {
+                        json!({"parent":"minecraft:block/cross","textures":{"cross":texture},"render_type":"minecraft:cutout"})
+                    } else {
+                        json!({"parent":"minecraft:block/cube_all","textures":{"all":texture}})
+                    };
+                    if let Some(kind) = block.properties.get("legacy_render_type") { model["render_type"] = kind.clone(); }
+                    write_json_file(&block_model, &model)?;
+                    written.push(relative_to(resources_root, &block_model));
+                }
+            }
+        }
+
+        let item_model = namespace_root.join(format!("models/item/{}.json", block.id));
+        if !item_model.exists() {
+            write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?;
+            written.push(relative_to(resources_root, &item_model));
+        }
+    }
+
+    write_native_block_data(resources_root, mod_id, blocks, &mut written)?;
+
+    for armor in armors {
+        for piece in &armor.pieces {
+            let key = format!("item.{mod_id}.{}", piece.id);
+            let source_text = items.iter().find(|item| item.class_name == piece.class_name)
+                .map(|item| item.source_text.as_str()).unwrap_or("");
+            let key_for_name = key.clone();
+            localize_generated_entry(&mut localization, key, mod_id, "item", &piece.id, source_text);
+            if localization.get(&key_for_name).and_then(Value::as_str)
+                .is_some_and(|name| name.to_ascii_lowercase().starts_with(&mod_id.to_ascii_lowercase()))
+            {
+                localization.insert(key_for_name, json!(armor_piece_display_name(&piece.class_name)));
+            }
+            let model_path = namespace_root.join(format!("models/item/{}.json", piece.id));
+            if !model_path.exists() {
+                let piece_icon_aliases = |class: &str| -> Vec<String> {
+                    let (base, part) = [("Body", "Chest"), ("Chestplate", "Chest"), ("Legs", "Leggings"),
+                        ("Leggings", "Leggings"), ("Helmet", "Helmet"), ("Boots", "Boots")].iter()
+                        .find_map(|(from, to)| class.strip_suffix(from).map(|base| (base.to_owned(), (*to).to_owned())))
+                        .unwrap_or((class.to_owned(), String::new()));
+                    let mut bases = vec![base.clone()];
+                    if let Some(rest) = base.strip_prefix("Crystal") { bases.push(rest.to_owned()); }
+                    if let Some(rest) = base.strip_suffix("Feather") { bases.push(rest.to_owned()); }
+                    bases.into_iter().map(|b| format!("{b}{part}")).collect()
+                };
+                let texture = find_item_sprite_reference_for_source_indexed(
+                    &texture_index, mod_id, &piece.source_path, "", false
+                ).or_else(|| find_texture_reference_indexed(&texture_index, mod_id, &piece.id, &piece.class_name))
+                    .or_else(|| piece_icon_aliases(&piece.class_name).into_iter().find_map(|alias| {
+                        find_texture_reference_indexed(&texture_index, mod_id, &alias.to_ascii_lowercase(), &alias)
+                    }))
+                    .unwrap_or_else(|| "minecraft:item/barrier".to_owned());
+                write_json_file(&model_path, &json!({
+                    "parent": "minecraft:item/generated",
+                    "textures": {"layer0": texture}
+                }))?;
+                written.push(relative_to(resources_root, &model_path));
+            }
+        }
+        for layer in [1, 2] {
+            let path = namespace_root.join(format!("textures/models/armor/{}_layer_{layer}.png", armor.texture_asset));
+            if path.is_file() {
+                written.push(relative_to(resources_root, &path));
+            }
+        }
+    }
+
+    for fluid in fluids {
+        let display = display_name_from_id(&fluid.registry_name);
+        localization.insert(
+            format!("fluid.{mod_id}.{}", fluid.registry_name),
+            json!(display),
+        );
+        localization.insert(
+            format!("item.{mod_id}.{}", fluid.bucket_registry_name),
+            json!(format!("{display} Bucket")),
+        );
+        let model_path = namespace_root.join(format!("models/item/{}.json", fluid.bucket_registry_name));
+        write_json_file(&model_path, &json!({
+            "loader": "neoforge:fluid_container",
+            "parent": "neoforge:item/bucket",
+            "fluid": format!("{mod_id}:{}", fluid.registry_name)
+        }))?;
+        written.push(relative_to(resources_root, &model_path));
+    }
+
+    let wolf_food_items: BTreeSet<String> = items.iter()
+        .filter(|item| item.food.as_ref().is_some_and(|food| food.wolf_favorite_meat))
+        .map(|item| format!("{mod_id}:{}", item.id))
+        .collect();
+    if !wolf_food_items.is_empty() {
+        let wolf_food_tag = resources_root.join("data/minecraft/tags/item/wolf_food.json");
+        merge_tag_values(&wolf_food_tag, &wolf_food_items)?;
+        written.push(relative_to(resources_root, &wolf_food_tag));
+    }
+
+    write_json_file(&lang, &Value::Object(localization))?;
+    written.push(relative_to(resources_root, &lang));
+    written.sort();
+    written.dedup();
+    Ok(written)
+}
+fn merge_tag_values(path: &Path, new_values: &BTreeSet<String>) -> Result<()> {
+    if new_values.is_empty() { return Ok(()); }
+    let mut root = if path.is_file() {
+        serde_json::from_slice::<Value>(&fs::read(path)?)
+            .ok().and_then(|value| value.as_object().cloned()).unwrap_or_default()
+    } else {
+        Map::new()
+    };
+    let values = root.entry("values".to_owned()).or_insert_with(|| json!([]));
+    if !values.is_array() { *values = json!([]); }
+    let entries = values.as_array_mut().expect("tag values initialized as array");
+    let mut seen: BTreeSet<String> = entries.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    for value in new_values {
+        if seen.insert(value.clone()) {
+            entries.push(json!(value));
+        }
+    }
+    root.entry("replace".to_owned()).or_insert(json!(false));
+    write_json_file(path, &Value::Object(root))
+}
+
+fn block_loot_table(block: &BlockRecord, mod_id: &str) -> Value {
+    if block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false) {
+        return json!({"type":"minecraft:block","pools":[]});
+    }
+    let drop = block.properties.get("custom_drop_resource")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| block.properties.get("custom_drop")
+            .and_then(Value::as_str)
+            .map(|value| {
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+                if let Some(field) = value.strip_prefix("Items.") {
+                    format!("minecraft:{}", normalized_id(field))
+                } else if value.contains(':') {
+                    value.to_owned()
+                } else {
+                    format!("{mod_id}:{value}")
+                }
+            }))
+        .unwrap_or_else(|| format!("{mod_id}:{}", block.id));
+    let amount_value = block.properties.get("drop_amount")
+        .and_then(Value::as_f64).unwrap_or(1.0);
+    if amount_value <= 0.0 {
+        return json!({"type":"minecraft:block","pools":[]});
+    }
+    // Loot table set_count expects an integer item count. Keep the serialized
+    // JSON integer-typed instead of turning source count 2 into the decimal 2.0.
+    let amount = amount_value.clamp(1.0, 64.0).round() as i64;
+    let mut entry = json!({"type":"minecraft:item","name":drop});
+    if amount > 1 {
+        entry["functions"] = json!([{
+            "function":"minecraft:set_count",
+            "count":amount
+        }]);
+    }
+    json!({
+        "type":"minecraft:block",
+        "pools":[{
+            "rolls":1.0,
+            "entries":[entry],
+            "conditions":[{"condition":"minecraft:survives_explosion"}]
+        }]
+    })
+}
+
+fn write_native_block_data(
+    resources_root: &Path,
+    mod_id: &str,
+    blocks: &[BlockRecord],
+    written: &mut Vec<String>,
+) -> Result<()> {
+    let mut mineable = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut needs_stone = BTreeSet::new();
+    let mut needs_iron = BTreeSet::new();
+    let mut needs_diamond = BTreeSet::new();
+
+    for block in blocks {
+        let id = format!("{mod_id}:{}", block.id);
+        let requires_tool = block.properties.get("requires_correct_tool")
+            .and_then(Value::as_bool).unwrap_or(false);
+        let destroy_tool = block.properties.get("destroy_tool")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .or_else(|| requires_tool.then(|| "pickaxe".to_owned()));
+
+        if let Some(tool) = destroy_tool {
+            if ["pickaxe", "axe", "shovel", "hoe"].contains(&tool.as_str()) {
+                mineable.entry(tool).or_default().insert(id.clone());
+            }
+        }
+
+        let harvest = block.properties.get("harvest_level").and_then(Value::as_u64).unwrap_or(0);
+        if harvest == 1 {
+            needs_stone.insert(id.clone());
+        } else if harvest == 2 {
+            needs_iron.insert(id.clone());
+        } else if harvest >= 3 {
+            needs_diamond.insert(id.clone());
+        }
+
+        let loot_path = resources_root.join("data").join(mod_id)
+            .join("loot_table/blocks").join(format!("{}.json", block.id));
+        if !loot_path.exists() {
+            write_json_file(&loot_path, &block_loot_table(block, mod_id))?;
+            written.push(relative_to(resources_root, &loot_path));
+        }
+    }
+
+    for (tool, values) in mineable {
+        let path = resources_root.join("data/minecraft/tags/block/mineable")
+            .join(format!("{tool}.json"));
+        merge_tag_values(&path, &values)?;
+        written.push(relative_to(resources_root, &path));
+    }
+    if !needs_stone.is_empty() {
+        let path = resources_root.join("data/minecraft/tags/block/needs_stone_tool.json");
+        merge_tag_values(&path, &needs_stone)?;
+        written.push(relative_to(resources_root, &path));
+    }
+    if !needs_iron.is_empty() {
+        let path = resources_root.join("data/minecraft/tags/block/needs_iron_tool.json");
+        merge_tag_values(&path, &needs_iron)?;
+        written.push(relative_to(resources_root, &path));
+    }
+    if !needs_diamond.is_empty() {
+        let path = resources_root.join("data/minecraft/tags/block/needs_diamond_tool.json");
+        merge_tag_values(&path, &needs_diamond)?;
+        written.push(relative_to(resources_root, &path));
+    }
+    written.sort();
+    written.dedup();
+    Ok(())
+}
+
+fn texture_references_from_source(source_text: &str, is_block: bool) -> Vec<String> {
+    let mut references = Vec::new();
+    let mut push_reference = |value: String| {
+        let value = value.trim().replace('\\', "/");
+        if !value.is_empty() && !references.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&value)) {
+            references.push(value);
+        }
+    };
+
+    // Prefer calls that explicitly set the registered item's/block's icon.
+    // Include MCP and SRG names used by Forge 1.12.2 source and compiled code.
+    static CALL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let call_pattern = CALL.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)\b(setTextureName|func_111206_d|setBlockTextureName|func_149658_d|registerIcon|func_94245_a|registerBlockIcons|registerIcons|func_94581_a)\s*\([^)]*?["']([^"']+)["']"#
+    ).expect("static legacy texture API regex"));
+    for capture in call_pattern.captures_iter(source_text) {
+        let method = capture.get(1).map(|value| value.as_str().to_ascii_lowercase()).unwrap_or_default();
+        let Some(raw) = capture.get(2).map(|value| value.as_str()) else { continue };
+        let mut value = raw.trim().replace('\\', "/");
+        if !value.contains('/') && !value.contains(':') {
+            if method.contains("block") || method == "func_149658_d" || is_block {
+                value = format!("blocks/{value}");
+            } else {
+                value = format!("items/{value}");
+            }
+        }
+        push_reference(value);
+    }
+
+    // Texture and sprite identifiers are often stored in constants/fields
+    // rather than passed directly to setTextureName/registerIcon. The preview
+    // resolves these too; the native port must use the same source evidence.
+    static FIELD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let field_pattern = FIELD.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)\b(?:texture(?:name|location|path|file)?|icon(?:name|path)?|sprite(?:name|location)?|particletexture|guiTexture)\s*(?:=|:)\s*["']([^"']+)["']"#
+    ).expect("static texture field regex"));
+    for capture in field_pattern.captures_iter(source_text) {
+        if let Some(value) = capture.get(1) {
+            push_reference(value.as_str().to_owned());
+        }
+    }
+
+    // Both one- and two-argument ResourceLocation constructors are common in
+    // 1.12.2 Forge. Do not match ModelResourceLocation: its variant identifies a
+    // baked model (for example "inventory" or blockstate properties), not a texture.
+    static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
+    ).expect("static ResourceLocation texture regex"));
+    for capture in resource_location_pattern.captures_iter(source_text) {
+        let first = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+        let value = if let Some(path) = capture.get(2) {
+            if first.contains(':') {
+                format!("{}:{}", first.split(':').next().unwrap_or(first), path.as_str())
+            } else {
+                format!("{first}:{}", path.as_str())
+            }
+        } else {
+            first.to_owned()
+        };
+        push_reference(value);
+    }
+
+    // Some mods use a namespace constant for the first argument, e.g.
+    // new ResourceLocation(MOD_ID, "items/ruby"). Recover the literal path.
+    static RESLOC_PATH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
+    ).expect("static ResourceLocation path regex"));
+    for capture in resource_location_path_pattern.captures_iter(source_text) {
+        if let Some(path) = capture.get(1) {
+            push_reference(path.as_str().to_owned());
+        }
+    }
+
+    // Literal resource paths are a weaker signal than API calls, but cover
+    // helper methods, constants and generated source that inlines a path.
+    static LITERAL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let literal_pattern = LITERAL.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)["']/?((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?|armor|gui|particle|particles|font)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
+    ).expect("static texture reference regex"));
+    for capture in literal_pattern.captures_iter(source_text) {
+        if let Some(value) = capture.get(1) {
+            push_reference(value.as_str().to_owned());
+        }
+    }
+
+    static PNG: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let png_pattern = PNG.get_or_init(|| crate::regex_cache::cached_regex(
+        r#"(?i)["']([^"\n]{1,240}\.png)["']"#
+    ).expect("static PNG texture reference regex"));
+    for capture in png_pattern.captures_iter(source_text) {
+        if let Some(value) = capture.get(1) {
+            push_reference(value.as_str().to_owned());
+        }
+    }
+
+    // Preserve the source order because earlier API-backed references are
+    // stronger than incidental PNG literals found elsewhere in the class.
+    drop(push_reference);
+    references
+}
+/// One-time scan of a textures directory so per-item/block lookups don't each
+/// re-walk the whole tree.
+struct TextureIndex {
+    /// lowercase relative path (with `.png`) -> actual relative path
+    by_lower: BTreeMap<String, String>,
+    /// compact(file stem) -> relative paths (with `.png`) sharing that stem
+    by_stem: BTreeMap<String, Vec<String>>,
+    exists: bool,
+}
+
+impl TextureIndex {
+    fn build(textures_root: &Path) -> Self {
+        let mut index = TextureIndex { by_lower: BTreeMap::new(), by_stem: BTreeMap::new(), exists: textures_root.is_dir() };
+        if !index.exists { return index; }
+        for entry in WalkDir::new(textures_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().and_then(|value| value.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+                continue;
+            }
+            let Ok(relative) = entry.path().strip_prefix(textures_root) else { continue };
+            let actual = relative.to_string_lossy().replace('\\', "/");
+            let stem = compact(entry.path().file_stem().and_then(|value| value.to_str()).unwrap_or(""));
+            index.by_stem.entry(stem).or_default().push(actual.clone());
+            index.by_lower.entry(actual.to_ascii_lowercase()).or_insert(actual);
+        }
+        index
+    }
+}
+
+fn read_compiled_source_bytes(source_path: &str) -> Option<Vec<u8>> {
+    if let Some((archive_path, entry_name)) = source_path.split_once("!/") {
+        let file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut entry = archive.by_name(entry_name).ok()?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).ok()?;
+        return Some(bytes);
+    }
+    fs::read(source_path).ok()
+}
+
+fn read_compiled_parent_class_bytes(
+    source_path: &str,
+    origin_internal_name: &str,
+    parent_internal_name: &str,
+) -> Option<Vec<u8>> {
+    if let Some((archive_path, source_entry)) = source_path.split_once("!/") {
+        let archive_file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(archive_file).ok()?;
+        let origin_suffix = format!("{origin_internal_name}.class");
+        let prefix = source_entry.strip_suffix(&origin_suffix).unwrap_or("");
+        let preferred = format!("{prefix}{parent_internal_name}.class");
+        let mut candidates = vec![preferred];
+        candidates.push(format!("{parent_internal_name}.class"));
+        for candidate in candidates {
+            if let Ok(mut entry) = archive.by_name(&candidate) {
+                let mut bytes = Vec::new();
+                if std::io::Read::read_to_end(&mut entry, &mut bytes).is_ok() {
+                    return Some(bytes);
+                }
+            }
+        }
+        return None;
+    }
+
+    for ancestor in Path::new(source_path).ancestors() {
+        let candidate = ancestor.join(format!("{parent_internal_name}.class"));
+        if candidate.is_file() {
+            if let Ok(bytes) = fs::read(candidate) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+fn append_compiled_texture_constants(enriched: &mut String, class: &crate::bytecode::ClassFile) {
+    for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
+        let Some(value) = class.string_constant(index as u16) else { continue; };
+        let lower = value.to_ascii_lowercase();
+        if lower.contains("textures/")
+            || lower.starts_with("items/")
+            || lower.starts_with("blocks/")
+            || lower.starts_with("item/")
+            || lower.starts_with("block/")
+        {
+            enriched.push('"');
+            enriched.push_str(value);
+            enriched.push('"');
+            enriched.push('\n');
+        }
+    }
+}
+
+fn source_with_compiled_texture_references(source_path: &str, source_text: &str) -> String {
+    let mut enriched = source_text.to_owned();
+    if !Path::new(source_path).extension().and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("class")) {
+        return enriched;
+    }
+    let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return enriched; };
+    let mut visited = BTreeSet::new();
+    let mut origin_internal_name = None::<String>;
+    for _ in 0..12 {
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
+        let internal_name = class.this_name().unwrap_or("").to_owned();
+        if internal_name.is_empty() || !visited.insert(internal_name.clone()) {
+            break;
+        }
+        let origin = origin_internal_name.get_or_insert_with(|| internal_name.clone()).clone();
+        append_compiled_texture_constants(&mut enriched, &class);
+        let Some(parent_internal_name) = class.super_name().map(str::to_owned) else { break; };
+        if parent_internal_name.is_empty() {
+            break;
+        }
+        let Some(parent_bytes) = read_compiled_parent_class_bytes(
+            source_path, &origin, &parent_internal_name
+        ) else {
+            break;
+        };
+        bytes = parent_bytes;
+    }
+    enriched
+}
+
+fn compiled_texture_string_constants(source_path: &str) -> Vec<String> {
+    let Some(mut bytes) = read_compiled_source_bytes(source_path) else { return Vec::new(); };
+    let mut visited = BTreeSet::new();
+    let mut output = Vec::new();
+    let mut origin_internal_name = None::<String>;
+    for _ in 0..12 {
+        let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { break; };
+        let internal_name = class.this_name().unwrap_or("").to_owned();
+        if internal_name.is_empty() || !visited.insert(internal_name.clone()) { break; }
+        let origin = origin_internal_name.get_or_insert_with(|| internal_name.clone()).clone();
+        for index in 1..class.constant_pool.len().min(u16::MAX as usize + 1) {
+            if let Some(value) = class.string_constant(index as u16) {
+                let value = value.to_owned();
+                if !value.trim().is_empty() && !output.contains(&value) {
+                    output.push(value);
+                }
+            }
+        }
+        let Some(parent_internal_name) = class.super_name().map(str::to_owned) else { break; };
+        let Some(parent_bytes) = read_compiled_parent_class_bytes(
+            source_path, &origin, &parent_internal_name
+        ) else { break; };
+        bytes = parent_bytes;
+    }
+    output
+}
+
+/// Texture folders that are loaded by direct path (entity skins, armor layers,
+/// GUIs, particles) rather than as block/item sprites. A block or item icon must
+/// never be linked to one of these just because a name or string literal in its
+/// class collides with the file's name (a spawner block mentioning the mob it
+/// spawns, a gauntlet item named after a boss entity, ...).
+fn is_non_sprite_texture_folder(lower_path: &str) -> bool {
+    let first = lower_path.trim_start_matches('/').split('/').next().unwrap_or("");
+    matches!(first, "entity" | "entities" | "armor" | "models" | "gui" | "particle" | "particles" | "environment")
+}
+
+fn find_texture_reference_from_compiled_literals(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_compiled_literals_with_policy(
+        textures, mod_id, literals, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_from_compiled_literals(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_compiled_literals_with_policy(
+        textures, mod_id, literals, is_block, true
+    )
+}
+
+fn find_texture_reference_from_compiled_literals_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    literals: &[String],
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
+    if !textures.exists { return None; }
+    let mut matches = Vec::<(i32, String)>::new();
+    for literal in literals {
+        let value = literal.trim().replace('\\', "/");
+        if value.is_empty() || value.len() > 256 || value.chars().any(char::is_whitespace) {
+            continue;
+        }
+        let lower = value.to_ascii_lowercase();
+        if !(lower.contains('/') || lower.contains(':') || lower.ends_with(".png")
+            || value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')) {
+            continue;
+        }
+        let basename = value.rsplit('/').next().unwrap_or(&value);
+        let basename = basename.rsplit(':').next().unwrap_or(basename);
+        let stem = basename.strip_suffix(".png").or_else(|| basename.strip_suffix(".PNG")).unwrap_or(basename);
+        let key = compact(stem);
+        if key.len() < 3 { continue; }
+        let Some(paths) = textures.by_stem.get(&key) else { continue; };
+        for path in paths {
+            let lower_path = path.to_ascii_lowercase();
+            if sprite_only && is_non_sprite_texture_folder(&lower_path) {
+                continue;
+            }
+            let folder_score = if is_block {
+                if lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
+                    || lower_path.contains("/block/") || lower_path.starts_with("block/") { 120 }
+                else if lower_path.contains("/items/") || lower_path.starts_with("items/")
+                    || lower_path.contains("/item/") || lower_path.starts_with("item/") { -40 }
+                else if is_non_sprite_texture_folder(&lower_path) { -60 }
+                else { 35 }
+            } else if lower_path.contains("/items/") || lower_path.starts_with("items/")
+                || lower_path.contains("/item/") || lower_path.starts_with("item/") {
+                120
+            } else if lower_path.contains("/armor/") || lower_path.starts_with("armor/") {
+                // General resource resolution must retain the UV-mapped armor
+                // material path. Item model generation uses the sprite-only path.
+                90
+            } else if lower_path.contains("/entity/") || lower_path.contains("/entities/")
+                || lower_path.contains("/blocks/") || lower_path.contains("/block/") {
+                -60
+            } else {
+                30
+            };
+            let reference_filename = basename.to_ascii_lowercase();
+            let reference_hint = if lower.contains('/') && lower_path.ends_with(reference_filename.as_str()) { 20 } else { 0 };
+            matches.push((folder_score + reference_hint, path.clone()));
+        }
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase())));
+    let (_, path) = matches.into_iter().find(|(score, _)| *score > 0)?;
+    let relative = Path::new(&path).with_extension("");
+    Some(format!("{mod_id}:{}", relative.to_string_lossy().replace('\\', "/")))
+}
+
+fn find_block_texture_from_blockstate(
+    textures: &TextureIndex,
+    mod_id: &str,
+    namespace_root: &Path,
+    block_id: &str,
+) -> Option<String> {
+    if !textures.exists {
+        return None;
+    }
+    let state_path = namespace_root.join("blockstates").join(format!("{block_id}.json"));
+    let state: Value = serde_json::from_slice(&fs::read(&state_path).ok()?).ok()?;
+    let models_root = namespace_root.join("models");
+    let mut model_ids = BTreeSet::new();
+
+    fn collect_models(value: &Value, output: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(model) = map.get("model").and_then(Value::as_str) {
+                    output.insert(model.to_owned());
+                }
+                for child in map.values() {
+                    collect_models(child, output);
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    collect_models(child, output);
+                }
+            }
+            _ => {}
+        }
+    }
+    collect_models(&state, &mut model_ids);
+
+    fn model_candidates(models_root: &Path, model_id: &str) -> Vec<PathBuf> {
+        let model_path = model_id.split_once(':').map(|(_, path)| path).unwrap_or(model_id);
+        let path = Path::new(model_path);
+        let mut candidates = Vec::new();
+        candidates.push(models_root.join(path).with_extension("json"));
+        if path.components().next().and_then(|part| part.as_os_str().to_str()) != Some("block") {
+            candidates.push(models_root.join("block").join(path).with_extension("json"));
+        }
+        candidates.dedup();
+        candidates
+    }
+
+    fn texture_file(textures: &TextureIndex, value: &str, mod_id: &str) -> Option<String> {
+        let (namespace, raw_path) = value.split_once(':').unwrap_or((mod_id, value));
+        if !namespace.eq_ignore_ascii_case(mod_id) {
+            return None;
+        }
+        let mut path = raw_path.trim_start_matches('/').to_owned();
+        if let Some(rest) = path.strip_prefix("textures/") {
+            path = rest.to_owned();
+        }
+        if !path.to_ascii_lowercase().ends_with(".png") {
+            path.push_str(".png");
+        }
+        textures.by_lower.get(&path.to_ascii_lowercase()).cloned()
+    }
+
+    fn resolve_texture_alias<'a>(
+        key: &'a str,
+        map: &'a serde_json::Map<String, Value>,
+        visited: &mut BTreeSet<String>,
+    ) -> Option<&'a str> {
+        if !visited.insert(key.to_owned()) {
+            return None;
+        }
+        let value = map.get(key)?.as_str()?;
+        if let Some(alias) = value.strip_prefix('#') {
+            resolve_texture_alias(alias, map, visited)
+        } else {
+            Some(value)
+        }
+    }
+
+    fn collect_model_textures(
+        textures: &TextureIndex,
+        models_root: &Path,
+        mod_id: &str,
+        model_id: &str,
+        visited_models: &mut BTreeSet<String>,
+        output: &mut Vec<(i32, String)>,
+        depth: usize,
+    ) {
+        if depth > 12 || !visited_models.insert(model_id.to_owned()) {
+            return;
+        }
+        if model_id.split_once(':')
+            .is_some_and(|(namespace, _)| !namespace.eq_ignore_ascii_case(mod_id)) {
+            return;
+        }
+        for model_path in model_candidates(models_root, model_id) {
+            let Ok(bytes) = fs::read(&model_path) else { continue; };
+            let Ok(model) = serde_json::from_slice::<Value>(&bytes) else { continue; };
+            if let Some(texture_map) = model.get("textures").and_then(Value::as_object) {
+                for (name, score) in [
+                    ("all", 120), ("front", 115), ("side", 110), ("texture", 105),
+                    ("top", 100), ("particle", 70), ("bottom", 60),
+                ] {
+                    let Some(value) = resolve_texture_alias(name, texture_map, &mut BTreeSet::new()) else {
+                        continue;
+                    };
+                    if let Some(path) = texture_file(textures, value, mod_id) {
+                        output.push((score, path));
+                    }
+                }
+            }
+            if let Some(parent) = model.get("parent").and_then(Value::as_str) {
+                if !parent.starts_with("block/") {
+                    collect_model_textures(
+                        textures, models_root, mod_id, parent, visited_models, output, depth + 1
+                    );
+                }
+            }
+            return;
+        }
+    }
+
+    let mut matches = Vec::<(i32, String)>::new();
+    for model_id in model_ids {
+        collect_model_textures(
+            textures, &models_root, mod_id, &model_id, &mut BTreeSet::new(), &mut matches, 0
+        );
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let (_, path) = matches.into_iter().next()?;
+    let relative = path.strip_suffix(".png").unwrap_or(&path);
+    Some(format!("{mod_id}:{relative}"))
+}
+
+fn find_texture_reference_for_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_for_source_indexed_with_policy(
+        textures, mod_id, source_path, source_text, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_for_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_for_source_indexed_with_policy(
+        textures, mod_id, source_path, source_text, is_block, true
+    )
+}
+
+fn find_texture_reference_for_source_indexed_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_path: &str,
+    source_text: &str,
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
+    let enriched = source_with_compiled_texture_references(source_path, source_text);
+    if sprite_only {
+        find_item_sprite_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
+            .or_else(|| find_item_sprite_reference_from_compiled_literals(
+                textures, mod_id, &compiled_texture_string_constants(source_path), is_block
+            ))
+    } else {
+        find_texture_reference_from_source_indexed(textures, mod_id, &enriched, is_block)
+            .or_else(|| find_texture_reference_from_compiled_literals(
+                textures, mod_id, &compiled_texture_string_constants(source_path), is_block
+            ))
+    }
+}
+
+fn find_texture_reference_from_source(
+    textures_root: &Path,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_source_indexed(&TextureIndex::build(textures_root), mod_id, source_text, is_block)
+}
+
+fn find_texture_reference_from_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_source_indexed_with_policy(
+        textures, mod_id, source_text, is_block, false
+    )
+}
+
+fn find_item_sprite_reference_from_source_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+) -> Option<String> {
+    find_texture_reference_from_source_indexed_with_policy(
+        textures, mod_id, source_text, is_block, true
+    )
+}
+
+fn find_texture_reference_from_source_indexed_with_policy(
+    textures: &TextureIndex,
+    mod_id: &str,
+    source_text: &str,
+    is_block: bool,
+    sprite_only: bool,
+) -> Option<String> {
+    if !textures.exists { return None; }
+    let files = &textures.by_lower;
+
+    let mut candidates = Vec::<String>::new();
+    for reference in texture_references_from_source(source_text, is_block) {
+        let (namespace, raw_path) = reference.split_once(':').unwrap_or((mod_id, reference.as_str()));
+        // Source namespaces have already been remapped into this target
+        // texture directory; resolve the copied path independently of the
+        // original ResourceLocation namespace.
+        if namespace.eq_ignore_ascii_case("minecraft") { continue; }
+        let mut path = raw_path.trim_start_matches('/').to_ascii_lowercase();
+        if let Some(index) = path.rfind("textures/") {
+            path = path[index + "textures/".len()..].to_owned();
+        }
+        if path.ends_with(".png") { path.truncate(path.len() - 4); }
+        if candidates.iter().any(|candidate| candidate == &path) { continue; }
+        if sprite_only && is_non_sprite_texture_folder(&path) {
+            let basename = Path::new(&path).file_name().and_then(|value| value.to_str()).unwrap_or("");
+            if !basename.is_empty() {
+                if is_block {
+                    candidates.push(format!("blocks/{basename}"));
+                    candidates.push(format!("block/{basename}"));
+                } else {
+                    candidates.push(format!("items/{basename}"));
+                    candidates.push(format!("item/{basename}"));
+                }
+            }
+        } else {
+            candidates.push(path.clone());
+        }
+        if let Some(rest) = path.strip_prefix("items/") { candidates.push(format!("item/{rest}")); }
+        if let Some(rest) = path.strip_prefix("item/") { candidates.push(format!("items/{rest}")); }
+        if let Some(rest) = path.strip_prefix("blocks/") { candidates.push(format!("block/{rest}")); }
+        if let Some(rest) = path.strip_prefix("block/") { candidates.push(format!("blocks/{rest}")); }
+        if !path.contains('/') {
+            candidates.push(format!("{}s/{path}", if is_block { "block" } else { "item" }));
+            candidates.push(format!("{}/{path}", if is_block { "block" } else { "item" }));
+        }
+    }
+    for candidate in candidates {
+        if sprite_only && is_non_sprite_texture_folder(&candidate.to_ascii_lowercase()) {
+            continue;
+        }
+        let key = format!("{}.png", candidate.to_ascii_lowercase());
+        if let Some(actual) = files.get(&key) {
+            let without_extension = actual.strip_suffix(".png").or_else(|| actual.strip_suffix(".PNG")).unwrap_or(actual);
+            return Some(format!("{mod_id}:{}", without_extension.to_ascii_lowercase()));
+        }
+    }
+    None
+}
+
+fn find_texture_reference(textures_root: &Path, mod_id: &str, registry_id: &str, class_name: &str) -> Option<String> {
+    find_texture_reference_indexed(&TextureIndex::build(textures_root), mod_id, registry_id, class_name)
+}
+
+fn texture_lookup_stems(registry_id: &str, class_name: &str) -> BTreeSet<String> {
+    let mut wanted = BTreeSet::new();
+    let registry_name = registry_id
+        .split_once(':')
+        .map(|(_, name)| name)
+        .unwrap_or(registry_id);
+    let registry_stem = compact(registry_name);
+    if !registry_stem.is_empty() {
+        wanted.insert(registry_stem);
+    }
+
+    let normalized_class = class_name.replace('\\', "/");
+    let without_extension = normalized_class
+        .strip_suffix(".class")
+        .unwrap_or(&normalized_class);
+    let path_simple = without_extension
+        .rsplit('/')
+        .next()
+        .unwrap_or(without_extension);
+    let class_simple = path_simple.rsplit('.').next().unwrap_or(path_simple);
+    let class_simple = class_simple
+        .rsplit(|ch: char| ch as u32 == 36)
+        .next()
+        .unwrap_or(class_simple);
+    let compact_class = compact(class_simple);
+    if !compact_class.is_empty() {
+        wanted.insert(compact_class);
+    }
+
+    // Legacy Java classes commonly add Item/Block prefixes that are absent
+    // from both registry IDs and texture basenames.
+    let lower = class_simple.to_ascii_lowercase();
+    for prefix in ["itemblock", "blockentity", "tileentity", "item", "block"] {
+        if let Some(remainder) = lower.strip_prefix(prefix).filter(|value| !value.is_empty()) {
+            let stem = compact(remainder);
+            if !stem.is_empty() {
+                wanted.insert(stem);
+            }
+        }
+    }
+    wanted
+}
+
+/// Per-registration icon name captured from `setUnlocalizedName("x")` chains.
+fn find_explicit_icon_hint(textures: &TextureIndex, mod_id: &str, source_text: &str) -> Option<String> {
+    find_icon_hint_preferring(textures, mod_id, source_text, "item/")
+}
+
+fn find_icon_hint_preferring(textures: &TextureIndex, mod_id: &str, source_text: &str, folder: &str) -> Option<String> {
+    let start = source_text.rfind("// @icon:")? + "// @icon:".len();
+    let name = source_text[start..].lines().next()?.trim();
+    let name = name.strip_prefix("item.").or_else(|| name.strip_prefix("tile.")).unwrap_or(name);
+    if name.is_empty() { return None; }
+    let paths = textures.by_stem.get(&compact(name))?;
+    let path = paths.iter().filter(|p| !is_non_sprite_texture_folder(&p.to_ascii_lowercase()))
+        .min_by_key(|p| (!p.to_ascii_lowercase().starts_with(folder), p.len()))?;
+    let reference = path.strip_suffix(".png").unwrap_or(path);
+    Some(format!("{mod_id}:{reference}"))
+}
+
+/// "AmethystBody" -> "Amethyst Chestplate", "MothScaleLegs" -> "Moth Scale Leggings".
+fn armor_piece_display_name(class_name: &str) -> String {
+    let mut words = Vec::<String>::new();
+    let mut current = String::new();
+    for ch in class_name.chars() {
+        if ch.is_ascii_uppercase() && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() { words.push(current); }
+    for word in &mut words {
+        match word.as_str() {
+            "Body" | "Chest" => *word = "Chestplate".to_owned(),
+            "Legs" => *word = "Leggings".to_owned(),
+            _ => {}
+        }
+    }
+    words.join(" ")
+}
+
+fn find_texture_reference_indexed(
+    textures: &TextureIndex,
+    mod_id: &str,
+    registry_id: &str,
+    class_name: &str,
+) -> Option<String> {
+    if !textures.exists {
+        return None;
+    }
+
+    let wanted = texture_lookup_stems(registry_id, class_name);
+    let registry_name = registry_id
+        .split_once(':')
+        .map(|(_, name)| name)
+        .unwrap_or(registry_id);
+    let registry_stem = compact(registry_name);
+    let mut candidates = Vec::<(i32, &String)>::new();
+
+    // Exact registry/class matches always beat heuristic variants.
+    for stem in &wanted {
+        if let Some(paths) = textures.by_stem.get(stem) {
+            for path in paths {
+                let lower_path = path.to_ascii_lowercase();
+                // Do not fall back to direct-path resources when generating atlas sprites.
+                if is_non_sprite_texture_folder(&lower_path) {
+                    continue;
+                }
+                let candidate_stem = compact(
+                    Path::new(path.as_str())
+                        .file_stem()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or(""),
+                );
+                let exact_score = if candidate_stem == registry_stem { 1200 } else { 1100 };
+                candidates.push((exact_score, path));
+            }
+        }
+    }
+
+    // Legacy block assets often name a single face rather than the registry
+    // itself (for example, <block>_front.png). Recover only recognizable face
+    // and state suffixes to avoid linking unrelated similarly-prefixed files.
+    const TEXTURE_VARIANT_SUFFIXES: &[&str] = &[
+        "front", "back", "side", "top", "bottom", "topbottom",
+        "north", "south", "east", "west", "active", "inactive",
+        "on", "off", "lit", "unlit",
+    ];
+    for (texture_stem, paths) in &textures.by_stem {
+        let Some(base) = wanted.iter().filter(|base| base.len() >= 6)
+            .filter(|base| texture_stem.starts_with(base.as_str()))
+            .max_by_key(|base| base.len()) else { continue; };
+        let suffix = &texture_stem[base.len()..];
+        let Some(variant_rank) = TEXTURE_VARIANT_SUFFIXES.iter()
+            .position(|variant| suffix.starts_with(variant)) else { continue; };
+        for path in paths {
+            let lower_path = path.to_ascii_lowercase();
+            if is_non_sprite_texture_folder(&lower_path) {
+                continue;
+            }
+            let block_folder = lower_path.contains("/blocks/") || lower_path.starts_with("blocks/")
+                || lower_path.contains("/block/") || lower_path.starts_with("block/");
+            let item_folder = lower_path.contains("/items/") || lower_path.starts_with("items/")
+                || lower_path.contains("/item/") || lower_path.starts_with("item/");
+            let folder_score = if block_folder { 25 } else if item_folder { -10 }
+                else if is_non_sprite_texture_folder(&lower_path) { -300 } else { 0 };
+            let score = 600 - variant_rank as i32 + folder_score + base.len().min(20) as i32;
+            candidates.push((score, path));
+        }
+    }
+
+    candidates.sort_by(|(score_a, path_a), (score_b, path_b)| {
+        score_b.cmp(score_a).then_with(|| path_a.to_ascii_lowercase().cmp(&path_b.to_ascii_lowercase()))
+    });
+    let path = candidates.first()?.1;
+    let relative = Path::new(path.as_str()).with_extension("");
+    Some(format!(
+        "{mod_id}:{}",
+        relative.to_string_lossy().replace('\\', "/")
+    ))
+}
+
+fn write_json_file(path: &Path, value: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    fs::write(path, format!("{}\n", serde_json::to_string_pretty(value)?))
+        .with_context(|| format!("writing resource JSON {}", path.display()))
+}
+
+fn relative_to(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+fn detect_domains(
+    roots: &[PathBuf],
+    scan: &crate::scan::ProjectScan,
+    graph: &crate::mod_graph::ModGraph,
+    items: &[EquipmentSource],
+    blocks: &[BlockSource],
+    armor: &[ArmorSetSource],
+    projectiles: &[ProjectileSource],
+) -> Vec<String> {
+    let mut domains = BTreeSet::from(["project_setup".to_owned(), "registries".to_owned()]);
+    if !items.is_empty() { domains.insert("items".to_owned()); }
+    if !blocks.is_empty() { domains.insert("blocks".to_owned()); }
+    if !armor.is_empty() { domains.insert("items".to_owned()); domains.insert("enchantments".to_owned()); }
+    if !graph.entities.is_empty() || !projectiles.is_empty() { domains.insert("entities".to_owned()); }
+    if !graph.registrations.is_empty() || !scan.merged_model_roots.is_empty() {
+        domains.insert("models".to_owned());
+        domains.insert("rendering".to_owned());
+    }
+    if !scan.merged_resource_roots.is_empty() { domains.insert("resources".to_owned()); }
+    for root in roots {
+        if !root.is_dir() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let path = entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            if path.contains("/recipes/") { domains.insert("recipes".to_owned()); }
+            if path.contains("/loot_tables/") || path.contains("/loottables/") { domains.insert("loot_tables".to_owned()); }
+            if path.contains("/worldgen/") || path.contains("/biomes/") || path.contains("/dimensions/") {
+                domains.insert("worldgen".to_owned());
+            }
+            if path.contains("/network/") || path.contains("/packets/") || path.contains("/payloads/") {
+                domains.insert("networking".to_owned());
+            }
+            if path.contains("/blockentities/") || path.contains("/block_entities/") {
+                domains.insert("blockentities".to_owned());
+            }
+        }
+    }
+    domains.into_iter().collect()
+}
+
+fn normalized_id_field(id: &str) -> String {
+    java_field_name(id, "FIELD")
+}
+
+fn write_dummy_keep() {}
+
+fn display_name(_metadata: &ModMetadata) -> String { String::new() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovers_parent_only_delayed_projectile_split_profile() {
+        let source = r#"
+            public class EntitySplitBomb {
+                private boolean splitting = false;
+                public void setSplitting() { this.splitting = true; }
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (world.isRemote) {
+                        for (int i = 0; i < 2; ++i) { spawnFlameParticle(); }
+                    } else if (!this.isDead && this.splitting && this.ticksExisted >= 15
+                            && this.getThrower() != null) {
+                        for (int i = 0; i < 12; ++i) {
+                            EntitySplitBomb child = new EntitySplitBomb(world, posX, posY, posZ);
+                            child.setThrower(this.getThrower());
+                            child.func_70186_c(this.motionX, this.motionY, this.motionZ, 1.5F, 20.0F);
+                            world.spawnEntity(child);
+                        }
+                        this.playSound(SoundInit.GENERIC_POP, 1.5F, 1.0F);
+                        this.setDead();
+                    }
+                }
+            }
+        "#;
+        let profile = source_projectile_split_profile(source).expect("split profile");
+        assert_eq!(profile.delay_ticks, 15);
+        assert_eq!(profile.child_count, 12);
+        assert_eq!(profile.child_velocity, 1.5);
+        assert_eq!(profile.child_inaccuracy, 20.0);
+        assert_eq!(profile.sound_id.as_deref(), Some("generic_pop"));
+        assert_eq!(profile.sound_volume, 1.5);
+        assert_eq!(profile.sound_pitch, 1.0);
+    }
+
+    #[test]
+    fn split_launcher_is_opt_in_and_runtime_does_not_rearm_children() {
+        let source = r#"
+            public class ItemSplitLauncher {
+                public void func_77659_a() {
+                    EntitySplitBomb shot = new EntitySplitBomb(world, player);
+                    shot.setSplitting();
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        assert!(projectile_launch_profile("split_launcher", source).split_on_launch);
+        let ordinary = r#"
+            public class ItemOrdinaryLauncher {
+                public void func_77659_a() {
+                    EntitySplitBomb shot = new EntitySplitBomb(world, player);
+                    world.spawnEntity(shot);
+                }
+            }
+        "#;
+        assert!(!projectile_launch_profile("ordinary_launcher", ordinary).split_on_launch);
+
+        let projectile = ProjectileRecord {
+            id: "split_bomb".into(),
+            class_name: "EntitySplitBomb".into(),
+            source_path: "EntitySplitBomb.java".into(),
+            bound_item: Some("split_launcher".into()),
+            bound_items: vec!["split_launcher".into()],
+            primary_bound_items: vec!["split_launcher".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                split_behavior: Some(ProjectileSplitProfile {
+                    delay_ticks: 15,
+                    child_count: 12,
+                    child_velocity: 1.5,
+                    child_inaccuracy: 20.0,
+                    sound_id: Some("generic_pop".into()),
+                    sound_volume: 1.5,
+                    sound_pitch: 1.0,
+                }),
+            }),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("public void setSplitting()"));
+        assert!(java.contains("this.tickCount < 15"));
+        assert!(java.contains("this.isRemoved()"));
+        assert!(java.contains("childIndex < 12"));
+        assert!(java.contains("child.setOwner(this.getOwner())"));
+        assert!(java.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
+        assert!(java.contains("this.discard()"));
+        assert!(java.contains("GENERIC_POP"));
+        assert!(!java.contains("child.setSplitting()"));
+    }
+
+    #[test]
+    fn energy_burst_keeps_its_two_source_damage_branches_when_hit_code_is_unavailable() {
+        let source = crate::mcreator_projectile::ProjectileSource {
+            class_name: "EntityEnergyBurst".into(),
+            superclass: "EntityBaseThrowable".into(),
+            registry_name: "lostinfinity:energyburst".into(),
+            source_path: "EntityEnergyBurst.java".into(),
+            source_text: "class EntityEnergyBurst {}".into(),
+        };
+        let records = collect_native_projectiles(
+            &[source],
+            &[],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(records.len(), 1);
+        let impact = records[0].impact.as_ref().expect("Energy Burst impact profile");
+        assert_eq!(impact.rules.len(), 2);
+        assert_eq!(impact.rules[0].true_damage_multiplier, Some(0.33));
+        assert_eq!(impact.rules[0].target_max_fraction, Some(1.0 / 3.0));
+        assert_eq!(impact.rules[1].divisor, 3);
+        assert_eq!(impact.rules[1].target_min_fraction, Some(1.0 / 3.0 + 0.000001));
+    }
+
+    #[test]
+    fn generated_fluid_block_receives_a_flowing_fluid_instance() {
+        let fluid = NativeFluidSource {
+            registry_name: "acid".into(),
+            block_registry_name: "acid".into(),
+            bucket_registry_name: "acid_bucket".into(),
+            source_class: "AcidFluidBlock".into(),
+            source_path: "src/AcidFluidBlock.java".into(),
+            still_texture: "block/acid_still".into(),
+            flowing_texture: "block/acid_flow".into(),
+            overlay_texture: None,
+            warnings: Vec::new(),
+        };
+
+        let generated = generate_mod_fluids_java("com.example", "example", &[fluid]);
+        assert!(generated.contains(
+            "new LiquidBlock(\n            ModFluids.FLUID_ACID.get(),"
+        ));
+        assert!(!generated.contains(
+            "new LiquidBlock(\n            () -> ModFluids.FLUID_ACID.get(),"
+        ));
+        assert!(generated.contains(
+            "FLUIDS.register(\"acid\", ModFluids::createSource_FLUID_ACID)"
+        ));
+        assert!(generated.contains(
+            "FLUIDS.register(\"flowing_acid\", ModFluids::createFlowing_FLUID_ACID)"
+        ));
+        assert!(generated.contains(
+            "private static BaseFlowingFluid.Source createSource_FLUID_ACID()"
+        ));
+        assert!(generated.contains(
+            "private static BaseFlowingFluid.Flowing createFlowing_FLUID_ACID()"
+        ));
+    }
+
+    #[test]
+    fn generated_dimension_toggle_uses_the_player_starting_dimension() {
+        let routes = vec![
+            LegacyTeleportRoute {
+                destination_dimension: "demo:nonexistence".into(),
+                destination_position: Some([776, 41, 348]),
+                condition_dimension: Some("demo:nonexistence".into()),
+                condition_matches_dimension: Some(false),
+                preserve_source_position: false,
+                requires_not_sneaking: false,
+            },
+            LegacyTeleportRoute {
+                destination_dimension: "minecraft:overworld".into(),
+                destination_position: None,
+                condition_dimension: Some("demo:nonexistence".into()),
+                condition_matches_dimension: Some(true),
+                preserve_source_position: false,
+                requires_not_sneaking: false,
+            },
+        ];
+        let source = generate_legacy_action_item_java(
+            "com.example.demo",
+            "LegacyActionGalaxyBeacon",
+            "Item",
+            "Item.Properties properties",
+            "super(properties);",
+            &[],
+            &routes,
+        );
+
+        assert!(source.contains(
+            "String sourceDimension = serverPlayer.level().dimension().location().toString();"
+        ));
+        assert!(source.contains(
+            "if (sourceDimension.equals(\"demo:nonexistence\") == false)"
+        ));
+        assert!(source.contains(
+            "if (sourceDimension.equals(\"demo:nonexistence\") == true)"
+        ));
+        assert!(!source.contains(
+            "if (serverPlayer.level().dimension().location().toString().equals("
+        ));
+    }
+
+    #[test]
+    fn maps_recovered_legacy_ai_tasks_and_normalizes_sound_ids() {
+        let task = |target: bool, priority: i32, class: &str, args: &[&str]| AiTask {
+            target, priority, class_name: class.into(), args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        let (expr, _) = map_ai_task(&task(false, 1, "EntityAIWander", &["?", "1.5"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.5D)");
+        let (expr, note) = map_ai_task(&task(false, 2, "MyEntityAIWanderALot", &["?", "16"]));
+        assert!(expr.is_some() && note.contains("approximates"));
+        let (expr, _) = map_ai_task(&task(true, 1, "EntityAIHurtByTarget", &["?", "1"]));
+        assert!(expr.unwrap().contains("HurtByTargetGoal"));
+        let (expr, note) = map_ai_task(&task(false, 3, "WeirdThing", &[]));
+        assert!(expr.is_none() && note.contains("TODO"));
+        let (expr, _) = map_ai_task(&task(false, 4, "WaterAvoidingRandomStrollGoal", &["?", "0.8"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal(this, 0.8D)");
+        let (expr, _) = map_ai_task(&task(false, 5, "LeapAtTargetGoal", &["?", "0.6"]));
+        assert!(expr.unwrap().contains("LeapAtTargetGoal(this, 0.6F)"));
+        let (expr, _) = map_ai_task(&task(false, 6, "EntityAIMoveIndoors", &[]));
+        assert_eq!(expr.unwrap(), "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new net.minecraft.world.entity.ai.goal.MoveTowardsRestrictionGoal(this, 1.0D) : new net.minecraft.world.entity.ai.goal.RandomLookAroundGoal(this)");
+        let (expr, _) = map_ai_task(&task(true, 2, "NearestAttackableTargetGoal", &["?", "EntityVillager"]));
+        assert!(expr.unwrap().contains("Villager.class"));
+        let (expr, _) = map_ai_task(&task(true, 2, "EntityAINearestAttackableTarget", &["?", "EntityCreeper", "false"]));
+        assert!(expr.unwrap().contains("Creeper.class"));
+        let (expr, _) = map_ai_task(&task(false, 2, "EntityAIAvoidEntity", &["?", "EntityWolf", "8.0", "0.8", "1.2"]));
+        assert!(expr.unwrap().contains("Wolf.class"));
+        assert!(legacy_target_entity_class("EntityNotInVanilla").ends_with("LivingEntity.class"));
+        let (expr, _) = map_ai_task(&task(false, 7, "EntityAIFollowParent", &["?", "1.4"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.FollowParentGoal(this, 1.4D)");
+        let (expr, _) = map_ai_task(&task(false, 8, "EntityAISit", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.SitWhenOrderedToGoal(this)");
+        let (expr, _) = map_ai_task(&task(false, 9, "EntityAIMoveTowardsTarget", &["?", "1.1", "12"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal(this, 1.1D, 12)");
+        let (expr, _) = map_ai_task(&task(false, 10, "EntityAITempt", &["?", "1.2", "Items.wheat", "false"]));
+        assert!(expr.unwrap().contains("minecraft:wheat"));
+        let (expr, _) = map_ai_task(&task(false, 10, "EntityAITempt", &["?", "1.2", "?", "false"]));
+        assert!(expr.is_none(), "an unknown food must remain unsupported instead of becoming poppy");
+        assert_eq!(entity_sound_id("orespawn:Alo_Hurt").as_deref(), Some("alo_hurt"));
+        assert_eq!(entity_sound_id("mob.cow.say"), None);
+    }
+    #[test]
+    fn emits_recovered_vanilla_breeding_items_in_the_generated_animal() {
+        let mut entity = EntityMetadata {
+            class_name: "EntityWheatBeast".into(),
+            display_name: "Wheat Beast".into(),
+            registry_name: "wheat_beast".into(),
+            superclass: "EntityAnimal".into(),
+            width: 0.9,
+            height: 1.2,
+            health: 24.0,
+            movement_speed: 0.28,
+            attack_damage: 2.0,
+            armor: 0.0,
+            follow_range: 16.0,
+            xp: 5,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: vec!["EntityAIMate".into()],
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        entity.behavior.breedable = true;
+        entity.behavior.breeding_items = vec!["minecraft:wheat".into(), "minecraft:carrot".into()];
+        let generated = generate_entity_java("com.example", &entity, None, None);
+        assert!(generated.contains("minecraft:wheat"));
+        assert!(generated.contains("minecraft:carrot"));
+    }
+
+    use tempfile::tempdir;
+    use std::io::Write;
+
+    #[test]
+    fn ordinary_items_can_register_max_health_hit_hook_wrappers() {
+        let item = ItemRecord {
+            id: "echo_blade".to_owned(),
+            class_name: "EchoBlade".to_owned(),
+            source_path: "EchoBlade.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
+            registry_name: "echo_blade".to_owned(),
+            divisor: 4,
+            multiplier: 1.0,
+            hit_return_value: Some(true),
+            post_hit_effects: Vec::new(),
+            health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            health_exchange: false,
+            health_exchange_target_players_only: false,
+            target_effect_count_multiplier: false,
+            required_stack_boolean_tag: None,
+            mode_toggle_tag: None,
+            lifesteal_on_hit: false,
+            cooldown_true_damage: None,
+        }];
+        let registry = generate_items_java(
+            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
+        );
+        assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
+        assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
+        assert!(!registry.contains("\\n"), "generated registry must not contain escaped newline text");
+        assert!(registry.contains(
+            "ITEMS.register(\"echo_blade\", () -> new com.example.item.MaxHealthAttackEchoBlade(new Item.Properties().stacksTo(1)));"
+        ));
+
+        let generated = generate_max_health_attack_item_java(
+            "com.example", "example", "MaxHealthAttackEchoBlade",
+            "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions {
+                target_health_max_fraction: Some(0.5),
+                ..Default::default()
+            },
+            false, false, false, None
+        );
+        assert!(generated.contains("public class MaxHealthAttackEchoBlade extends net.minecraft.world.item.Item"));
+        assert!(generated.contains("import net.minecraft.world.item.Item;"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 4, 1.0F)"));
+        assert!(generated.contains("target.getHealth() <= target.getMaxHealth() * 0.5F"));
+        assert!(generated.contains("return true;"));
+        assert!(generated.contains("public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker)"));
+
+        let effect_scaled = generate_max_health_attack_item_java(
+            "com.example", "example", "EffectScaledVenomBlade",
+            "net.minecraft.world.item.Item", 5, 1.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            false, false, true, Some("bane_mode")
+        );
+        assert!(effect_scaled.contains("DataComponents.CUSTOM_DATA"));
+        assert!(effect_scaled.contains("stackData.getBoolean(\"bane_mode\")"));
+        assert!(effect_scaled.contains("target.getActiveEffects().size()"));
+        assert!(effect_scaled.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 5, effectCount)"));
+        assert!(effect_scaled.contains("if (effectCount <= 0) return true;"));
+
+        let exchanged = generate_max_health_attack_item_java(
+            "com.example", "example", "HealthExchangeBlade",
+            "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
+            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            true, true, false, None
+        );
+        assert!(exchanged.contains("target instanceof Player"));
+        assert!(exchanged.contains("targetFraction = Math.round(target.getHealth() / target.getMaxHealth()"));
+        assert!(exchanged.contains("attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth()"));
+        assert!(exchanged.contains("target.setHealth(target.getMaxHealth() * attackerFraction)"));
+        assert!(exchanged.contains("attacker.setHealth(attacker.getMaxHealth() * targetFraction)"));
+        assert!(!exchanged.contains("CombatDamage.dealMaxHealthDamage"));
+    }
+
+    #[test]
+    fn custom_armor_adapter_uses_the_neo_forge_humanoid_pose_copy_contract() {
+        let source = generate_custom_armor_item_java(
+            "demo", "RubyHelmet", "ConvertedRubyArmorModel", "ruby_armor", "helmet", 165,
+            "demo_mod", Some("textures/armor/ruby_armor.png"), &[]
+        );
+        assert!(source.contains("public HumanoidModel<?> getHumanoidArmorModel("));
+        assert!(source.contains("HumanoidModel<?> original"));
+        assert!(source.contains("return this.humanoidModel;"));
+        // Keep NeoForge's default getGenericArmorModel implementation: it copies the
+        // original humanoid pose into the replacement returned by getHumanoidArmorModel.
+        assert!(!source.contains("getGenericArmorModel("));
+        assert!(source.contains("this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);"));
+        assert!(source.contains("this.animationModel.setArmorSlot(equipmentSlot);"));
+        assert!(source.contains("this.humanoidModel.body.visible = slot == EquipmentSlot.CHEST;"));
+        assert!(source.contains("getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel)"));
+        assert!(source.contains("ResourceLocation.fromNamespaceAndPath(\"demo_mod\", \"textures/armor/ruby_armor.png\")"));
+    }
+
+    #[test]
+    fn resolves_direct_get_armor_texture_paths_from_java_source_literals() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let texture = resources.join("assets/lostinfinity/textures/armor/vampyreon_armor.png");
+        fs::create_dir_all(texture.parent().unwrap()).unwrap();
+        fs::write(&texture, b"armor texture").unwrap();
+        let source = ArmorSetSource {
+            prefix: "vampyreon".into(),
+            registry_name: "vampyreon_armor".into(),
+            fields: BTreeMap::new(),
+            registered_piece_ids: BTreeMap::new(),
+            source_paths: Vec::new(),
+            source_text: r#"return "lostinfinity:textures/armor/vampyreon_armor.png";"#.into(),
+        };
+        assert_eq!(find_compiled_armor_texture_file(&resources, "lostinfinity", &source), Some(texture));
+    }
+
+    #[test]
+    fn resolves_registered_block_textures_from_generated_resources() {
+        let temp = tempdir().unwrap();
+        let namespace = temp.path().join("assets/examplemod");
+        let textures_root = namespace.join("textures");
+        fs::create_dir_all(namespace.join("blockstates")).unwrap();
+        fs::create_dir_all(namespace.join("models/block")).unwrap();
+        fs::create_dir_all(textures_root.join("blocks")).unwrap();
+        fs::create_dir_all(textures_root.join("entity/cthulhu")).unwrap();
+
+        // Mirror packaged output resources. No repo fixture or installed mod is required.
+        fs::write(
+            namespace.join("blockstates/cthulhu_spawner.json"),
+            r#"{ "variants": { "facing=north": { "model": "examplemod:cthulhu_spawner" } } }"#,
+        ).unwrap();
+        fs::write(
+            namespace.join("models/block/cthulhu_spawner.json"),
+            r#"{ "parent": "block/orientable", "textures": {
+                "top": "examplemod:blocks/cthulhu_spawner_top",
+                "front": "examplemod:blocks/cthulhu_spawner_front",
+                "side": "examplemod:blocks/cthulhu_spawner_side"
+            } }"#,
+        ).unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_front.png"), b"front").unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_side.png"), b"side").unwrap();
+        fs::write(textures_root.join("blocks/cthulhu_spawner_top.png"), b"top").unwrap();
+        fs::write(textures_root.join("entity/cthulhu/cthulhu.png"), b"unrelated entity skin").unwrap();
+
+        let textures = TextureIndex::build(&textures_root);
+        let resolved = find_block_texture_from_blockstate(
+            &textures, "examplemod", &namespace, "cthulhu_spawner"
+        );
+        assert_eq!(
+            resolved.as_deref(),
+            Some("examplemod:blocks/cthulhu_spawner_front"),
+            "registered blocks must use the referenced model texture, not an unrelated entity skin"
+        );
+    }
+
+    #[test]
+    fn finds_legacy_namespaced_armor_texture_paths_with_leading_slash() {
+        let references = texture_references_from_source(
+            r#"return "/lostinfinity:textures/armor/filtration_mask.png";"#,
+            false,
+        );
+        assert!(references.iter().any(|value| value == "lostinfinity:textures/armor/filtration_mask.png"));
+    }
+
+    #[test]
+    fn resource_location_textures_are_linked_but_model_variants_are_not() {
+        let references = texture_references_from_source(
+            r#"
+                new ResourceLocation("targetmod:items/direct_icon");
+                new ResourceLocation(MOD_ID, "items/namespace_constant_icon");
+                new ModelResourceLocation("targetmod:ruby", "inventory");
+            "#,
+            false,
+        );
+        assert!(references.iter().any(|value| value == "targetmod:items/direct_icon"));
+        assert!(references.iter().any(|value| value == "items/namespace_constant_icon"));
+        assert!(!references.iter().any(|value| value == "inventory"));
+        assert!(!references.iter().any(|value| value == "targetmod:ruby"));
+    }
+
+    #[test]
+    fn resolves_lost_infinity_item_textures_from_legacy_class_names() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let textures = TextureIndex::build(&fixture.join("assets/lostinfinity/textures"));
+        let texture = find_texture_reference_indexed(
+            &textures,
+            "lostinfinity",
+            "ItemAbyssalCurse",
+            "xol.lostinfinity.item.weapon.ItemAbyssalCurse",
+        );
+        assert_eq!(
+            texture.as_deref(),
+            Some("lostinfinity:items/abyssal_curse"),
+            "a legacy Item-prefixed class should match its lowercase texture basename"
+        );
+    }
+
+    #[test]
+    fn emits_flying_and_swimming_navigation_goals_and_path_malus() {
+        let mut flyer = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: vec!["EntityAIRandomFly".to_owned()], warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        flyer.behavior.pathfinding_malus.insert("WATER".to_owned(), -1.0);
+        let generated_flyer = generate_entity_java("com.example", &flyer, None, None);
+        assert!(generated_flyer.contains("FlyingPathNavigation"));
+        assert!(generated_flyer.contains("FlyingMoveControl"));
+        assert!(generated_flyer.contains("isNoGravity"));
+        assert!(generated_flyer.contains("WaterAvoidingRandomFlyingGoal"));
+        assert!(generated_flyer.contains("PathType.WATER"));
+
+        let mut swimmer = flyer.clone();
+        swimmer.class_name = "EntityDeepFish".to_owned();
+        swimmer.registry_name = "deep_fish".to_owned();
+        swimmer.superclass = "EntityWaterAnimal".to_owned();
+        swimmer.flying_mob = false;
+        swimmer.water_mob = true;
+        swimmer.behavior.pathfinding_malus.clear();
+        let generated_swimmer = generate_entity_java("com.example", &swimmer, None, None);
+        assert!(generated_swimmer.contains("WaterBoundPathNavigation"));
+        assert!(generated_swimmer.contains("SmoothSwimmingMoveControl"));
+        assert!(generated_swimmer.contains("RandomSwimmingGoal"));
+        assert!(!generated_swimmer.contains("FlyingPathNavigation"));
+    }
+
+    #[test]
+    fn emits_spawn_placement_and_source_specific_dimension_difficulty_and_chance_rules() {
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
+        };
+        entity.behavior.spawn_rules = crate::mod_graph::SpawnBehavior {
+            has_spawn_predicate: false, dimension_id: Some(0), reject_peaceful: true, random_chance_one_in: Some(5),
+        };
+        let generated = generate_entity_spawn_placements_java("com.example", &[entity]);
+        assert!(generated.contains("SpawnPlacementTypes.NO_RESTRICTIONS"));
+        assert!(generated.contains("Heightmap.Types.WORLD_SURFACE"));
+        assert!(generated.contains("level.getLevel().dimension() == Level.OVERWORLD"));
+        assert!(generated.contains("level.getDifficulty() != Difficulty.PEACEFUL"));
+        assert!(generated.contains("random.nextInt(5) == 0"));
+        assert!(generated.contains("RegisterSpawnPlacementsEvent.Operation.REPLACE"));
+    }
+
+    #[test]
+    fn applies_renderer_scale_to_regular_mob_models_without_resizing_hitbox() {
+        let temp = tempdir().unwrap();
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantSkyworm".to_owned(),
+            display_name: "Deviant Skyworm".to_owned(),
+            registry_name: "deviant_skyworm".to_owned(),
+            superclass: "EntityFloatingDeviant".to_owned(),
+            width: 2.5, height: 2.8, health: 200.0, movement_speed: 0.25,
+            attack_damage: 0.0, armor: 0.0, follow_range: 64.0, xp: 0,
+            fire_immune: false, water_mob: false, flying_mob: true,
+            ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
+        };
+        entity.behavior.render_scale = Some(3.0);
+        let generated = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[], &[]
+        );
+        assert!(generated.contains("poseStack.scale(3F, 3F, 3F)"));
+    }
+
+    #[test]
+    fn entity_registry_uses_mob_category_enum_constants() {
+        let entity = EntityMetadata {
+            class_name: "EntityRubyBeast".to_owned(),
+            display_name: "Ruby Beast".to_owned(),
+            registry_name: "ruby_beast".to_owned(),
+            superclass: "EntityMob".to_owned(),
+            width: 0.8,
+            height: 1.9,
+            health: 30.0,
+            movement_speed: 0.25,
+            attack_damage: 5.0,
+            armor: 2.0,
+            follow_range: 24.0,
+            xp: 7,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+         behavior: Default::default(), };
+        let generated = generate_entities_java(
+            "com.example.converted", "converted", &[entity], &[], &[], &BTreeSet::new()
+        );
+        assert!(generated.contains("MobCategory.MONSTER"));
+        assert!(!generated.contains("MobCategory::MONSTER"));
+    }
+
+    #[test]
+    fn entity_renderer_imports_generated_entity_classes_from_entity_package() {
+        let temp = tempdir().unwrap();
+        let entities = vec![EntityMetadata {
+            class_name: "EntityRubyBeast".to_owned(),
+            display_name: "Ruby Beast".to_owned(),
+            registry_name: "ruby_beast".to_owned(),
+            superclass: "EntityMob".to_owned(),
+            width: 0.8,
+            height: 1.9,
+            health: 30.0,
+            movement_speed: 0.25,
+            attack_damage: 5.0,
+            armor: 2.0,
+            follow_range: 24.0,
+            xp: 7,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+         behavior: Default::default(), }];
+
+        let generated = generate_entity_renderers_java(
+            "com.example.converted", "converted", temp.path(), &entities, &[], &[], &[], &[], &[]
+        );
+
+        assert!(generated.contains("package com.example.converted.client;"));
+        assert!(generated.contains("import com.example.converted.entity.*;"));
+        assert!(!generated.contains("import com.example.converted.client.model.*;"));
+        assert!(generated.contains("MobRenderer<ConvertedEntityRubyBeast"));
+        assert!(generated.contains("getTextureLocation(ConvertedEntityRubyBeast entity)"));
+
+        let mut cow_entity = entities[0].clone();
+        cow_entity.behavior.vanilla_model = Some("ModelCow".to_owned());
+        let cow_generated = generate_entity_renderers_java(
+            "com.example.converted", "converted", temp.path(), &[cow_entity], &[], &[], &[], &[], &[]
+        );
+        assert!(cow_generated.contains(
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.CowModel<ConvertedEntityRubyBeast>>(context"
+        ));
+        assert!(cow_generated.contains("getTextureLocation(ConvertedEntityRubyBeast entity)"));
+
+        let mut spider_entity = entities[0].clone();
+        spider_entity.behavior.vanilla_model = Some("ModelSpider".to_owned());
+        let spider_generated = generate_entity_renderers_java(
+            "com.example.converted", "converted", temp.path(), &[spider_entity], &[], &[], &[], &[], &[]
+        );
+        assert!(spider_generated.contains(
+            "new MobRenderer<ConvertedEntityRubyBeast, net.minecraft.client.model.SpiderModel<ConvertedEntityRubyBeast>>(context"
+        ));
+    }
+
+    #[test]
+    fn deviant_texture_stages_are_used_by_vanilla_and_fallback_renderers() {
+        let temp = tempdir().unwrap();
+        let mut entity = EntityMetadata {
+            class_name: "EntityDeviantPiglin".to_owned(),
+            display_name: "Deviant Piglin".to_owned(),
+            registry_name: "deviant_piglin".to_owned(),
+            superclass: "EntityDeviantMob".to_owned(),
+            width: 0.6,
+            height: 1.95,
+            health: 80.0,
+            movement_speed: 0.3,
+            attack_damage: 2.0,
+            armor: 0.0,
+            follow_range: 16.0,
+            xp: 5,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        entity.behavior.vanilla_model = Some("ModelPig".to_owned());
+        let registration = crate::mod_graph::RendererRegistration {
+            entity_class: "EntityDeviantPiglin".to_owned(),
+            renderer_class: "RenderDeviantPiglin".to_owned(),
+            model_class: "ModelDeviantPiglin".to_owned(),
+            model_args: Vec::new(),
+            renderer_args: Vec::new(),
+            shadow_size: 0.5,
+            visual_scale: 1.0,
+            texture_refs: Vec::new(),
+            mutation_texture_refs: BTreeMap::from([
+                (1, "textures/entity/deviant/super_deviantpiglin_1.png".to_owned()),
+                (2, "textures/entity/deviant/super_deviantpiglin_2.png".to_owned()),
+                (3, "textures/entity/deviant/super_deviantpiglin_3.png".to_owned()),
+            ]),
+            source_class: "RenderDeviantPiglin.java".to_owned(),
+            source_offset: 0,
+        };
+        let generated = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity.clone()], &[], &[], &[], &[],
+            &[registration.clone()]
+        );
+        assert!(generated.contains("case 1 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_1.png\")"));
+        assert!(generated.contains("case 2 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_2.png\")"));
+        assert!(generated.contains("case 3 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_3.png\")"));
+        assert!(generated.contains("switch (entity.getLegacyMutation())"));
+        assert!(generated.contains("net.minecraft.client.model.PigModel<ConvertedEntityDeviantPiglin>"));
+
+        entity.behavior.vanilla_model = None;
+        let fallback = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[],
+            &[registration]
+        );
+        assert!(fallback.contains("switch (entity.getLegacyMutation())"));
+        assert!(fallback.contains(
+            "case 3 -> ResourceLocation.fromNamespaceAndPath(\"example\", \"textures/entity/deviant/super_deviantpiglin_3.png\")"
+        ));
+    }
+
+    #[test]
+    fn uses_legacy_unlocalized_name_translation_for_registry_display_name() {
+        let mut localization = Map::new();
+        localization.insert("item.demo.rubyBlade".to_owned(), json!("Ruby Blade"));
+        localize_generated_entry(
+            &mut localization,
+            "item.demo.ruby_sword".to_owned(),
+            "demo",
+            "item",
+            "ruby_sword",
+            r#"class RubySword extends Item { RubySword() { setUnlocalizedName("rubyBlade"); } }"#,
+        );
+        assert_eq!(localization["item.demo.ruby_sword"], "Ruby Blade");
+    }
+
+    #[test]
+    fn writes_item_and_block_models_with_matching_copied_textures() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let resources = tempdir().unwrap();
+        let source_textures = fixture.join("assets/lostinfinity/textures");
+        let target_textures = resources.path().join("assets/lostinfinity/textures");
+        for entry in WalkDir::new(&source_textures).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let relative = entry.path().strip_prefix(&source_textures).unwrap();
+            let destination = target_textures.join(relative);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(entry.path(), destination).unwrap();
+        }
+
+        let items = vec![ItemRecord {
+            id: "abyssal_curse".to_owned(),
+            class_name: "ItemAbyssalCurse".to_owned(),
+            source_path: fixture.join("xol/lostinfinity/item/weapon/ItemAbyssalCurse.class").to_string_lossy().into_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        }];
+        let blocks = vec![BlockRecord {
+            id: "cthulhu_spawner".to_owned(),
+            class_name: "BlockCthulhuSpawner".to_owned(),
+            source_path: fixture.join("xol/lostinfinity/block/misc/BlockCthulhuSpawner.class").to_string_lossy().into_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        }];
+
+        write_native_resources(resources.path(), "lostinfinity", &items, &[], &blocks, &[], &[]).unwrap();
+
+        let item_model: Value = serde_json::from_slice(&fs::read(
+            resources.path().join("assets/lostinfinity/models/item/abyssal_curse.json")
+        ).unwrap()).unwrap();
+        assert_eq!(item_model["textures"]["layer0"], "lostinfinity:items/abyssal_curse");
+
+        let block_model: Value = serde_json::from_slice(&fs::read(
+            resources.path().join("assets/lostinfinity/models/block/cthulhu_spawner.json")
+        ).unwrap()).unwrap();
+        assert_eq!(
+            block_model["textures"]["all"].as_str(),
+            Some("lostinfinity:blocks/cthulhu_spawner_front"),
+            "the class has no texture literal, so its named front-face asset must be recovered generically: {block_model}"
+        );
+    }
+
+    #[test]
+    fn resolves_compiled_armor_texture_paths_and_bare_item_texture_identifiers() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let textures = TextureIndex::build(&fixture.join("assets/lostinfinity/textures"));
+        let class_path = fixture.join("xol/lostinfinity/item/armor/ItemFiltrationMask.class");
+        let resolved = find_texture_reference_for_source_indexed(
+            &textures,
+            "lostinfinity",
+            &class_path.to_string_lossy(),
+            "",
+            false,
+        );
+        assert_eq!(resolved.as_deref(), Some("lostinfinity:armor/filtration_mask"));
+
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("textures/items")).unwrap();
+        fs::write(temp.path().join("textures/items/ruby_icon.png"), b"png").unwrap();
+        let texture_index = TextureIndex::build(&temp.path().join("textures"));
+        let bare_name = find_texture_reference_from_compiled_literals(
+            &texture_index,
+            "converted",
+            &["ruby_icon".to_owned()],
+            false,
+        );
+        assert_eq!(bare_name.as_deref(), Some("converted:items/ruby_icon"));
+    }
+
+    #[test]
+    fn links_forge_112_item_and_block_texture_apis_to_native_121_models() {
+        let temp = tempdir().unwrap();
+        let textures = temp.path().join("assets/targetmod/textures");
+        for relative in [
+            "items/custom_item_icon.png",
+            "items/obfuscated_item_icon.png",
+            "blocks/custom_block_icon.png",
+            "blocks/obfuscated_block_icon.png",
+        ] {
+            let path = textures.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"png").unwrap();
+        }
+
+        let items = vec![
+            ItemRecord {
+                id: "registered_item".to_owned(),
+                class_name: "RegisteredItem".to_owned(),
+                source_path: "RegisteredItem.java".to_owned(),
+                source_text: r#"
+                    public class RegisteredItem extends Item {
+                        private static final String iconName = "targetmod:items/custom_item_icon";
+                    }
+                "#.to_owned(),
+                stack_size: 64, kind: "item".to_owned(), lore: Vec::new(),
+                projectile_entity: None, food: None, durability: None, rarity: None,
+                fire_resistant: false, craft_remainder: None, no_repair: false,
+                warnings: Vec::new(),
+            },
+            ItemRecord {
+                id: "obfuscated_item".to_owned(),
+                class_name: "ObfuscatedItem".to_owned(),
+                source_path: "ObfuscatedItem.java".to_owned(),
+                source_text: r#"
+                    public class ObfuscatedItem extends Item {
+                        public ObfuscatedItem() { func_111206_d("targetmod:items/obfuscated_item_icon"); }
+                    }
+                "#.to_owned(),
+                stack_size: 64, kind: "item".to_owned(), lore: Vec::new(),
+                projectile_entity: None, food: None, durability: None, rarity: None,
+                fire_resistant: false, craft_remainder: None, no_repair: false,
+                warnings: Vec::new(),
+            },
+        ];
+        let blocks = vec![
+            BlockRecord {
+                id: "registered_block".to_owned(),
+                class_name: "RegisteredBlock".to_owned(),
+                source_path: "RegisteredBlock.java".to_owned(),
+                properties: Map::new(), plant_like: false, shape: "cube".to_owned(),
+                source_text: r#"
+                    public class RegisteredBlock extends Block {
+                        private static final ResourceLocation TEXTURE =
+                            new ResourceLocation("targetmod:blocks/custom_block_icon");
+                    }
+                "#.to_owned(),
+                warnings: Vec::new(),
+            },
+            BlockRecord {
+                id: "obfuscated_block".to_owned(),
+                class_name: "ObfuscatedBlock".to_owned(),
+                source_path: "ObfuscatedBlock.java".to_owned(),
+                properties: Map::new(), plant_like: false, shape: "cube".to_owned(),
+                source_text: r#"
+                    public class ObfuscatedBlock extends Block {
+                        public ObfuscatedBlock() { func_149658_d("targetmod:blocks/obfuscated_block_icon"); }
+                    }
+                "#.to_owned(),
+                warnings: Vec::new(),
+            },
+        ];
+
+        write_native_resources(temp.path(), "targetmod", &items, &[], &blocks, &[], &[]).unwrap();
+
+        for (id, expected) in [
+            ("registered_item", "targetmod:items/custom_item_icon"),
+            ("obfuscated_item", "targetmod:items/obfuscated_item_icon"),
+        ] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                temp.path().join(format!("assets/targetmod/models/item/{id}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["layer0"], expected, "{id} model: {model}");
+        }
+        for (id, expected) in [
+            ("registered_block", "targetmod:blocks/custom_block_icon"),
+            ("obfuscated_block", "targetmod:blocks/obfuscated_block_icon"),
+        ] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                temp.path().join(format!("assets/targetmod/models/block/{id}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["textures"]["all"], expected, "{id} model: {model}");
+        }
+    }
+
+    #[test]
+    fn resolves_legacy_item_texture_names_to_imported_target_assets() {
+        let temp = tempdir().unwrap();
+        let textures = temp.path().join("textures");
+        fs::create_dir_all(textures.join("items")).unwrap();
+        fs::write(textures.join("items/ruby_icon.png"), b"png").unwrap();
+
+        let resolved = find_texture_reference_from_source(
+            &textures,
+            "targetmod",
+            r#"class RubyItem extends Item { RubyItem() { setTextureName("oldmod:items/Ruby_Icon"); } }"#,
+            false,
+        );
+        assert_eq!(resolved.as_deref(), Some("targetmod:items/ruby_icon"));
+    }
+
+    #[test]
+    fn links_compiled_filtration_mask_texture_and_custom_armor_model() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let armor_sources = crate::mcreator_armor::discover_armor_sources(&[fixture.clone()]).unwrap();
+        let resources = tempdir().unwrap();
+        let source_texture = fixture.join("assets/lostinfinity/textures/armor/filtration_mask.png");
+        let target_texture = resources.path()
+            .join("assets/lostinfinity/textures/armor/filtration_mask.png");
+        fs::create_dir_all(target_texture.parent().unwrap()).unwrap();
+        fs::copy(&source_texture, &target_texture).unwrap();
+
+        let armors = collect_native_armors(
+            &armor_sources,
+            &[],
+            &LegacyLanguageLoreIndex::default(),
+            &BTreeMap::new(),
+            &[],
+            resources.path(),
+            "lostinfinity",
+        ).unwrap();
+        let mask = armors.iter()
+            .find(|armor| armor.source_prefix.eq_ignore_ascii_case("FiltrationMask"))
+            .expect("Filtration Mask should become a native armor set/material");
+        assert_eq!(mask.pieces.len(), 1);
+        let piece = &mask.pieces[0];
+        assert_eq!(piece.part, "helmet");
+        assert_eq!(piece.id, "filtration_mask");
+        assert_eq!(
+            mask.armor_texture_path.as_deref(),
+            Some("textures/armor/filtration_mask.png"),
+            "NeoForge's item texture override must resolve to the copied legacy texture path without a duplicated textures/ segment"
+        );
+        assert!(piece.generated_model_class.as_deref().is_some_and(|name| name.contains("ModelArmorFiltrationMask")));
+        assert!(piece.model_source_path.as_deref().is_some_and(|path| {
+            Path::new(path).file_name().and_then(|name| name.to_str())
+                == Some("ModelArmorFiltrationMask.class")
+        }));
+        assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_1.png").is_file());
+        assert!(resources.path().join("assets/lostinfinity/textures/models/armor/filtration_mask_layer_2.png").is_file());
+
+        let mut model_warnings = Vec::new();
+        let models = collect_native_armor_models(&armors, "lostinfinity", "com.example.converted", &mut model_warnings);
+        // The fixture has several armor sets with compiled geometry (Filtration Mask,
+        // Bionic Veggitron, ...); every distinct geometry class must be emitted once.
+        let expected_models: BTreeSet<&str> = armors.iter()
+            .flat_map(|armor| armor.pieces.iter())
+            .filter_map(|piece| piece.model_source_path.as_deref())
+            .collect();
+        assert_eq!(
+            models.len(), expected_models.len(),
+            "each discovered compiled armor geometry should be emitted exactly once: {model_warnings:?}"
+        );
+        let mask_model = models.iter()
+            .find(|model| model.generated_class == "ConvertedModelArmorFiltrationMask")
+            .unwrap_or_else(|| panic!("the Filtration Mask geometry should be emitted: {model_warnings:?}"));
+        assert!(mask_model.model_java.contains("class ConvertedModelArmorFiltrationMask"));
+        assert!(
+            mask_model.model_java.contains("PartDefinition field_78116_c = bridgeHeadAnchor.addOrReplaceChild")
+                || mask_model.model_java.contains("PartDefinition head = bridgeHeadAnchor.addOrReplaceChild"),
+            "the legacy biped head bone must remain nested below the HumanoidModel head anchor"
+        );
+        assert!(
+            mask_model.model_java.contains("root.getChild(\"head\").getChild(\"head\")"),
+            "the animated legacy head node must be a child of the rendered head anchor"
+        );
+    }
+
+    #[test]
+    fn generated_armor_sources_import_their_model_types_and_lore_formatting() {
+        let model = NativeArmorModelSource {
+            source_path: "ModelArmorWing.class".to_owned(),
+            generated_class: "ConvertedModelArmorWing".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let second_model = NativeArmorModelSource {
+            source_path: "ModelArmorMask.class".to_owned(),
+            generated_class: "ConvertedModelArmorMask".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let event_java = generate_armor_models_event_java(
+            "com.example.converted",
+            &[model, second_model],
+        );
+        assert!(event_java.contains(
+            "import com.example.converted.client.model.ConvertedModelArmorMask;\nimport com.example.converted.client.model.ConvertedModelArmorWing;\nimport com.example.converted.NeoForgeMod;"
+        ));
+        assert!(event_java.contains(
+            "event.registerLayerDefinition(ConvertedModelArmorWing.LAYER_LOCATION, ConvertedModelArmorWing::createBodyLayer);"
+        ));
+        assert!(event_java.contains(
+            "event.registerLayerDefinition(ConvertedModelArmorMask.LAYER_LOCATION, ConvertedModelArmorMask::createBodyLayer);"
+        ));
+
+        let item_java = generate_custom_armor_item_java(
+            "com.example.converted",
+            "CustomArmorWing",
+            "ConvertedModelArmorWing",
+            "wing_armor",
+            "helmet",
+            100,
+            "com.example.converted",
+            Some("textures/armor/wing_armor.png"),
+            &["§6Golden legacy lore".to_owned()],
+        );
+        assert!(item_java.contains("ResourceLocation.fromNamespaceAndPath(\"com.example.converted\", \"textures/armor/wing_armor.png\")"));
+        assert!(item_java.contains("import net.minecraft.ChatFormatting;"));
+        assert!(item_java.contains("ChatFormatting.GOLD"));
+    }
+
+    #[test]
+    fn assigns_generated_items_and_block_items_to_recovered_creative_tabs() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("BaseBlade.java"), r#"
+            class BaseBlade extends Item {
+                BaseBlade() { setCreativeTab(CreativeTabs.tabCombat); }
+            }
+            class RubyBlade extends BaseBlade { }
+        "#).unwrap();
+        let catalog = CreativeTabCatalog::load(&[temp.path().to_path_buf()]);
+        let items = vec![ItemRecord {
+            id: "ruby_blade".to_owned(),
+            class_name: "RubyBlade".to_owned(),
+            source_path: "RubyBlade.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        }];
+        let blocks = vec![BlockRecord {
+            id: "ruby_ore".to_owned(),
+            class_name: "RubyOre".to_owned(),
+            source_path: "RubyOre.java".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        }];
+        let block_sources = vec![BlockSource {
+            class_name: "RubyOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "ruby_ore".to_owned(),
+            source_path: "RubyOre.java".to_owned(),
+            source_text: "setCreativeTab(CreativeTabs.tabBlock);".to_owned(),
+        }];
+
+        let assignments = native_creative_tab_assignments(
+            &catalog, &items, &[], &blocks, &[], &[], &block_sources
+        );
+        assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
+        assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
+
+        let generated = generate_creative_tabs_java("com.example", &assignments, &[]);
+        assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
+        assert!(generated.contains("CreativeModeTabs.COMBAT"));
+        assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
+        assert!(generated.contains("ModItems.BLOCK_ITEM_RUBY_ORE.get()"));
+    }
+
+    #[test]
+    fn infers_minimal_blocks_from_matching_blockstate_namespace_only() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("assets/demo/blockstates")).unwrap();
+        fs::create_dir_all(root.join("assets/dependency/blockstates")).unwrap();
+        fs::write(root.join("mcmod.info"), r#"{"modid":"demo","name":"Demo Mod"}"#).unwrap();
+        fs::write(root.join("assets/demo/blockstates/ruby_ore.json"), r#"{"variants":{"":{"model":"demo:block/ruby_ore"}}}"#).unwrap();
+        fs::write(root.join("assets/dependency/blockstates/other_ore.json"), r#"{"variants":{"":{"model":"dependency:block/other_ore"}}}"#).unwrap();
+
+        let mut warnings = Vec::new();
+        let found = discover_blockstate_fallbacks(&[root.to_path_buf()], "demo", &mut warnings);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].registry_name, "ruby_ore");
+        assert_eq!(found[0].class_name, "ResourceBlockstateFallback");
+        assert!(warnings.iter().any(|warning| warning.contains("inferred from the mod's blockstate JSON")));
+    }
+
+    #[test]
+    fn detects_versioned_api_overrides_and_typed_calls_for_port_report() {
+        let temp = tempdir().unwrap();
+        fs::write(
+            temp.path().join("ExampleItem.java"),
+            r#"
+                class ExampleItem extends Item {
+                    public ItemStack onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                        ItemStack stack = player.getHeldItem();
+                        stack.getItem();
+                        GameRegistry.registerItem(this, "example_item");
+                        return stack;
+                    }
+                }
+            "#,
+        ).unwrap();
+
+        let found = detect_legacy_api_methods(&[temp.path().to_path_buf()], None);
+        assert!(found.iter().any(|entry| entry.source_owner == "Item" && entry.source_method == "onItemRightClick"));
+        assert!(found.iter().any(|entry| entry.source_owner == "ItemStack" && entry.source_method == "getItem"));
+        assert!(found.iter().any(|entry| entry.source_owner == "GameRegistry" && entry.source_method == "registerItem"));
+    }
+
+    #[test]
+    fn java_registry_field_names_keep_registry_word_boundaries() {
+        assert_eq!(java_field_name("ruby_beast", "ENTITY"), "ENTITY_RUBY_BEAST");
+        assert_eq!(java_field_name("iron-ore", "BLOCK"), "BLOCK_IRON_ORE");
+        assert_eq!(java_field_name("1st_item", "ITEM"), "ITEM_N_1ST_ITEM");
+    }
+
+    #[test]
+    fn generated_facing_blocks_register_the_facing_property_used_by_blockstates() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like: false,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("spawner", "horizontal_directional"),
+            make_block("six_way_rod", "directional"),
+        ];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
+        assert!(generated.contains("BlockStateProperties.HORIZONTAL_FACING"));
+        assert!(generated.contains("BlockStateProperties.FACING"));
+        assert!(generated.contains("createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder)"));
+        assert!(generated.contains("context.getHorizontalDirection().getOpposite()"));
+        assert!(generated.contains("context.getClickedFace()"));
+        assert!(generated.contains("() -> new FacingBlockSpawner("));
+    }
+
+    #[test]
+    fn cross_and_crop_model_families_default_to_non_solid_non_occluding() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: "GenericBlock".to_owned(),
+            source_path: "GenericBlock.class".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![make_block("field_grass", "cross"), make_block("field_crop", "crop")];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
+        assert_eq!(generated.matches(".noCollission()").count(), 2);
+        assert_eq!(generated.matches(".noOcclusion()").count(), 2);
+    }
+
+    #[test]
+    fn generated_integer_variant_blocks_register_their_blockstate_property() {
+        let block = BlockRecord {
+            id: "rough_coral".to_owned(),
+            class_name: "BlockRoughCoral".to_owned(),
+            source_path: "BlockRoughCoral.class".to_owned(),
+            properties: serde_json::from_value(json!({
+                "native_state_property": "amount",
+                "native_state_min": 0,
+                "native_state_max": 15
+            })).unwrap(),
+            plant_like: false,
+            shape: "integer_property".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
+        assert!(generated.contains("import net.minecraft.world.level.block.state.properties.IntegerProperty;"));
+        assert!(generated.contains("IntegerProperty.create(\"amount\", 0, 15)"));
+        assert!(generated.contains("builder.add(AMOUNT);"));
+        assert!(generated.contains("this.stateDefinition.any().setValue(AMOUNT, 0)"));
+        assert!(generated.contains("FacingBlockRoughCoral extends Block"));
+        assert!(generated.contains("BLOCKS.register(\"rough_coral\""));
+    }
+
+    #[test]
+    fn generated_blocks_use_state_aware_native_classes_for_world_models() {
+        let make_block = |id: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like: matches!(shape, "cross" | "crop"),
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("wood_log", "pillar"),
+            make_block("oak_fence", "fence"),
+            make_block("stone_wall", "wall"),
+            make_block("wheat_crop", "crop"),
+            make_block("glass_slab", "slab"),
+            make_block("brick_stairs", "stairs"),
+        ];
+        let generated = generate_blocks_java("com.example", "example", &blocks, &[], &[]);
+        for (id, expected) in [
+            ("wood_log", "new RotatedPillarBlock("),
+            ("oak_fence", "new FenceBlock("),
+            ("stone_wall", "new WallBlock("),
+            ("wheat_crop", "new CropBlock("),
+            ("glass_slab", "new SlabBlock("),
+            ("brick_stairs", "new StairBlock("),
+        ] {
+            assert!(
+                generated.contains(&format!("BLOCKS.register(\"{id}\"")),
+                "missing block registration for {id}"
+            );
+            assert!(generated.contains(expected), "missing {expected} for {id}: {generated}");
+        }
+    }
+
+    #[test]
+    fn generated_blocks_apply_legacy_light_opacity_without_disabling_face_occlusion() {
+        let block = BlockRecord {
+            id: "filtered_glass".to_owned(),
+            class_name: "FilteredGlass".to_owned(),
+            source_path: "FilteredGlass.class".to_owned(),
+            properties: serde_json::from_value(json!({
+                "hardness": 0.3,
+                "resistance": 1.5,
+                "light_opacity": 4,
+                "light_level": 7
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
+        assert!(generated.contains("protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos)"));
+        assert!(generated.contains("return 4;"));
+        assert!(generated.contains(".lightLevel(state -> 7)"));
+        assert!(!generated.contains(".noOcclusion()"));
+    }
+
+    #[test]
+    fn generates_missing_native_blockstates_for_logs_fences_walls_crops_and_facing() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let make_block = |id: &str, shape: &str, plant_like: bool| BlockRecord {
+            id: id.to_owned(),
+            class_name: format!("Converted{}", java_type_identifier(id)),
+            source_path: format!("{id}.class"),
+            properties: Map::new(),
+            plant_like,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("axis_log", "pillar", false),
+            make_block("fence", "fence", false),
+            make_block("wall", "wall", false),
+            make_block("crop", "crop", true),
+            make_block("cross", "cross", false),
+            make_block("machine", "horizontal_directional", false),
+            make_block("six_way", "directional", false),
+        ];
+        write_native_resources(&resources, "shapes", &[], &[], &blocks, &[], &[]).unwrap();
+        let root = resources.join("assets/shapes/blockstates");
+        let log: Value = serde_json::from_slice(&fs::read(root.join("axis_log.json")).unwrap()).unwrap();
+        assert!(log["variants"].get("axis=x").is_some());
+        assert!(log["variants"].get("axis=y").is_some());
+        assert!(log["variants"].get("axis=z").is_some());
+
+        let fence: Value = serde_json::from_slice(&fs::read(root.join("fence.json")).unwrap()).unwrap();
+        assert!(fence["multipart"].as_array().unwrap().len() >= 5);
+        let wall: Value = serde_json::from_slice(&fs::read(root.join("wall.json")).unwrap()).unwrap();
+        assert!(wall["multipart"].as_array().unwrap().len() >= 9);
+        let crop: Value = serde_json::from_slice(&fs::read(root.join("crop.json")).unwrap()).unwrap();
+        assert_eq!(crop["variants"].as_object().unwrap().len(), 8);
+        let cross: Value = serde_json::from_slice(&fs::read(root.join("cross.json")).unwrap()).unwrap();
+        assert!(cross["variants"].get("").is_some());
+        let horizontal: Value = serde_json::from_slice(&fs::read(root.join("machine.json")).unwrap()).unwrap();
+        assert!(horizontal["variants"].get("facing=north").is_some());
+        assert!(horizontal["variants"].get("facing=west").is_some());
+        let directional: Value = serde_json::from_slice(&fs::read(root.join("six_way.json")).unwrap()).unwrap();
+        assert_eq!(directional["variants"].as_object().unwrap().len(), 6);
+        assert!(resources.join("assets/shapes/models/block/axis_log.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/fence_post.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/wall_side_tall.json").is_file());
+        assert!(resources.join("assets/shapes/models/block/crop.json").is_file());
+    }
+
+    #[test]
+    fn generated_blocks_keep_light_and_extended_behaviour_properties() {
+        let block = BlockRecord {
+            id: "glowing_special".to_owned(),
+            class_name: "GlowingSpecial".to_owned(),
+            source_path: "GlowingSpecial.java".to_owned(),
+            properties: serde_json::from_value(json!({
+                "hardness": 4.0,
+                "resistance": 18.0,
+                "friction": 0.91,
+                "speed_factor": 0.7,
+                "jump_factor": 1.2,
+                "light_level": 13,
+                "no_collision": true,
+                "no_occlusion": true,
+                "ignited_by_lava": true,
+                "replaceable": true,
+                "force_solid_off": true,
+                "no_terrain_particles": true,
+                "dynamic_shape": true,
+                "liquid": true,
+                "no_loot_table": true,
+                "is_valid_spawn": false,
+                "map_color": "DyeColor.ORANGE",
+                "push_reaction": "DESTROY",
+                "instrument": "BELL",
+                "offset_type": "XYZ",
+                "emissive_rendering": true,
+                "is_suffocating": false,
+                "is_view_blocking": false,
+                "is_redstone_conductor": true,
+                "has_post_process": true
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_blocks_java("com.example", "example", &[block], &[], &[]);
+        for expected in [
+            ".lightLevel(state -> 13)",
+            ".friction(0.91F)",
+            ".speedFactor(0.7F)",
+            ".jumpFactor(1.2F)",
+            ".noCollission()",
+            ".noOcclusion()",
+            ".ignitedByLava()",
+            ".replaceable()",
+            ".forceSolidOff()",
+            ".noTerrainParticles()",
+            ".dynamicShape()",
+            ".liquid()",
+            ".noLootTable()",
+            ".isValidSpawn((state, level, pos, entityType) -> false)",
+            ".mapColor(net.minecraft.world.item.DyeColor.ORANGE)",
+            ".pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)",
+            ".instrument(net.minecraft.world.level.block.state.properties.NoteBlockInstrument.BELL)",
+            ".offsetType(BlockBehaviour.OffsetType.XYZ)",
+            ".emissiveRendering((state, level, pos) -> true)",
+            ".isSuffocating((state, level, pos) -> false)",
+            ".isViewBlocking((state, level, pos) -> false)",
+            ".isRedstoneConductor((state, level, pos) -> true)",
+            ".hasPostProcess((state, level, pos) -> true)",
+        ] {
+            assert!(generated.contains(expected), "missing generated property {expected}: {generated}");
+        }
+    }
+
+    #[test]
+    fn block_registry_uses_qualified_block_entity_classes_without_package_imports() {
+        let make_block = || BlockRecord {
+            id: "ruby_machine".to_owned(),
+            class_name: "RubyMachine".to_owned(),
+            source_path: "RubyMachine.java".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+
+        let without_entity = generate_blocks_java(
+            "com.example.machine", "machine", &[make_block()], &[]
+        , &[]);
+        assert!(!without_entity.contains("blockentity"));
+
+        let entity = NativeBlockEntityPlan {
+            registry_name: "ruby_machine".to_owned(),
+            source_class: "RubyMachineBlockEntity".to_owned(),
+            source_path: "RubyMachineBlockEntity.java".to_owned(),
+            associated_blocks: vec!["ruby_machine".to_owned()],
+            generated_class: "ConvertedRubyMachineBlockEntity".to_owned(),
+            generated_as: "native BlockEntity placeholder".to_owned(),
+            gui: None,
+            warnings: Vec::new(),
+        };
+        let with_entity = generate_blocks_java(
+            "com.example.machine", "machine", &[make_block()], &[entity]
+        , &[]);
+        assert!(!with_entity.contains("import com.example.machine.blockentity.*;"));
+        assert!(with_entity.contains(
+            "new com.example.machine.blockentity.ConvertedRubyMachineBlockEntity"
+        ));
+    }
+
+    #[test]
+    fn normalizes_legacy_block_registry_names_to_resource_paths() {
+        assert_eq!(normalized_block_id("demo:RubyOre"), "ruby_ore");
+        assert_eq!(normalized_block_id("demo:deep/AncientOre"), "deep/ancient_ore");
+        assert_eq!(normalized_block_id("demo:ruby_ore"), "ruby_ore");
+    }
+
+    #[test]
+    fn armor_model_slot_names_distinguish_each_piece_without_mod_specific_checks() {
+        assert!(armor_model_name_slot_score("ModelHeadgear.class", "helmet") > 0);
+        assert!(armor_model_name_slot_score("ChestplateGeometry.class", "body") > 0);
+        assert!(armor_model_name_slot_score("LegGeometry.class", "leggings") > 0);
+        assert!(armor_model_name_slot_score("FootwearGeometry.class", "boots") > 0);
+        assert_eq!(armor_model_name_slot_score("ModelHeadgear.class", "body"), 0);
+    }
+
+    #[test]
+    fn one_model_fallback_is_not_reused_across_distinct_armor_piece_classes() {
+        let models = vec!["src/ModelArmorChestplate.class".to_owned()];
+        let shared = BTreeMap::from([
+            ("helmet".to_owned(), "ItemRubyArmor".to_owned()),
+            ("body".to_owned(), "ItemRubyArmor".to_owned()),
+            ("leggings".to_owned(), "ItemRubyArmor".to_owned()),
+            ("boots".to_owned(), "ItemRubyArmor".to_owned()),
+        ]);
+        assert_eq!(
+            shared_armor_class_model_fallback(&shared, "ItemRubyArmor", &models).as_deref(),
+            Some("src/ModelArmorChestplate.class")
+        );
+        let separate = BTreeMap::from([
+            ("helmet".to_owned(), "ItemRubyHelmet".to_owned()),
+            ("body".to_owned(), "ItemRubyChestplate".to_owned()),
+            ("leggings".to_owned(), "ItemRubyLeggings".to_owned()),
+            ("boots".to_owned(), "ItemRubyBoots".to_owned()),
+        ]);
+        assert_eq!(
+            shared_armor_class_model_fallback(&separate, "ItemRubyChestplate", &models),
+            None,
+            "a chestplate-only model must not be bound to every distinct armor class"
+        );
+    }
+
+    #[test]
+    fn generates_native_slab_and_stair_models_and_blockstate_variants() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let texture_root = resources.join("assets/shapes/textures/block");
+        fs::create_dir_all(&texture_root).unwrap();
+        fs::write(texture_root.join("ruby_slab.png"), b"slab texture").unwrap();
+        fs::write(texture_root.join("ruby_stairs.png"), b"stairs texture").unwrap();
+
+        let make_block = |id: &str, class_name: &str, shape: &str| BlockRecord {
+            id: id.to_owned(),
+            class_name: class_name.to_owned(),
+            source_path: format!("src/{class_name}.java"),
+            properties: Map::new(),
+            plant_like: false,
+            shape: shape.to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let blocks = vec![
+            make_block("ruby_slab", "RubySlab", "slab"),
+            make_block("ruby_stairs", "RubyStairs", "stairs"),
+        ];
+        let generated = write_native_resources(&resources, "shapes", &[], &[], &blocks, &[], &[]).unwrap();
+        let block_java = generate_blocks_java("com.example.shapes", "shapes", &blocks, &[], &[]);
+        assert!(block_java.contains("new SlabBlock("));
+        assert!(block_java.contains("new StairBlock(Blocks.STONE_STAIRS.defaultBlockState(),"));
+
+        let slab_states: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/blockstates/ruby_slab.json")).unwrap()
+        ).unwrap();
+        assert_eq!(slab_states["variants"]["type=bottom"]["model"], "shapes:block/ruby_slab");
+        assert_eq!(slab_states["variants"]["type=top"]["model"], "shapes:block/ruby_slab_top");
+        assert_eq!(slab_states["variants"]["type=double"]["model"], "shapes:block/ruby_slab_double");
+
+        let slab: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_slab.json")).unwrap()
+        ).unwrap();
+        let slab_top: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_slab_top.json")).unwrap()
+        ).unwrap();
+        let slab_double: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_slab_double.json")).unwrap()
+        ).unwrap();
+        assert_eq!(slab["parent"], "minecraft:block/slab");
+        assert_eq!(slab_top["parent"], "minecraft:block/slab_top");
+        assert_eq!(slab_double["parent"], "minecraft:block/cube_all");
+
+        let stairs_states: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/blockstates/ruby_stairs.json")).unwrap()
+        ).unwrap();
+        let variants = stairs_states["variants"].as_object().unwrap();
+        assert_eq!(variants.len(), 40);
+        assert_eq!(variants["facing=east,half=bottom,shape=straight"]["model"], "shapes:block/ruby_stairs");
+        assert_eq!(variants["facing=north,half=top,shape=inner_left"]["model"], "shapes:block/ruby_stairs_inner");
+        assert_eq!(variants["facing=south,half=bottom,shape=outer_right"]["model"], "shapes:block/ruby_stairs_outer");
+
+        let stairs: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_stairs.json")).unwrap()
+        ).unwrap();
+        let inner: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_stairs_inner.json")).unwrap()
+        ).unwrap();
+        let outer: Value = serde_json::from_slice(
+            &fs::read(resources.join("assets/shapes/models/block/ruby_stairs_outer.json")).unwrap()
+        ).unwrap();
+        assert_eq!(stairs["parent"], "minecraft:block/stairs");
+        assert_eq!(inner["parent"], "minecraft:block/inner_stairs");
+        assert_eq!(outer["parent"], "minecraft:block/outer_stairs");
+        assert!(generated.iter().any(|path| path.ends_with("blockstates/ruby_stairs.json")));
+        assert!(resources.join("assets/shapes/models/item/ruby_stairs.json").is_file());
+    }
+
+
+    #[test]
+    fn common_legacy_item_setters_resolve_to_native_item_properties() {
+        for version in ["1.7.10", "1.8.9", "1.12.2"] {
+            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            for (source_method, target_method) in [
+                ("setMaxStackSize", "stacksTo"),
+                ("setMaxDamage", "durability"),
+                ("setContainerItem", "craftRemainder"),
+            ] {
+                let mapping = mappings.iter()
+                    .find(|entry| entry.source_owner == "Item" && entry.source_method == source_method)
+                    .unwrap_or_else(|| panic!("missing {version} Item#{source_method}"));
+                assert!(mapping.target_api_methods.iter().any(|target|
+                    target.owner == "Item.Properties" && target.method == target_method
+                ), "{version} Item#{source_method} did not resolve to Item.Properties#{target_method}");
+            }
+        }
+
+        for version in ["1.8.9", "1.12.2"] {
+            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let no_repair = mappings.iter()
+                .find(|entry| entry.source_owner == "Item" && entry.source_method == "setNoRepair")
+                .unwrap_or_else(|| panic!("missing {version} Item#setNoRepair"));
+            assert!(no_repair.target_api_methods.iter().any(|target|
+                target.owner == "Item.Properties" && target.method == "setNoRepair"
+            ), "{version} Item#setNoRepair did not resolve to Item.Properties#setNoRepair");
+        }
+    }
+
+    #[test]
+    fn common_legacy_block_setters_resolve_to_native_properties_across_releases() {
+        for version in ["1.7.10", "1.8.9", "1.12.2"] {
+            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            for (source_method, target_method) in [
+                ("setBlockUnbreakable", "strength"),
+                ("setHardness", "strength"),
+                ("setResistance", "strength"),
+                ("setTickRandomly", "randomTicks"),
+                ("setLightLevel", "lightLevel"),
+            ] {
+                let mapping = mappings.iter()
+                    .find(|entry| entry.source_owner == "Block" && entry.source_method == source_method)
+                    .unwrap_or_else(|| panic!("missing {version} Block#{source_method}"));
+                assert!(mapping.target_api_methods.iter().any(|target|
+                    target.owner == "BlockBehaviour.Properties" && target.method == target_method
+                ), "{version} Block#{source_method} did not resolve to BlockBehaviour.Properties#{target_method}");
+            }
+        }
+
+        for version in ["1.7.10", "1.8.9"] {
+            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let step_sound = mappings.iter()
+                .find(|entry| entry.source_owner == "Block" && entry.source_method == "setStepSound")
+                .unwrap_or_else(|| panic!("missing {version} Block#setStepSound"));
+            assert!(step_sound.target_api_methods.iter().any(|target|
+                target.owner == "BlockBehaviour.Properties" && target.method == "sound"
+            ), "{version} Block#setStepSound did not resolve to BlockBehaviour.Properties#sound");
+        }
+
+        let v112 = crate::legacy_api_dictionary::legacy_api_dictionary_for_version("1.12.2");
+        let sound_type = v112.iter()
+            .find(|entry| entry.source_owner == "Block" && entry.source_method == "setSoundType")
+            .expect("missing 1.12.2 Block#setSoundType");
+        assert!(sound_type.target_api_methods.iter().any(|target|
+            target.owner == "BlockBehaviour.Properties" && target.method == "sound"
+        ), "1.12.2 Block#setSoundType did not resolve to BlockBehaviour.Properties#sound");
+
+        let slipperiness = v112.iter()
+            .find(|entry| entry.source_owner == "Block" && entry.source_method == "getSlipperiness")
+            .expect("missing 1.12.2 Block#getSlipperiness");
+        assert!(slipperiness.target_api_methods.iter().any(|target|
+            target.owner == "BlockBehaviour.Properties" && target.method == "friction"
+        ), "1.12.2 Block#getSlipperiness did not resolve to BlockBehaviour.Properties#friction");
+    }
+
+    #[test]
+    fn ports_registered_items_blocks_and_resources_from_java_source() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("old_mod");
+        let output = temp.path().join("converted");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/assets/oldmod/textures/item")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/assets/oldmod/textures/block")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/assets/oldmod/lang")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/data/oldmod/recipes")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"oldmod","name":"Old Mod","version":"1.2"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModItems.java"), r#"
+            public class ModItems {
+                public static final Item RUBY = new RubyItem();
+                public static final Item RUBY_ORB = new RubyOrbItem();
+                public static void register() {
+                    GameRegistry.registerItem(RUBY, "ruby");
+                    GameRegistry.registerItem(RUBY_ORB, "ruby_orb");
+                }
+            }
+            public class RubyItem extends Item {
+                public RubyItem() { setMaxStackSize(16); }
+                public void addInformation(List<String> tooltip) {
+                    tooltip.add(TextFormatting.GOLD + "Ruby ");
+                    tooltip.add(EnumChatFormatting.BOLD + "Power");
+                    tooltip.add(ChatFormatting.ITALIC + "Rare");
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/RubyOrbItem.java"), r#"
+            public class RubyOrbItem extends Item {
+                public void use(Level level, Player player) {
+                    RubyOrbProjectile projectile = new RubyOrbProjectile();
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/RubyOrbProjectile.java"), r#"
+            public class RubyOrbProjectile extends EntityThrowable {
+                public RubyOrbProjectile() {}
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModBlocks.java"), r#"
+            public class ModBlocks {
+                public static final Block RUBY_ORE = new RubyOre();
+                public static final Block RUBY_FLOWER = new RubyFlower();
+                public static final Block BEDROCK_COPY = new UnbreakableBlock();
+                public static final Block ICE_COPY = new SlipperyIce();
+                public static final Block STONE_ORE = new StoneOre();
+                public static final Block NO_DROP = new NoDropBlock();
+                public static void register() {
+                    GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
+                    GameRegistry.registerBlock(RUBY_FLOWER, "ruby_flower");
+                    GameRegistry.registerBlock(BEDROCK_COPY, "bedrock_copy");
+                    GameRegistry.registerBlock(ICE_COPY, "ice_copy");
+                    GameRegistry.registerBlock(STONE_ORE, "stone_ore");
+                    GameRegistry.registerBlock(NO_DROP, "no_drop");
+                }
+            }
+            public class RubyOre extends Block {
+                public RubyOre() {
+                    setHardness(3.0F);
+                    setResistance(5.0F);
+                    setHarvestLevel("pickaxe", 2);
+                    setStepSound(Block.soundTypeMetal);
+                    randomTicks();
+                }
+                public List<ItemStack> getDrops(World world, BlockPos pos, IBlockState state, int fortune) {
+                    return Collections.singletonList(new ItemStack(ModItems.RUBY, 2));
+                }
+            }
+            public class SlipperyIce extends Block {
+                public SlipperyIce() {
+                    this.slipperiness = 0.98F;
+                }
+            }
+            public class StoneOre extends Block {
+                public StoneOre() {
+                    setHardness(2.0F);
+                    setHarvestLevel("pickaxe", 1);
+                    setStepSound(Block.soundTypeGravel);
+                }
+                public Item getItemDropped(IBlockState state, Random random, int fortune) {
+                    return Item.getItemFromBlock(Blocks.DIAMOND_BLOCK);
+                }
+                public int quantityDropped(Random random) { return 3; }
+            }
+            public class NoDropBlock extends BlockFalling {
+                public NoDropBlock() { setHardness(1.0F); }
+                public List<ItemStack> getDrops(World world, BlockPos pos, IBlockState state, int fortune) {
+                    return Collections.emptyList();
+                }
+            }
+            public class UnbreakableBlock extends Block {
+                public UnbreakableBlock() {
+                    setBlockUnbreakable();
+                    setTickRandomly(true);
+                    setLightLevel(0.8F);
+                    setSoundType(SoundType.METAL);
+                }
+            }
+            public class RubyFlower extends BlockFlower { }
+        "#).unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/textures/item/ruby.png"), b"item png").unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/textures/block/ruby_ore.png"), b"block png").unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/textures/block/ruby_flower.png"), b"flower png").unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/lang/en_US.lang"),
+            "item.ruby.desc=Translated tooltip from language file\\n").unwrap();
+        fs::write(source.join("src/main/resources/data/oldmod/recipes/ruby.json"),
+            br#"{"type":"minecraft:crafting_shaped","result":{"item":"oldmod:ruby"}}"#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        assert_eq!(report.source_mod_id, "oldmod");
+        assert_eq!(report.target_mod_id, "oldmod");
+        assert_eq!(report.items.iter().map(|entry| entry.registry_name.as_str()).collect::<Vec<_>>(), vec!["ruby", "ruby_orb"]);
+        assert_eq!(report.native_projectiles.len(), 1, "unexpected generated projectile sources: {:?}", report.native_projectiles.iter().map(|entry| entry.source_class.as_str()).collect::<Vec<_>>());
+        assert_eq!(report.native_projectiles[0].registry_name, "ruby_orb_projectile");
+        assert_eq!(report.native_projectiles[0].bound_item.as_deref(), Some("ruby_orb"));
+        assert_eq!(report.blocks.iter().map(|entry| entry.registry_name.as_str()).collect::<Vec<_>>(), vec!["bedrock_copy", "ice_copy", "no_drop", "ruby_flower", "ruby_ore", "stone_ore"]);
+        let bedrock_copy = report.blocks.iter().find(|entry| entry.registry_name == "bedrock_copy").unwrap();
+        assert_eq!(bedrock_copy.hardness, -1.0);
+        let ruby_ore = report.blocks.iter().find(|entry| entry.registry_name == "ruby_ore").unwrap();
+        assert_eq!(ruby_ore.resistance, 15.0);
+        assert!(bedrock_copy.random_ticks);
+        assert_eq!(bedrock_copy.light_level, 12);
+        let ice_copy = report.blocks.iter().find(|entry| entry.registry_name == "ice_copy").unwrap();
+        assert_eq!(ice_copy.recovered_properties["friction"], 0.98);
+        let stone_ore = report.blocks.iter().find(|entry| entry.registry_name == "stone_ore").unwrap();
+        assert_eq!(stone_ore.harvest_level, 1);
+        assert_eq!(stone_ore.destroy_tool.as_deref(), Some("Pickaxe"));
+        assert!(report.blocks.iter().find(|block| block.registry_name == "ruby_flower").unwrap().plant_like);
+        let flower_model: Value = serde_json::from_slice(&fs::read(output.join("src/main/resources/assets/oldmod/models/block/ruby_flower.json")).unwrap()).unwrap();
+        assert_eq!(flower_model["parent"], "minecraft:block/cross");
+        assert_eq!(flower_model["textures"]["cross"], "oldmod:block/ruby_flower");
+        assert_eq!(report.items[0].lore, vec!["§6Ruby ", "§lPower", "§oRare", "Translated tooltip from language file"]);
+        assert!(report.resource_files_copied >= 3);
+        assert!(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java").is_file());
+        assert!(output.join("src/main/resources/assets/oldmod/models/item/ruby.json").is_file());
+        let projectile_entity = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/entity/ConvertedProjectileRubyOrbProjectile.java")).unwrap();
+        assert!(projectile_entity.contains("extends ThrowableItemProjectile"));
+        // The bound item is the launcher, not a visual payload. An unclassified
+        // custom throwable uses a neutral vanilla fallback instead of rendering the gun.
+        assert!(projectile_entity.contains("return Items.ENDER_PEARL;"));
+        assert!(!projectile_entity.contains("ModItems.ITEM_RUBY_ORB.get()"));
+        let projectile_registry = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModEntities.java")).unwrap();
+        assert!(projectile_registry.contains("PROJECTILE_RUBY_ORB_PROJECTILE"));
+        let projectile_renderer = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/client/ModEntityRenderers.java")).unwrap();
+        assert!(projectile_renderer.contains("ThrownItemRenderer<ConvertedProjectileRubyOrbProjectile>::new"));
+        let projectile_launcher = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/item/ProjectileLauncherRubyOrb.java")).unwrap();
+        assert!(projectile_launcher.contains("InteractionResultHolder.sidedSuccess"));
+        assert!(projectile_launcher.contains("shootFromRotation"));
+        assert!(projectile_launcher.contains(
+            "import com.modport.oldmod.entity.ConvertedProjectileRubyOrbProjectile;"
+        ), "launcher must import its generated projectile entity from the sibling package");
+        assert!(projectile_launcher.contains(
+            "import net.minecraft.world.InteractionHand;"
+        ), "launcher must import the NeoForge/Minecraft hand enum used by Item#use");
+        let items_with_projectile = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java")).unwrap();
+        assert!(items_with_projectile.contains("new com.modport.oldmod.item.ProjectileLauncherRubyOrb"));
+        assert!(output.join("src/main/resources/assets/oldmod/blockstates/ruby_ore.json").is_file());
+        let lore_java = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/item/LoreRuby.java")).unwrap();
+        assert!(lore_java.contains("ChatFormatting.GOLD"));
+        assert!(lore_java.contains("withBold(true)"));
+        assert!(lore_java.contains("withItalic(true)"));
+        let items_java = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java")).unwrap();
+        assert!(items_java.contains("new com.modport.oldmod.item.LoreRuby"));
+        let blocks_java = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModBlocks.java")).unwrap();
+        assert!(blocks_java.contains(".requiresCorrectToolForDrops()"));
+        assert!(blocks_java.contains(".randomTicks()"));
+        assert!(blocks_java.contains(".sound(SoundType.METAL)"));
+        assert!(blocks_java.contains(".sound(SoundType.GRAVEL)"));
+        assert!(blocks_java.contains(".friction(0.98F)"));
+        assert!(blocks_java.contains(".strength(-1F, 1F)"));
+        assert!(blocks_java.contains(".strength(3F, 15F)"));
+        assert!(blocks_java.contains(".randomTicks()"));
+        assert!(blocks_java.contains(".lightLevel(state -> 12)"));
+        let mineable: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/minecraft/tags/block/mineable/pickaxe.json")
+        ).unwrap()).unwrap();
+        assert!(mineable["values"].as_array().unwrap().contains(&json!("oldmod:ruby_ore")));
+        let stone_required: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/minecraft/tags/block/needs_stone_tool.json")
+        ).unwrap()).unwrap();
+        assert!(stone_required["values"].as_array().unwrap().contains(&json!("oldmod:stone_ore")));
+        let iron_required: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/minecraft/tags/block/needs_iron_tool.json")
+        ).unwrap()).unwrap();
+        assert!(iron_required["values"].as_array().unwrap().contains(&json!("oldmod:ruby_ore")));
+        let loot: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/ruby_ore.json")
+        ).unwrap()).unwrap();
+        assert_eq!(loot["pools"][0]["entries"][0]["name"], "oldmod:ruby");
+        assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"], 2);
+        assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(2));
+        let vanilla_loot: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/stone_ore.json")
+        ).unwrap()).unwrap();
+        assert_eq!(vanilla_loot["pools"][0]["entries"][0]["name"], "minecraft:diamond_block");
+        assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"], 3);
+        assert_eq!(vanilla_loot["pools"][0]["entries"][0]["functions"][0]["count"].as_i64(), Some(3));
+        let no_drop_loot: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/oldmod/loot_table/blocks/no_drop.json")
+        ).unwrap()).unwrap();
+        assert_eq!(no_drop_loot["pools"].as_array().unwrap().len(), 0);
+        let no_drop = report.blocks.iter().find(|entry| entry.registry_name == "no_drop").unwrap();
+        assert_eq!(no_drop.has_gravity, true);
+        assert!(no_drop.generated_as.contains("FallingBlock"));
+        let class_declaration = blocks_java.find("public final class ModBlocks").unwrap();
+        let color_import = blocks_java.find("import net.minecraft.util.ColorRGBA;").unwrap();
+        let falling_import = blocks_java.find("import net.minecraft.world.level.block.ColoredFallingBlock;").unwrap();
+        assert!(color_import < class_declaration, "ColorRGBA import must remain in the Java import section");
+        assert!(falling_import < class_declaration, "ColoredFallingBlock import must remain in the Java import section");
+        assert!(blocks_java[class_declaration..].find("import net.minecraft.util.ColorRGBA;").is_none());
+        assert!(blocks_java[class_declaration..].find("import net.minecraft.world.level.block.ColoredFallingBlock;").is_none());
+        assert!(blocks_java.contains("new ColoredFallingBlock(new ColorRGBA(0xFFFFFFFF), BlockBehaviour.Properties.of()"));
+        assert!(!blocks_java.contains("import net.minecraft.world.level.block.FallingBlock;"));
+        assert!(!blocks_java.contains("new FallingBlock("));
+        let items_java = fs::read_to_string(output.join("src/main/java/com/modport/oldmod/registry/ModItems.java")).unwrap();
+        assert!(items_java.contains("ITEMS.register(\"ruby\""));
+        assert!(items_java.contains("new BlockItem"));
+        let status: Value = serde_json::from_slice(&fs::read(output.join("modport/port-status.json")).unwrap()).unwrap();
+        assert_eq!(status["behavior_fully_reconstructed"], false);
+        assert_eq!(status["converted"]["items"], 2);
+        assert_eq!(status["converted"]["throwable_projectiles"], 1);
+        assert_eq!(status["converted"]["blocks"], 6);
+    }
+
+    #[test]
+    fn ports_legacy_tools_as_native_simple_tier_and_tiered_item_classes() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("tool_mod");
+        let output = temp.path().join("tool_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/assets/toolmod/textures/items")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"toolmod","name":"Tool Mod"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModTools.java"), r#"
+            public class ModTools {
+                public static final ToolMaterial RUBY_TIER =
+                    EnumHelper.addToolMaterial("RUBY", 3, 550, 8.0F, 4.0F, 14);
+                public static final ItemPickaxe RUBY_PICKAXE = new ItemPickaxe(RUBY_TIER);
+                public static final ItemSword RUBY_SWORD = new ItemSword(RUBY_TIER);
+                public static void register() {
+                    GameRegistry.registerItem(RUBY_PICKAXE, "ruby_pickaxe");
+                    GameRegistry.registerItem(RUBY_SWORD, "ruby_sword");
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/ItemPickaxe.java"), r#"
+            public class ItemPickaxe extends Item {
+                public ItemPickaxe(ToolMaterial material) {}
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/ItemSword.java"), r#"
+            public class ItemSword extends Item {
+                public ItemSword(ToolMaterial material) {}
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/resources/assets/toolmod/textures/items/ruby_pickaxe.png"), b"pickaxe").unwrap();
+        fs::write(source.join("src/main/resources/assets/toolmod/textures/items/ruby_sword.png"), b"sword").unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        let pickaxe = report.items.iter().find(|item| item.registry_name == "ruby_pickaxe").unwrap();
+        assert_eq!(pickaxe.kind, "Pickaxe");
+        assert!(pickaxe.generated_as.contains("PickaxeItem"));
+        let sword = report.items.iter().find(|item| item.registry_name == "ruby_sword").unwrap();
+        assert_eq!(sword.kind, "Sword");
+        assert!(sword.generated_as.contains("SwordItem"));
+
+        let java_root = output.join("src/main/java/com/modport/toolmod/registry");
+        let tiers = fs::read_to_string(java_root.join("ModToolTiers.java")).unwrap();
+        assert!(tiers.contains("BlockTags.INCORRECT_FOR_DIAMOND_TOOL"));
+        assert!(tiers.contains("550"));
+        assert!(tiers.contains("8F"));
+        assert!(tiers.contains("4F"));
+        assert!(tiers.contains("14"));
+
+        let items = fs::read_to_string(java_root.join("ModItems.java")).unwrap();
+        assert!(items.contains("new PickaxeItem(ModToolTiers.TIER_RUBY_PICKAXE"));
+        assert!(items.contains("PickaxeItem.createAttributes(ModToolTiers.TIER_RUBY_PICKAXE, 1F, -2.8F)"));
+        assert!(items.contains("new SwordItem(ModToolTiers.TIER_RUBY_SWORD"));
+        assert!(items.contains("SwordItem.createAttributes(ModToolTiers.TIER_RUBY_SWORD, 3F, -2.4F)"));
+
+        assert!(output.join("src/main/resources/assets/toolmod/models/item/ruby_pickaxe.json").is_file());
+        assert!(output.join("src/main/resources/assets/toolmod/models/item/ruby_sword.json").is_file());
+        let status: Value = serde_json::from_slice(&fs::read(output.join("modport/port-status.json")).unwrap()).unwrap();
+        assert_eq!(status["converted"]["tools_and_weapons"], 2);
+    }
+
+    #[test]
+    fn ports_legacy_item_durability_rarity_fire_resistance_and_container_remainder() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("property_mod");
+        let output = temp.path().join("property_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"propertymod","name":"Property Mod"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModItems.java"), r#"
+            public class ModItems {
+                public static final Item RUBY_TOOL = new RubyTool();
+                public static void register() {
+                    GameRegistry.registerItem(RUBY_TOOL, "ruby_tool");
+                }
+            }
+            public class RubyTool extends Item {
+                public RubyTool() {
+                    setNoRepair();
+                    setMaxDamage(47);
+                    setRarity(EnumRarity.RARE);
+                    setFireResistant();
+                    setContainerItem(Items.BUCKET);
+                }
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+        let item = report.items.iter().find(|item| item.registry_name == "ruby_tool").unwrap();
+        assert_eq!(item.durability, Some(47));
+        assert_eq!(item.rarity.as_deref(), Some("RARE"));
+        assert!(item.fire_resistant);
+        assert_eq!(item.craft_remainder.as_deref(), Some("BUCKET"));
+        assert!(item.no_repair);
+        assert!(report.detected_item_methods.iter().any(|mapping| mapping.source_method == "setNoRepair"));
+
+        let items = fs::read_to_string(output.join("src/main/java/com/modport/propertymod/registry/ModItems.java")).unwrap();
+        assert!(items.contains(".durability(47)"));
+        assert!(items.contains(".rarity(Rarity.RARE)"));
+        assert!(items.contains(".fireResistant()"));
+        assert!(items.contains(".craftRemainder(Items.BUCKET)"));
+        assert!(items.contains(".setNoRepair()"));
+        assert!(items.contains("import net.minecraft.world.item.Rarity;\n"));
+        assert!(items.contains("import net.minecraft.world.item.Items;\n"));
+    }
+
+    #[test]
+    fn ports_registered_block_entities_with_entity_block_owners() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("machine_mod");
+        let output = temp.path().join("machine_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"machinemod","name":"Machine Mod"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/RubyMachineBlock.java"), r#"
+            public class RubyMachineBlock extends Block {
+                public RubyMachineBlock() { super(BlockBehaviour.Properties.of().strength(3.0F, 5.0F)); }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/RubyMachineBlockEntity.java"), r#"
+            public class RubyMachineBlockEntity extends BlockEntity {
+                public RubyMachineBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+                    super(type, pos, state);
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModBlocks.java"), r#"
+            public class ModBlocks {
+                public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MOD_ID);
+                public static final DeferredBlock<Block> RUBY_MACHINE =
+                    BLOCKS.register("ruby_machine", () -> new RubyMachineBlock());
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModBlockEntities.java"), r#"
+            public class ModBlockEntities {
+                public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITY_TYPES =
+                    DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, MOD_ID);
+                public static final Supplier<BlockEntityType<RubyMachineBlockEntity>> RUBY_MACHINE =
+                    BLOCK_ENTITY_TYPES.register("ruby_machine", () -> BlockEntityType.Builder.of(
+                        RubyMachineBlockEntity::new, ModBlocks.RUBY_MACHINE.get()
+                    ).build(null));
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        assert_eq!(report.blocks.len(), 1);
+        assert_eq!(report.block_entities.len(), 1);
+        let entity = &report.block_entities[0];
+        assert_eq!(entity.registry_name, "ruby_machine");
+        assert_eq!(entity.associated_blocks, vec!["ruby_machine"]);
+        assert!(entity.generated_as.contains("EntityBlock"));
+
+        let java_root = output.join("src/main/java/com/modport/machinemod");
+        let blocks = fs::read_to_string(java_root.join("registry/ModBlocks.java")).unwrap();
+        assert!(blocks.contains("implements EntityBlock"));
+        assert!(blocks.contains("new com.modport.machinemod.blockentity.ConvertedRubyMachineBlockEntity"));
+        let registry = fs::read_to_string(java_root.join("registry/ModBlockEntities.java")).unwrap();
+        assert!(registry.contains("BlockEntityType.Builder.of"));
+        assert!(registry.contains("ModBlocks.BLOCK_RUBY_MACHINE.get()"));
+        let generated = fs::read_to_string(java_root.join("blockentity/ConvertedRubyMachineBlockEntity.java")).unwrap();
+        assert!(generated.contains("extends BlockEntity"));
+        assert!(generated.contains("super(type, pos, state)"));
+        let status: Value = serde_json::from_slice(&fs::read(output.join("modport/port-status.json")).unwrap()).unwrap();
+        assert_eq!(status["converted"]["block_entity_placeholders"], 1);
+    }
+
+    #[test]
+    fn food_properties_java_uses_neoforge_1211_builder_method_names() {
+        let food = FoodRecord {
+            nutrition: 8,
+            saturation: 0.9,
+            always_edible: true,
+            fast: false,
+            wolf_favorite_meat: true,
+            effects: vec![FoodEffectRecord {
+                effect: "REGENERATION".to_owned(),
+                duration_ticks: 120,
+                amplifier: 1,
+                probability: 0.25,
+            }],
+        };
+        let generated = food_properties_java(&food);
+        assert!(generated.contains(".nutrition(8).saturationModifier(0.9F)"));
+        assert!(generated.contains(".alwaysEdible().effect("));
+        assert!(!generated.contains(".meat()"));
+        assert!(!generated.contains(".saturationMod("));
+    }
+
+    #[test]
+    fn ports_legacy_numeric_food_potion_effects_with_seconds_to_ticks_conversion() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("numeric_food_mod");
+        let output = temp.path().join("numeric_food_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(
+            source.join("mcmod.info"),
+            r#"{"modid":"numericfood","name":"Numeric Food","mcversion":"1.7.10"}"#,
+        ).unwrap();
+        fs::write(source.join("src/main/java/demo/ModFoods.java"), r#"
+            public class ModFoods {
+                public static final Item MEAT = new ItemFoodMeat();
+                public static void register() { GameRegistry.registerItem(MEAT, "meat"); }
+            }
+            public class ItemFoodMeat extends ItemFood {
+                public ItemFoodMeat() {
+                    super(1001, 4, 0.6F, true);
+                    setPotionEffect(Potion.hunger.id, 30, 0, 0.3F);
+                }
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+        let food = report.items.iter().find(|item| item.registry_name == "meat").unwrap();
+        let food_properties = food.food.as_ref().unwrap();
+        assert_eq!(food_properties.nutrition, 4);
+        assert!((food_properties.saturation - 0.6).abs() < 0.001);
+        let effect = &food_properties.effects[0];
+        assert_eq!(effect.effect, "HUNGER");
+        assert!(food.food.as_ref().unwrap().wolf_favorite_meat);
+        assert_eq!(effect.duration_ticks, 600);
+        assert_eq!(effect.amplifier, 0);
+        assert!((effect.probability - 0.3).abs() < 0.001);
+
+        let items = fs::read_to_string(output.join("src/main/java/com/modport/numericfood/registry/ModItems.java")).unwrap();
+        assert!(items.contains(".effect(() -> new MobEffectInstance(MobEffects.HUNGER, 600, 0), 0.3F)"));
+    }
+
+    #[test]
+    fn ports_legacy_food_nutrition_and_saturation_into_food_properties() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("food_mod");
+        let output = temp.path().join("food_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"foodmod","name":"Food Mod","mcversion":"1.12.2"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModFoods.java"), r#"
+            public class ModFoods {
+                public static final Item ROAST = new ItemFoodRoast();
+                public static void register() { GameRegistry.registerItem(ROAST, "roast"); }
+            }
+            public class ItemFoodRoast extends ItemFood {
+                public ItemFoodRoast() {
+                    super(6, 0.8F, false);
+                    setAlwaysEdible();
+                    setPotionEffect(new PotionEffect(Potion.getPotionById(10), 120, 1), 0.25F);
+                }
+                public boolean isWolfsFavoriteMeat() { return true; }
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+        let food = report.items.iter().find(|item| item.registry_name == "roast").unwrap();
+        let food_props = food.food.as_ref().expect("food properties should be recovered");
+        assert_eq!(food_props.nutrition, 6);
+        assert!((food_props.saturation - 0.8).abs() < 0.001);
+        assert!(food_props.always_edible);
+        assert!(food_props.wolf_favorite_meat);
+        assert_eq!(food_props.effects.len(), 1);
+        assert_eq!(food_props.effects[0].effect, "REGENERATION");
+        assert_eq!(food_props.effects[0].duration_ticks, 120);
+        assert_eq!(food_props.effects[0].amplifier, 1);
+        assert!((food_props.effects[0].probability - 0.25).abs() < 0.001);
+
+        let items = fs::read_to_string(output.join("src/main/java/com/modport/foodmod/registry/ModItems.java")).unwrap();
+        assert!(items.contains("FoodProperties.Builder().nutrition(6).saturationModifier(0.8F).alwaysEdible().effect(() -> new MobEffectInstance(MobEffects.REGENERATION, 120, 1), 0.25F).build()"));
+        assert!(items.contains("import net.minecraft.world.effect.MobEffectInstance;"));
+        assert!(items.contains("import net.minecraft.world.effect.MobEffects;"));
+        assert!(items.contains(".alwaysEdible().effect("));
+        assert!(!items.contains(".meat()"));
+        let wolf_food: Value = serde_json::from_slice(&fs::read(
+            output.join("src/main/resources/data/minecraft/tags/item/wolf_food.json")
+        ).unwrap()).unwrap();
+        assert!(wolf_food["values"].as_array().unwrap().contains(&json!("foodmod:roast")));
+    }
+
+    #[test]
+    fn ports_legacy_armor_as_registered_wearable_material_and_pieces() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("armor_mod");
+        let output = temp.path().join("armor_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::create_dir_all(source.join("src/main/resources/assets/oldmod/textures/models/armor")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"oldmod","name":"Armor Mod"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ArmorRegistry.java"), r#"
+            public class ArmorRegistry {
+                ItemArmor ruby_helmet;
+                ItemArmor ruby_chestplate;
+                ItemArmor ruby_leggings;
+                ItemArmor ruby_boots;
+                int ruby_armorstats = get_armorstats("ruby", 15, 3, 8, 6, 2, 12);
+                void register() {
+                    GameRegistry.registerItem(ruby_helmet, "ruby_helmet");
+                    GameRegistry.registerItem(ruby_chestplate, "ruby_chestplate");
+                    GameRegistry.registerItem(ruby_leggings, "ruby_leggings");
+                    GameRegistry.registerItem(ruby_boots, "ruby_boots");
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/textures/models/armor/ruby_layer_1.png"), b"layer one").unwrap();
+        fs::write(source.join("src/main/resources/assets/oldmod/textures/models/armor/ruby_layer_2.png"), b"layer two").unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        assert_eq!(report.armor_sets.len(), 1);
+        let armor = &report.armor_sets[0];
+        assert_eq!(armor.material_id, "ruby_armor");
+        assert_eq!(armor.registry_names.len(), 4);
+        assert_eq!(armor.durability_multiplier, 15);
+        assert_eq!(armor.enchantability, 12);
+        assert_eq!(armor.defense["helmet"], 3);
+        assert_eq!(armor.defense["body"], 8);
+        assert_eq!(armor.defense["leggings"], 6);
+        assert_eq!(armor.defense["boots"], 2);
+        assert!(armor.generated_as.contains("wearable ArmorItem"));
+
+        let java_root = output.join("src/main/java/com/modport/oldmod");
+        let materials = fs::read_to_string(java_root.join("registry/ModArmorMaterials.java")).unwrap();
+        assert!(materials.contains("DeferredRegister<ArmorMaterial>"));
+        assert!(materials.contains("ARMOR_MATERIAL_RUBY_ARMOR"));
+        assert!(materials.contains("ArmorItem.Type.CHESTPLATE, 8"));
+        assert!(materials.contains("ruby"));
+        let items = fs::read_to_string(java_root.join("registry/ModItems.java")).unwrap();
+        assert!(items.contains("new ArmorItem("));
+        assert!(items.contains("ArmorItem.Type.HELMET"));
+        assert!(items.contains("ArmorItem.Type.LEGGINGS"));
+        assert!(items.contains("stacksTo(1).durability(165)"));
+        let entrypoint = fs::read_to_string(java_root.join("NeoForgeMod.java")).unwrap();
+        assert!(entrypoint.contains("ModArmorMaterials.register(modEventBus)"));
+        assert!(output.join("src/main/resources/assets/oldmod/textures/models/armor/ruby_layer_1.png").is_file());
+        assert!(output.join("src/main/resources/assets/oldmod/textures/models/armor/ruby_layer_2.png").is_file());
+        assert!(output.join("src/main/resources/assets/oldmod/models/item/ruby_helmet.json").is_file());
+        let status: Value = serde_json::from_slice(&fs::read(output.join("modport/port-status.json")).unwrap()).unwrap();
+        assert_eq!(status["converted"]["armor_sets"], 1);
+        assert_eq!(status["converted"]["armor_pieces"], 4);
+    }
+
+    #[test]
+    fn generates_registered_entity_classes_attributes_and_client_renderer() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("entity_mod");
+        let output = temp.path().join("entity_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"entitymod","name":"Entity Mod"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/EntityRubyBeast.java"), r#"
+            public class EntityRubyBeast extends EntityMob {
+                public EntityRubyBeast() {
+                    setSize(1.2F, 1.8F);
+                    getEntityAttribute(SharedMonsterAttributes.maxHealth).setBaseValue(42.0D);
+                    getEntityAttribute(SharedMonsterAttributes.movementSpeed).setBaseValue(0.28D);
+                    getEntityAttribute(SharedMonsterAttributes.attackDamage).setBaseValue(7.0D);
+                    tasks.addTask(1, new EntityAIAttackMelee(this, 1.0D, true));
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/EntityRegistry.java"), r#"
+            public class EntityRegistry {
+                RegistryObject<EntityType<EntityRubyBeast>> RUBY_BEAST =
+                    ENTITY_TYPES.register("ruby_beast", () -> EntityType.Builder.of(
+                        EntityRubyBeast::new, MobCategory.MONSTER).build("ruby_beast"));
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        assert_eq!(report.entities.len(), 1);
+        assert_eq!(report.entities[0].registry_name, "ruby_beast");
+        assert!(report.entities[0].generated_as.contains("PathfinderMob"));
+        assert_eq!(report.entities[0].ai_tasks.len(), 1);
+        assert_eq!(report.entities[0].ai_tasks[0].priority, 1);
+        assert_eq!(report.entities[0].ai_tasks[0].class_name, "EntityAIAttackMelee");
+        let java = output.join("src/main/java/com/modport/entitymod");
+        let entity = fs::read_to_string(java.join("entity/ConvertedEntityRubyBeast.java")).unwrap();
+        assert!(entity.contains("extends PathfinderMob"));
+        assert!(entity.contains("goalSelector.addGoal(1, new net.minecraft.world.entity.ai.goal.MeleeAttackGoal(this, 1.0D, true))"));
+        let registry = fs::read_to_string(java.join("registry/ModEntities.java")).unwrap();
+        assert!(registry.contains("ENTITY_RUBY_BEAST"));
+        assert!(registry.contains("EntityType.Builder.<ConvertedEntityRubyBeast>of(ConvertedEntityRubyBeast::new"));
+        let attributes = fs::read_to_string(java.join("entity/ModEntityAttributes.java")).unwrap();
+        assert!(attributes.contains("Attributes.MAX_HEALTH, 42D"));
+        let renderers = fs::read_to_string(java.join("client/ModEntityRenderers.java")).unwrap();
+        assert!(renderers.contains("registerEntityRenderer"));
+        assert!(renderers.contains("context.bakeLayer(LEGACY_BIPED_64X") && !renderers.contains("ModelLayers.PLAYER"));
+        let main = fs::read_to_string(java.join("NeoForgeMod.java")).unwrap();
+        assert!(main.contains("ModEntityAttributes::createAttributes"));
+    }
+
+    #[test]
+    fn extracts_a_jar_then_imports_its_assets() {
+        let temp = tempdir().unwrap();
+        let jar = temp.path().join("source.jar");
+        {
+            let file = fs::File::create(&jar).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            writer.start_file("mcmod.info", zip::write::FileOptions::default()).unwrap();
+            writer.write_all(br#"{"modid":"jar_mod","name":"Jar Mod"}"#).unwrap();
+            writer.start_file("assets/jar_mod/textures/item/gem.png", zip::write::FileOptions::default()).unwrap();
+            writer.write_all(b"png").unwrap();
+            writer.finish().unwrap();
+        }
+        let output = temp.path().join("out");
+        let report = port_to_neoforge(
+            &[jar], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+        assert_eq!(report.source_mod_id, "jar_mod");
+        assert!(output.join("src/main/resources/assets/jar_mod/textures/item/gem.png").is_file());
+    }
+
+    #[test]
+    fn refuses_invalid_ids_without_creating_a_project() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        let output = temp.path().join("out");
+        assert!(port_to_neoforge(
+            &[source], &output, Some("Bad-ID"), None, None,
+            DEFAULT_NEOFORGE_VERSION, None, false
+        ).is_err());
+        assert!(!output.exists());
+    }
+    #[test]
+    fn recovers_compiled_item_getter_constants_into_native_properties() {
+        let food_source = EquipmentSource {
+            class_name: "CompiledFoodItem".to_owned(),
+            superclass: "ItemFood".to_owned(),
+            registry_name: "compiled_food".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: "CompiledFoodItem.class".to_owned(),
+            source_text: "public double getHealAmount() { return 12.0; }\\npublic double getSaturationModifier() { return 0.8; }".to_owned(),
+        };
+        let food = recover_food_properties(&food_source, "").unwrap();
+        assert_eq!(food.nutrition, 12);
+        assert!((food.saturation - 0.8).abs() < 0.001);
+
+        let item_source = EquipmentSource {
+            class_name: "CompiledDurableItem".to_owned(),
+            superclass: "Item".to_owned(),
+            registry_name: "compiled_durable".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: "CompiledDurableItem.class".to_owned(),
+            source_text: "public double getMaxDamage() { return 321.0; }\\npublic double getItemStackLimit() { return 16.0; }".to_owned(),
+        };
+        assert_eq!(recover_item_properties(&item_source).durability, Some(321));
+        assert_eq!(recover_constant_getter(&item_source.source_text, "getItemStackLimit"), Some(16.0));
+    }
+
+    #[test]
+    fn shared_armor_geometry_is_not_locked_to_the_first_equipment_slot() {
+        let single_slot = BTreeSet::from(["body".to_owned()]);
+        assert_eq!(armor_model_fallback_piece(&single_slot), Some("body"));
+
+        let shared_slots = BTreeSet::from([
+            "body".to_owned(),
+            "helmet".to_owned(),
+            "leggings".to_owned(),
+            "boots".to_owned(),
+        ]);
+        assert_eq!(
+            armor_model_fallback_piece(&shared_slots),
+            None,
+            "generic bones in a shared four-piece model must not all become chest-only"
+        );
+    }
+
+    #[test]
+    fn armor_item_icon_lookup_never_uses_the_uv_mapped_armor_atlas() {
+        let temp = tempdir().unwrap();
+        let textures_root = temp.path().join("assets/demo/textures");
+        fs::create_dir_all(textures_root.join("items")).unwrap();
+        fs::create_dir_all(textures_root.join("armor")).unwrap();
+        fs::write(textures_root.join("items/filtration_mask.png"), b"inventory-icon").unwrap();
+        fs::write(textures_root.join("armor/filtration_mask.png"), b"uv-atlas").unwrap();
+
+        let index = TextureIndex::build(&textures_root);
+        let compiled_literals = vec![
+            "demo:armor/filtration_mask.png".to_owned(),
+            "demo:items/filtration_mask.png".to_owned(),
+        ];
+        assert_eq!(
+            find_texture_reference_from_compiled_literals(&index, "demo", &compiled_literals, false)
+                .as_deref(),
+            Some("demo:items/filtration_mask"),
+            "the explicit item sprite must outrank the armor UV atlas"
+        );
+
+        let armor_only = r#"
+            class FiltrationMask {
+                ResourceLocation armorLayer = new ResourceLocation("demo:armor/filtration_mask");
+            }
+        "#;
+        assert_eq!(
+            find_texture_reference_from_source_indexed(&index, "demo", armor_only, false)
+                .as_deref(),
+            Some("demo:armor/filtration_mask"),
+            "the general resource resolver must retain the armor material UV atlas"
+        );
+        assert_eq!(
+            find_item_sprite_reference_from_source_indexed(&index, "demo", armor_only, false)
+                .as_deref(),
+            Some("demo:items/filtration_mask"),
+            "item model generation must resolve the separate inventory sprite by basename"
+        );
+
+        let armor_only_root = temp.path().join("armor-only/textures");
+        fs::create_dir_all(armor_only_root.join("armor")).unwrap();
+        fs::write(armor_only_root.join("armor/filtration_mask.png"), b"uv-atlas").unwrap();
+        let armor_only_index = TextureIndex::build(&armor_only_root);
+        assert_eq!(
+            find_texture_reference_indexed(&armor_only_index, "demo", "filtration_mask", "ItemFiltrationMask"),
+            None,
+            "registry-name fallback must not select a UV atlas when the inventory sprite is absent"
+        );
+    }
+
+
+
+    #[test]
+    fn raw_infinity_stones_generate_custom_right_click_cube_pickups() {
+        let equipment = vec![
+            EquipmentSource {
+                class_name: "ItemRawInfinityStone".to_owned(),
+                superclass: "Item".to_owned(),
+                registry_name: "cube_duality".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: "ItemInit.java".to_owned(),
+                source_text: String::new(),
+            },
+            EquipmentSource {
+                class_name: "ItemRawInfinityStone".to_owned(),
+                superclass: "Item".to_owned(),
+                registry_name: "cube_aspiration".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: "ItemInit.java".to_owned(),
+                source_text: String::new(),
+            },
+        ];
+        let make_item = |id: &str| ItemRecord {
+            id: id.to_owned(),
+            class_name: "ItemRawInfinityStone".to_owned(),
+            source_path: "ItemInit.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 64,
+            kind: "Item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let items = vec![
+            make_item("cube_duality"),
+            make_item("cube_aspiration"),
+            make_item("gem_duality"),
+        ];
+        let ids = raw_cube_item_registry_ids(&equipment, &items);
+        assert_eq!(ids, vec!["cube_aspiration".to_owned(), "cube_duality".to_owned()]);
+
+        let entity = EntityMetadata {
+            class_name: "EntityInfinityStone".to_owned(),
+            display_name: "Infinity Stone".to_owned(),
+            registry_name: "infinitystone".to_owned(),
+            superclass: "EntityImmaterial".to_owned(),
+            width: 0.5,
+            height: 0.5,
+            health: 100.0,
+            movement_speed: 0.0,
+            attack_damage: 0.0,
+            armor: 0.0,
+            follow_range: 0.0,
+            xp: 0,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        let pickup = NativeRawCubePickupPlan {
+            entity_registry_name: "infinitystone".to_owned(),
+            source_entity_class: "EntityInfinityStone".to_owned(),
+            item_ids: ids,
+            texture_paths: BTreeMap::from([
+                ("cube_aspiration".to_owned(), "textures/stone/cube_aspiration.png".to_owned()),
+                ("cube_duality".to_owned(), "textures/stone/cube_duality.png".to_owned()),
+            ]),
+            visual_scale: 0.25,
+            generated_as: "right-click cube pickup".to_owned(),
+            warnings: Vec::new(),
+        };
+
+        let item_java = generate_raw_cube_item_java("com.example", &entity, &pickup);
+        assert!(item_java.contains("hasCustomEntity(ItemStack stack)"));
+        assert!(item_java.contains("createEntity(Level level, Entity location, ItemStack stack)"));
+        assert!(item_java.contains("setRawCubeItemId(this.rawCubeId)"));
+        assert!(item_java.contains("setRawCubeCount(stack.getCount())"));
+        assert!(item_java.contains("cube.setDeltaMovement(location.getDeltaMovement())"));
+        assert!(item_java.contains("cube.hasImpulse = true"));
+
+        let entity_java = generate_raw_cube_entity_java("com.example", &entity, &pickup);
+        assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));
+        assert!(entity_java.contains("this.setNoAi(true)"));
+        assert!(!entity_java.contains("setNoGravity(true)"));
+        assert!(entity_java.contains("player.getInventory().add(stack)"));
+        assert!(entity_java.contains("case \"cube_duality\""));
+        assert!(entity_java.contains("case \"cube_aspiration\""));
+        assert!(entity_java.contains("public void addAdditionalSaveData(CompoundTag tag)"));
+        assert!(entity_java.contains("public void readAdditionalSaveData(CompoundTag tag)"));
+        assert!(!entity_java.contains("protected void addAdditionalSaveData(CompoundTag tag)"));
+        assert!(!entity_java.contains("protected void readAdditionalSaveData(CompoundTag tag)"));
+        assert!(entity_java.contains("tag.putString(\"RawCubeItem\""));
+
+        let items_java = generate_items_java(
+            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[]
+        );
+        assert!(items_java.contains("RawCubeItem"));
+        assert!(items_java.contains("cube_duality"));
+        assert!(items_java.contains("cube_aspiration"));
+        assert!(items_java.contains("gem_duality"));
+        assert!(items_java.contains("ITEM_GEM_DUALITY = ITEMS.registerSimpleItem"));
+        assert!(!items_java.contains("ITEM_GEM_DUALITY = ITEMS.register("));
+
+        let entities_java = generate_entities_java("com.example", "example", &[entity], &[], &[pickup], &BTreeSet::new());
+        assert!(entities_java.contains("MobCategory.MISC"));
+    }
+
+}
+
+#[cfg(test)]
+mod native_brewing_generator_tests {
+    use super::*;
+
+    #[test]
+    fn generates_runtime_brewing_recipe_registration() {
+        let recipes = vec![NativeBrewingRecipe {
+            name: "brewing_explosive_sack_to_fireblood_solution".into(),
+            input: "minecraft:potion".into(),
+            ingredient: "lostinfinity:explosive_sack".into(),
+            result: "lostinfinity:fireblood_solution".into(),
+        }];
+        let java = generate_native_brewing_recipes_java("com.example", "example", &recipes);
+        assert!(java.contains("RegisterBrewingRecipesEvent"));
+        assert!(java.contains("new Entry("));
+        assert!(!java.contains("new Entry(\\\""));
+        assert!(java.contains("event.getBuilder().addRecipe(new IBrewingRecipe()"));
+        assert!(java.contains("input.is(item(recipe.input()))"));
+        assert!(java.contains("new ItemStack(item(recipe.result()))"));
+        assert!(java.contains("lostinfinity:fireblood_solution"));
+    }
+}
+
+#[cfg(test)]
+mod sequence_gui_tests {
+    use super::*;
+    use crate::native_gui::{NativeGuiButton, NativeGuiPlan, NativeGuiSlot};
+
+    #[test]
+    fn sequence_gui_block_entity_and_screen_generate_button_bridge() {
+        let gui = NativeGuiPlan {
+            key: "chemistry_table_chemistry_table".into(),
+            source_gui_id: "chemistry_table".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiChemistryTable".into(),
+            source_menu_class: "ContainerChemistryTable".into(),
+            source_path: "GuiChemistryTable.java".into(),
+            texture_path: Some("textures/gui/chemistry_table.png".into()),
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 18, y: 12 },
+                NativeGuiSlot { index: 1, x: 18, y: 34 },
+                NativeGuiSlot { index: 2, x: 18, y: 56 },
+                NativeGuiSlot { index: 3, x: 142, y: 35 },
+            ],
+            buttons: vec![
+                NativeGuiButton { id: 0, x: 43, y: 11, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+                NativeGuiButton { id: 1, x: 43, y: 33, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+                NativeGuiButton { id: 2, x: 43, y: 55, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
+            ],
+            associated_blocks: vec!["chemistry_table".into()],
+            warnings: Vec::new(),
+        };
+        assert!(crate::native_gui::has_selection_sequence_buttons(&gui));
+        let menu = generate_menu_registry_java("com.example", &[gui.clone()]);
+        assert!(menu.contains("target.addSequenceValue(id)"));
+        let button_method = menu.find("public boolean clickMenuButton").unwrap();
+        let menu_class_end = menu[button_method..].find("\n    }").unwrap() + button_method;
+        assert!(menu.find("this.addSlot(new Slot(playerInventory").unwrap() < button_method);
+        assert!(button_method < menu_class_end);
+        assert!(menu.contains("target.resetSequence()"));
+        let screen = generate_screens_java("com.example", "example", &[gui.clone()]);
+        assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 0)"));
+        assert!(screen.contains("this.leftPos + 43"));
+        assert!(screen.contains("handleInventoryButtonClick(this.menu.containerId, 9)"));
+
+        let mut duplicate_button_gui = gui;
+        duplicate_button_gui.buttons.push(NativeGuiButton {
+            id: 0, x: 43, y: 11, width: 14, height: 17,
+            packet_class: "PacketChemistryTable".into(),
+        });
+        let deduplicated_screen = generate_screens_java("com.example", "example", &[duplicate_button_gui]);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton0 =").count(), 1);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton1 =").count(), 1);
+        assert_eq!(deduplicated_screen.matches("Button sequenceButton2 =").count(), 1);
+    }
+}
+
+
+#[cfg(test)]
+mod projectile_impact_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_four_color_projectile_impact_conditions_and_damage() {
+        let knife = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit != null) {
+                    EntityLivingBase attacker = this.getThrower();
+                    EntityLivingBase target = (EntityLivingBase) result.entityHit;
+                    switch (this.getForm()) {
+                        case 0:
+                            if (attacker.func_110143_aJ() >= 4.0F * (attacker.func_110138_aP() / 5.0F)) {
+                                IMaxAttack.dealMaxHealth(this, target, 5, (float)multi);
+                            }
+                            break;
+                        case 1:
+                            if (target.func_110143_aJ() <= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            }
+                            break;
+                        case 2:
+                            if (target.func_110143_aJ() >= target.func_110138_aP() / 2.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            }
+                            break;
+                        case 3:
+                            if (attacker.func_110143_aJ() <= attacker.func_110138_aP() / 5.0F) {
+                                IMaxAttack.dealMaxHealth(this, target, 4, (float)multi);
+                            }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(knife).unwrap();
+        assert_eq!(profile.area_radius, None);
+        assert_eq!(profile.rules.len(), 4);
+        assert_eq!(profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!(profile.rules[0].multiplier, 1.0);
+        assert_eq!(profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!(profile.rules[1].multiplier, 3.0);
+        assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+
+    #[test]
+    fn recovers_four_color_area_bomb_impact_and_radius() {
+        let bomb = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (this.getThrower() != null) {
+                    EntityLivingBase attacker = this.getThrower();
+                    this.world.func_72876_a(null, this.posX, this.posY, this.posZ, 4.0F, false);
+                    for (EntityLivingBase target : this.world.func_72872_a(
+                        EntityLivingBase.class, this.func_174813_aQ().func_72314_b(
+                            (double)4.0F, (double)4.0F, (double)4.0F))) {
+                        switch (this.getForm()) {
+                            case 0:
+                                if (attacker.func_110143_aJ() >= 4.0F * (attacker.func_110138_aP() / 5.0F)) {
+                                    IMaxAttack.dealMaxHealth(this, target, 20, 3.0F);
+                                }
+                                break;
+                            case 1:
+                                if (target.func_110143_aJ() <= target.func_110138_aP() / 2.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 10);
+                                }
+                                break;
+                            case 2:
+                                if (target.func_110143_aJ() >= target.func_110138_aP() / 2.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 10);
+                                }
+                                break;
+                            case 3:
+                                if (attacker.func_110143_aJ() <= attacker.func_110138_aP() / 5.0F) {
+                                    IMaxAttack.dealMaxHealth(this, target, 5);
+                                }
+                        }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(bomb).unwrap();
+        assert_eq!(profile.area_radius, Some(4.0));
+        assert_eq!(profile.rules.len(), 4);
+        assert_eq!(profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!(profile.rules[0].divisor, 20);
+        assert_eq!(profile.rules[0].multiplier, 3.0);
+        assert_eq!(profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!(profile.rules[1].divisor, 10);
+        assert_eq!(profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!(profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+    #[test]
+    fn recovers_compiled_four_color_lost_infinity_bomb_and_knife_impacts() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity");
+        let bomb_bytes = fs::read(fixture_root.join("EntityGalaxyBomb.class")).unwrap();
+        let bomb = crate::bytecode::ClassFile::parse(&bomb_bytes).unwrap();
+        let bomb_profile = compiled_projectile_impact_profile(&bomb).unwrap();
+        assert_eq!(bomb_profile.area_radius, Some(4.0));
+        assert_eq!(bomb_profile.rules.len(), 4);
+        assert_eq!((bomb_profile.rules[0].form, bomb_profile.rules[0].divisor), (0, 20));
+        assert!((bomb_profile.rules[0].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(bomb_profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!((bomb_profile.rules[1].form, bomb_profile.rules[1].divisor), (1, 10));
+        assert_eq!(bomb_profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!((bomb_profile.rules[2].form, bomb_profile.rules[2].divisor), (2, 10));
+        assert_eq!(bomb_profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!((bomb_profile.rules[3].form, bomb_profile.rules[3].divisor), (3, 5));
+        assert_eq!(bomb_profile.rules[3].attacker_max_fraction, Some(0.2));
+
+        let knife_bytes = fs::read(fixture_root.join("EntityGalaxyKnife.class")).unwrap();
+        let knife = crate::bytecode::ClassFile::parse(&knife_bytes).unwrap();
+        let knife_profile = compiled_projectile_impact_profile(&knife).unwrap();
+        assert_eq!(knife_profile.area_radius, None);
+        assert_eq!(knife_profile.rules.len(), 4);
+        assert_eq!((knife_profile.rules[0].form, knife_profile.rules[0].divisor), (0, 5));
+        assert!((knife_profile.rules[0].multiplier - 1.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[0].attacker_min_fraction, Some(0.8));
+        assert_eq!((knife_profile.rules[1].form, knife_profile.rules[1].divisor), (1, 20));
+        assert!((knife_profile.rules[1].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[1].target_max_fraction, Some(0.5));
+        assert_eq!((knife_profile.rules[2].form, knife_profile.rules[2].divisor), (2, 20));
+        assert!((knife_profile.rules[2].multiplier - 3.0).abs() < 0.001);
+        assert_eq!(knife_profile.rules[2].target_min_fraction, Some(0.5));
+        assert_eq!((knife_profile.rules[3].form, knife_profile.rules[3].divisor), (3, 4));
+        assert_eq!(knife_profile.rules[3].attacker_max_fraction, Some(0.2));
+    }
+
+    #[test]
+    fn recovers_single_form_max_health_projectile_and_successful_hit_potion_upgrade() {
+        let knife = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit != null && result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase hit = (EntityLivingBase)result.entityHit;
+                    if (!hit.equals(this.func_85052_h())
+                        && IMaxAttack.dealMaxHealth(this, hit, 5, 2.0F).didSuccessfulHit()) {
+                        for (Potion potion : (List<Potion>)hit.func_70651_bq().stream()
+                            .map(PotionEffect::func_188419_a).collect(Collectors.toList())) {
+                            boolean flag = false;
+                            if (potion instanceof PotionBasic) {
+                                flag = ((PotionBasic)potion).negativeLostEffect();
+                            } else if (potion.func_76398_f()) {
+                                flag = true;
+                            }
+                            if (flag) {
+                                int amplifier = Math.min(9, hit.func_70660_b(potion).func_76458_c() + 1);
+                                int duration = hit.func_70660_b(potion).func_76459_b();
+                                hit.func_70690_d(new PotionEffect(potion, duration + 100, amplifier));
+                            }
+                        }
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(knife).unwrap();
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 5);
+        assert_eq!(profile.rules[0].multiplier, 2.0);
+        assert!(profile.boost_negative_effects_on_hit);
+        let projectile = ProjectileRecord {
+            id: "launched_knife".into(),
+            class_name: "EntityLaunchedKnife".into(),
+            source_path: "EntityLaunchedKnife.java".into(),
+            bound_item: Some("knife_gun".into()),
+            bound_items: vec!["knife_gun".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("damageResult.didSuccessfulHit()"));
+        assert!(java.contains("boostNegativeEffects(target)"));
+        assert!(java.contains("Math.min(9, effect.getAmplifier() + 1)"));
+        assert!(java.contains("effect.getDuration() + 100"));
+        assert!(java.contains("negativeLostEffect"));
+    }
+
+    #[test]
+    fn recovers_effect_consumption_and_application_for_projectile_damage_branches() {
+        let source = r#"
+            class EntityConditionalShockProjectile {
+                protected void func_70184_a(RayTraceResult result) {
+                    EntityLivingBase hit = (EntityLivingBase) result.field_72308_g;
+                    if (hit.func_70644_a(PotionInit.SHOCKED)) {
+                        if (IMaxAttack.dealMaxHealth(this, hit, 4, 5.0F).didSuccessfulHit()) {
+                            hit.func_184589_d(PotionInit.SHOCKED);
+                        }
+                    } else if (IMaxAttack.dealMaxHealth(this, hit, 4, 3.0F).didSuccessfulHit()) {
+                        hit.func_70690_d(new PotionEffect(PotionInit.SHOCKED, 100));
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeMap::from([
+            ("SHOCKED".to_owned(), "lis:shocked".to_owned()),
+        ]);
+        let impact = projectile_impact_profile_with_effects(source, &effects).unwrap();
+        assert_eq!(impact.rules.len(), 2);
+        let consumed = impact.rules.iter().find(|rule| rule.target_effect_required == Some(true)).unwrap();
+        assert_eq!(consumed.divisor, 4);
+        assert_eq!(consumed.multiplier, 5.0);
+        assert!(consumed.consume_target_effect);
+        let applied = impact.rules.iter().find(|rule| rule.target_effect_required == Some(false)).unwrap();
+        assert_eq!(applied.divisor, 4);
+        assert_eq!(applied.multiplier, 3.0);
+        assert_eq!(applied.apply_target_effect_duration, Some(100));
+
+        let projectile = ProjectileRecord {
+            id: "conditional_shock".into(),
+            class_name: "EntityConditionalShockProjectile".into(),
+            source_path: "EntityConditionalShockProjectile.java".into(),
+            bound_item: Some("conditional_shock".into()),
+            bound_items: vec!["conditional_shock".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(impact),
+        };
+        let java = generate_projectile_impact_methods(&projectile);
+        assert!(java.contains("target.hasEffect(targetEffect)"));
+        assert!(java.contains("target.removeEffect(targetEffect)"));
+        assert!(java.contains("new MobEffectInstance(targetEffect, rule.applyTargetEffectDuration(), 0)"));
+        assert!(java.contains("damageResult.didSuccessfulHit()"));
+        assert!(java.contains("lis:shocked"));
+    }
+
+    #[test]
+    fn recovers_conditional_true_and_max_health_projectile_damage() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase target = (EntityLivingBase)result.entityHit;
+                    if (target.func_110143_aJ() <= target.func_110138_aP() * 0.25F) {
+                        IMaxAttack.dealTrueDamage(this, target,
+                            target.func_110138_aP() * 0.5F, Arrays.asList("Darkborn"));
+                    } else {
+                        IMaxAttack.dealMaxHealth(this, target, 2, Arrays.asList("Darkborn"));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.rules.len(), 2);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.5));
+        assert_eq!(profile.rules[0].target_max_fraction, Some(0.25));
+        assert_eq!(profile.rules[0].damage_classes, vec!["Darkborn".to_owned()]);
+        assert_eq!(profile.rules[1].divisor, 2);
+        assert_eq!(profile.rules[1].target_min_fraction, Some(0.250001));
+        assert_eq!(profile.rules[1].damage_classes, vec!["Darkborn".to_owned()]);
+        let projectile = ProjectileRecord {
+            id: "wormhole_shot".into(),
+            class_name: "EntityWormholeShot".into(),
+            source_path: "EntityWormholeShot.java".into(),
+            bound_item: Some("wormhole_rifle".into()),
+            bound_items: vec!["wormhole_rifle".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile.clone()),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("rule.damageClasses()"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses())"));
+    }
+
+    #[test]
+    fn recovers_ray_of_selection_groups_and_zero_gravity_projectile_behavior() {
+        let source = r#"
+            import java.util.regex.Pattern;
+            class EntitySelectionLaser extends EntityBaseThrowable {
+                static Pattern pattern_ah = Pattern.compile("[a-h]");
+                static Pattern pattern_io = Pattern.compile("[i-o]");
+                static Pattern pattern_pz = Pattern.compile("[p-z]");
+                static Pattern pattern_09 = Pattern.compile("[0-9]");
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null && result.entityHit instanceof EntityLivingBase) {
+                        EntityLivingBase target = (EntityLivingBase) result.entityHit;
+                        String hit_name = target.getName().toLowerCase();
+                        if (!hit_name.isEmpty() && this.regexMatch(this.selectionType, hit_name.substring(0, 1))) {
+                            IMaxAttack.dealMaxHealth(this, target, 2, 3.0F);
+                        }
+                    }
+                }
+                private boolean regexMatch(int selection, String ch) {
+                    switch (selection) {
+                        case 0: return pattern_ah.matcher(ch).matches();
+                        case 1: return pattern_io.matcher(ch).matches();
+                        case 2: return pattern_pz.matcher(ch).matches();
+                        case 3: return pattern_09.matcher(ch).matches();
+                        default: return false;
+                    }
+                }
+                protected float func_70185_h() { return 0.0F; }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.selection_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
+        assert!(profile.zero_gravity);
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 2);
+        assert!((profile.rules[0].multiplier - 3.0).abs() < 0.0001);
+
+        let projectile = ProjectileRecord {
+            id: "selection_laser".into(),
+            class_name: "EntitySelectionLaser".into(),
+            source_path: "EntitySelectionLaser.java".into(),
+            bound_item: Some("ray_of_selection".into()),
+            bound_items: vec!["ray_of_selection".into()],
+            primary_bound_items: vec!["ray_of_selection".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
+        assert!(generated.contains(r#"java.util.List.of("[a-h]", "[i-o]", "[p-z]", "[0-9]")"#));
+        assert!(generated.contains("targetName.substring(0, 1).matches(SELECTION_PATTERNS.get(selectedGroup))"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+
+    #[test]
+    fn extracts_projectile_selection_type_tag_from_launcher_source() {
+        let source = r#"
+            void use() {
+                EntitySelectionLaser shot = new EntitySelectionLaser(world, player);
+                shot.setSelectionType(stack.func_77978_p().func_74762_e("characters_data"));
+            }
+        "#;
+        assert_eq!(projectile_selection_type_tag(source).as_deref(), Some("characters_data"));
+    }
+
+    #[test]
+    fn recovers_energy_burst_health_threshold_for_local_hit_variable() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                EntityLivingBase hit = (EntityLivingBase) result.entityHit;
+                if (hit.func_110143_aJ() <= hit.func_110138_aP() / 3.0F) {
+                    IMaxAttack.dealTrueDamage(this, hit, hit.func_110138_aP() * 0.33F);
+                } else {
+                    IMaxAttack.dealMaxHealth(this, hit, 3);
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.rules.len(), 2);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.33));
+        assert_eq!(profile.rules[0].target_max_fraction, Some(1.0 / 3.0));
+        assert_eq!(profile.rules[1].divisor, 3);
+        assert_eq!(profile.rules[1].target_min_fraction, Some(1.0 / 3.0 + 0.000001));
+    }
+
+    #[test]
+    fn generates_area_bomb_impact_runtime_without_block_explosion_damage() {
+        let projectile = ProjectileRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "EntityGalaxyBomb".into(),
+            source_path: "EntityGalaxyBomb.java".into(),
+            bound_item: Some("moonglow_galaxy_bomb".into()),
+            bound_items: vec!["moonglow_galaxy_bomb".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(4.0),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                rules: vec![ProjectileImpactRule {
+                    form: 0, divisor: 20, multiplier: 3.0,
+                    true_damage_multiplier: None,
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: Vec::new(),
+                    attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: None,
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
+                    additional_target_multiplier: 0.0,
+                }],
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
+        split_behavior: None,
+    }),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("protected void onHit(HitResult result)"));
+        assert!(java.contains("this.getBoundingBox().inflate(4D)"));
+        assert!(java.contains("getEntitiesOfClass("));
+        assert!(java.contains("candidate != attacker"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+
+    #[test]
+    fn generates_projectile_impact_runtime_for_color_forms() {
+        let profile = ProjectileImpactProfile {
+            area_radius: None,
+            boost_negative_effects_on_hit: false,
+                return_behavior: None,
+            rules: vec![
+                ProjectileImpactRule {
+                    form: 0, divisor: 5, multiplier: 2.0,
+                    true_damage_multiplier: None,
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: Vec::new(),
+                    attacker_min_fraction: Some(0.8), attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: None,
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
+                    additional_target_multiplier: 0.0,
+                },
+                ProjectileImpactRule {
+                    form: 1, divisor: 20, multiplier: 6.0,
+                    true_damage_multiplier: None,
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: Vec::new(),
+                    attacker_min_fraction: None, attacker_max_fraction: None,
+                    target_min_fraction: None, target_max_fraction: Some(0.5),
+                    target_effect: None, target_effect_required: None,
+                    consume_target_effect: false, apply_target_effect_duration: None,
+                    additional_target_multiplier: 0.0,
+                },
+            ],
+        block_impact_only: false,
+        accumulate_pierced_targets: false,
+        excluded_entity_class: None,
+        selection_patterns: Vec::new(),
+        zero_gravity: false,
+        split_behavior: None,
+    };
+        let projectile = ProjectileRecord {
+            id: "galaxy_knife".into(),
+            class_name: "EntityGalaxyKnife".into(),
+            source_path: "EntityGalaxyKnife.java".into(),
+            bound_item: Some("moonglow_throwingknife".into()),
+            bound_items: vec!["moonglow_throwingknife".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("protected void onHit(HitResult result)"));
+        assert!(java.contains("rule.form() != this.getWeaponForm()"));
+        assert!(java.contains("attackerRatio < rule.attackerMin()"));
+        assert!(java.contains("targetRatio > rule.targetMax()"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+}
+
+#[cfg(test)]
+mod projectile_launcher_profile_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_color_variant_projectile_forms_from_registration_switches() {
+        let source = r#"
+            public class ItemGalaxyKnife {
+                private String wep;
+                public ItemGalaxyKnife(String regName) { this.wep = regName; }
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityGalaxyKnife shot = new EntityGalaxyKnife(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, 0, 0, 0.0F, 2.0F, 0.0F);
+                    switch (this.wep) {
+                        case "moonglow_throwingknife": shot.setForm((byte)0); break;
+                        case "novacron_throwingknife": shot.setForm((byte)1); break;
+                        case "aurorus_throwingknife": shot.setForm((byte)2); break;
+                        case "starfire_throwingknife": shot.setForm((byte)3);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#;
+        assert_eq!(projectile_launch_profile("moonglow_throwingknife", source).weapon_form, Some(0));
+        assert_eq!(projectile_launch_profile("novacron_throwingknife", source).weapon_form, Some(1));
+        assert_eq!(projectile_launch_profile("aurorus_throwingknife", source).weapon_form, Some(2));
+        assert_eq!(projectile_launch_profile("starfire_throwingknife", source).weapon_form, Some(3));
+    }
+
+    #[test]
+    fn extracts_single_and_multishot_projectile_profiles() {
+        let ink_gun = r#"
+            public class ItemInkGun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                        playerIn.field_70177_z, 0.0F, 1.0F, 0.0F);
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 800; }
+            }
+        "#;
+        let shotgun = r#"
+            public class ItemInkShotgun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 5; ++i) {
+                        EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                            playerIn.field_70177_z, 0.0F, 1.0F, 15.0F);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let knives = r#"
+            public class ItemKnifeGun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 8; ++i) {
+                        EntityLaunchedKnife shot = new EntityLaunchedKnife(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                            playerIn.field_70177_z, 0.0F, 2.5F, 10.0F);
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let gun = projectile_launch_profile("ink_gun", ink_gun);
+        assert_eq!(gun.shot_count, 1);
+        assert_eq!(gun.velocity, 1.0);
+        assert_eq!(gun.inaccuracy, 0.0);
+        assert_eq!(gun.cooldown_ticks, 16);
+        let trident = projectile_launch_profile("infinity_trident", r#"
+            public class ItemInfinityTrident {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    EntityInfinityTrident shot = new EntityInfinityTrident(worldIn, playerIn);
+                    shot.func_184538_a(playerIn, 0, 0, 0.0F, 2.0F, 0.0F);
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#);
+        assert_eq!(trident.velocity, 2.0);
+        assert_eq!(trident.inaccuracy, 0.0);
+        assert_eq!(trident.cooldown_ticks, 0);
+        let spread = projectile_launch_profile("ink_shotgun", shotgun);
+        assert_eq!(spread.shot_count, 5);
+        assert_eq!(spread.inaccuracy, 15.0);
+        assert_eq!(spread.cooldown_ticks, 20);
+        let knife = projectile_launch_profile("knife_gun", knives);
+        assert_eq!(knife.shot_count, 8);
+        assert_eq!(knife.velocity, 2.5);
+        assert_eq!(knife.inaccuracy, 10.0);
+        assert_eq!(knife.cooldown_ticks, 20);
+    }
+
+    #[test]
+    fn recovers_finite_projectile_ammo_and_emits_remaining_count_tooltip() {
+        let source = r#"
+            public class ItemCountedLauncher extends ItemCooldown {
+                public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.func_184586_b(hand);
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74768_a("Bombs", 400);
+                    }
+                    EntityGalaxyBomb bomb = new EntityGalaxyBomb(world, player);
+                    bomb.func_184538_a(player, 0, 0, 0.0F, 1.5F, 0.0F);
+                    stack.func_77978_p().func_74768_a("Bombs",
+                        stack.func_77978_p().func_74762_e("Bombs") - 1);
+                    if (stack.func_77978_p().func_74762_e("Bombs") == 0) {
+                        stack.func_190918_g(1);
+                    }
+                    return super.func_77659_a(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let profile = projectile_launch_profile("galaxy_bomb", source);
+        assert_eq!(profile.ammo_tag.as_deref(), Some("Bombs"));
+        assert_eq!(profile.maximum_ammo, Some(400));
+        assert_eq!(profile.cooldown_ticks, 10);
+
+        let item = ItemRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "ItemCountedLauncher".into(),
+            source_path: "ItemCountedLauncher.java".into(),
+            source_text: source.into(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: vec![],
+            projectile_entity: Some("galaxy_bomb".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: vec![],
+        };
+        let projectile = ProjectileRecord {
+            id: "galaxy_bomb".into(),
+            class_name: "EntityGalaxyBomb".into(),
+            source_path: "EntityGalaxyBomb.java".into(),
+            bound_item: Some("galaxy_bomb".into()),
+            bound_items: vec!["galaxy_bomb".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let java = generate_projectile_launcher_java(
+            "com.example", "ProjectileLauncherGalaxyBomb", &item, &projectile
+        );
+        assert!(java.contains("ammoData.putInt(\"Bombs\", 400)"));
+        assert!(java.contains("ammoData.putInt(\"Bombs\", ammoRemaining - 1)"));
+        assert!(java.contains("if (consumeExhaustedStack) stack.shrink(1)"));
+        assert!(java.contains("Bombs Remaining: "));
+        assert!(java.contains("isOnCooldown(this)"));
+        assert!(java.contains("import net.minecraft.world.item.TooltipFlag;"));
+        assert!(java.contains("TooltipFlag tooltipFlag"));
+        assert!(!java.contains("Item.TooltipFlag"));
+    }
+
+    #[test]
+    fn generated_launcher_uses_source_recovered_multishot_and_cooldown() {
+        let source = r#"
+            public class ItemInkShotgun extends ItemCooldown {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    for (int i = 0; i < 5; ++i) {
+                        EntityInkShot shot = new EntityInkShot(worldIn, playerIn);
+                        shot.func_184538_a(playerIn, 0, 0, 0, 1.0F, 15.0F);
+                        switch (this.wep) {
+                            case "ink_shotgun": shot.setForm((byte)1);
+                        }
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let item = ItemRecord {
+            id: "ink_shotgun".into(),
+            class_name: "ItemInkShotgun".into(),
+            source_path: "ItemInkShotgun.java".into(),
+            source_text: source.into(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: vec![],
+            projectile_entity: Some("ink_shot".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: vec![],
+        };
+        let projectile = ProjectileRecord {
+            id: "ink_shot".into(),
+            class_name: "EntityInkShot".into(),
+            source_path: "EntityInkShot.java".into(),
+            bound_item: Some("ink_gun".into()),
+            bound_items: vec!["ink_gun".into(), "ink_shotgun".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let java = generate_projectile_launcher_java(
+            "com.example", "ProjectileLauncherInkShotgun", &item, &projectile
+        );
+        assert!(java.contains("shot < 5"));
+        assert!(java.contains("1F, 15F"));
+        assert!(java.contains("addCooldown(this, 20)"));
+        assert!(java.contains("isOnCooldown(this)"));
+        assert!(java.contains("setWeaponForm(1)"));
+    }
+
+    #[test]
+    fn discovers_generic_returning_projectile_state_and_essence_transfer() {
+        let source = r#"
+            class EntityReturningWeapon {
+                private boolean rebound = false;
+                private double speed = 0.1;
+                private int essence = 0;
+                protected void func_70184_a(RayTraceResult result) {
+                    IMaxAttack.dealTrueDamage(this, target, target.getMaxHealth() * 0.9F);
+                    ++this.essence;
+                    this.rebound = true;
+                }
+                public void tick() {
+                    if (this.rebound) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        Vec3d dir = thrower.getPositionVector().subtract(this.getPositionVector());
+                        if (dir.length() < (double)3.5F) {
+                            player.inventory.addItemStackToInventory(new ItemStack(ItemInit.returning_weapon));
+                            stack.getTagCompound().setInteger("empty_data", 0);
+                            stack.getTagCompound().setInteger("essence", this.essence);
+                        }
+                        if (this.speed < (double)1.5F) this.speed += 0.1;
+                    } else if (this.field_70173_aa > 40) {
+                        this.rebound = true;
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).expect("source-backed projectile behavior");
+        let returning = profile.return_behavior.as_ref().expect("return profile");
+        assert_eq!(returning.item_lock_tag, "empty_data");
+        assert_eq!(returning.return_distance, 3.5);
+        assert_eq!(returning.initial_speed, 0.1);
+        assert_eq!(returning.maximum_speed, 1.5);
+        assert_eq!(returning.speed_increment, 0.1);
+        assert_eq!(returning.flight_timeout_ticks, 40);
+        assert_eq!(returning.essence_tag.as_deref(), Some("essence"));
+
+        let projectile = ProjectileRecord {
+            id: "returning_weapon".into(),
+            class_name: "EntityReturningWeapon".into(),
+            source_path: "EntityReturningWeapon.java".into(),
+            bound_item: Some("returning_weapon".into()),
+            bound_items: vec!["returning_weapon".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("beginReturning()"));
+        assert!(java.contains("import com.example.registry.ModItems;"));
+        assert!(java.contains("this.tickCount > 40"));
+        assert!(java.contains("data.putInt(\"empty_data\", 0)"));
+        assert!(java.contains("data.putInt(\"essence\", this.getEssence())"));
+        assert!(java.contains("public void setEssence(int essence)"));
+        assert!(java.contains("setReturnItem(String itemId)"));
+        assert!(java.contains("getPersistentData().getString(\"modport_return_item\")"));
+        assert!(java.contains("if (existing.is(getReturnItem()))"));
+    }
+
+    #[test]
+    fn recovers_compiled_lost_infinity_infinity_trident_projectiles() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let trident_path = fixture_root.join(
+            "xol/lostinfinity/projectile/entity/EntityInfinityTrident.class"
+        );
+        let trident_mk2_path = fixture_root.join(
+            "xol/lostinfinity/projectile/entity/EntityInfinityTridentMK2.class"
+        );
+        let trident_bytes = fs::read(&trident_path).unwrap();
+        let trident = crate::bytecode::ClassFile::parse(&trident_bytes).unwrap();
+        let trident_impact = compiled_projectile_impact_profile(&trident).unwrap();
+        assert_eq!(trident_impact.rules.len(), 1);
+        assert!((trident_impact.rules[0].true_damage_multiplier.unwrap() - 0.9).abs() < 0.001);
+        assert!(trident_impact.rules[0].damage_classes.is_empty());
+
+        let trident_return = compiled_projectile_return_profile(&trident).unwrap();
+        assert_eq!(trident_return.item_lock_tag, "empty_data");
+        assert_eq!(trident_return.essence_tag.as_deref(), Some("essence"));
+        assert!((trident_return.return_distance - 3.5).abs() < 0.001);
+        assert!((trident_return.initial_speed - 0.1).abs() < 0.001);
+        assert!((trident_return.maximum_speed - 1.5).abs() < 0.001);
+        assert!((trident_return.speed_increment - 0.1).abs() < 0.001);
+        assert_eq!(trident_return.flight_timeout_ticks, 40);
+
+        let trident_mk2_bytes = fs::read(&trident_mk2_path).unwrap();
+        let trident_mk2 = crate::bytecode::ClassFile::parse(&trident_mk2_bytes).unwrap();
+        let mk2_impact = compiled_projectile_impact_profile(&trident_mk2).unwrap();
+        assert_eq!(mk2_impact.rules.len(), 1);
+        assert!((mk2_impact.rules[0].true_damage_multiplier.unwrap() - 1.0).abs() < 0.001);
+        assert_eq!(mk2_impact.rules[0].damage_classes, vec!["Aquatic"]);
+        assert!((mk2_impact.area_radius.unwrap() - 15.0).abs() < 0.001);
+
+        let mk2_return = compiled_projectile_return_profile(&trident_mk2).unwrap();
+        assert_eq!(mk2_return.item_lock_tag, "empty_data");
+        assert_eq!(mk2_return.essence_tag, None);
+        assert!((mk2_return.return_distance - 3.5).abs() < 0.001);
+        assert!((mk2_return.initial_speed - 0.1).abs() < 0.001);
+        assert!((mk2_return.maximum_speed - 1.5).abs() < 0.001);
+        assert!((mk2_return.speed_increment - 0.1).abs() < 0.001);
+        assert_eq!(mk2_return.flight_timeout_ticks, 40);
+
+        let item_root = fixture_root.join("xol/lostinfinity/item/weapon");
+        let item_trident = item_root.join("ItemInfinityTrident.class");
+        let item_trident_mk2 = item_root.join("ItemInfinityTridentMK2.class");
+        assert!(compiled_item_projectile_use_offset(
+            &item_trident, "EntityInfinityTrident"
+        ).is_some());
+        let primary_mk2 = compiled_item_projectile_use_offset(
+            &item_trident_mk2, "EntityInfinityTridentMK2"
+        ).unwrap();
+        let secondary_base = compiled_item_projectile_use_offset(
+            &item_trident_mk2, "EntityInfinityTrident"
+        ).unwrap();
+        assert!(primary_mk2 < secondary_base);
+
+        // Verify the MK1 item class as well as its projectile: a correct
+        // returning projectile is not useful if the launcher falls back to the
+        // generic speed/inaccuracy defaults or omits the item lock.
+        let trident_item_classes = BTreeMap::from([
+            ("ItemInfinityTrident".to_owned(), item_trident.clone()),
+        ]);
+        let trident_launch = compiled_projectile_launch_profile(
+            "ItemInfinityTrident", &trident_item_classes
+        ).expect("compiled MK1 launcher profile");
+        assert!((trident_launch.velocity - 2.0).abs() < 0.001);
+        assert!((trident_launch.inaccuracy - 0.0).abs() < 0.001);
+
+        let item = ItemRecord {
+            id: "infinity_trident".into(),
+            class_name: "ItemInfinityTrident".into(),
+            source_path: "ItemInfinityTrident.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: Some("infinity_trident".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let mut impact = trident_impact;
+        impact.return_behavior = Some(trident_return);
+        let projectile = ProjectileRecord {
+            id: "infinity_trident".into(),
+            class_name: "EntityInfinityTrident".into(),
+            source_path: "EntityInfinityTrident.class".into(),
+            bound_item: Some("infinity_trident".into()),
+            bound_items: vec!["infinity_trident".into()],
+            primary_bound_items: vec!["infinity_trident".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(impact),
+        };
+        let launcher = generate_projectile_launcher_java_with_classes(
+            "com.example", "ProjectileLauncherInfinityTrident",
+            &item, &projectile, &trident_item_classes
+        );
+        assert!(launcher.contains("0.0F, 2F, 0F"));
+        assert!(launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
+        assert!(launcher.contains("projectile.setReturnItem(\"infinity_trident\")"));
+        assert!(launcher.contains("getInt(\"essence\")"));
+        let generated_projectile = generate_projectile_java("com.example", &projectile);
+        assert!(generated_projectile.contains("data.putInt(\"empty_data\", 0)"));
+        assert!(generated_projectile.contains("data.putInt(\"essence\", this.getEssence())"));
+    }
+
+    #[test]
+    fn recovers_compiled_astral_bow_launch_parameters_and_generated_cooldown() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let bow_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemAstralBow.class"
+        );
+        assert!(bow_path.is_file(), "compiled Lost Infinity Astral Bow fixture must exist");
+        let class_files = BTreeMap::from([
+            ("ItemAstralBow".to_owned(), bow_path),
+        ]);
+        let profile = compiled_projectile_launch_profile("ItemAstralBow", &class_files)
+            .expect("compiled launcher profile");
+        assert_eq!(profile.shot_count, 1);
+        assert!((profile.velocity - 1.0).abs() < 0.001);
+        assert!((profile.inaccuracy - 0.0).abs() < 0.001);
+        assert_eq!(profile.cooldown_ticks, 15);
+
+        let item = ItemRecord {
+            id: "astral_bow".into(),
+            class_name: "ItemAstralBow".into(),
+            source_path: "ItemAstralBow.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: Some("astral_shot".into()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectile = ProjectileRecord {
+            id: "astral_shot".into(),
+            class_name: "EntityAstralShot".into(),
+            source_path: "EntityAstralShot.class".into(),
+            bound_item: Some("astral_bow".into()),
+            bound_items: vec!["astral_bow".into()],
+            primary_bound_items: vec!["astral_bow".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let generated = generate_projectile_launcher_java_with_classes(
+            "com.example", "ProjectileLauncherAstralBow", &item, &projectile, &class_files
+        );
+        assert!(generated.contains("0.0F, 1F, 0F"));
+        assert!(generated.contains("addCooldown(this, 15)"));
+    }
+
+    #[test]
+    fn discovers_true_damage_projectile_impacts_and_upgrade_scaling() {
+        let mk1 = r#"
+            class EntityInfinityTrident {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null) {
+                        IMaxAttack.dealTrueDamage(this, (EntityLivingBase)result.entityHit,
+                            ((EntityLivingBase)result.entityHit).getMaxHealth()
+                                * (this.getUpgraded() ? 1.0F : 0.9F));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(mk1).unwrap();
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.9));
+        assert_eq!(profile.rules[0].upgraded_true_damage_multiplier, Some(1.0));
+        let mk2 = r#"
+            class EntityInfinityTridentMK2 {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null) {
+                        IMaxAttack.dealTrueDamage(this, (EntityLivingBase)result.entityHit,
+                            ((EntityLivingBase)result.entityHit).getMaxHealth() * 1.0F,
+                            Arrays.asList("Aquatic"));
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(mk2).unwrap();
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(1.0));
+        assert_eq!(profile.rules[0].damage_classes, vec!["Aquatic"]);
+        let upgraded_source = r#"
+            class ItemInfinityTridentMK2 {
+                void use() {
+                    EntityInfinityTrident shot = new EntityInfinityTrident(world, player);
+                    shot.setUpgraded();
+                }
+            }
+        "#;
+        assert!(projectile_launch_profile("infinity_trident_mk2", upgraded_source).upgraded);
+        let projectile = ProjectileRecord {
+            id: "infinity_trident".into(),
+            class_name: "EntityInfinityTrident".into(),
+            source_path: "EntityInfinityTrident.java".into(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses())"));
+        assert!(java.contains("public void setUpgraded()"));
+        assert!(java.contains("public boolean getUpgraded()"));
+    }
+
+}
+#[cfg(test)]
+mod legacy_mob_attack_event_regression_tests {
+    use super::*;
+    use crate::legacy_mob_interactions::{LegacyDeviatorItemAction, LegacyMobInteractionReport};
+
+    #[test]
+    fn supermutation_writes_persistent_state_particles_and_recovered_ai_speed() {
+        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let interactions = LegacyMobInteractionReport {
+            deviant_entity_classes: vec!["EntityDeviantBear".into()],
+            deviator_items: vec![LegacyDeviatorItemAction {
+                registry_name: "supermutationrod".into(),
+                item_class: "ItemSupermutationRod".into(),
+                source_path: "ItemSupermutationRod.java".into(),
+                deviates: false,
+                supermutates: true,
+                supported_deviants: vec!["EntityDeviantBear".into()],
+                prime_deviants: vec!["EntityAzross".into()],
+                transforms: Vec::new(),
+            }],
+            supermutation_ai: vec![LegacySupermutationAiBehavior {
+                entity_class: "EntityDeviantBear".into(),
+                movement_speed_base: Some(0.54),
+                movement_speed_per_mutation: Some(0.3),
+                ranged_attack_delay_base: None,
+                ranged_attack_delay_per_mutation: None,
+                ranged_attack_delay_default: None,
+                ranged_projectile_class: None,
+                ranged_projectile_explosion_power: None,
+                ranged_projectile_damage_divisor: None,
+                ranged_projectile_factory_arguments: Vec::new(),
+                ranged_attack_sound: None,
+                ranged_before_shoot_sound: Some("SoundEvents.field_187559_bL".into()),
+            }],
+            ..Default::default()
+        };
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantBear".into(),
+            display_name: "Deviant Bear".into(),
+            registry_name: "deviant_bear".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.6, health: 1200.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let java = generate_legacy_item_events_java(
+            "com.example", &[], &[], &interactions, &[entity]
+        );
+        assert!(java.contains("import com.example.entity.*;"));
+        assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
+        assert!(java.contains("setLegacyMutation(target, 1);"));
+        assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
+        assert_eq!(legacy_vanilla_block_constant("minecraft:magma"), "MAGMA_BLOCK");
+        assert_eq!(legacy_vanilla_block_constant("minecraft:stone"), "STONE");
+        assert!(java.contains("ParticleTypes.LAVA"));
+        assert!(java.contains("EntityTickEvent.Post"));
+        assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSupermutationTick)"));
+        assert!(java.contains("int mutation = Math.max(0, entity.getPersistentData().getInt(\"modport_legacy_mutation\"))"));
+        assert!(java.contains("setBaseValue(0.54D + 0.3D * mutation)"));
+        assert!(!java.contains("if (mutation <= 0) return;"));
+        assert!(java.contains("player.sendSystemMessage"));
+    }
+
+    #[test]
+    fn mutation_scaled_true_damage_uses_target_max_health_fraction() {
+        use crate::legacy_mob_interactions::LegacyMutationAttackBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantHusk".into(),
+            display_name: "Deviant Husk".into(),
+            registry_name: "deviant_husk".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 0.6, height: 1.95, health: 80.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let attack = LegacyMutationAttackBehavior {
+            entity_class: "EntityDeviantHusk".into(),
+            divisor_base: 0.5,
+            divisor_per_mutation: 0.2,
+            deals_true_damage: true,
+        };
+        let hooks = crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks {
+            entity_class: "EntityDeviantHusk".into(),
+            hit_effect_multiplier: Some(0.65),
+            hit_effect_additive: Some(0.2),
+            knockback_resistance: Some(0.4),
+            conditional_damage_owner_only: None,
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", &entity, None, None, true, false, true, Some(&hooks), Some(&attack), None, None
+        );
+        assert!(java.contains(
+            "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
+        ));
+        assert!(!java.contains("dealMaxHealthDamage(this, livingTarget"));
+        assert!(java.contains("putBoolean(\"modport_legacy_conditional_damage_immune\", true)"));
+        assert!(java.contains("putFloat(\"modport_legacy_hit_effect_multiplier\", 0.650000F)"));
+        assert!(java.contains("putFloat(\"modport_legacy_hit_effect_additive\", 0.200000F)"));
+        assert!(java.contains("putFloat(\"modport_legacy_knockback_resistance\", 0.400000F)"));
+    }
+
+    #[test]
+    fn generated_mutable_ranged_goal_tracks_supermutation_delay_without_vanilla_fixed_interval() {
+        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantGhast".into(),
+            display_name: "Deviant Ghast".into(),
+            registry_name: "deviant_ghast".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 4.0, height: 4.0, health: 300.0,
+            movement_speed: 0.3, attack_damage: 5.0, armor: 0.0,
+            follow_range: 64.0, xp: 5, fire_immune: true,
+            water_mob: false, flying_mob: true, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let ranged = LegacySupermutationAiBehavior {
+            entity_class: "EntityDeviantGhast".into(),
+            movement_speed_base: None,
+            movement_speed_per_mutation: None,
+            ranged_attack_delay_base: Some(10.0),
+            ranged_attack_delay_per_mutation: Some(-2.0),
+            ranged_attack_delay_default: Some(8.0),
+            ranged_projectile_class: Some("EntityDeviantFireball".into()),
+            ranged_projectile_explosion_power: Some(4),
+            ranged_projectile_damage_divisor: Some(8),
+            ranged_projectile_factory_arguments: vec![
+                "this.field_70170_p".into(), "parent".into(), "x".into(), "y".into(),
+                "z".into(), "8".into(), "4.0F".into()
+            ],
+            ranged_attack_sound: Some("SoundEvents.field_187606_E".into()),
+            ranged_before_shoot_sound: Some("SoundEvents.field_187559_bL".into()),
+        };
+
+        let projectile = ProjectileRecord {
+            id: "deviant_fireball".into(),
+            class_name: "EntityDeviantFireball".into(),
+            source_path: "EntityDeviantFireball.java".into(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: true,
+            impact: None,
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", &entity, None, None, true, false, false, None, None, Some(&ranged), Some(&projectile)
+        );
+        let projectile_java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
+        assert!(java.contains("mutation == 0 ? 8"));
+        assert!(java.contains("10D + -2D * mutation"));
+        assert!(java.contains("this.mob.getSensing().hasLineOfSight(target)"));
+        assert!(java.contains("this.attackTimer = delay * -2"));
+        assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get(), this.level(), this, direction, 4, 8)"));
+        assert!(java.contains("Recovered source projectile factory arguments: this.field_70170_p, parent, x, y, z, 8, 4.0F"));
+        assert!(java.contains("this::playLegacyRangedBeforeShootSound"));
+        assert!(java.contains("delay - 10) this.beforeShoot.run()"));
+        assert!(java.contains("ENTITY_GHAST_WARN"));
+        assert!(java.contains("beforePitch"));
+        assert!(java.contains("this.level().playSound(null, this.blockPosition(), beforeSound, net.minecraft.sounds.SoundSource.HOSTILE, 10.0F, beforePitch)"));
+        assert!(!java.contains("new net.minecraft.world.entity.projectile.LargeFireball"));
+        assert!(projectile_java.contains("extends LargeFireball"));
+        assert!(projectile_java.contains("super(level, shooter, movement, explosionPower)"));
+        assert!(projectile_java.contains("this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor)"));
+        assert!(projectile_java.contains("getLegacyDamageDivisor()"));
+        assert!(projectile_java.contains("CombatDamage.dealMaxHealthDamage("));
+        assert!(projectile_java.contains("this.damageSources().fireball(this, this.getOwner()), 0.5F"));
+        assert!(projectile_java.contains("Level.ExplosionInteraction.NONE"));
+        assert!(projectile_java.contains("ModPortLegacyDamageDivisor"));
+        assert!(!java.contains("new net.minecraft.world.entity.ai.goal.RangedAttackGoal"));
+        assert_eq!(java.matches("private static final class LegacyMutableRangedAttackGoal").count(), 1);
+    }
+
+    #[test]
+    fn special_harvest_runtime_uses_offhand_tool_random_count_and_weighted_replacement() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecialHarvest};
+        let interactions = LegacyMobInteractionReport {
+            special_harvests: vec![LegacySpecialHarvest {
+                registry_name: "atomite_ore".into(),
+                block_class: "BlockAtomiteOre".into(),
+                source_path: "BlockAtomiteOre.java".into(),
+                required_item: Some("nightmare_pickaxe".into()),
+                required_item_offhand: true,
+                output_item: Some("atomite_fragments".into()),
+                output_min_count: 2,
+                output_max_count: 4,
+                replacement_block: Some("murkstone".into()),
+                always_harvestable: false,
+                required_metadata: Some(1),
+                required_state_property: Some("active".into()),
+                required_state_value: Some(true),
+                replacement_chance_denominator: 10,
+                replacement_chance_numerator: 3,
+                runtime_supported: true,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("player.getOffhandItem().is(ModItems.ITEM_NIGHTMARE_PICKAXE.get())"));
+        assert!(java.contains("EquipmentSlot.OFFHAND"));
+        assert!(java.contains("net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4)"));
+        assert!(java.contains("level.getRandom().nextInt(10) < 3"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_ATOMITE_FRAGMENTS.get(), net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4))"));
+    }
+
+    #[test]
+    fn specific_block_use_emits_all_item_rewards_before_block_replacement() {
+        use crate::legacy_mob_interactions::{
+            LegacyBlockInteractionReward, LegacyMobInteractionReport, LegacySpecificBlockInteraction
+        };
+        let interactions = LegacyMobInteractionReport {
+            block_interactions: vec![LegacySpecificBlockInteraction {
+                registry_name: "present".into(),
+                block_class: "BlockPresent".into(),
+                source_path: "BlockPresent.java".into(),
+                required_item: None,
+                output_item: Some("dark_gift".into()),
+                output_count: 4,
+                output_items: vec![
+                    LegacyBlockInteractionReward { item: "dark_gift".into(), count: 4 },
+                    LegacyBlockInteractionReward { item: "bonus_dust".into(), count: 2 },
+                ],
+                replacement_block: Some("void_vacuum".into()),
+                removes_block: false,
+                consumes_item: false,
+                requires_not_sneaking: false,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
+        assert!(java.contains("ItemStack reward_0_1 = new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2);"));
+        let first = java.find("reward_0_0 =").unwrap();
+        let second = java.find("reward_0_1 =").unwrap();
+        let replacement = java.find("level.setBlockAndUpdate(pos, ModBlocks.BLOCK_VOID_VACUUM.get().defaultBlockState());").unwrap();
+        assert!(first < second && second < replacement);
+    }
+
+    #[test]
+    fn specific_block_use_events_preserve_output_stack_size() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecificBlockInteraction};
+        let interactions = LegacyMobInteractionReport {
+            block_interactions: vec![LegacySpecificBlockInteraction {
+                registry_name: "present".into(),
+                block_class: "BlockPresent".into(),
+                source_path: "BlockPresent.java".into(),
+                required_item: None,
+                output_item: Some("dark_gift".into()),
+                output_count: 4,
+                output_items: vec![crate::legacy_mob_interactions::LegacyBlockInteractionReward {
+                    item: "dark_gift".into(),
+                    count: 4,
+                }],
+                replacement_block: None,
+                removes_block: true,
+                consumes_item: false,
+                requires_not_sneaking: false,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
+        assert!(java.contains("level.removeBlock(pos, false);"));
+        assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);"));
+    }
+
+    #[test]
+    fn projectile_block_drop_events_support_custom_blocks_multiple_rewards_and_counts() {
+        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacyProjectileBlockDrop};
+        let interactions = LegacyMobInteractionReport {
+            projectile_block_drops: vec![
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "minecraft:iron_ore".into(),
+                    drop_item_registry_name: "superheated_ingot".into(),
+                    drop_count: 3,
+                    removes_block: true,
+                },
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "lostinfinity:factory_platform".into(),
+                    drop_item_registry_name: "factory_scrap".into(),
+                    drop_count: 1,
+                    removes_block: false,
+                },
+                LegacyProjectileBlockDrop {
+                    projectile_class: "EntityDeviantFireball".into(),
+                    projectile_registry_name: "deviant_fireball".into(),
+                    required_block_registry_name: "minecraft:iron_ore".into(),
+                    drop_item_registry_name: "bonus_dust".into(),
+                    drop_count: 2,
+                    removes_block: true,
+                },
+            ],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
+        assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
+        assert!(java.contains("level.getBlockState(pos).is(ModBlocks.BLOCK_LOSTINFINITY_FACTORY_PLATFORM.get())"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_SUPERHEATED_INGOT.get(), 3)"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2)"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_FACTORY_SCRAP.get())"));
+        assert_eq!(java.matches("new ItemEntity(level, pos.getX(), pos.getY(), pos.getZ()").count(), 3);
+        let iron_handler = java.split("private static void onSpecialProjectileBlockDrop1").nth(1).unwrap();
+        let iron_handler = iron_handler.split("\n    }").next().unwrap();
+        let first_reward = iron_handler.find("reward_0").unwrap();
+        let second_reward = iron_handler.find("reward_1").unwrap();
+        let removal = iron_handler.find("level.removeBlock(pos, false);").unwrap();
+        assert!(first_reward < second_reward && second_reward < removal);
+        assert!(java.contains("level.removeBlock(pos, false);"));
+        assert_eq!(java.matches("level.removeBlock(pos, false);").count(), 1);
+    }
+
+    #[test]
+    fn relocator_captures_and_deploys_stack_stored_deviants_with_player_hit_mutation() {
+        use crate::legacy_mob_interactions::LegacyDeviantRelocatorItem;
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let interactions = LegacyMobInteractionReport {
+            deviant_relocator_items: vec![LegacyDeviantRelocatorItem {
+                registry_name: "deviant_relocator".into(),
+                item_class: "ItemDeviantRelocator".into(),
+                source_path: "ItemDeviantRelocator.java".into(),
+            }],
+            deviant_entity_classes: vec!["EntityDeviantCow".into()],
+            prime_entity_classes: vec!["EntityAzross".into()],
+            ..Default::default()
+        };
+        let entities = vec![
+            EntityMetadata {
+                class_name: "EntityDeviantCow".into(),
+                display_name: "Deviant Cow".into(),
+                registry_name: "deviant_cow".into(),
+                superclass: "EntityDeviantMob".into(),
+                width: 0.9, height: 1.4, health: 30.0,
+                movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+                follow_range: 16.0, xp: 5, fire_immune: false,
+                water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+                warnings: Vec::new(), behavior: EntityBehavior::default(),
+            },
+            EntityMetadata {
+                class_name: "EntityAzross".into(),
+                display_name: "Azross".into(),
+                registry_name: "azross".into(),
+                superclass: "EntityDeviantPrime".into(),
+                width: 1.0, height: 2.0, health: 1000.0,
+                movement_speed: 0.3, attack_damage: 10.0, armor: 0.0,
+                follow_range: 32.0, xp: 50, fire_immune: false,
+                water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+                warnings: Vec::new(), behavior: EntityBehavior::default(),
+            },
+        ];
+        let java = generate_legacy_item_events_java(
+            "com.example", &[], &[], &interactions, &entities
+        );
+        assert!(java.contains("onDeviantRelocatorUse"));
+        assert!(java.contains("onDeviantRelocatorEntityUse"));
+        assert!(java.contains("modport_relocator_deviants"));
+        assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)"));
+        assert!(java.contains("if (supermutate) setLegacyMutation(living, 3);"));
+        assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
+        assert!(java.contains("target instanceof ServerPlayer"));
+        assert!(java.contains("new net.minecraft.nbt.ListTag()"));
+    }
+
+    #[test]
+    fn attack_event_uses_main_hand_without_nonexistent_event_hand() {
+        let interactions = LegacyMobInteractionReport {
+            deviator_items: vec![LegacyDeviatorItemAction {
+                registry_name: "deviator_rod".into(),
+                item_class: "ItemDeviatorRod".into(),
+                source_path: "ItemDeviatorRod.java".into(),
+                deviates: false,
+                supermutates: false,
+                supported_deviants: Vec::new(),
+                prime_deviants: Vec::new(),
+                transforms: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_mob_interaction_methods_java("com.example", &interactions, &[]);
+        assert!(java.contains("ItemStack held = player.getMainHandItem();"));
+        assert!(!java.contains("event.getHand()"));
+    }
+}
+
+
+
+#[cfg(test)]
+mod native_projectile_visual_tests {
+    use super::*;
+
+    fn fixture_projectile(class_name: &str, is_arrow: bool) -> ProjectileRecord {
+        ProjectileRecord {
+            id: "visual_test_projectile".to_owned(),
+            class_name: class_name.to_owned(),
+            source_path: format!("{class_name}.java"),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow,
+            is_fireball: false,
+            impact: None,
+        }
+    }
+
+    #[test]
+    fn collect_native_projectiles_accepts_registered_legacy_fireball_subclasses() {
+        let source = ProjectileSource {
+            class_name: "EntityDeviantFireball".into(),
+            superclass: "EntityFireball".into(),
+            registry_name: "deviant_fireball".into(),
+            source_path: "projectile/entity/EntityDeviantFireball.java".into(),
+            source_text: String::new(),
+        };
+        let projectiles = collect_native_projectiles(
+            &[source],
+            &[],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(projectiles.len(), 1);
+        assert!(projectiles[0].is_fireball);
+        assert!(!projectiles[0].is_arrow);
+    }
+
+    #[test]
+    fn arrow_projectiles_use_abstract_arrow_and_vanilla_arrow_renderer() {
+        let projectile = fixture_projectile("EntityCustomArrow", true);
+        let entity = generate_projectile_java("com.example", &projectile);
+        assert!(entity.contains("extends AbstractArrow"));
+        assert!(entity.contains("new ItemStack(Items.ARROW), ItemStack.EMPTY"));
+        assert!(!entity.contains("getDefaultItem()"));
+
+        let renderers = generate_entity_renderers_java(
+            "com.example",
+            "example",
+            Path::new("."),
+            &[],
+            &[projectile],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(renderers.contains("new ArrowRenderer<ConvertedProjectileEntityCustomArrow>"));
+        assert!(renderers.contains("textures/entity/projectiles/arrow.png"));
+        assert!(!renderers.contains("ThrownItemRenderer<ConvertedProjectileEntityCustomArrow>"));
+    }
+
+    #[test]
+    fn generic_unlinked_throwables_do_not_silently_look_like_snowballs() {
+        let projectile = fixture_projectile("EntityMysteryProjectile", false);
+        let entity = generate_projectile_java("com.example", &projectile);
+        assert!(entity.contains("return Items.ENDER_PEARL;"));
+        assert!(!entity.contains("return Items.SNOWBALL;"));
+        assert!(!entity.contains("ModItems."));
+        assert!(!entity.contains("return ModItems.INK_GUN.get();"));
+    }
+
+    #[test]
+    fn renderer_backed_custom_projectiles_use_their_mesh_and_texture() {
+        let projectile = fixture_projectile("EntityCustomBolt", false);
+        let model = NativeProjectileModelSource {
+            registry_name: projectile.id.clone(),
+            generated_class: "ConvertedProjectileEntityCustomBoltModel".to_owned(),
+            texture_path: "textures/entity/projectiles/custom_bolt.png".to_owned(),
+            model_java: String::new(),
+            animation_java: None,
+        };
+        let renderers = generate_entity_renderers_java(
+            "com.example",
+            "example",
+            Path::new("."),
+            &[],
+            &[projectile],
+            &[],
+            &[model],
+            &[],
+            &[],
+        );
+        assert!(renderers.contains("ConvertedProjectileEntityCustomBoltModel.LAYER_LOCATION"));
+        assert!(renderers.contains("this.model.renderToBuffer"));
+        assert!(renderers.contains("custom_bolt.png"));
+        assert!(!renderers.contains("ThrownItemRenderer<ConvertedProjectileEntityCustomBolt>"));
+    }
+
+    #[test]
+    fn projectile_sprite_fallback_builds_crossed_three_dimensional_planes() {
+        let model = native_projectile_sprite_model("ProjectileSprite", 32, 16);
+        assert_eq!(model.parts.len(), 2);
+        assert_eq!(model.texture_width, 32);
+        assert_eq!(model.texture_height, 16);
+        assert!(model.cube_count() >= 2);
+    }
+}
+
+
+#[cfg(test)]
+mod legacy_item_override_predicate_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn remaps_custom_legacy_predicates_without_replacing_variant_models() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let model_path = namespace.join("models/item/selection_blade.json");
+        fs::create_dir_all(model_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(namespace.join("textures")).unwrap();
+        let original = json!({
+            "parent": "minecraft:item/handheld",
+            "display": { "thirdperson": { "rotation": [0, 90, 0] } },
+            "overrides": [
+                {
+                    "predicate": { "lostinfinity:mode": 1 },
+                    "model": "lostinfinity:item/bladesofduality_flipped"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 0.33 },
+                    "model": "lostinfinity:item/sword_of_selection_io"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 0.66 },
+                    "model": "lostinfinity:item/sword_of_selection_pz"
+                },
+                {
+                    "predicate": { "minecraft:pull": 1.0 },
+                    "model": "minecraft:item/bow_pulling_0"
+                }
+            ]
+        });
+        fs::write(&model_path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+        let textures = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+
+        write_one_mode_item_model(
+            &resources, &namespace, &textures, "demo", "selection_blade",
+            "", "", "minecraft:item/handheld", 1, &mut written
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
+        let overrides = generated["overrides"].as_array().unwrap();
+        assert_eq!(overrides[0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], json!(2));
+        assert_eq!(overrides[0]["model"], "lostinfinity:item/bladesofduality_flipped");
+        assert_eq!(overrides[1]["model"], "lostinfinity:item/sword_of_selection_io");
+        assert_eq!(overrides[2]["model"], "lostinfinity:item/sword_of_selection_pz");
+        assert_eq!(overrides[3]["predicate"]["minecraft:pull"], json!(1.0));
+        assert_eq!(generated["display"]["thirdperson"]["rotation"], json!([0, 90, 0]));
+        assert!(written.iter().any(|path| path.ends_with("selection_blade.json")));
+        assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
+    }
+    #[test]
+    fn recovers_full_health_true_damage_for_razor_of_infinity() {
+        let source = r#"
+            class EntityRecursor {
+                private boolean rebound = false;
+                private double speed = 0.1;
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.field_72308_g != null && this.func_85052_h() != null) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        if (!result.field_72308_g.equals(thrower)
+                            && result.field_72308_g instanceof EntityLivingBase) {
+                            IMaxAttack.dealTrueDamage(this,
+                                (EntityLivingBase)result.field_72308_g,
+                                ((EntityLivingBase)result.field_72308_g).func_110138_aP(),
+                                Arrays.asList("Darkborn"));
+                        }
+                        this.rebound = true;
+                    }
+                }
+                public void tick() {
+                    if (this.rebound) {
+                        EntityLivingBase thrower = this.func_85052_h();
+                        if (thrower != null) {
+                            Vec3d dir = thrower.getPositionVector().subtract(this.getPositionVector());
+                            if (dir.length() < 3.5D) {
+                                player.inventory.addItemStackToInventory(new ItemStack(ItemInit.razorOfInfinity));
+                                stack.getTagCompound().setInteger("empty_data", 0);
+                            }
+                            if (this.speed < 1.5D) this.speed += 0.1D;
+                        }
+                    } else if (this.ticksExisted > 40) {
+                        this.rebound = true;
+                    }
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).expect("full-health throw impact");
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].true_damage_multiplier, Some(1.0));
+        let returning = profile.return_behavior.expect("return profile");
+        assert_eq!(returning.item_lock_tag, "empty_data");
+        assert_eq!(returning.return_distance, 3.5);
+        assert_eq!(returning.initial_speed, 0.1);
+        assert_eq!(returning.maximum_speed, 1.5);
+        assert_eq!(returning.speed_increment, 0.1);
+        assert_eq!(returning.flight_timeout_ticks, 40);
+    }
+
+    #[test]
+    fn recovers_fury_of_feared_area_damage_bonus_per_target() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                List<EntityLivingBase> caughtCreatures = this.world.func_72872_a(
+                    EntityLivingBase.class, this.getBoundingBox().func_72314_b(4.0F, 4.0F, 4.0F));
+                List<EntityLivingBase> damageableCreatures = new ArrayList();
+                for (EntityLivingBase creature : caughtCreatures) {
+                    if (!(creature instanceof EntityParticleTrojan)
+                        && !creature.equals(this.func_85052_h())) damageableCreatures.add(creature);
+                }
+                for (EntityLivingBase target : damageableCreatures) {
+                    IMaxAttack.dealMaxHealth(this, target, 10,
+                        (float)(4 + 3 * (damageableCreatures.size() - 1)));
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.area_radius, Some(4.0));
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].divisor, 10);
+        assert_eq!(profile.rules[0].multiplier, 4.0);
+        assert_eq!(profile.rules[0].additional_target_multiplier, 3.0);
+        assert_eq!(profile.excluded_entity_class.as_deref(), Some("EntityParticleTrojan"));
+        let projectile = ProjectileRecord {
+            id: "fear_bomb".into(),
+            class_name: "EntityFearBomb".into(),
+            source_path: "EntityFearBomb.java".into(),
+            bound_item: Some("fury_of_feared".into()),
+            bound_items: vec!["fury_of_feared".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("additionalTargetMultiplier() * additionalTargets"));
+        assert!(java.contains("targets.size() - 1"));
+        assert!(java.contains("rule.divisor(), scaledMultiplier"));
+    }
+
+    #[test]
+    fn recovers_apex_piercing_targets_and_delayed_block_impact() {
+        let source = r#"
+            private List<EntityLivingBase> hitCreatures = new ArrayList();
+            protected void func_70184_a(RayTraceResult result) {
+                if (!this.world.isRemote && result.typeOfHit == RayTraceResult.Type.BLOCK) {
+                    for (EntityLivingBase hit : this.hitCreatures) {
+                        IMaxAttack.dealMaxHealth(this, hit, 10,
+                            (float)(6 + 3 * (this.hitCreatures.size() - 1)));
+                    }
+                    this.setDead();
+                }
+            }
+            public void tick() {
+                for (EntityLivingBase near : this.world.func_72872_a(
+                    EntityLivingBase.class, this.getBoundingBox().func_186662_g(0.5F))) {
+                    if (!this.hitCreatures.contains(near)) this.hitCreatures.add(near);
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert!(profile.block_impact_only);
+        assert!(profile.accumulate_pierced_targets);
+        assert_eq!(profile.rules.len(), 1);
+        assert_eq!(profile.rules[0].multiplier, 6.0);
+        assert_eq!(profile.rules[0].additional_target_multiplier, 3.0);
+        let projectile = ProjectileRecord {
+            id: "piercing_shot".into(),
+            class_name: "EntityPiercingShot".into(),
+            source_path: "EntityPiercingShot.java".into(),
+            bound_item: Some("the_apex".into()),
+            bound_items: vec!["the_apex".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("modportPiercedTargets"));
+        assert!(java.contains("net.minecraft.world.phys.BlockHitResult"));
+        assert!(java.contains("this.modportPiercedTargets.size() - 1"));
+    }
+
+    #[test]
+    fn recovers_cluster_knives_randomized_form_and_double_damage_volley() {
+        let source = r#"
+            public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                for (int i = 0; i < 6; ++i) {
+                    EntityGalaxyKnife knife = new EntityGalaxyKnife(world, player);
+                    knife.setForm((byte)this.rand.nextInt(4));
+                    if (player.isSneaking()) knife.setDouble();
+                    knife.func_184538_a(player, 0, 0, 0.0F, 2.5F, 0.0F);
+                    world.spawnEntity(knife);
+                }
+                return super.func_77659_a(world, player, hand);
+            }
+            protected int getCooldown() { return 500; }
+        "#;
+        let profile = projectile_launch_profile("cluster_knives", source);
+        assert_eq!(profile.shot_count, 6);
+        assert_eq!(profile.random_weapon_form_bound, Some(4));
+        assert!(profile.upgraded);
+        assert_eq!(profile.velocity, 2.5);
+        assert_eq!(profile.cooldown_ticks, 10);
+        assert_eq!(profile.random_weapon_form_bound, Some(4));
+        let impact = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                if (result.entityHit instanceof EntityLivingBase) {
+                    EntityLivingBase target = (EntityLivingBase)result.entityHit;
+                    boolean doubleDamage = this.getDouble();
+                    int multi = doubleDamage ? 2 : 1;
+                    switch (this.getForm()) {
+                        case 0:
+                            if (attacker.getHealth() >= 0.8F * attacker.getMaxHealth())
+                                IMaxAttack.dealMaxHealth(this, target, 5, (float)multi);
+                            break;
+                        case 1:
+                            if (target.getHealth() <= target.getMaxHealth() / 2.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            break;
+                        case 2:
+                            if (target.getHealth() >= target.getMaxHealth() / 2.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 20, (float)(3 * multi));
+                            break;
+                        case 3:
+                            if (attacker.getHealth() <= attacker.getMaxHealth() / 5.0F)
+                                IMaxAttack.dealMaxHealth(this, target, 4, (float)multi);
+                    }
+                }
+            }
+        "#;
+        let impact_profile = projectile_impact_profile(impact).unwrap();
+        assert_eq!(impact_profile.rules.len(), 4);
+    }
+
+
+}
+
+#[cfg(test)]
+mod projectile_trail_tests {
+    use super::*;
+
+    #[test]
+    fn discovers_ray_of_selection_laser_fizzle_trail_from_source() {
+        let source = r#"
+            class EntitySelectionLaser extends EntityBaseThrowable {
+                @SideOnly(Side.CLIENT)
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (this.field_70170_p.field_72995_K) {
+                        for (int k = 0; k < 4; ++k) {
+                            this.field_70170_p.func_175688_a(ParticleInit.LASER_FIZZLE,
+                                this.field_70165_t + (this.field_70146_Z.nextDouble() - 0.5D) * this.field_70130_N,
+                                this.field_70163_u + this.field_70146_Z.nextDouble() * this.field_70131_O - 0.25D,
+                                this.field_70161_v + (this.field_70146_Z.nextDouble() - 0.5D) * this.field_70130_N,
+                                (this.field_70146_Z.nextDouble() - 0.5D) * 2.0D,
+                                -this.field_70146_Z.nextDouble(),
+                                (this.field_70146_Z.nextDouble() - 0.5D) * 2.0D, new int[0]);
+                        }
+                    }
+                }
+            }
+        "#;
+        assert_eq!(
+            source_projectile_trail_profile(source),
+            Some(("laser_fizzle".to_owned(), 4))
+        );
+    }
+
+    #[test]
+    fn discovers_ray_of_selection_laser_fizzle_trail_from_compiled_fixture() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity/EntitySelectionLaser.class");
+        let bytes = fs::read(fixture).expect("compiled EntitySelectionLaser fixture");
+        let class = crate::bytecode::ClassFile::parse(&bytes).expect("parse EntitySelectionLaser");
+        assert_eq!(
+            compiled_projectile_trail_profile(&class),
+            Some(("laser_fizzle".to_owned(), 4))
+        );
+    }
+}
+
+]).next().unwrap_or(name) {
+        "EntityPlayer" | "EntityPlayerMP" | "ServerPlayer" | "Player" =>
+            "net.minecraft.world.entity.player.Player.class",
+        "EntityVillager" | "Villager" =>
+            "net.minecraft.world.entity.npc.Villager.class",
+        "EntityAnimal" | "Animal" =>
+            "net.minecraft.world.entity.animal.Animal.class",
+        "EntityMob" | "EntityMonster" | "Monster" =>
+            "net.minecraft.world.entity.monster.Monster.class",
+        "EntityCreeper" | "Creeper" =>
+            "net.minecraft.world.entity.monster.Creeper.class",
+        "EntityZombie" | "Zombie" =>
+            "net.minecraft.world.entity.monster.Zombie.class",
+        "EntitySkeleton" | "Skeleton" =>
+            "net.minecraft.world.entity.monster.Skeleton.class",
+        "EntitySpider" | "Spider" =>
+            "net.minecraft.world.entity.monster.Spider.class",
+        "EntityEnderman" | "EnderMan" =>
+            "net.minecraft.world.entity.monster.EnderMan.class",
+        "EntityPigZombie" | "EntityZombiePigman" | "ZombifiedPiglin" =>
+            "net.minecraft.world.entity.monster.ZombifiedPiglin.class",
+        "EntityGhast" | "Ghast" =>
+            "net.minecraft.world.entity.monster.Ghast.class",
+        "EntityBlaze" | "Blaze" =>
+            "net.minecraft.world.entity.monster.Blaze.class",
+        "EntitySlime" | "Slime" =>
+            "net.minecraft.world.entity.monster.Slime.class",
+        "EntityMagmaCube" | "MagmaCube" =>
+            "net.minecraft.world.entity.monster.MagmaCube.class",
+        "EntityWitch" | "Witch" =>
+            "net.minecraft.world.entity.monster.Witch.class",
+        "EntityIronGolem" | "IronGolem" =>
+            "net.minecraft.world.entity.animal.IronGolem.class",
+        "EntityWolf" | "Wolf" =>
+            "net.minecraft.world.entity.animal.Wolf.class",
+        "EntityOcelot" | "Ocelot" =>
+            "net.minecraft.world.entity.animal.Ocelot.class",
+        "EntityHorse" | "Horse" =>
+            "net.minecraft.world.entity.animal.horse.Horse.class",
+        "EntityBat" | "Bat" =>
+            "net.minecraft.world.entity.ambient.Bat.class",
+        "EntitySquid" | "Squid" =>
+            "net.minecraft.world.entity.animal.Squid.class",
+        "EntityCow" | "Cow" =>
+            "net.minecraft.world.entity.animal.Cow.class",
+        "EntityPig" | "Pig" =>
+            "net.minecraft.world.entity.animal.Pig.class",
+        "EntitySheep" | "Sheep" =>
+            "net.minecraft.world.entity.animal.Sheep.class",
+        "EntityChicken" | "Chicken" =>
+            "net.minecraft.world.entity.animal.Chicken.class",
+        "EntityRabbit" | "Rabbit" =>
+            "net.minecraft.world.entity.animal.Rabbit.class",
+        "EntityPolarBear" | "PolarBear" =>
+            "net.minecraft.world.entity.animal.PolarBear.class",
+        "EntityFox" | "Fox" =>
+            "net.minecraft.world.entity.animal.Fox.class",
+        "EntityTurtle" | "Turtle" =>
+            "net.minecraft.world.entity.animal.Turtle.class",
+        "EntityDolphin" | "Dolphin" =>
+            "net.minecraft.world.entity.animal.Dolphin.class",
+        "EntityGuardian" | "Guardian" =>
+            "net.minecraft.world.entity.monster.Guardian.class",
+        "EntityElderGuardian" | "ElderGuardian" =>
+            "net.minecraft.world.entity.monster.ElderGuardian.class",
         _ => "net.minecraft.world.entity.LivingEntity.class",
+    }
+}
+fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
+    let numbers: Vec<f64> = task.args.iter().filter_map(|arg| arg.parse::<f64>().ok()).collect();
+    let class_arg = task.args.iter().find(|arg| {
+        arg.starts_with("Entity") || arg.ends_with("Player") || arg.ends_with("Villager")
+    });
+    let target_class = match class_arg {
+        Some(value) => legacy_target_entity_class(value),
+        None => "net.minecraft.world.entity.LivingEntity.class",
     };
     let g = "net.minecraft.world.entity.ai.goal";
     let name = task.class_name.as_str();
