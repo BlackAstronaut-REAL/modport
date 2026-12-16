@@ -152,10 +152,10 @@ public abstract class AvaritiaToolUtilsMixin {{
             : victim.damageSources().magic();
     }}
 
-    private static final String AOE_METHOD =
+    @Unique private static final String modport$AOE_METHOD =
         "aoeAttack(Lnet/minecraft/world/entity/player/Player;FFZZLjava/util/function/Predicate;)V";
 
-    @Inject(method = AOE_METHOD, at = @At("HEAD"), require = 0)
+    @Inject(method = modport$AOE_METHOD, at = @At("HEAD"), require = 0)
     private static void modport$beginAoe(
         Player player, float range, float damage, boolean hurtAnimal, boolean lightOn,
         Predicate<Entity> targetFilter, CallbackInfo callback
@@ -163,7 +163,7 @@ public abstract class AvaritiaToolUtilsMixin {{
         modport$activeAoeAttacker.set(player);
     }}
 
-    @Inject(method = AOE_METHOD, at = @At("RETURN"), require = 0)
+    @Inject(method = modport$AOE_METHOD, at = @At("RETURN"), require = 0)
     private static void modport$endAoe(
         Player player, float range, float damage, boolean hurtAnimal, boolean lightOn,
         Predicate<Entity> targetFilter, CallbackInfo callback
@@ -172,7 +172,7 @@ public abstract class AvaritiaToolUtilsMixin {{
     }}
 
     @Redirect(
-        method = AOE_METHOD,
+        method = modport$AOE_METHOD,
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/entity/LivingEntity;hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z"
@@ -188,7 +188,7 @@ public abstract class AvaritiaToolUtilsMixin {{
     }}
 
     @Redirect(
-        method = AOE_METHOD,
+        method = modport$AOE_METHOD,
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/entity/boss/wither/WitherBoss;hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z"
@@ -204,7 +204,7 @@ public abstract class AvaritiaToolUtilsMixin {{
     }}
 
     @Redirect(
-        method = AOE_METHOD,
+        method = modport$AOE_METHOD,
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/entity/boss/enderdragon/EnderDragon;setHealth(F)V"
@@ -214,7 +214,7 @@ public abstract class AvaritiaToolUtilsMixin {{
     private static void modport$routeAoeDragonExecution(EnderDragon victim, float ignoredHealth) {{
         Entity attacker = modport$activeAoeAttacker.get();
         DamageSource source = modport$infinitySource(attacker, victim);
-        CombatDamage.dealExternalDamage(attacker, victim, source, 1_000_000.0F, "infinity",
+        CombatDamage.dealExternalDamage(attacker, victim, source, Float.MAX_VALUE / 1024.0F, "infinity",
             (target, damageSource, amount) -> target == victim
                 ? victim.hurt(victim.head, damageSource, amount)
                 : target.hurt(damageSource, amount));
