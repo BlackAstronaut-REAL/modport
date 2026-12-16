@@ -5986,7 +5986,9 @@ fn write_native_registries(
         fs::create_dir_all(&event_root)?;
         fs::write(
             event_root.join("LegacyItemEvents.java"),
-            generate_legacy_item_events_java(package, mod_id, item_actions, block_actions, mob_interactions, entities)
+            generate_legacy_item_events_java(
+                package, mod_id, item_actions, block_actions, mob_interactions, entities
+            )
         )?;
         generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
 
@@ -18500,7 +18502,9 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java(
+            "com.example", "example", &[], &[], &interactions, &[]
+        );
         assert!(java.contains("player.getOffhandItem().is(ModItems.ITEM_NIGHTMARE_PICKAXE.get())"));
         assert!(java.contains("EquipmentSlot.OFFHAND"));
         assert!(java.contains("net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4)"));
@@ -18532,7 +18536,9 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java(
+            "com.example", "example", &[], &[], &interactions, &[]
+        );
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("ItemStack reward_0_1 = new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2);"));
         let first = java.find("reward_0_0 =").unwrap();
@@ -18563,7 +18569,9 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java(
+            "com.example", "example", &[], &[], &interactions, &[]
+        );
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("level.removeBlock(pos, false);"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);"));
@@ -18601,7 +18609,9 @@ mod legacy_mob_attack_event_regression_tests {
             ],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", "lostinfinity", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java(
+            "com.example", "lostinfinity", &[], &[], &interactions, &[]
+        );
         assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
         assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
         assert!(java.contains("level.getBlockState(pos).is(ModBlocks.BLOCK_LOSTINFINITY_FACTORY_PLATFORM.get())"));
