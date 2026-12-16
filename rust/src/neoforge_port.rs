@@ -12522,7 +12522,7 @@ public final class ModBlocks {{
         let namespaced_field = java_field_name(&format!("{mod_id}_{}", block.id), "BLOCK");
         if namespaced_field != field {
             body.push_str(&format!(
-                "    public static final DeferredBlock<Block> {namespaced_field} = {field};\\n"
+                "    public static final DeferredBlock<Block> {namespaced_field} = {field};\n"
             ));
         }
     }
