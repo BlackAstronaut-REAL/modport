@@ -10111,6 +10111,10 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
         match name {
             "EntityAIHurtByTarget" | "HurtByTargetGoal" =>
                 Some(format!("new {g}.target.HurtByTargetGoal(this)")),
+            "EntityAIOwnerHurtByTarget" | "OwnerHurtByTargetGoal" =>
+                Some(format!("new {g}.target.OwnerHurtByTargetGoal(this)")),
+            "EntityAIOwnerHurtTarget" | "OwnerHurtTargetGoal" =>
+                Some(format!("new {g}.target.OwnerHurtTargetGoal(this)")),
             // Tamed companions go after rival (untamed) members of their own kind within range.
             "MyEntityAIJealousy" if numbers.len() >= 2 =>
                 Some(format!(
@@ -10203,7 +10207,7 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             "EntityAIAvoidEntity" | "MyEntityAIAvoidEntity" | "AvoidEntityGoal" if numbers.len() >= 3 =>
                 Some(format!("new {g}.AvoidEntityGoal<>(this, {target_class}, {:?}F, {:?}D, {:?}D)",
                     numbers[0], numbers[1], numbers[2])),
-            "EntityAISwimming" | "RandomSwimmingGoal" =>
+            "EntityAIRandomSwimming" | "RandomSwimmingGoal" =>
                 Some(format!("new {g}.RandomSwimmingGoal(this, {:?}D, {})",
                     speed(0, 1.0), numbers.get(1).copied().unwrap_or(40.0) as i32)),
             "EatBlockGoal" =>
@@ -10760,6 +10764,7 @@ fn generate_entity_java_with_mutation(
             let expr = expr.filter(|e| {
                 (!e.contains("FollowOwnerGoal") || behavior.tameable)
                     && (!e.contains("SitWhenOrderedToGoal") || behavior.tameable)
+                    && (!e.contains("OwnerHurt") || behavior.tameable)
                     && (!e.contains("BreedGoal") || behavior.breedable)
                     && (!e.contains("FollowParentGoal") || behavior.breedable)
             });
@@ -14969,6 +14974,10 @@ mod tests {
         assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.FollowParentGoal(this, 1.4D)");
         let (expr, _) = map_ai_task(&task(false, 8, "EntityAISit", &[]));
         assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.SitWhenOrderedToGoal(this)");
+        let (expr, _) = map_ai_task(&task(true, 3, "EntityAIOwnerHurtByTarget", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.target.OwnerHurtByTargetGoal(this)");
+        let (expr, _) = map_ai_task(&task(true, 4, "EntityAIOwnerHurtTarget", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.target.OwnerHurtTargetGoal(this)");
         let (expr, _) = map_ai_task(&task(false, 9, "EntityAIMoveTowardsTarget", &["?", "1.1", "12"]));
         assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal(this, 1.1D, 12)");
         let (expr, _) = map_ai_task(&task(false, 10, "EntityAITempt", &["?", "1.2", "Items.wheat", "false"]));
