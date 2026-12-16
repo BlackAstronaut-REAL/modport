@@ -2866,7 +2866,7 @@ mod tests {
                 }
                 public boolean isBreedingItem(ItemStack stack) {
                     return stack.getItem() == Items.wheat
-                        || stack.getItem() == Item.getItemFromBlock(Blocks.carrots);
+                        || stack.getItem() == Items.carrot;
                 }
             }
         "#;
@@ -2876,7 +2876,7 @@ mod tests {
         assert_eq!(metadata.behavior.tasks.len(), 1);
         assert_eq!(metadata.behavior.tasks[0].args, vec!["?", "1.25", "Items.wheat", "false"]);
         assert!(metadata.behavior.breeding_items.contains(&"minecraft:wheat".to_owned()));
-        assert!(metadata.behavior.breeding_items.contains(&"minecraft:carrots".to_owned()));
+        assert!(metadata.behavior.breeding_items.contains(&"minecraft:carrot".to_owned()));
     }
 
     #[test]
