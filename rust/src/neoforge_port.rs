@@ -9840,10 +9840,10 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     let on_hit = if projectile.is_fireball {
         on_hit
             .replace(
-                "    @Override\\n    protected void onHit(HitResult result) {",
+                "    @Override\n    protected void onHit(HitResult result) {",
                 "    private void applyRecoveredImpact(HitResult result) {",
             )
-            .replace("        super.onHit(result);\\n", "")
+            .replace("        super.onHit(result);\n", "")
     } else {
         on_hit
     };
@@ -9989,7 +9989,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
     };
     let fireball_impact_call = if projectile.impact.is_some() {
-        "        this.applyRecoveredImpact(result);\\n"
+        "        this.applyRecoveredImpact(result);\n"
     } else {
         ""
     };
