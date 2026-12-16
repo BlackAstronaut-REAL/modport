@@ -11308,20 +11308,35 @@ public final class CombatDamage {{
     }}
 
 
+    @FunctionalInterface
+    public interface ExternalDamageApplier {{
+        boolean apply(LivingEntity target, DamageSource source, float amount);
+    }}
+
     /**
-     * Routes direct-health damage from external mods through LIS damage defenses before
-     * invoking the original DamageSource through Minecraft's normal hurt pipeline.
+     * Routes external damage through the full LIS defensive pipeline before the
+     * original source is applied. The overload preserves hit shapes such as
+     * Ender Dragon part damage without bypassing LIS mitigation.
      */
     public static DamageResult dealExternalDamage(
         Entity attacker, LivingEntity target, DamageSource source, float incomingAmount, String damageTypePath
     ) {{
+        return dealExternalDamage(attacker, target, source, incomingAmount, damageTypePath,
+            (victim, damageSource, amount) -> victim.hurt(damageSource, amount));
+    }}
+
+    public static DamageResult dealExternalDamage(
+        Entity attacker, LivingEntity target, DamageSource source, float incomingAmount,
+        String damageTypePath, ExternalDamageApplier damageApplier
+    ) {{
         List<String> classifications = damageTypePath == null || damageTypePath.isBlank()
             ? List.of("external") : List.of(damageTypePath);
-        float intended = Float.isNaN(incomingAmount) ? 0.0F : Math.min(1_000_000.0F, Math.max(0.0F, incomingAmount));
+        float intended = Float.isFinite(incomingAmount)
+            ? Math.min(1_000_000.0F, Math.max(0.0F, incomingAmount)) : 0.0F;
         DamageResult result = new DamageResult(attacker, target, intended, classifications);
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
-            || target.level().isClientSide || source == null || intended <= 0.0F
+            || target.level().isClientSide || source == null || damageApplier == null || intended <= 0.0F
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
             return result;
@@ -11342,11 +11357,22 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
+        // Avaritia's infinity damage type bypasses vanilla armor. Apply both LIS's
+        // ordinary equipment layer and its additional true-damage defensive layer.
+        amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
         amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
         if (!Float.isFinite(amount) || amount <= 0.0F) {{
             result.markMissed();
             return result;
         }}
+
+        target = LegacyDamageRouting.redirectTarget(target, result);
+        if (target == null || target.isRemoved() || !target.isAlive()) {{
+            result.markMissed();
+            return result;
+        }}
+        LegacyMinionHooks.applyTrueDamageOwnerReactions(target, result);
+        if (result.wasHitMissed()) return result;
 
         if (HotbarDamageCharge.apply(target, amount)) {{
             result.markMissed();
@@ -11359,7 +11385,7 @@ public final class CombatDamage {{
         }}
 
         float before = target.getHealth();
-        boolean accepted = target.hurt(source, amount);
+        boolean accepted = damageApplier.apply(target, source, amount);
         result.finish(before, target.getHealth(), accepted, amount);
         return result;
     }}
