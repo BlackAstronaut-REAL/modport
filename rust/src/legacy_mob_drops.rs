@@ -278,6 +278,7 @@ fn compiled_drop_rewards(
 pub fn write_compiled(
     output_root: &Path,
     package: &str,
+    mod_id: &str,
     java_files: &BTreeMap<String, PathBuf>,
     class_files: &BTreeMap<String, PathBuf>,
 ) -> Result<(usize, usize)> {
@@ -311,7 +312,7 @@ pub fn write_compiled(
         ).replace("\\n", "\n");
         let Some(close) = java.rfind('}') else { continue; };
         java.insert_str(close, &method);
-        if !java.contains("import " + &format!("{package}.registry.LegacyDrops;")) {
+        if !java.contains(&format!("import {package}.registry.LegacyDrops;")) {
             java = java.replacen(
                 "\\npublic final class",
                 &format!("\\nimport {package}.registry.LegacyDrops;\\n\\npublic final class"),
@@ -324,7 +325,7 @@ pub fn write_compiled(
     if written > 0 {
         let registry = output_root.join("src/main/java").join(&package_path).join("registry");
         fs::create_dir_all(&registry)?;
-        fs::write(registry.join("LegacyDrops.java"), helper_java(package, "converted"))?;
+        fs::write(registry.join("LegacyDrops.java"), helper_java(package, mod_id))?;
     }
     Ok((written, skipped))
 }
