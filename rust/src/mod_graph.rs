@@ -2933,6 +2933,7 @@ mod tests {
                 Some(Cp::Methodref { class_index: 12, name_and_type_index: 15 }), // 16
                 Some(Cp::Utf8("applyPathing".into())), // 17
                 Some(Cp::Utf8("()V".into())), // 18
+                Some(Cp::Float(-1.0)), // 19
             ],
             fields: Vec::new(),
             methods: vec![MemberInfo {
@@ -2945,7 +2946,7 @@ mod tests {
                     max_locals: 1,
                     code: vec![
                         0xb2, 0x00, 0x0a, // GETSTATIC PathNodeType.WATER
-                        0x0b,             // FCONST_M1
+                        0x12, 0x13,       // LDC -1.0F
                         0xb6, 0x00, 0x10, // func_184644_a(WATER, -1.0F)
                         0xb1,
                     ],
