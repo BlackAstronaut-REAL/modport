@@ -228,6 +228,8 @@ fn compiled_integer_constant(class: &crate::bytecode::ClassFile, instruction: &c
 /// random gates, dynamic counts, or unresolved item fields remain explicitly partial.
 fn compiled_drop_rewards(
     class: &crate::bytecode::ClassFile,
+    mod_id: &str,
+    field_registry: &BTreeMap<String, String>,
 ) -> Option<Vec<(String, i32)>> {
     use crate::bytecode::decode_instructions;
     let method = class.methods.iter().find(|method| {
@@ -258,17 +260,23 @@ fn compiled_drop_rewards(
             if previous.opcode != 0xb2 { return None; }
             let field_index = u16::from_be_bytes([*previous.operands.first()?, *previous.operands.get(1)?]);
             let (owner, field, _) = class.member_reference(field_index)?;
-            let owner = owner.rsplit('/').next().unwrap_or(&owner);
-            matches!(owner, "Items" | "Blocks").then(|| format!("{owner}.{field}"))
+            Some(format!("{owner}#{field}"))
         });
         // The count must be a literal immediately before the call. Do not
         // mistake a nearby random bound or arithmetic operand for a fixed drop count.
         let quantity = index.checked_sub(1)
             .and_then(|previous| compiled_integer_constant(class, &instructions[previous]));
         let (Some(item_field), Some(quantity)) = (item_field, quantity) else { return None; };
-        let Some(item_id) = crate::legacy_recipes::vanilla_item_for_field(&item_field) else {
-            return None;
+        let (owner, field) = item_field.split_once('#')
+            .map(|(owner, field)| (owner, field))
+            .unwrap_or(("", item_field.as_str()));
+        let item_id = if matches!(owner.rsplit('/').next().unwrap_or(owner), "Items" | "Blocks") {
+            crate::legacy_recipes::vanilla_item_for_field(&format!("{}.{}", owner.rsplit('/').next().unwrap_or(owner), field))
+        } else {
+            field_registry.get(&item_field)
+                .map(|registry| format!("{mod_id}:{registry}"))
         };
+        let Some(item_id) = item_id else { return None; };
         if quantity <= 0 { continue; }
         rewards.push((item_id, quantity));
     }
@@ -282,6 +290,7 @@ pub fn write_compiled(
     package: &str,
     mod_id: &str,
     class_files: &BTreeMap<String, PathBuf>,
+    field_registry: &BTreeMap<String, String>,
 ) -> Result<(usize, usize)> {
     let package_path = package.replace('.', "/");
     let entity_dir = output_root.join("src/main/java").join(&package_path).join("entity");
@@ -295,7 +304,7 @@ pub fn write_compiled(
         }) {
             continue;
         }
-        let Some(rewards) = compiled_drop_rewards(&class) else {
+        let Some(rewards) = compiled_drop_rewards(&class, mod_id, field_registry) else {
             skipped += 1;
             continue;
         };
@@ -530,7 +539,7 @@ mod tests {
     #[test]
     fn recovers_simple_compiled_vanilla_mob_death_drops() {
         assert_eq!(
-            compiled_drop_rewards(&compiled_drop_fixture()),
+            compiled_drop_rewards(&compiled_drop_fixture(), "demo_mod", &BTreeMap::new()),
             Some(vec![("minecraft:wheat".to_owned(), 2)])
         );
     }
@@ -548,7 +557,7 @@ mod tests {
             0x57,
             0xb1,
         ];
-        assert_eq!(compiled_drop_rewards(&class), None);
+        assert_eq!(compiled_drop_rewards(&class, "demo_mod", &BTreeMap::new()), None);
     }
 
     #[test]
