@@ -8,7 +8,7 @@ use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, Constan
 use crate::source::java::extract_balanced;
 use crate::mod_graph::{EntityMetadata, ModGraph};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeFinalDeathParticle {
     pub particle: String,
     pub count: u32,
@@ -18,7 +18,7 @@ pub struct NativeFinalDeathParticle {
     pub speed: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeFinalDeathChat {
     pub message: String,
     pub color: String,
@@ -749,6 +749,7 @@ mod tests {
                 ("sample.AscendedMob".to_owned(), child),
             ]),
             registrations: Vec::new(), entities: BTreeMap::new(), registry_names: BTreeMap::new(),
+            field_registry: BTreeMap::new(),
             warnings: Vec::new(),
         };
         let plan = discover_multi_life_entities(&graph, &[mock_entity("AscendedMob")]).unwrap();
@@ -790,6 +791,7 @@ mod tests {
             registrations: Vec::new(),
             entities: BTreeMap::new(),
             registry_names: BTreeMap::new(),
+            field_registry: BTreeMap::new(),
             warnings: Vec::new(),
         };
         let plan = discover_multi_life_entities(&graph, &[mock_entity("StagedMob")]).unwrap();
