@@ -198,6 +198,6 @@ mod tests {
         let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\n", true);
         assert!(generated.contains("protected void onHitEntity("));
         assert!(generated.contains("protected void onHit(net.minecraft.world.phys.HitResult result)"));
-        assert!(generated.contains("result) {\\n"));
+        assert!(generated.contains("result) {\n"));
     }
 }
