@@ -5314,16 +5314,20 @@ public final class ModCreativeTabs {{
 "#);
     for (id, tab) in custom_tabs {
         let assignment_key = format!("CUSTOM::{id}");
-        let Some(fields) = assignments.get(&assignment_key) else { continue };
-        let Some(icon_field) = fields.iter().next() else { continue };
+        let fields = assignments.get(&assignment_key);
+        let Some(icon_field) = fields.and_then(|fields| fields.iter().next())
+            .or_else(|| assignments.values().flat_map(|fields| fields.iter()).next())
+        else { continue };
         let registry_id = serde_json::to_string(id).unwrap_or_else(|_| "\"custom_tab\"".to_owned());
         let title = serde_json::to_string(&tab.title).unwrap_or_else(|_| "\"Custom Tab\"".to_owned());
         let field_name = java_field_name(id, "TAB");
         body.push_str(&format!(
             "    public static final Supplier<CreativeModeTab> {field_name} = CREATIVE_TABS.register({registry_id}, () -> CreativeModeTab.builder()\n    .title(Component.literal({title}))\n    .icon(() -> new ItemStack(ModItems.{icon_field}.get()))\n    .displayItems((parameters, output) -> {{\n"
         ));
-        for field in fields {
-            body.push_str(&format!("        output.accept(ModItems.{field}.get());\n"));
+        if let Some(fields) = fields {
+            for field in fields {
+                body.push_str(&format!("        output.accept(ModItems.{field}.get());\n"));
+            }
         }
         body.push_str("    }).build());\n\n");
     }
@@ -10923,6 +10927,12 @@ fn generate_entity_java_with_mutation(
         let name = task.class_name.to_ascii_lowercase();
         name.contains("melee") || name.contains("attackoncollide") || name.contains("attackmelee")
     }) || ["melee", "attackoncollide", "attackmelee"].iter().any(|t| ai.contains(t));
+    let has_ranged = behavior.tasks.iter().any(|task| {
+        let name = task.class_name.to_ascii_lowercase();
+        name.contains("ranged") || name.contains("floatattack")
+            || name.contains("arrowattack") || name.contains("projectile")
+    }) || ["ranged", "floatattack", "arrowattack", "projectile"].iter()
+        .any(|marker| ai.contains(marker));
     let has_player_target = behavior.tasks.iter().any(|task| {
         task.target && (
             task.args.iter().any(|argument| argument == "Player" || argument == "EntityPlayer" || argument.ends_with("Player"))
@@ -10935,7 +10945,7 @@ fn generate_entity_java_with_mutation(
     });
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
-        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee;
+        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee || has_ranged;
         let g = "net.minecraft.world.entity.ai.goal";
         goals.push_str(&format!("        this.goalSelector.addGoal(0, new {g}.FloatGoal(this));\n"));
         if has_melee { goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n")); }
@@ -10962,7 +10972,7 @@ fn generate_entity_java_with_mutation(
                 None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
             }
         }
-        if has_melee {
+        if has_melee || has_ranged || ranged_delay.is_some() {
             let g = "net.minecraft.world.entity.ai.goal";
             if !has_hurt_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
