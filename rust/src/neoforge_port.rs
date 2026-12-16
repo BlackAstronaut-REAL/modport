@@ -5296,13 +5296,10 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import java.util.function.Supplier;
 
-@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class ModCreativeTabs {{
     private static final DeferredRegister<CreativeModeTab> CREATIVE_TABS =
         DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID);
@@ -5311,6 +5308,7 @@ public final class ModCreativeTabs {{
 
     public static void register(IEventBus modEventBus) {{
         CREATIVE_TABS.register(modEventBus);
+        modEventBus.addListener(ModCreativeTabs::addConvertedItems);
     }}
 
 "#);
@@ -5330,8 +5328,7 @@ public final class ModCreativeTabs {{
         body.push_str("    }).build());\n\n");
     }
 
-    body.push_str(r#"    @SubscribeEvent
-    public static void addConvertedItems(BuildCreativeModeTabContentsEvent event) {
+    body.push_str(r#"    public static void addConvertedItems(BuildCreativeModeTabContentsEvent event) {
 "#);
     for (tab, fields) in assignments {
         if tab.starts_with("CUSTOM::") { continue; }
@@ -5584,19 +5581,28 @@ fn write_native_registries(
             let registration = "        ModCreativeTabs.register(modEventBus);";
             let mut updated = source.clone();
             if !updated.contains(&import_statement) {
-                let existing_import = format!("import {package}.registry.ModBlockEntities;");
-                updated = updated.replacen(
-                    &existing_import,
-                    &format!("{existing_import}\n{import_statement}"),
-                    1,
-                );
+                let package_declaration = format!("package {package};");
+                if updated.contains(&package_declaration) {
+                    updated = updated.replacen(
+                        &package_declaration,
+                        &format!("{package_declaration}\n\n{import_statement}"),
+                        1,
+                    );
+                } else {
+                    updated = format!("{import_statement}\n{updated}");
+                }
             }
             if !updated.contains(registration) {
-                updated = updated.replacen(
-                    "        ModBlockEntities.register(modEventBus);",
-                    &format!("        ModBlockEntities.register(modEventBus);\n{registration}"),
-                    1,
-                );
+                let item_registration = "        ModItems.register(modEventBus);";
+                if updated.contains(item_registration) {
+                    updated = updated.replacen(
+                        item_registration,
+                        &format!("{item_registration}\n{registration}"),
+                        1,
+                    );
+                } else {
+                    anyhow::bail!("Generated NeoForgeMod.java is missing ModItems.register(modEventBus); cannot attach creative tabs");
+                }
             }
             if updated != source {
                 fs::write(&entrypoint, updated)?;
@@ -10603,6 +10609,10 @@ fn generate_entity_java_with_mutation(
         return this.entityData.get(MODPORT_GHOST_POSE);
     }
 
+    public String getMultiversalOwner() {
+        return this.entityData.get(MODPORT_GHOST_OWNER);
+    }
+
     @Override
     public void tick() {
         super.tick();
@@ -10627,6 +10637,7 @@ fn generate_entity_java_with_mutation(
         data.putDouble("modport_multiversal_motion_x", motion.x * 1.15D);
         data.putDouble("modport_multiversal_motion_y", motion.y * 1.15D);
         data.putDouble("modport_multiversal_motion_z", motion.z * 1.15D);
+        net.minecraft.world.phys.AABB sweptBounds = this.getBoundingBox().expandTowards(motion).inflate(0.8D);
         if (ownerId.isEmpty()) return;
         java.util.UUID ownerUuid;
         try {
@@ -10636,10 +10647,14 @@ fn generate_entity_java_with_mutation(
         }
         net.minecraft.world.entity.player.Player owner = this.level().getPlayerByUUID(ownerUuid);
         if (owner == null) return;
+        net.minecraft.world.phys.Vec3 sweepStart = this.position().add(0.0D, this.getBbHeight() * 0.5D, 0.0D);
+        net.minecraft.world.phys.Vec3 sweepEnd = sweepStart.add(motion);
         for (net.minecraft.world.entity.LivingEntity target : this.level().getEntitiesOfClass(
-            net.minecraft.world.entity.LivingEntity.class, this.getBoundingBox().inflate(0.45D)
+            net.minecraft.world.entity.LivingEntity.class, sweptBounds,
+            candidate -> candidate != owner && candidate != this
         )) {
-            if (target == owner || target == this || !this.modportGhostHits.add(target.getUUID())) continue;
+            boolean crossed = target.getBoundingBox().inflate(0.45D).clip(sweepStart, sweepEnd).isPresent();
+            if (!crossed || !this.modportGhostHits.add(target.getUUID())) continue;
             PACKAGE_NAME.combat.CombatDamage.dealTrueDamage(
                 owner, target, (float)(target.getMaxHealth() * 0.7D)
             );
@@ -10711,6 +10726,16 @@ fn generate_entity_java_with_mutation(
         if (!this.level().isClientSide()) {
             this.getPersistentData().putInt("modport_legacy_mutation", value);
         }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level().isClientSide() || this.getLegacyMutation() <= 0
+                || this.getLegacyMutation() >= 3 || this.getMaxHealth() <= 0.0F) return;
+        double healthRatio = this.getHealth() / this.getMaxHealth();
+        int nextStage = healthRatio <= 0.33D ? 3 : healthRatio <= 0.66D ? 2 : 1;
+        if (nextStage > this.getLegacyMutation()) this.setLegacyMutation(nextStage);
     }
 
     @Override
@@ -10893,10 +10918,23 @@ fn generate_entity_java_with_mutation(
             )
         }
     }).unwrap_or_default();
+    let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
+    let has_melee = behavior.tasks.iter().any(|task| {
+        let name = task.class_name.to_ascii_lowercase();
+        name.contains("melee") || name.contains("attackoncollide") || name.contains("attackmelee")
+    }) || ["melee", "attackoncollide", "attackmelee"].iter().any(|t| ai.contains(t));
+    let has_player_target = behavior.tasks.iter().any(|task| {
+        task.target && (
+            task.args.iter().any(|argument| argument == "Player" || argument == "EntityPlayer" || argument.ends_with("Player"))
+            || (task.class_name.to_ascii_lowercase().contains("nearestattackabletarget")
+                && !task.args.iter().any(|argument| argument.starts_with("Entity") || argument.ends_with("Player")))
+        )
+    });
+    let has_hurt_target = behavior.tasks.iter().any(|task| {
+        task.target && task.class_name.to_ascii_lowercase().contains("hurtby")
+    });
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
-        let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
-        let has_melee = ["melee", "attackoncollide", "attackmelee"].iter().any(|t| ai.contains(t));
         let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee;
         let g = "net.minecraft.world.entity.ai.goal";
         goals.push_str(&format!("        this.goalSelector.addGoal(0, new {g}.FloatGoal(this));\n"));
@@ -10922,6 +10960,15 @@ fn generate_entity_java_with_mutation(
             match expr {
                 Some(expr) => goals.push_str(&format!("        this.{selector}.addGoal({}, {expr});{note}\n", task.priority)),
                 None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
+            }
+        }
+        if has_melee {
+            let g = "net.minecraft.world.entity.ai.goal";
+            if !has_hurt_target {
+                goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
+            }
+            if !has_player_target {
+                goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
             }
         }
     }
@@ -11825,6 +11872,12 @@ public final class ModEntityRenderers {
             net.minecraft.client.model.PlayerModel<{class_name}> ghostModel =
                 new net.minecraft.client.model.PlayerModel<>(context.bakeLayer(net.minecraft.client.model.geom.ModelLayers.PLAYER), false) {{
                     @Override
+                    public void renderToBuffer(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                            com.mojang.blaze3d.vertex.VertexConsumer buffer, int packedLight,
+                            int packedOverlay, int color) {{
+                        super.renderToBuffer(poseStack, buffer, packedLight, packedOverlay, 0x80FFFFFF);
+                    }}
+                    @Override
                     public void setupAnim({class_name} entity, float limbSwing, float limbSwingAmount,
                             float ageInTicks, float netHeadYaw, float headPitch) {{
                         super.setupAnim(entity, limbSwing, 0.0F, ageInTicks, netHeadYaw, headPitch);
@@ -11843,7 +11896,15 @@ public final class ModEntityRenderers {
                 }}
                 @Override
                 public ResourceLocation getTextureLocation({class_name} entity) {{
-                    return ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
+                    try {{
+                        java.util.UUID ownerId = java.util.UUID.fromString(entity.getMultiversalOwner());
+                        var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+                        var playerInfo = connection == null ? null : connection.getPlayerInfo(ownerId);
+                        if (playerInfo != null) return playerInfo.getSkin().texture();
+                        return net.minecraft.client.resources.DefaultPlayerSkin.get(ownerId).texture();
+                    }} catch (IllegalArgumentException ignored) {{
+                        return net.minecraft.client.resources.DefaultPlayerSkin.get(entity.getUUID()).texture();
+                    }}
                 }}
                 @Override
                 protected net.minecraft.client.renderer.RenderType getRenderType({class_name} entity,
@@ -16022,6 +16083,7 @@ mod tests {
 
         let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
+        assert!(generated.contains("modEventBus.addListener(ModCreativeTabs::addConvertedItems)"));
         assert!(generated.contains("CreativeModeTabs.BUILDING_BLOCKS"));
         assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
         assert!(generated.contains("ModItems.BLOCK_ITEM_RUBY_ORE.get()"));
@@ -17174,6 +17236,7 @@ mod tests {
         let entity = fs::read_to_string(java.join("entity/ConvertedEntityRubyBeast.java")).unwrap();
         assert!(entity.contains("extends PathfinderMob"));
         assert!(entity.contains("goalSelector.addGoal(1, new net.minecraft.world.entity.ai.goal.MeleeAttackGoal(this, 1.0D, true))"));
+        assert!(entity.contains("targetSelector.addGoal(2, new net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true))"));
         let registry = fs::read_to_string(java.join("registry/ModEntities.java")).unwrap();
         assert!(registry.contains("ENTITY_RUBY_BEAST"));
         assert!(registry.contains("EntityType.Builder.<ConvertedEntityRubyBeast>of(ConvertedEntityRubyBeast::new"));
