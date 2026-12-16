@@ -12,6 +12,8 @@ import {package}.combat.DamageResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
@@ -42,10 +44,28 @@ public abstract class AvaritiaInfinitySwordMixin {{
         DamageResult result = CombatDamage.dealExternalDamage(
             source == null ? null : source.getEntity(), victim, source, amount, "infinity"
         );
-        if (result.didTargetLoseLife() && !result.wasTargetKilled()) {{
+        // Any target that survives LIS evaluation must also survive Avaritia's endless-mode
+        // follow-up. This covers life saves, death saves, invulnerability and explicit denials.
+        if (victim.isAlive() && !result.wasTargetKilled()) {{
             victim.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
         }}
         callback.setReturnValue(result.didSuccessfulHit());
+    }}
+
+    @Redirect(
+        method = "onLeftClickEntity(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)Z",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/boss/enderdragon/EnderDragon;hurt(Lnet/minecraft/world/entity/boss/enderdragon/EnderDragonPart;Lnet/minecraft/world/damagesource/DamageSource;F)Z"
+        ),
+        require = 0
+    )
+    private boolean modport$routeDragonPartDamage(
+        EnderDragon dragon, EnderDragonPart part, DamageSource source, float amount
+    ) {{
+        boolean accepted = dragon.hurt(part, source, amount);
+        if (dragon.isAlive()) dragon.getPersistentData().putBoolean(modport$SAVED_LIFE_KEY, true);
+        return accepted;
     }}
 
     /**
@@ -219,7 +239,9 @@ mod tests {
         let sword = generate_infinity_sword_mixin_java("com.example");
         assert!(sword.contains("InfinitySwordItem"));
         assert!(sword.contains("CombatDamage.dealExternalDamage"));
-        assert!(sword.contains("didTargetLoseLife()"));
+        assert!(sword.contains("victim.isAlive() && !result.wasTargetKilled()"));
+        assert!(sword.contains("EnderDragonPart"));
+        assert!(sword.contains("modport$routeDragonPartDamage"));
         assert!(sword.contains("modport$honorSavedLife"));
         assert!(sword.contains("callback.cancel()"));
 
