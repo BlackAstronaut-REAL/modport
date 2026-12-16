@@ -15933,6 +15933,11 @@ mod tests {
         fs::write(temp.path().join("CustomTabs.java"), r#"
             class CustomTabs {
                 public static final CreativeTabs RUBY_TAB = new CreativeTabs("ruby_gems");
+                public static final Supplier<CreativeModeTab> MODERN_RUBY_TAB =
+                    CREATIVE_TABS.register("modern_ruby", () -> CreativeModeTab.builder()
+                        .title(Component.literal("Modern Ruby"))
+                        .displayItems((params, output) -> output.accept(ModItems.RUBY_GEM.get()))
+                        .build());
             }
             class RubyGem extends Item {
                 RubyGem() { setCreativeTab(CustomTabs.RUBY_TAB); }
@@ -15981,6 +15986,7 @@ mod tests {
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
         assert!(assignments["CUSTOM::ruby_gems"].contains("ITEM_RUBY_GEM"));
+        assert!(assignments["CUSTOM::modern_ruby"].contains("ITEM_RUBY_GEM"));
 
         let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
@@ -15989,6 +15995,7 @@ mod tests {
         assert!(generated.contains("ModItems.BLOCK_ITEM_RUBY_ORE.get()"));
         assert!(generated.contains("DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID)"));
         assert!(generated.contains("CREATIVE_TABS.register(\"ruby_gems\""));
+        assert!(generated.contains("CREATIVE_TABS.register(\"modern_ruby\""));
         assert!(generated.contains(".title(Component.literal(\"Ruby Gems\"))"));
         assert!(generated.contains("output.accept(ModItems.ITEM_RUBY_GEM.get())"));
         assert!(generated.contains("ITEM_RUBY_GEM.get()"));
