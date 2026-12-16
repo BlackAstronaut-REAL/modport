@@ -817,6 +817,10 @@ mod tests {
         assert!(build.contains("https://maven.neoforged.net/releases"));
         assert!(build.contains("mavenCentral()"));
         assert!(build.contains("net.neoforged:neoforge:"));
+        assert!(build.contains("tasks.named('compileJava', JavaCompile) {"));
+        assert!(build.contains("outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })"));
+        assert!(build.contains("Mixin classes are present, but annotation processing did not generate modport.refmap.json."));
+        assert!(!build.contains("tasks.withType(JavaCompile).configureEach {\\n    options.encoding = 'UTF-8'\\n    dependsOn 'neoFormMergeMappings'"));
         let entrypoint = fs::read_to_string(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java")).unwrap();
         assert!(entrypoint.contains("@Mod(\"example_mod\")"));
         assert!(entrypoint.contains("ModEntities.register(modEventBus)"));
