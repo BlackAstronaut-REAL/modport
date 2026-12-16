@@ -15625,23 +15625,6 @@ mod tests {
             no_repair: false,
             warnings: Vec::new(),
         }];
-        items.push(ItemRecord {
-            id: "ruby_gem".to_owned(),
-            class_name: "RubyGem".to_owned(),
-            source_path: "CustomTabs.java".to_owned(),
-            source_text: String::new(),
-            stack_size: 64,
-            kind: "item".to_owned(),
-            lore: Vec::new(),
-            projectile_entity: None,
-            food: None,
-            durability: None,
-            rarity: None,
-            fire_resistant: false,
-            craft_remainder: None,
-            no_repair: false,
-            warnings: Vec::new(),
-        });
         let blocks = vec![BlockRecord {
             id: "cthulhu_spawner".to_owned(),
             class_name: "BlockCthulhuSpawner".to_owned(),
@@ -15964,6 +15947,23 @@ mod tests {
             no_repair: false,
             warnings: Vec::new(),
         }];
+        items.push(ItemRecord {
+            id: "ruby_gem".to_owned(),
+            class_name: "RubyGem".to_owned(),
+            source_path: "CustomTabs.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 64,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        });
         let blocks = vec![BlockRecord {
             id: "ruby_ore".to_owned(),
             class_name: "RubyOre".to_owned(),
