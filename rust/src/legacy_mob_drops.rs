@@ -592,7 +592,7 @@ mod tests {
             0x57,
             0xb1,
         ];
-        assert_eq!(compiled_drop_rewards(&class), None);
+        assert_eq!(compiled_drop_rewards(&class, "demo_mod", &BTreeMap::new()), None);
     }
 }
 
