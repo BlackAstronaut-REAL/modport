@@ -507,7 +507,29 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.compilerArgs += ["-AoutRefMapFile=${mixinRefmapDir.get().file('modport.refmap.json').asFile.absolutePath}"]
+    dependsOn 'neoFormMergeMappings'
+    doFirst {
+        def mappingTask = tasks.findByName('neoFormMergeMappings')
+        if (mappingTask == null) {
+            throw new GradleException('NeoGradle did not register neoFormMergeMappings for the Mixin refmap.')
+        }
+        def mappingCandidates = mappingTask.outputs.files.files.collectMany { output ->
+            output.isDirectory() ? fileTree(output).files as List : [output]
+        }.findAll { it.isFile() && (it.name.endsWith('.tsrg') || it.name.endsWith('.srg') || it.name.endsWith('.txt')) }
+        def mappingFile = mappingCandidates.find { it.name.toLowerCase().contains('merged') }
+            ?: mappingCandidates.find { it.name.toLowerCase().contains('mapping') }
+            ?: mappingCandidates.find { it.name.endsWith('.tsrg') }
+        if (mappingFile == null) {
+            throw new GradleException("Unable to locate NeoForm merged mappings from neoFormMergeMappings outputs: ${mappingTask.outputs.files.files}")
+        }
+        logger.lifecycle("Mixin annotation processor mappings: ${mappingFile.absolutePath}")
+        options.compilerArgs += [
+            "-AreobfSrgFile=${mappingFile.absolutePath}",
+            "-AmappingTypes=tsrg",
+            "-AdefaultObfuscationEnv=searge",
+            "-AoutRefMapFile=${mixinRefmapDir.get().file('modport.refmap.json').asFile.absolutePath}"
+        ]
+    }
 }
 
 tasks.named('processResources') {
