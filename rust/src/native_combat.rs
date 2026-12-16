@@ -11330,7 +11330,9 @@ public final class CombatDamage {{
         String damageTypePath, ExternalDamageApplier damageApplier
     ) {{
         List<String> classifications = damageTypePath == null || damageTypePath.isBlank()
-            ? List.of("external") : List.of(damageTypePath);
+            ? List.of("external")
+            : "infinity".equals(damageTypePath)
+                ? List.of("infinity", "true_damage") : List.of(damageTypePath);
         float intended = Float.isFinite(incomingAmount)
             ? Math.min(1_000_000.0F, Math.max(0.0F, incomingAmount)) : 0.0F;
         DamageResult result = new DamageResult(attacker, target, intended, classifications);
