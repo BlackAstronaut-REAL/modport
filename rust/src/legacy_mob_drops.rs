@@ -281,7 +281,6 @@ pub fn write_compiled(
     output_root: &Path,
     package: &str,
     mod_id: &str,
-    java_files: &BTreeMap<String, PathBuf>,
     class_files: &BTreeMap<String, PathBuf>,
 ) -> Result<(usize, usize)> {
     let package_path = package.replace('.', "/");
