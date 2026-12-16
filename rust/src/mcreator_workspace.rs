@@ -639,7 +639,7 @@ mod tests {
             java_files:BTreeMap::from([("ModelWing".into(),model_source)]),
             registrations:vec![registration],
             entities:BTreeMap::from([("EntityWingBeast".into(),metadata)]),
-            registry_names:BTreeMap::new(),warnings:Vec::new()
+            registry_names:BTreeMap::new(),field_registry:BTreeMap::new(),warnings:Vec::new()
         };
         let report = export_living_entities_to_workspace(&graph,&workspace,"neoforge-1.21.1",true).unwrap();
         assert_eq!(report.exported_entities,1);
