@@ -5,7 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue};
+use crate::source::java::extract_balanced;
 use crate::mod_graph::{EntityMetadata, ModGraph};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeFinalDeathSpawn {
+    pub registry_name: String,
+    pub chance_one_in: u32,
+    pub overworld_only: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeMultiLifeEntityPlan {
@@ -13,6 +21,7 @@ pub struct NativeMultiLifeEntityPlan {
     pub source_class: String,
     pub max_lives: u32,
     pub max_lives_expression: String,
+    pub final_death_spawn: Option<NativeFinalDeathSpawn>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +37,7 @@ struct SourceClass {
     has_multi_life_state: bool,
     persistent_fields: BTreeMap<String, String>,
     compiled_max_lives: Option<u32>,
+    final_death_spawn: Option<(String, u32, bool)>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -152,6 +162,77 @@ fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
         .max()
 }
 
+/// Recover a supported final-death spawn pattern from the mod's explicit
+/// trueDeathAction hook. Only entity construction followed by a world spawn call
+/// is emitted; the random gate and optional vanilla dimension guard are preserved.
+fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, bool)> {
+    let method = class.methods.iter().find(|method| method.name == "trueDeathAction")?;
+    let code = method.code.as_ref()?;
+    let instructions = decode_instructions(&code.code).ok()?;
+    let mut overworld_only = false;
+    for instruction in &instructions {
+        if instruction.opcode != 0xb2 { continue; }
+        let index = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
+        if let Some((owner, field, _)) = class.member_reference(index) {
+            if simple_name(&owner) == "DimensionType" && field == "OVERWORLD" {
+                overworld_only = true;
+            }
+        }
+    }
+
+    for (spawn_index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+        let index = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
+        let Some((_, name, _)) = class.member_reference(index) else { continue; };
+        if !matches!(name.as_str(), "func_72838_d" | "spawnEntity" | "addFreshEntity" | "addEntity") {
+            continue;
+        }
+        let start = spawn_index.saturating_sub(32);
+        let spawned = (start..spawn_index).rev().find_map(|candidate| {
+            let allocation = &instructions[candidate];
+            if allocation.opcode != 0xbb { return None; }
+            let class_index = u16::from_be_bytes([*allocation.operands.first()?, *allocation.operands.get(1)?]);
+            let spawned_class = class.class_name(class_index)?;
+            let simple = simple_name(spawned_class);
+            simple.starts_with("Entity").then(|| simple.to_owned())
+        });
+        let Some(spawned_class) = spawned else { continue; };
+
+        let chance_one_in = (start..spawn_index).rev().find_map(|candidate| {
+            let call = &instructions[candidate];
+            if !matches!(call.opcode, 0xb6..=0xb9) { return None; }
+            let call_index = u16::from_be_bytes([*call.operands.first()?, *call.operands.get(1)?]);
+            let (_, name, descriptor) = class.member_reference(call_index)?;
+            if name != "nextInt" || descriptor != "(I)I" { return None; }
+            let bound = (candidate.saturating_sub(5)..candidate).rev()
+                .find_map(|previous| compiled_integer_constant(class, &instructions[previous]))
+                .filter(|value| *value > 0)?;
+            Some(bound as u32)
+        }).unwrap_or(1);
+
+        return Some((spawned_class, chance_one_in, overworld_only));
+    }
+    None
+}
+
+/// Decompiled-source counterpart to the compiled trueDeathAction recognizer.
+fn source_final_death_spawn(source: &str) -> Option<(String, u32, bool)> {
+    let method = Regex::new(r"(?is)\btrueDeathAction\s*\([^)]*\)\s*\{").ok()?;
+    let found = method.find(source)?;
+    let open = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset)?;
+    let (body, _) = extract_balanced(source, open, '{', '}').ok()?;
+    if !Regex::new(r"(?is)\b(?:func_72838_d|spawnEntity|addFreshEntity|addEntity)\s*\(")
+        .ok()?.is_match(&body) { return None; }
+    let spawned = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Entity[A-Za-z0-9_$]*)\s*\(")
+        .ok()?.captures(&body)?.get(1)?.as_str().to_owned();
+    let chance = Regex::new(r"\bnextInt\s*\(\s*(\d+)\s*\)")
+        .ok()?.captures(&body).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok()).filter(|value| *value > 0)
+        .unwrap_or(1);
+    let overworld_only = body.contains("DimensionType.OVERWORLD");
+    Some((simple_name(&spawned).to_owned(), chance, overworld_only))
+}
+
 fn looks_like_multiple_life_base(name: &str) -> bool {
     let compact = simple_name(name).chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
@@ -198,11 +279,13 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
     for (class_name, path) in &graph.java_files {
         let Ok(source) = fs::read_to_string(path) else { continue; };
         let key = simple_name(class_name).to_owned();
+        let final_death_spawn = source_final_death_spawn(&source);
         sources.entry(key).or_insert_with(|| SourceClass {
             superclass: superclass(&source),
             has_multi_life_state: is_multi_life_base(&source),
             persistent_fields: persistent_getter_fields(&source),
             compiled_max_lives: None,
+            final_death_spawn,
             source,
         });
     }
@@ -218,6 +301,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             has_multi_life_state: is_compiled_multi_life_base(&class),
             persistent_fields: BTreeMap::new(),
             compiled_max_lives: compiled_lives_limit(&class),
+            final_death_spawn: compiled_final_death_spawn(&class),
             source: String::new(),
         });
     }
@@ -235,6 +319,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let mut maximum = None;
         let mut maximum_expression = None;
         let mut origin = current.clone();
+        let mut final_death_spawn = None;
 
         // A registered child may override numberOfLives() while inheriting the
         // shared death/persistence contract from its superclass. Read its own
@@ -254,6 +339,20 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 break;
             }
             let Some(class) = sources.get(&current) else { break; };
+            if final_death_spawn.is_none() {
+                if let Some((spawn_class, chance_one_in, overworld_only)) = &class.final_death_spawn {
+                    let registry_name = graph.registry_names.get(spawn_class)
+                        .or_else(|| graph.registry_names.get(simple_name(spawn_class)))
+                        .or_else(|| graph.entities.get(spawn_class).map(|entity| &entity.registry_name));
+                    if let Some(registry_name) = registry_name {
+                        final_death_spawn = Some(NativeFinalDeathSpawn {
+                            registry_name: registry_name.clone(),
+                            chance_one_in: *chance_one_in,
+                            overworld_only: *overworld_only,
+                        });
+                    }
+                }
+            }
             if maximum.is_none() {
                 maximum = lives_limit(&class.source).or(class.compiled_max_lives);
                 maximum_expression = lives_expression(&class.source, &class.persistent_fields);
@@ -272,6 +371,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 source_class: origin,
                 max_lives: maximum.unwrap_or(10).max(1),
                 max_lives_expression: maximum_expression.unwrap_or_else(|| maximum.unwrap_or(10).max(1).to_string()),
+                final_death_spawn,
             });
         }
     }
@@ -289,6 +389,9 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.damagesource.DamageSource;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -334,9 +437,23 @@ public final class MultiLifeEvents {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
-            return;
+{final_death_action}            return;
         }}
-"#, max_lives_expression=entry.max_lives_expression));
+"#, max_lives_expression=entry.max_lives_expression,
+    final_death_action=entry.final_death_spawn.as_ref().map(|spawn| {{
+        let dimension_gate = if spawn.overworld_only {{
+            " && serverLevel.dimension() == Level.OVERWORLD"
+        }} else {{ "" }};
+        format!(r#"            if (nextUsed >= maxLives && entity.level() instanceof ServerLevel serverLevel{dimension_gate}
+                    && serverLevel.getRandom().nextInt({}) == 0) {{
+                Entity finalDeathSpawn = ModEntities.{}.get().create(serverLevel);
+                if (finalDeathSpawn != null) {{
+                    finalDeathSpawn.moveTo(entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
+                    serverLevel.addFreshEntity(finalDeathSpawn);
+                }}
+            }}
+"#, spawn.chance_one_in, entity_field(&spawn.registry_name))
+    }}).unwrap_or_default()));
     }
     java.push_str("    }\n}\n");
     java
@@ -537,6 +654,17 @@ mod tests {
     }
 
     #[test]
+    fn recovers_deviant_true_death_spawn_from_compiled_base_class() {
+        let class = ClassFile::parse(include_bytes!(
+            "../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityDeviantMob.class"
+        )).unwrap();
+        assert_eq!(
+            compiled_final_death_spawn(&class),
+            Some(("EntityAzross".to_owned(), 20, true))
+        );
+    }
+
+    #[test]
     fn recognizes_compiled_multi_lives_tameable_base_and_extra_life_runtime() {
         let class = ClassFile::parse(include_bytes!(
             "../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityMultiLivesTameable.class"
@@ -549,12 +677,37 @@ mod tests {
                 source_class: "EntityMultiLivesTameable".to_owned(),
                 max_lives: 1,
                 max_lives_expression: "1".to_owned(),
+                final_death_spawn: None,
             }],
             detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("EXTRA_LIVES_KEY"));
         assert!(java.contains("Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY))"));
+    }
+
+    #[test]
+    fn event_handler_runs_recovered_final_death_spawn_only_on_last_life() {
+        let plan = NativeMultiLifePlan {
+            entities: vec![NativeMultiLifeEntityPlan {
+                registry_name: "deviant_piglin".to_owned(),
+                source_class: "EntityMultipleLives".to_owned(),
+                max_lives: 10,
+                max_lives_expression: "10".to_owned(),
+                final_death_spawn: Some(NativeFinalDeathSpawn {
+                    registry_name: "azross".to_owned(),
+                    chance_one_in: 20,
+                    overworld_only: true,
+                }),
+            }],
+            detected_base_classes: vec!["EntityMultipleLives".to_owned()],
+        };
+        let java = generate_multi_life_events_java("com.example", &plan);
+        assert!(java.contains("nextUsed >= maxLives"));
+        assert!(java.contains("serverLevel.dimension() == Level.OVERWORLD"));
+        assert!(java.contains("serverLevel.getRandom().nextInt(20) == 0"));
+        assert!(java.contains("ModEntities.ENTITY_AZROSS.get().create(serverLevel)"));
+        assert!(java.contains("serverLevel.addFreshEntity(finalDeathSpawn)"));
     }
 
     #[test]
@@ -565,6 +718,7 @@ mod tests {
                 source_class: "VitalBase".to_owned(),
                 max_lives: 7,
                 max_lives_expression: "entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7".to_owned(),
+                final_death_spawn: None,
             }],
             detected_base_classes: vec!["VitalBase".to_owned()],
         };
