@@ -2059,20 +2059,6 @@ pub fn port_to_neoforge(
                 combat.forbidden_blade_area_items.len()
             ));
         }
-        if native_combat.is_none() && native_multi_life.is_some() {
-        let mut baseline_combat = NativeCombatPlan::default();
-        baseline_combat.source_class = "MultiLifeExternalCombatAdapter".to_owned();
-        baseline_combat.source_path = "generated/multi-life-external-damage".to_owned();
-        let (java_files, resource_files) = crate::native_combat::write_native_combat(
-            output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
-        )?;
-        generated_java_files.extend(java_files);
-        generated_resource_files.extend(resource_files);
-        warnings.push(
-            "Generated the shared external-damage bridge so optional combat integrations respect multi-life and equipment defenses.".to_owned()
-        );
-    }
-
     if !pickle_man_buff_items.is_empty() {
             warnings.push(format!(
                 "Recovered {} compiled item-to-entity buff rule(s): per-stack true damage, scale, and extra-life rewards.",
@@ -3142,6 +3128,16 @@ pub fn port_to_neoforge(
         }
         Err(error) => warnings.push(format!("Could not scan compiled dimensions: {error:#}")),
     }
+    if native_combat.is_none() && native_multi_life.is_some() {
+        let mut baseline_combat = NativeCombatPlan::default();
+        baseline_combat.source_class = "MultiLifeExternalCombatAdapter".to_owned();
+        baseline_combat.source_path = "generated/multi-life-external-damage".to_owned();
+        native_combat = Some(baseline_combat);
+        warnings.push(
+            "Generated the shared external-damage bridge so optional combat integrations respect multi-life and equipment defenses.".to_owned()
+        );
+    }
+
     if let Some(combat) = native_combat.as_ref() {
         let (java_files, resource_files) = crate::native_combat::write_native_combat(
             output_root, &resources_root, &target_package, &target_mod_id, combat
