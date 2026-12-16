@@ -831,13 +831,14 @@ mod tests {
     fn discovers_legacy_and_modern_custom_creative_tabs_and_item_inheritance() {
         let temp = tempdir().unwrap();
         fs::write(temp.path().join("ModTabs.java"), r#"
+            class RubyCreativeTab extends CreativeTabs {
+                RubyCreativeTab() { super("ruby_gems"); }
+            }
             class ModTabs {
-                public static final CreativeTabs RUBY_TAB = new CreativeTabs("ruby_gems") {
-                    @Override public Item getTabIconItem() { return Items.DIAMOND; }
-                };
+                public static final RubyCreativeTab RUBY_TAB = new RubyCreativeTab();
                 public static final Supplier<CreativeModeTab> MAGIC_TAB =
                     CREATIVE_TABS.register("magic_items", () -> CreativeModeTab.builder()
-                        .title(Component.literal("Magic Items"))
+                        .title(Component.literal("The Arcane Collection"))
                         .icon(() -> new ItemStack(Items.AMETHYST_SHARD))
                         .displayItems((params, output) -> output.accept(Items.AMETHYST_SHARD))
                         .build());
@@ -857,7 +858,7 @@ mod tests {
 
         let tabs = CreativeTabCatalog::load(&[temp.path().to_path_buf()]);
         assert_eq!(tabs.custom_tabs.get("ruby_gems").map(|tab| tab.title.as_str()), Some("Ruby Gems"));
-        assert_eq!(tabs.custom_tabs.get("magic_items").map(|tab| tab.title.as_str()), Some("Magic Items"));
+        assert_eq!(tabs.custom_tabs.get("magic_items").map(|tab| tab.title.as_str()), Some("The Arcane Collection"));
         assert_eq!(tabs.custom_item_fields.get("magic_items"), Some(&BTreeSet::from(["AMETHYST_SHARD".to_owned()])));
         assert_eq!(tabs.resolve_custom("BaseRubyItem", ""), Some("ruby_gems".to_owned()));
         assert_eq!(tabs.resolve_custom("RubyItem", ""), Some("ruby_gems".to_owned()));
