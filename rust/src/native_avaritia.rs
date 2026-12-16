@@ -242,6 +242,7 @@ pub fn generate_avaritia_mixin_config(package: &str) -> String {
 }
 
 pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package: &str) -> Result<Vec<String>> {
+    fs::create_dir_all(resources_root)?;
     let mixin_root = output_root.join("src/main/java")
         .join(package.replace('.', "/")).join("combat/compat");
     fs::create_dir_all(&mixin_root)?;
