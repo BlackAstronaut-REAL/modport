@@ -1745,6 +1745,7 @@ fn inherit_entity_behaviors(
         let mut seen = HashSet::new();
         let mut inherited_tasks = Vec::new();
         let mut inherited_breeding_items = Vec::new();
+        let mut inherited_taming = Vec::new();
         let mut inherited_ai = Vec::new();
         let mut inherited_pathfinding = BTreeMap::new();
         let mut inherited_flying = false;
@@ -1779,6 +1780,7 @@ fn inherit_entity_behaviors(
             inherited_ai.extend(parent.ai_classes.iter().cloned());
             inherited_tasks.extend(parent.behavior.tasks.iter().cloned());
             inherited_breeding_items.extend(parent.behavior.breeding_items.iter().cloned());
+            inherited_taming.extend(parent.behavior.taming.iter().cloned());
             for (kind, malus) in &parent.behavior.pathfinding_malus {
                 inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
             }
@@ -1806,6 +1808,10 @@ fn inherit_entity_behaviors(
         let mut breeding_item_seen = HashSet::new();
         inherited_breeding_items.retain(|item| breeding_item_seen.insert(item.clone()));
         entity.behavior.breeding_items = inherited_breeding_items;
+        inherited_taming.extend(std::mem::take(&mut entity.behavior.taming));
+        let mut taming_seen = HashSet::new();
+        inherited_taming.retain(|rule| taming_seen.insert(rule.clone()));
+        entity.behavior.taming = inherited_taming;
         entity.ai_classes.extend(inherited_ai);
         entity.ai_classes.sort();
         entity.ai_classes.dedup();
@@ -2858,6 +2864,25 @@ mod tests {
     }
 
     #[test]
+    fn recovers_source_taming_food_and_random_success_chance() {
+        let source = r#"
+            public class EntityTameableBeast extends EntityTameable {
+                public boolean interact(Player player) {
+                    ItemStack held = player.getHeldItem();
+                    if (held.getItem() == Items.wheat && this.rand.nextInt(3) == 0) {
+                        this.setTamed(true);
+                    }
+                    return true;
+                }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(
+            source, Path::new("EntityTameableBeast.java"), Some("tameable_beast")
+        ).unwrap();
+        assert_eq!(metadata.behavior.taming, vec![("Items.wheat".to_owned(), 3)]);
+    }
+
+    #[test]
     fn recovers_breeding_food_and_tempt_goal_items_from_source() {
         let source = r#"
             public class EntityWheatBeast extends EntityAnimal {
@@ -3112,19 +3137,30 @@ fn compiled_breeding_items(class: &ClassFile) -> Vec<String> {
 
 /// Recover `item == X ... nextInt(N) ... setTamed(true)` right-click taming rules from decompiled source.
 fn extract_taming_rules(text: &str) -> Vec<(String, u32)> {
-    let item_re = cached_regex(r"func_77973_b\(\)\s*==\s*(?:Item\.func_150898_a\(\s*)?((?:Items|Blocks)\.field_\w+)").expect("taming item regex");
-    let chance_re = cached_regex(r"nextInt\((\d+)\)\s*==\s*\d").expect("taming chance regex");
+    let item_re = cached_regex(r"\b(Items|Blocks)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+        .expect("taming item reference regex");
+    let tame_re = cached_regex(r"\b(?:func_70903_f|setTamed)\s*\(\s*true\s*\)")
+        .expect("taming call regex");
+    let chance_re = cached_regex(r"nextInt\s*\(\s*(\d+)\s*\)\s*==\s*\d+")
+        .expect("taming chance regex");
     let mut rules: Vec<(String, u32)> = Vec::new();
-    for (pos, _) in text.match_indices("func_70903_f(true)") {
-        let mut start = pos.saturating_sub(900);
+    for found in tame_re.find_iter(text) {
+        let mut start = found.start().saturating_sub(900);
         while !text.is_char_boundary(start) { start += 1; }
-        let window = &text[start..pos];
+        let window = &text[start..found.start()];
         let Some(item) = item_re.captures_iter(window).last() else { continue };
-        let item_end = item.get(0).map(|m| m.end()).unwrap_or(0);
+        let Some(owner) = item.get(1).map(|value| value.as_str()) else { continue };
+        let Some(field) = item.get(2).map(|value| value.as_str()) else { continue };
+        let item_token = format!("{owner}.{field}");
+        let item_end = item.get(0).map(|value| value.end()).unwrap_or(0);
         let chance = chance_re.captures_iter(&window[item_end..]).last()
-            .and_then(|c| c[1].parse::<u32>().ok()).unwrap_or(1).max(1);
-        let token = item[1].to_owned();
-        if !rules.iter().any(|(existing, _)| *existing == token) { rules.push((token, chance)); }
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1).max(1);
+        let token = item_token;
+        if !rules.iter().any(|(existing, _)| *existing == token) {
+            rules.push((token, chance));
+        }
     }
     rules
 }
