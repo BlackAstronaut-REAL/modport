@@ -507,7 +507,14 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.named('compileJava', JavaCompile) {
     dependsOn 'neoFormMergeMappings'
+    // Track the annotation processor's generated resource so Gradle cache restores
+    // cannot report compileJava FROM-CACHE while omitting the refmap.
+    outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })
+
     doFirst {
         def mappingTask = tasks.findByName('neoFormMergeMappings')
         if (mappingTask == null) {
@@ -545,12 +552,6 @@ tasks.withType(JavaCompile).configureEach {
             refmap.text = '{ }\n'
         }
     }
-}
-
-tasks.named('compileJava', JavaCompile) {
-    // Track the annotation processor's generated resource so Gradle cache restores
-    // cannot report compileJava FROM-CACHE while omitting the refmap.
-    outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })
 }
 
 tasks.named('processResources') {
