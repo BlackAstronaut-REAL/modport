@@ -9,12 +9,33 @@ use crate::source::java::extract_balanced;
 use crate::mod_graph::{EntityMetadata, ModGraph};
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NativeFinalDeathParticle {
+    pub particle: String,
+    pub count: u32,
+    pub spread_x: f64,
+    pub spread_y: f64,
+    pub spread_z: f64,
+    pub speed: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeFinalDeathChat {
+    pub message: String,
+    pub color: String,
+    pub radius: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeFinalDeathSpawn {
     pub registry_name: String,
     pub chance_one_in: u32,
     pub roll_value: i32,
     pub succeeds_when_equal: bool,
     pub overworld_only: bool,
+    #[serde(default)]
+    pub particle: Option<NativeFinalDeathParticle>,
+    #[serde(default)]
+    pub chat: Option<NativeFinalDeathChat>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,7 +60,9 @@ struct SourceClass {
     has_multi_life_state: bool,
     persistent_fields: BTreeMap<String, String>,
     compiled_max_lives: Option<u32>,
-    final_death_spawn: Option<(String, u32, i32, bool, bool)>,
+    final_death_spawn: Option<(
+        String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
+    )>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -167,7 +190,9 @@ fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
 /// Recover a supported final-death spawn pattern from the mod's explicit
 /// trueDeathAction hook. Only entity construction followed by a world spawn call
 /// is emitted; the random gate and optional vanilla dimension guard are preserved.
-fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, i32, bool, bool)> {
+fn compiled_final_death_spawn(class: &ClassFile) -> Option<(
+    String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
+)> {
     let method = class.methods.iter().find(|method| method.name == "trueDeathAction")?;
     let code = method.code.as_ref()?;
     let instructions = decode_instructions(&code.code).ok()?;
@@ -225,13 +250,114 @@ fn compiled_final_death_spawn(class: &ClassFile) -> Option<(String, u32, i32, bo
             (1, 0, true)
         };
 
-        return Some((spawned_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only));
+        let (particle, chat) = compiled_final_death_effects(class, &instructions);
+        return Some((spawned_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only, particle, chat));
     }
     None
 }
 
+fn compiled_final_death_effects(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> (Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>) {
+    let mut particle = None;
+    let mut chat = None;
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+        let call_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((owner, name, descriptor)) = class.member_reference(call_index) else { continue; };
+
+        if name == "func_175739_a"
+            && owner.ends_with("WorldServer")
+            && descriptor.contains("EnumParticleTypes;")
+        {
+            let start = index.saturating_sub(45);
+            let window = &instructions[start..index];
+            let dragon_breath = window.iter().any(|previous| {
+                if previous.opcode != 0xb2 { return false; }
+                let field_index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
+                class.member_reference(field_index).is_some_and(|(field_owner, field, _)| {
+                    field_owner.ends_with("EnumParticleTypes") && field == "DRAGON_BREATH"
+                })
+            });
+            if dragon_breath {
+                let count = window.iter().rev().find_map(|previous| {
+                    compiled_integer_constant(class, previous)
+                }).filter(|value| *value > 0).unwrap_or(10) as u32;
+                let doubles: Vec<f64> = window.iter().filter_map(|previous| {
+                    if previous.opcode != 0x14 { return None; }
+                    let constant_index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
+                    match class.constant(constant_index) {
+                        Some(ConstantValue::Double(value)) if value.is_finite() => Some(value),
+                        _ => None,
+                    }
+                }).collect();
+                let triple = doubles.iter().filter(|value| (**value - 3.0).abs() < 1e-9).count();
+                if triple >= 2 {
+                    particle = Some(NativeFinalDeathParticle {
+                        particle: "DRAGON_BREATH".to_owned(),
+                        count,
+                        spread_x: 1.5,
+                        spread_y: doubles.iter().copied().find(|value| (*value - 0.3).abs() < 1e-6).unwrap_or(0.3),
+                        spread_z: 1.5,
+                        speed: doubles.iter().copied().find(|value| (*value - 0.15).abs() < 1e-6).unwrap_or(0.15),
+                    });
+                }
+            }
+        }
+
+        if name == "func_72314_b" && owner.ends_with("AxisAlignedBB") && descriptor.starts_with("(DDD)") {
+            let radius = instructions[index.saturating_sub(8)..index].iter().rev()
+                .filter_map(|previous| {
+                    if previous.opcode != 0x14 { return None; }
+                    let constant_index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
+                    match class.constant(constant_index) {
+                        Some(ConstantValue::Double(value)) if value.is_finite() => Some(value),
+                        _ => None,
+                    }
+                }).find(|value| (*value - 25.0).abs() < 1e-9);
+            let message = instructions.iter().find_map(|previous| {
+                if !matches!(previous.opcode, 0x12 | 0x13) { return None; }
+                let constant_index = if previous.opcode == 0x12 {
+                    *previous.operands.first()? as u16
+                } else {
+                    u16::from_be_bytes([previous.operands[0], previous.operands[1]])
+                };
+                match class.constant(constant_index) {
+                    Some(ConstantValue::String(value)) if !value.is_empty() => Some(value),
+                    _ => None,
+                }
+            });
+            let has_player_message = instructions.iter().any(|previous| {
+                if !matches!(previous.opcode, 0xb6..=0xb9) { return false; }
+                let index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
+                class.member_reference(index).is_some_and(|(_, method, descriptor)| {
+                    method == "func_145747_a" && descriptor.contains("ITextComponent")
+                })
+            });
+            let color = instructions.iter().find_map(|previous| {
+                if previous.opcode != 0xb2 { return None; }
+                let index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
+                class.member_reference(index).and_then(|(field_owner, field, _)| {
+                    (field_owner.ends_with("TextFmt") && field == "Dark_Aqua")
+                        .then(|| "DARK_AQUA".to_owned())
+                })
+            });
+            if let (Some(radius), Some(message), Some(color), true) =
+                (radius, message, color, has_player_message)
+            {
+                chat = Some(NativeFinalDeathChat { message, color, radius });
+            }
+        }
+    }
+    (particle, chat)
+}
+
 /// Decompiled-source counterpart to the compiled trueDeathAction recognizer.
-fn source_final_death_spawn(source: &str) -> Option<(String, u32, i32, bool, bool)> {
+fn source_final_death_spawn(source: &str) -> Option<(
+    String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
+)> {
     let method = Regex::new(r"(?is)\btrueDeathAction\s*\([^)]*\)\s*\{").ok()?;
     let found = method.find(source)?;
     let open = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset)?;
@@ -253,7 +379,7 @@ fn source_final_death_spawn(source: &str) -> Option<(String, u32, i32, bool, boo
         (1, 0, true)
     };
     let overworld_only = body.contains("DimensionType.OVERWORLD");
-    Some((simple_name(&spawned).to_owned(), chance, roll, succeeds_when_equal, overworld_only))
+    Some((simple_name(&spawned).to_owned(), chance, roll, succeeds_when_equal, overworld_only, None, None))
 }
 
 fn looks_like_multiple_life_base(name: &str) -> bool {
@@ -363,7 +489,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             }
             let Some(class) = sources.get(&current) else { break; };
             if final_death_spawn.is_none() {
-                if let Some((spawn_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only)) = &class.final_death_spawn {
+                if let Some((spawn_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only, particle, chat)) = &class.final_death_spawn {
                     let registry_name = graph.registry_names.get(spawn_class)
                         .or_else(|| graph.registry_names.get(simple_name(spawn_class)))
                         .or_else(|| graph.entities.get(spawn_class).map(|entity| &entity.registry_name));
@@ -374,6 +500,8 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                             roll_value: *roll_value,
                             succeeds_when_equal: *succeeds_when_equal,
                             overworld_only: *overworld_only,
+                            particle: particle.clone(),
+                            chat: chat.clone(),
                         });
                     }
                 }
@@ -415,9 +543,13 @@ import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -470,6 +602,19 @@ public final class MultiLifeEvents {{
             " && serverLevel.dimension() == Level.OVERWORLD"
         }} else {{ "" }};
         let comparison = if spawn.succeeds_when_equal {{ "==" }} else {{ "!=" }};
+        let particle_code = spawn.particle.as_ref().map(|particle| {
+            format!(
+                "                serverLevel.sendParticles(ParticleTypes.{}, entity.getX(), entity.getY(), entity.getZ(), {}, {}D, {}D, {}D, {}D);\n",
+                particle.particle, particle.count, particle.spread_x, particle.spread_y,
+                particle.spread_z, particle.speed
+            )
+        }).unwrap_or_default();
+        let chat_code = spawn.chat.as_ref().map(|chat| {
+            format!(r#"                for (Player nearby : serverLevel.getEntitiesOfClass(Player.class, entity.getBoundingBox().inflate({}D))) {{
+                    nearby.sendSystemMessage(Component.literal({:?}).withStyle(ChatFormatting.{}));
+                }}
+"#, chat.radius, chat.message, chat.color)
+        }).unwrap_or_default();
         format!(r#"            if (nextUsed >= maxLives && entity.level() instanceof ServerLevel serverLevel{dimension_gate}
                     && serverLevel.getRandom().nextInt({}) {comparison} {}) {{
                 Entity finalDeathSpawn = ModEntities.{}.get().create(serverLevel);
@@ -477,7 +622,7 @@ public final class MultiLifeEvents {{
                     finalDeathSpawn.moveTo(entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
                     serverLevel.addFreshEntity(finalDeathSpawn);
                 }}
-            }}
+{particle_code}{chat_code}            }}
 "#, spawn.chance_one_in, spawn.roll_value, entity_field(&spawn.registry_name))
     }}).unwrap_or_default()));
     }
