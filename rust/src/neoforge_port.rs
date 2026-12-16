@@ -2944,6 +2944,15 @@ pub fn port_to_neoforge(
                     Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
                     Err(error) => warnings.push(format!("Could not convert mob drops: {error:#}")),
                 }
+                match crate::legacy_mob_drops::write_compiled(
+                    output_root, &target_package, &target_mod_id, &graph.java_files, &graph.class_files
+                ) {
+                    Ok((0, 0)) => {}
+                    Ok((written, skipped)) => warnings.push(format!(
+                        "Compiled mob drops: {written} straight-line vanilla drop reward table(s) recovered; {skipped} branching, random, dynamic, or unresolved compiled table(s) remain partial."
+                    )),
+                    Err(error) => warnings.push(format!("Could not recover compiled mob drops: {error:#}")),
+                }
                 match crate::legacy_crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
                     Ok(Some(files)) => {
                         generated_java_files.extend(files);
