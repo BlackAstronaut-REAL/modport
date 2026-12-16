@@ -129,6 +129,9 @@ pub struct EntityBehavior {
     /// (`Items.field_*`/`Blocks.field_*` token, one-in-N chance) pairs that tame the mob on right-click.
     #[serde(default)]
     pub taming: Vec<(String, u32)>,
+    /// Vanilla item IDs accepted by the original animal's breeding-item predicate.
+    #[serde(default)]
+    pub breeding_items: Vec<String>,
     /// Sounds the original played from inside its own logic (after attacks, or randomly while ticking).
     #[serde(default)]
     pub sound_cues: Vec<SoundCue>,
@@ -919,6 +922,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         warnings: Vec::new(),
      behavior: Default::default(), };
     metadata.behavior.taming = extract_taming_rules(text);
+    metadata.behavior.breeding_items = source_breeding_items(text);
     metadata.behavior.sound_cues = extract_sound_cues(text);
 
     let numbers = [
@@ -1736,6 +1740,7 @@ fn inherit_entity_behaviors(
         let mut parent_name = entity.superclass.clone();
         let mut seen = HashSet::new();
         let mut inherited_tasks = Vec::new();
+        let mut inherited_breeding_items = Vec::new();
         let mut inherited_ai = Vec::new();
         let mut inherited_pathfinding = BTreeMap::new();
         let mut inherited_flying = false;
@@ -1769,6 +1774,7 @@ fn inherit_entity_behaviors(
             inherited_water |= parent.water_mob;
             inherited_ai.extend(parent.ai_classes.iter().cloned());
             inherited_tasks.extend(parent.behavior.tasks.iter().cloned());
+            inherited_breeding_items.extend(parent.behavior.breeding_items.iter().cloned());
             for (kind, malus) in &parent.behavior.pathfinding_malus {
                 inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
             }
@@ -1792,6 +1798,10 @@ fn inherit_entity_behaviors(
             task.target, task.priority, task.class_name.clone(), task.args.clone()
         )));
         entity.behavior.tasks = inherited_tasks;
+        inherited_breeding_items.extend(std::mem::take(&mut entity.behavior.breeding_items));
+        let mut breeding_item_seen = HashSet::new();
+        inherited_breeding_items.retain(|item| breeding_item_seen.insert(item.clone()));
+        entity.behavior.breeding_items = inherited_breeding_items;
         entity.ai_classes.extend(inherited_ai);
         entity.ai_classes.sort();
         entity.ai_classes.dedup();
@@ -1833,6 +1843,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     metadata.flying_mob = ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
         .iter().any(|token| superclass.contains(token));
     metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
+    metadata.behavior.breeding_items = compiled_breeding_items(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
         _ => None,
@@ -2334,7 +2345,31 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 fallback
             };
             let mut metadata = metadata;
-            if let Some(text) = source.and_then(|path| java_texts.get(path)) {
+            if let Some((path, text)) = source.and_then(|path| java_texts.get(path).map(|text| (path, text))) {
+                if let Ok(source_metadata) = parse_entity_source_metadata_from_text(
+                    text, path, entity_registry_name.map(String::as_str)
+                ) {
+                    // Source goal constructors retain more useful argument names than the
+                    // compiled stack approximation. Prefer the source-ordered list when it
+                    // is present, while keeping compiled evidence as a fallback.
+                    if !source_metadata.behavior.tasks.is_empty() {
+                        metadata.behavior.tasks = source_metadata.behavior.tasks;
+                    }
+                    if !source_metadata.behavior.breeding_items.is_empty() {
+                        metadata.behavior.breeding_items = source_metadata.behavior.breeding_items;
+                    }
+                    metadata.ai_classes.extend(source_metadata.ai_classes);
+                    metadata.ai_classes.sort();
+                    metadata.ai_classes.dedup();
+                    metadata.flying_mob |= source_metadata.flying_mob;
+                    metadata.water_mob |= source_metadata.water_mob;
+                    if source_metadata.behavior.spawn_rules.has_spawn_predicate {
+                        metadata.behavior.spawn_rules = source_metadata.behavior.spawn_rules;
+                    }
+                    for (kind, malus) in source_metadata.behavior.pathfinding_malus {
+                        metadata.behavior.pathfinding_malus.insert(kind, malus);
+                    }
+                }
                 if metadata.behavior.taming.is_empty() { metadata.behavior.taming = extract_taming_rules(text); }
                 if metadata.behavior.sound_cues.is_empty() { metadata.behavior.sound_cues = extract_sound_cues(text); }
             }
@@ -2818,6 +2853,28 @@ mod tests {
     }
 
     #[test]
+    fn recovers_breeding_food_and_tempt_goal_items_from_source() {
+        let source = r#"
+            public class EntityWheatBeast extends EntityAnimal {
+                protected void initEntityAI() {
+                    tasks.addTask(3, new EntityAITempt(this, 1.25D, Items.wheat, false));
+                }
+                public boolean isBreedingItem(ItemStack stack) {
+                    return stack.getItem() == Items.wheat
+                        || stack.getItem() == Item.getItemFromBlock(Blocks.carrots);
+                }
+            }
+        "#;
+        let metadata = parse_entity_source_metadata_from_text(
+            source, Path::new("EntityWheatBeast.java"), Some("wheat_beast")
+        ).unwrap();
+        assert_eq!(metadata.behavior.tasks.len(), 1);
+        assert_eq!(metadata.behavior.tasks[0].args, vec!["?", "1.25", "Items.wheat", "false"]);
+        assert!(metadata.behavior.breeding_items.contains(&"minecraft:wheat".to_owned()));
+        assert!(metadata.behavior.breeding_items.contains(&"minecraft:carrots".to_owned()));
+    }
+
+    #[test]
     fn recovers_floating_skyworm_traits_renderer_scale_and_spawn_restrictions() {
         let source = r#"
             public class EntityDeviantSkyworm extends EntityFloatingDeviant {
@@ -2998,6 +3055,55 @@ mod tests {
 
 }
 
+
+/// Read the original animal feeding predicate without guessing a default food.
+/// Legacy 1.12 uses isBreedingItem/func_70877_b; newer source uses isFood.
+fn source_breeding_items(text: &str) -> Vec<String> {
+    let source = strip_java_comments(text);
+    let method = cached_regex(
+        r"(?s)\\b(?:isBreedingItem|func_70877_b|isFood)\\s*\\([^)]*\\)\\s*\\{"
+    ).expect("breeding-item method regex");
+    let field = cached_regex(r"\\b(Items|Blocks)\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+        .expect("breeding item field regex");
+    let mut items = Vec::new();
+    for found in method.find_iter(&source) {
+        let Some(open) = source[found.start()..found.end()].rfind('{')
+            .map(|offset| found.start() + offset) else { continue };
+        let Ok((body, _)) = extract_balanced(&source, open, '{', '}') else { continue };
+        for capture in field.captures_iter(&body) {
+            let Some(owner) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let Some(name) = capture.get(2).map(|value| value.as_str()) else { continue };
+            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(&format!("{owner}.{name}")) {
+                if !items.contains(&id) { items.push(id); }
+            }
+        }
+    }
+    items
+}
+
+/// Compiled-only counterpart to source_breeding_items. Restrict the scan to the
+/// actual food predicate and accept only vanilla Items/Blocks static references.
+fn compiled_breeding_items(class: &ClassFile) -> Vec<String> {
+    let mut items = Vec::new();
+    for method in &class.methods {
+        if !matches!(method.name.as_str(), "isBreedingItem" | "func_70877_b" | "isFood") {
+            continue;
+        }
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for instruction in &instructions {
+            if instruction.opcode != 0xb2 { continue; }
+            let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let Some((owner, field, _)) = class.member_reference(index) else { continue };
+            let owner = simple_name(&owner);
+            if !matches!(owner, "Items" | "Blocks") { continue; }
+            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(&format!("{owner}.{field}")) {
+                if !items.contains(&id) { items.push(id); }
+            }
+        }
+    }
+    items
+}
 
 /// Recover `item == X ... nextInt(N) ... setTamed(true)` right-click taming rules from decompiled source.
 fn extract_taming_rules(text: &str) -> Vec<(String, u32)> {
