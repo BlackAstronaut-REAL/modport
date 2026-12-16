@@ -295,6 +295,7 @@ mod tests {
         let adapter = &java[start..end];
         assert!(adapter.contains("DamagePolicyRegistry.evaluate"));
         assert!(adapter.contains("policyDamageType == null ? \"external\" : policyDamageType"));
+        assert!(adapter.contains("EquipmentDamageReduction.apply(target, decision.amount(), result)"));
         assert!(adapter.contains("EquipmentDamageReduction.applyTrueDamage"));
         assert!(adapter.contains("modport_legacy_conditional_damage_owner_only"));
         assert!(adapter.contains("modport_legacy_conditional_damage_immune"));
