@@ -5986,7 +5986,7 @@ fn write_native_registries(
         fs::create_dir_all(&event_root)?;
         fs::write(
             event_root.join("LegacyItemEvents.java"),
-            generate_legacy_item_events_java(package, item_actions, block_actions, mob_interactions, entities)
+            generate_legacy_item_events_java(package, mod_id, item_actions, block_actions, mob_interactions, entities)
         )?;
         generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
 
@@ -6499,6 +6499,7 @@ fn legacy_vanilla_block_constant(block: &str) -> String {
 
 fn generate_legacy_item_events_java(
     package: &str,
+    mod_id: &str,
     actions: &[LegacyItemActionPlan],
     block_actions: &[LegacyBlockActionPlan],
     mob_interactions: &LegacyMobInteractionReport,
@@ -6845,7 +6846,9 @@ public final class LegacyItemEvents {{
             let block_constant = legacy_vanilla_block_constant(&rule.required_block_registry_name);
             format!("Blocks.{block_constant}")
         } else {
-            let block_field = java_field_name(&rule.required_block_registry_name, "BLOCK");
+            let block_path = rule.required_block_registry_name.rsplit_once(':')
+                .map(|(_, path)| path).unwrap_or(&rule.required_block_registry_name);
+            let block_field = java_field_name(&format!("{mod_id}_{block_path}"), "BLOCK");
             format!("ModBlocks.{block_field}.get()")
         };
         let mut drop_code = String::new();
@@ -12166,7 +12169,7 @@ public final class ModFluidClient {{
 
 fn generate_blocks_java(
     package: &str,
-    _mod_id: &str,
+    mod_id: &str,
     blocks: &[BlockRecord],
     block_entities: &[NativeBlockEntityPlan],
     tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
@@ -12514,6 +12517,12 @@ public final class ModBlocks {{
             body.push_str(&format!(
                 "    public static final DeferredBlock<Block> {field} = BLOCKS.register(\"{id}\", () -> {block_factory});\n",
                 id = block.id
+            ));
+        }
+        let namespaced_field = java_field_name(&format!("{mod_id}_{}", block.id), "BLOCK");
+        if namespaced_field != field {
+            body.push_str(&format!(
+                "    public static final DeferredBlock<Block> {namespaced_field} = {field};\\n"
             ));
         }
     }
@@ -18334,7 +18343,7 @@ mod legacy_mob_attack_event_regression_tests {
             warnings: Vec::new(), behavior: EntityBehavior::default(),
         };
         let java = generate_legacy_item_events_java(
-            "com.example", &[], &[], &interactions, &[entity]
+            "com.example", "example", &[], &[], &interactions, &[entity]
         );
         assert!(java.contains("import com.example.entity.*;"));
         assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
@@ -18491,7 +18500,7 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
         assert!(java.contains("player.getOffhandItem().is(ModItems.ITEM_NIGHTMARE_PICKAXE.get())"));
         assert!(java.contains("EquipmentSlot.OFFHAND"));
         assert!(java.contains("net.minecraft.util.Mth.nextInt(level.getRandom(), 2, 4)"));
@@ -18523,7 +18532,7 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("ItemStack reward_0_1 = new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2);"));
         let first = java.find("reward_0_0 =").unwrap();
@@ -18554,7 +18563,7 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java("com.example", "example", &[], &[], &interactions, &[]);
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("level.removeBlock(pos, false);"));
         assert!(java.contains("NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);"));
@@ -18592,7 +18601,7 @@ mod legacy_mob_attack_event_regression_tests {
             ],
             ..Default::default()
         };
-        let java = generate_legacy_item_events_java("com.example", &[], &[], &interactions, &[]);
+        let java = generate_legacy_item_events_java("com.example", "lostinfinity", &[], &[], &interactions, &[]);
         assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
         assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
         assert!(java.contains("level.getBlockState(pos).is(ModBlocks.BLOCK_LOSTINFINITY_FACTORY_PLATFORM.get())"));
@@ -18608,6 +18617,20 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(first_reward < second_reward && second_reward < removal);
         assert!(java.contains("level.removeBlock(pos, false);"));
         assert_eq!(java.matches("level.removeBlock(pos, false);").count(), 1);
+        let block = BlockRecord {
+            id: "factory_platform".to_owned(),
+            class_name: "FactoryPlatform".to_owned(),
+            source_path: "FactoryPlatform.class".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let registry = generate_blocks_java("com.example", "lostinfinity", &[block], &[], &[]);
+        assert!(registry.contains(
+            "public static final DeferredBlock<Block> BLOCK_LOSTINFINITY_FACTORY_PLATFORM = BLOCK_FACTORY_PLATFORM;"
+        ));
     }
 
     #[test]
@@ -18650,7 +18673,7 @@ mod legacy_mob_attack_event_regression_tests {
             },
         ];
         let java = generate_legacy_item_events_java(
-            "com.example", &[], &[], &interactions, &entities
+            "com.example", "example", &[], &[], &interactions, &entities
         );
         assert!(java.contains("onDeviantRelocatorUse"));
         assert!(java.contains("onDeviantRelocatorEntityUse"));
