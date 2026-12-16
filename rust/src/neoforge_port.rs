@@ -9837,6 +9837,16 @@ fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
     }}
 "#, finish=finish, essence_increment=essence_increment)
     };
+    let on_hit = if projectile.is_fireball {
+        on_hit
+            .replace(
+                "    @Override\\n    protected void onHit(HitResult result) {",
+                "    private void applyRecoveredImpact(HitResult result) {",
+            )
+            .replace("        super.onHit(result);\\n", "")
+    } else {
+        on_hit
+    };
     format!(r#"    private record ImpactRule(int form, int divisor, float multiplier, float additionalTargetMultiplier,
         Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
         Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
@@ -9978,6 +9988,11 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
     } else {
         "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
     };
+    let fireball_impact_call = if projectile.impact.is_some() {
+        "        this.applyRecoveredImpact(result);\\n"
+    } else {
+        ""
+    };
     let projectile_base = if projectile.is_arrow {
         format!(r#"public final class {class_name} extends AbstractArrow {{
     public {class_name}(EntityType<? extends {class_name}> entityType, Level level) {{
@@ -10023,7 +10038,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
         if (this.level().isClientSide()) return;
         if (this.legacyDamageDivisor <= 0) {{
             super.onHit(result);
-            return;
+{fireball_impact_call}            return;
         }}
         if (result instanceof EntityHitResult entityHit) {{
             net.minecraft.world.entity.Entity target = entityHit.getEntity();
@@ -10036,7 +10051,7 @@ fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> Str
                 }}
             }}
         }}
-        this.level().explode(
+{fireball_impact_call}        this.level().explode(
             null, this.getX(), this.getY(), this.getZ(), this.legacyExplosionPower,
             false, net.minecraft.world.level.Level.ExplosionInteraction.NONE
         );
@@ -10130,6 +10145,7 @@ import net.minecraft.world.level.Level;
 {split_methods}}}
 "#,
         impact_methods=generate_projectile_impact_methods(projectile),
+        fireball_impact_call=fireball_impact_call,
         split_imports=split_imports,
         split_methods=generate_projectile_split_methods(package, projectile),
         projectile_base_imports=projectile_base_imports,
@@ -17894,6 +17910,61 @@ mod projectile_impact_tests {
         assert!(java.contains("getEntitiesOfClass("));
         assert!(java.contains("candidate != attacker"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+
+    #[test]
+    fn fireball_impact_profiles_share_the_single_fireball_on_hit_override() {
+        let projectile = ProjectileRecord {
+            id: "galaxy_dragon_fireball".into(),
+            class_name: "EntityGalaxyDragonFireball".into(),
+            source_path: "EntityGalaxyDragonFireball.class".into(),
+            bound_item: Some("galaxy_dragon".into()),
+            bound_items: vec!["galaxy_dragon".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: true,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(4.0),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                rules: vec![ProjectileImpactRule {
+                    form: 0,
+                    divisor: 10,
+                    multiplier: 2.0,
+                    true_damage_multiplier: None,
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: Vec::new(),
+                    attacker_min_fraction: None,
+                    attacker_max_fraction: None,
+                    target_min_fraction: None,
+                    target_max_fraction: None,
+                    target_effect: None,
+                    target_effect_required: None,
+                    consume_target_effect: false,
+                    apply_target_effect_duration: None,
+                    additional_target_multiplier: 0.0,
+                }],
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                split_behavior: None,
+            }),
+        };
+
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert_eq!(
+            generated.matches("protected void onHit(HitResult result)").count(),
+            1,
+            "fireball entity must only declare its fireball collision override once"
+        );
+        assert!(generated.contains("private void applyRecoveredImpact(HitResult result)"));
+        assert!(generated.contains("this.applyRecoveredImpact(result);"));
+        assert!(generated.contains("super.onHit(result);"));
+        assert!(generated.contains("this.legacyExplosionPower"));
+        assert!(generated.contains("this.getBoundingBox().inflate(4D)"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
     }
 
     #[test]
