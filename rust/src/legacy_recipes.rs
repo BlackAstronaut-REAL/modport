@@ -73,8 +73,10 @@ fn vanilla_id(name: &str, meta: i32) -> Option<String> {
 
 /// A 1.7.10 `Items.field_*` / `Blocks.field_*` reference as a 1.21 item id (`minecraft:apple`), metadata 0.
 pub fn vanilla_item_for_field(field: &str) -> Option<String> {
-    mcp_name(field.trim_start_matches("Items.").trim_start_matches("Blocks."))
-        .and_then(|name| vanilla_id(name, 0)).map(|id| format!("minecraft:{id}"))
+    let name = field.trim_start_matches("Items.").trim_start_matches("Blocks.");
+    mcp_name(name).and_then(|name| vanilla_id(name, 0))
+        .or_else(|| vanilla_id(name, 0))
+        .map(|id| format!("minecraft:{id}"))
 }
 
 fn ore_tag(name: &str) -> Option<&'static str> {
