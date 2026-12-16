@@ -789,6 +789,10 @@ fn source_ai_argument(value: &str) -> String {
     if raw.ends_with(".class") {
         return simple_name(raw.trim_end_matches(".class")).to_owned();
     }
+    if let Some(capture) = cached_regex(r"^(Items|Blocks)\.([A-Za-z_$][A-Za-z0-9_$]*)$")
+        .expect("static item argument regex").captures(raw) {
+        return format!("{}.{}", &capture[1], &capture[2]);
+    }
     if raw.starts_with('"') && raw.ends_with('"') {
         return unquote_java_string(raw);
     }
@@ -1965,9 +1969,9 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                 }
                 0xb2 => {
                     let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
-                    if let Some((_, name, _)) = class.member_reference(index) {
+                    if let Some((owner, name, _)) = class.member_reference(index) {
                         current_attribute = entity_attribute_name(&name).or(current_attribute);
-                        stack.push(CompiledValue::Field(name));
+                        stack.push(CompiledValue::Field(format!("{}.{}", simple_name(&owner), name)));
                     } else {
                         stack.push(CompiledValue::Null);
                     }
@@ -2019,7 +2023,8 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                                     class_name: simple_name(&object.class_name).to_owned(),
                                     args: object.arguments.iter().map(|argument| match argument {
                                         CompiledValue::Number(n) => format!("{n}"),
-                                        CompiledValue::Class(c) | CompiledValue::Field(c) => simple_name(c).to_owned(),
+                                        CompiledValue::Class(c) => simple_name(c).to_owned(),
+                                        CompiledValue::Field(c) => c.clone(),
                                         CompiledValue::Text(t) => format!("{t:?}"),
                                         _ => "?".to_owned(),
                                     }).collect(),
@@ -3061,9 +3066,9 @@ mod tests {
 fn source_breeding_items(text: &str) -> Vec<String> {
     let source = strip_java_comments(text);
     let method = cached_regex(
-        r"(?s)\\b(?:isBreedingItem|func_70877_b|isFood)\\s*\\([^)]*\\)\\s*\\{"
+        r"(?s)\b(?:isBreedingItem|func_70877_b|isFood)\s*\([^)]*\)\s*\{"
     ).expect("breeding-item method regex");
-    let field = cached_regex(r"\\b(Items|Blocks)\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+    let field = cached_regex(r"\b(Items|Blocks)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("breeding item field regex");
     let mut items = Vec::new();
     for found in method.find_iter(&source) {
