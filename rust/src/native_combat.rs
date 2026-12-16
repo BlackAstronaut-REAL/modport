@@ -8411,7 +8411,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 /** Source-recovered ranged true-damage item abilities. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class RightClickTrueDamage {{
-    public interface MultiversalGhostOwner { void initializeMultiversalOwner(String ownerId, int pose); }
+    public interface MultiversalGhostOwner {{ void initializeMultiversalOwner(String ownerId, int pose); }}
     private static final List<Rule> RULES = List.of(
 {entries}
     );
@@ -8471,9 +8471,9 @@ public final class RightClickTrueDamage {{
                 : BuiltInRegistries.ENTITY_TYPE.get(rule.ghostEntity()).create(player.level());
             boolean spawnedGhost = ghost instanceof net.minecraft.world.entity.Mob;
             if (ghost instanceof net.minecraft.world.entity.Mob ghostMob) {{
-                if (ghostMob instanceof MultiversalGhostOwner ghostOwner) {
+                if (ghostMob instanceof MultiversalGhostOwner ghostOwner) {{
                     ghostOwner.initializeMultiversalOwner(player.getStringUUID(), player.getRandom().nextInt(3));
-                }
+                }}
                 Vec3 side = new Vec3(-player.getLookAngle().z, 0.0D, player.getLookAngle().x)
                     .scale(player.getRandom().nextBoolean() ? 2.5D : -2.5D);
                 Vec3 spawn = player.position().add(side).add(0.0D, -0.5D, 0.0D);
