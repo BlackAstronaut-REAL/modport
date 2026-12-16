@@ -12673,7 +12673,7 @@ mod tests {
         assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.containsKey(rule.entityType())"));
         assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.get(rule.entityType())"));
         assert!(java.contains("Entity minion = entityType.create(player.level());"));
-        assert!(java.contains("new SummonRule(ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"lost_blades_of_infinity\\"), ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"lost_blade\\"),"));
+        assert!(java.contains(r#"new SummonRule(ResourceLocation.fromNamespaceAndPath("ported", "lost_blades_of_infinity"), ResourceLocation.fromNamespaceAndPath("ported", "lost_blade"),"#));
         assert!(!java.contains("ModEntities."));
         assert!(java.contains(", true, 6, true, true, true, true)"));
         assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
