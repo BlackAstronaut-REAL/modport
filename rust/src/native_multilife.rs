@@ -289,7 +289,7 @@ fn compiled_final_death_effects(
                     if previous.opcode != 0x14 { return None; }
                     let constant_index = u16::from_be_bytes([previous.operands[0], previous.operands[1]]);
                     match class.constant(constant_index) {
-                        Some(ConstantValue::Double(value)) if value.is_finite() => Some(value),
+                        Some(ConstantValue::Double(value)) if value.is_finite() => Some((value * 1_000_000.0).round() / 1_000_000.0),
                         _ => None,
                     }
                 }).collect();
