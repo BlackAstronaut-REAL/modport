@@ -294,9 +294,12 @@ mod tests {
         let end = java[start..].find("dealDamageWithType(").unwrap() + start;
         let adapter = &java[start..end];
         assert!(adapter.contains("DamagePolicyRegistry.evaluate"));
-        assert!(adapter.contains("EquipmentDamageReduction.apply"));
+        assert!(adapter.contains("policyDamageType == null ? \"external\" : policyDamageType"));
         assert!(adapter.contains("EquipmentDamageReduction.applyTrueDamage"));
-        assert!(adapter.contains("PlayerLifeEvents.applyMaxHealthMitigation"));
+        assert!(adapter.contains("modport_legacy_conditional_damage_owner_only"));
+        assert!(adapter.contains("modport_legacy_conditional_damage_immune"));
+        assert!(adapter.contains("modport_legacy_hit_effect_multiplier"));
+        assert!(adapter.contains("modport_legacy_hit_effect_additive"));
         assert!(adapter.contains("LegacyDamageRouting.redirectTarget"));
         assert!(adapter.contains("LegacyMinionHooks.applyTrueDamageOwnerReactions"));
         assert!(adapter.contains("HotbarDeathSave.trySave"));
