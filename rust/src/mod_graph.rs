@@ -1853,6 +1853,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     metadata.flying_mob = ["flying", "floating", "hover", "ambient", "bat", "ghast", "dragon"]
         .iter().any(|token| superclass.contains(token));
     metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
+    metadata.behavior.taming = compiled_taming_rules(class);
     metadata.behavior.breeding_items = compiled_breeding_items(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
@@ -3088,6 +3089,68 @@ mod tests {
 
 /// Read the original animal feeding predicate without guessing a default food.
 /// Legacy 1.12 uses isBreedingItem/func_70877_b; newer source uses isFood.
+/// Compiled-only taming recognizer. It accepts only a literal true argument to
+/// setTamed and a nearby static vanilla item/block field; random chances are kept
+/// only when the nextInt bound is a recoverable JVM constant.
+fn compiled_taming_rules(class: &ClassFile) -> Vec<(String, u32)> {
+    let mut rules = Vec::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+            let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let Some((_, method_name, descriptor)) = class.member_reference(cp_index) else { continue; };
+            if !matches!(method_name.as_str(), "func_70903_f" | "setTamed")
+                || descriptor != "(Z)V" {
+                continue;
+            }
+            // setTamed(true) must be literal. A dynamic boolean is not enough evidence.
+            let true_argument = instructions[index.saturating_sub(3)..index].iter().rev()
+                .take(3).any(|previous| {
+                    matches!(compiled_constant(class, previous), Some(CompiledValue::Number(value)) if value == 1.0)
+                });
+            if !true_argument { continue; }
+
+            let start = index.saturating_sub(48);
+            let item_field = (start..index).rev().find_map(|candidate| {
+                let previous = &instructions[candidate];
+                if previous.opcode != 0xb2 { return None; }
+                let field_index = compiled_u16(&previous.operands, 0)?;
+                let (owner, field, _) = class.member_reference(field_index)?;
+                let owner = simple_name(&owner);
+                matches!(owner, "Items" | "Blocks").then(|| format!("{owner}.{field}"))
+            });
+            let Some(item_field) = item_field else { continue; };
+
+            let mut chance = Some(1u32);
+            if let Some(random_call) = (start..index).rev().find(|candidate| {
+                let call = &instructions[*candidate];
+                if !matches!(call.opcode, 0xb6..=0xb9) { return false; }
+                let cp_index = compiled_u16(&call.operands, 0).unwrap_or(0);
+                class.member_reference(cp_index).is_some_and(|(_, name, descriptor)| {
+                    name == "nextInt" && descriptor == "(I)I"
+                })
+            }) {
+                let bound = (random_call.saturating_sub(5)..random_call).rev()
+                    .find_map(|candidate| match compiled_constant(class, &instructions[candidate]) {
+                        Some(CompiledValue::Number(value)) if value.is_finite() && value > 0.0 => {
+                            Some(value as u32)
+                        }
+                        _ => None,
+                    });
+                chance = bound.filter(|value| *value > 0);
+            }
+            let Some(chance) = chance else { continue; };
+            if !rules.iter().any(|(existing, _)| existing == &item_field) {
+                rules.push((item_field, chance));
+            }
+        }
+    }
+    rules
+}
+
+/// Recover vanilla foods accepted by the animal's breeding predicate.
 fn source_breeding_items(text: &str) -> Vec<String> {
     let source = strip_java_comments(text);
     let method = cached_regex(
