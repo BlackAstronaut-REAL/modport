@@ -151,7 +151,7 @@ fn projectile_hit_methods(hit_code: &str, include_block_hit_override: bool) -> S
     );
     if include_block_hit_override {
         methods.push_str(
-            "\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {{\n        super.onHit(result);\n        if (!this.level().isClientSide()) this.discard();\n    }}\n"
+            "\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {\n        super.onHit(result);\n        if (!this.level().isClientSide()) this.discard();\n    }\n"
         );
     }
     methods
@@ -198,5 +198,6 @@ mod tests {
         let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\n", true);
         assert!(generated.contains("protected void onHitEntity("));
         assert!(generated.contains("protected void onHit(net.minecraft.world.phys.HitResult result)"));
+        assert!(generated.contains("result) {\\n"));
     }
 }
