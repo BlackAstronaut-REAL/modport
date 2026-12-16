@@ -291,6 +291,12 @@ impl CreativeTabCatalog {
         let accepted_item_field = crate::regex_cache::cached_regex(
             r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)"
         ).expect("creative tab accepted item field regex");
+        // DeferredRegister holders are commonly accepted through .get(). Keep
+        // that accessor outside the captured field name (otherwise the generic
+        // expression below greedily records "get" instead of the holder field).
+        let accepted_item_holder_field = crate::regex_cache::cached_regex(
+            r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)\s*\.\s*get\s*\(\s*\)"
+        ).expect("creative tab accepted registered item field regex");
         let literal_tab_title = crate::regex_cache::cached_regex(
             r#"(?s)\.title\s*\(\s*Component\.literal\s*\(\s*"((?:\\.|[^"\\])*)""#
         ).expect("creative tab literal title regex");
@@ -371,9 +377,19 @@ impl CreativeTabCatalog {
                         ) {
                             if let Some(id) = id {
                                 let fields = pending_custom_item_fields.entry(id).or_default();
-                                for accepted in accepted_item_field.captures_iter(&display_body) {
+                                for accepted in accepted_item_holder_field.captures_iter(&display_body) {
                                     if let Some(field) = accepted.get(1) {
                                         fields.insert(field.as_str().to_owned());
+                                    }
+                                }
+                                for accepted in accepted_item_field.captures_iter(&display_body) {
+                                    if let Some(field) = accepted.get(1) {
+                                        // The generic matcher sees the trailing method name in
+                                        // holder.get(); the dedicated matcher above recovers the
+                                        // actual registry-holder field.
+                                        if field.as_str() != "get" {
+                                            fields.insert(field.as_str().to_owned());
+                                        }
                                     }
                                 }
                             }
