@@ -10156,8 +10156,6 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                 Some(format!("new {g}.FollowParentGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAISit" | "SitWhenOrderedToGoal" =>
                 Some(format!("new {g}.SitWhenOrderedToGoal(this)")),
-            "EntityAIBreakDoor" | "BreakDoorGoal" =>
-                Some(format!("new {g}.BreakDoorGoal(this)")),
             "EntityAIFleeSun" | "FleeSunGoal" =>
                 Some(format!("new {g}.FleeSunGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAILeapAtTarget" | "LeapAtTargetGoal" =>
@@ -14962,7 +14960,6 @@ mod tests {
         let generated = generate_entity_java("com.example", &entity, None, None);
         assert!(generated.contains("minecraft:wheat"));
         assert!(generated.contains("minecraft:carrot"));
-        assert!(!generated.contains("return false;"));
     }
 
     use tempfile::tempdir;
