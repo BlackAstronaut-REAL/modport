@@ -138,7 +138,7 @@ pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTre
 /// (for example, fireballs with custom explosions). Do not inject a second onHit override.
 fn has_existing_on_hit(java: &str) -> bool {
     Regex::new(
-        r"(?m)\\b(?:public|protected|private)\\s+void\\s+onHit\\s*\\(\\s*(?:net\\.minecraft\\.world\\.phys\\.)?HitResult\\b"
+        r"(?m)\b(?:public|protected|private)\s+void\s+onHit\s*\(\s*(?:net\.minecraft\.world\.phys\.)?HitResult\b"
     )
     .is_ok_and(|signature| signature.is_match(java))
 }
@@ -147,11 +147,11 @@ fn has_existing_on_hit(java: &str) -> bool {
 /// when the translated source class does not already own that override.
 fn projectile_hit_methods(hit_code: &str, include_block_hit_override: bool) -> String {
     let mut methods = format!(
-        "\\n    @Override\\n    protected void onHitEntity(net.minecraft.world.phys.EntityHitResult result) {{\\n        super.onHitEntity(result);\\n        if (this.level().isClientSide()) return;\\n        net.minecraft.world.entity.Entity target = result.getEntity();\\n        net.minecraft.world.entity.Entity owner = this.getOwner();\\n        if (target == owner) return;\\n{hit_code}    }}\\n"
+        "\n    @Override\n    protected void onHitEntity(net.minecraft.world.phys.EntityHitResult result) {{\n        super.onHitEntity(result);\n        if (this.level().isClientSide()) return;\n        net.minecraft.world.entity.Entity target = result.getEntity();\n        net.minecraft.world.entity.Entity owner = this.getOwner();\n        if (target == owner) return;\n{hit_code}    }}\n"
     );
     if include_block_hit_override {
         methods.push_str(
-            "\\n    @Override\\n    protected void onHit(net.minecraft.world.phys.HitResult result) {{\\n        super.onHit(result);\\n        if (!this.level().isClientSide()) this.discard();\\n    }}\\n"
+            "\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {{\n        super.onHit(result);\n        if (!this.level().isClientSide()) this.discard();\n    }}\n"
         );
     }
     methods
@@ -188,14 +188,14 @@ mod tests {
         "#;
         assert!(has_existing_on_hit(source));
 
-        let injected = projectile_hit_methods("        target.hurt(source, 1.0F);\\n", false);
+        let injected = projectile_hit_methods("        target.hurt(source, 1.0F);\n", false);
         assert!(injected.contains("protected void onHitEntity("));
         assert!(!injected.contains("protected void onHit("));
     }
 
     #[test]
     fn keeps_generic_block_hit_cleanup_when_source_has_no_override() {
-        let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\\n", true);
+        let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\n", true);
         assert!(generated.contains("protected void onHitEntity("));
         assert!(generated.contains("protected void onHit(net.minecraft.world.phys.HitResult result)"));
     }
