@@ -3028,7 +3028,8 @@ mod tests {
                     ],
                     ..Default::default()
                 }),
-                MemberInfo {
+            },
+            MemberInfo {
                     access_flags: 0,
                     name: "isBreedingItem".into(),
                     descriptor: "(Lnet/minecraft/item/ItemStack;)Z".into(),
