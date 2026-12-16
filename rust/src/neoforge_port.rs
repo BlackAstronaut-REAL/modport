@@ -2388,6 +2388,7 @@ pub fn port_to_neoforge(
         &native_armors,
         &equipment,
         &block_sources,
+        &native_registry_fields,
     );
     if !creative_tab_assignments.is_empty() {
         warnings.push(format!(
@@ -5183,6 +5184,7 @@ fn native_creative_tab_assignments(
     armors: &[ArmorSetRecord],
     equipment: &[EquipmentSource],
     block_sources: &[BlockSource],
+    source_registry_fields: &BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut assignments = BTreeMap::<String, BTreeSet<String>>::new();
 
@@ -5230,6 +5232,52 @@ fn native_creative_tab_assignments(
             );
         }
     }
+
+    // Modern NeoForge tabs own their item lists inside displayItems(). Convert
+    // those source holder fields back into the generated ModItems fields.
+    let mut generated_fields_by_registry = BTreeMap::<String, BTreeSet<String>>::new();
+    for item in items {
+        generated_fields_by_registry.entry(item.id.clone()).or_default()
+            .insert(java_field_name(&item.id, "ITEM"));
+    }
+    for tool in tools {
+        generated_fields_by_registry.entry(tool.id.clone()).or_default()
+            .insert(java_field_name(&tool.id, "ITEM"));
+    }
+    for block in blocks {
+        generated_fields_by_registry.entry(block.id.clone()).or_default()
+            .insert(java_field_name(&block.id, "BLOCK_ITEM"));
+    }
+    for armor in armors {
+        for piece in &armor.pieces {
+            generated_fields_by_registry.entry(piece.id.clone()).or_default()
+                .insert(java_field_name(&piece.id, "ARMOR"));
+        }
+    }
+
+    let mut explicitly_custom_items = BTreeSet::<String>::new();
+    for (tab, source_fields) in &catalog.custom_item_fields {
+        let target = assignments.entry(format!("CUSTOM::{tab}")).or_default();
+        for source_field in source_fields {
+            let Some(registries) = source_registry_fields.get(source_field) else { continue };
+            for registry in registries {
+                if let Some(generated_fields) = generated_fields_by_registry.get(registry) {
+                    for field in generated_fields {
+                        target.insert(field.clone());
+                        explicitly_custom_items.insert(field.clone());
+                    }
+                }
+            }
+        }
+    }
+    // An explicit displayItems list is authoritative for that content. Do not
+    // duplicate the same generated item into a guessed vanilla fallback tab.
+    for (tab, fields) in &mut assignments {
+        if !tab.starts_with("CUSTOM::") {
+            fields.retain(|field| !explicitly_custom_items.contains(field));
+        }
+    }
+    assignments.retain(|_, fields| !fields.is_empty());
     assignments
 }
 
@@ -15927,7 +15975,8 @@ mod tests {
         }];
 
         let assignments = native_creative_tab_assignments(
-            &catalog, &items, &[], &blocks, &[], &[], &block_sources
+            &catalog, &items, &[], &blocks, &[], &[], &block_sources,
+            &BTreeMap::from([("RUBY_GEM".to_owned(), BTreeSet::from(["ruby_gem".to_owned()]))]),
         );
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
