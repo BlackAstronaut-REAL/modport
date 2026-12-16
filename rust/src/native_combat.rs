@@ -11314,9 +11314,9 @@ public final class CombatDamage {{
     }}
 
     /**
-     * Routes external damage through the full LIS defensive pipeline before the
-     * original source is applied. The overload preserves hit shapes such as
-     * Ender Dragon part damage without bypassing LIS mitigation.
+     * Routes external true damage through LIS's defensive pipeline before the
+     * original source is applied. The overload preserves special hit shapes such
+     * as Ender Dragon part damage without bypassing LIS mitigation.
      */
     public static DamageResult dealExternalDamage(
         Entity attacker, LivingEntity target, DamageSource source, float incomingAmount, String damageTypePath
@@ -11338,16 +11338,41 @@ public final class CombatDamage {{
             ? Math.min(safeMaximum, Math.max(0.0F, incomingAmount))
             : incomingAmount > 0.0F ? safeMaximum : 0.0F;
         DamageResult result = new DamageResult(attacker, target, intended, classifications);
+
+        if (attacker != null && target != null
+            && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
+            if (!target.getPersistentData().hasUUID("modport_legacy_conditional_owner")) {{
+                for (Entity passenger : target.getPassengers()) {{
+                    if (passenger instanceof Player) {{
+                        target.getPersistentData().putUUID(
+                            "modport_legacy_conditional_owner", passenger.getUUID()
+                        );
+                        break;
+                    }}
+                }}
+            }}
+            boolean sameOwner = target.getPersistentData().hasUUID("modport_legacy_conditional_owner")
+                ? target.getPersistentData().getUUID("modport_legacy_conditional_owner").equals(attacker.getUUID())
+                : target.getPassengers().contains(attacker);
+            if (target.getPersistentData().getBoolean("modport_legacy_conditional_damage_owner_only") != sameOwner) {{
+                result.markMissed();
+                return result;
+            }}
+        }}
+
         if (target == null || target.isRemoved() || !target.isAlive()
             || target.getPersistentData().getBoolean("modport_legacy_imax_attack_immune")
+            || (attacker != null && target.getPersistentData().getBoolean("modport_legacy_conditional_damage_immune"))
             || target.level().isClientSide || source == null || damageApplier == null || intended <= 0.0F
             || (target instanceof Player player && (player.isCreative() || player.isSpectator()))) {{
             result.markInvalid();
             return result;
         }}
 
+        String policyDamageType = "infinity".equals(damageTypePath) ? "true_damage" : damageTypePath;
         DamagePolicyRegistry.DamageDecision decision = DamagePolicyRegistry.evaluate(
-            target, attacker, damageTypePath == null ? "external" : damageTypePath, classifications, intended
+            target, attacker, policyDamageType == null ? "external" : policyDamageType,
+            classifications, intended
         );
         if (decision.reductionAmount() > 0.0F) result.addReduction(decision.reductionAmount());
         if (decision.amplificationAmount() > 0.0F) result.addAmplification(decision.amplificationAmount());
@@ -11356,16 +11381,22 @@ public final class CombatDamage {{
             return result;
         }}
 
-        float amount = EquipmentDamageReduction.apply(target, decision.amount(), result);
-        if (!result.wasHitValid() || amount <= 0.0F) {{
-            result.markMissed();
-            return result;
+        float amount = decision.amount();
+        if (attacker instanceof LivingEntity
+            && (target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")
+                || target.getPersistentData().contains("modport_legacy_hit_effect_additive"))) {{
+            float beforeReaction = amount;
+            float multiplier = target.getPersistentData().contains("modport_legacy_hit_effect_multiplier")
+                ? target.getPersistentData().getFloat("modport_legacy_hit_effect_multiplier") : 1.0F;
+            float additive = target.getPersistentData().contains("modport_legacy_hit_effect_additive")
+                ? target.getPersistentData().getFloat("modport_legacy_hit_effect_additive") : 0.0F;
+            amount = amount * multiplier + additive;
+            if (amount < beforeReaction) result.addReduction(beforeReaction - amount);
+            else if (amount > beforeReaction) result.addAmplification(amount - beforeReaction);
         }}
-        // Avaritia's infinity damage type bypasses vanilla armor. Apply both LIS's
-        // ordinary equipment layer and its additional true-damage defensive layer.
+
         amount = EquipmentDamageReduction.applyTrueDamage(target, amount, result);
-        amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
-        if (!Float.isFinite(amount) || amount <= 0.0F) {{
+        if (!result.wasHitValid() || amount <= 0.0F) {{
             result.markMissed();
             return result;
         }}
