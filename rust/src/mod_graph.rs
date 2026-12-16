@@ -2865,6 +2865,76 @@ mod tests {
     }
 
     #[test]
+    fn recovers_compiled_taming_item_and_one_in_n_chance() {
+        use crate::bytecode::{CodeAttribute, MemberInfo};
+        use crate::bytecode::classfile::ConstantPoolEntry as Cp;
+
+        let constant_pool = vec![
+            None,
+            Some(Cp::Utf8("demo/EntityCompiledTameable".into())), // 1
+            Some(Cp::Class { name_index: 1 }), // 2
+            Some(Cp::Utf8("net/minecraft/entity/EntityLivingBase".into())), // 3
+            Some(Cp::Class { name_index: 3 }), // 4
+            Some(Cp::Utf8("net/minecraft/init/Items".into())), // 5
+            Some(Cp::Class { name_index: 5 }), // 6
+            Some(Cp::Utf8("wheat".into())), // 7
+            Some(Cp::Utf8("Lnet/minecraft/item/Item;".into())), // 8
+            Some(Cp::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+            Some(Cp::Fieldref { class_index: 6, name_and_type_index: 9 }), // 10
+            Some(Cp::Utf8("java/util/Random".into())), // 11
+            Some(Cp::Class { name_index: 11 }), // 12
+            Some(Cp::Utf8("nextInt".into())), // 13
+            Some(Cp::Utf8("(I)I".into())), // 14
+            Some(Cp::NameAndType { name_index: 13, descriptor_index: 14 }), // 15
+            Some(Cp::Methodref { class_index: 12, name_and_type_index: 15 }), // 16
+            Some(Cp::Utf8("net/minecraft/entity/passive/EntityTameable".into())), // 17
+            Some(Cp::Class { name_index: 17 }), // 18
+            Some(Cp::Utf8("func_70903_f".into())), // 19
+            Some(Cp::Utf8("(Z)V".into())), // 20
+            Some(Cp::NameAndType { name_index: 19, descriptor_index: 20 }), // 21
+            Some(Cp::Methodref { class_index: 18, name_and_type_index: 21 }), // 22
+            Some(Cp::Utf8("interact".into())), // 23
+            Some(Cp::Utf8("()V".into())), // 24
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0,
+                name: "interact".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 2,
+                    max_locals: 2,
+                    code: vec![
+                        0xb2, 0x00, 0x0a, // GETSTATIC Items.wheat
+                        0x10, 0x03,       // BIPUSH 3
+                        0xb6, 0x00, 0x10, // Random.nextInt(3)
+                        0x04,             // ICONST_1 (setTamed true)
+                        0xb6, 0x00, 0x16, // EntityTameable.setTamed(true)
+                        0xb1,
+                    ],
+                    ..Default::default()
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+
+        assert_eq!(
+            compiled_taming_rules(&class),
+            vec![("Items.wheat".to_owned(), 3)]
+        );
+    }
+
+    #[test]
     fn recovers_source_taming_food_and_random_success_chance() {
         let source = r#"
             public class EntityTameableBeast extends EntityTameable {
