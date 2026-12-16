@@ -15928,7 +15928,7 @@ mod tests {
                 public static final CreativeTabs RUBY_TAB = new CreativeTabs("ruby_gems");
                 public static final Supplier<CreativeModeTab> MODERN_RUBY_TAB =
                     CREATIVE_TABS.register("modern_ruby", () -> CreativeModeTab.builder()
-                        .title(Component.literal("Modern Ruby"))
+                        .title(Component.literal("The Ruby Arsenal"))
                         .displayItems((params, output) -> {
                             output.accept(ModItems.RUBY_GEM.get());
                             output.accept(ModItems.RUBY_BLADE.get());
@@ -16013,6 +16013,7 @@ mod tests {
         assert!(generated.contains("DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID)"));
         assert!(generated.contains("CREATIVE_TABS.register(\"ruby_gems\""));
         assert!(generated.contains("CREATIVE_TABS.register(\"modern_ruby\""));
+        assert!(generated.contains(".title(Component.literal(\"The Ruby Arsenal\"))"));
         assert!(generated.contains(".title(Component.literal(\"Ruby Gems\"))"));
         assert!(generated.contains("output.accept(ModItems.ITEM_RUBY_GEM.get())"));
         assert!(generated.contains("ITEM_RUBY_GEM.get()"));
