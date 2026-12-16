@@ -665,6 +665,35 @@ mod tests {
     }
 
     #[test]
+    fn attaches_compiled_deviant_true_death_spawn_to_registered_child_entities() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity");
+        let base = root.join("mob/entity/base/EntityDeviantMob.class");
+        let child = root.join("mob/entity/deviant/EntityDeviantPiglin.class");
+        let graph = ModGraph {
+            class_files: BTreeMap::from([
+                ("EntityDeviantMob".to_owned(), base),
+                ("EntityDeviantPiglin".to_owned(), child),
+            ]),
+            registry_names: BTreeMap::from([
+                ("EntityAzross".to_owned(), "azross".to_owned()),
+            ]),
+            ..Default::default()
+        };
+        let mut entity = mock_entity("EntityDeviantMob");
+        entity.class_name = "EntityDeviantPiglin".to_owned();
+        entity.registry_name = "deviant_piglin".to_owned();
+
+        let plan = discover_multi_life_entities(&graph, &[entity])
+            .expect("compiled DeviantMob base inherits the multiple-lives contract");
+        assert_eq!(plan.entities.len(), 1);
+        let final_spawn = plan.entities[0].final_death_spawn.as_ref().unwrap();
+        assert_eq!(final_spawn.registry_name, "azross");
+        assert_eq!(final_spawn.chance_one_in, 20);
+        assert!(final_spawn.overworld_only);
+    }
+
+    #[test]
     fn recognizes_compiled_multi_lives_tameable_base_and_extra_life_runtime() {
         let class = ClassFile::parse(include_bytes!(
             "../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityMultiLivesTameable.class"
