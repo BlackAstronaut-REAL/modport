@@ -767,7 +767,9 @@ fn migrated_language_key(key: &str, source_mod_id: &str, target_mod_id: &str) ->
     let key = key.trim();
     if key.is_empty() { return None; }
     let source_prefix = format!("{source_mod_id}.");
-    let strip_source = |value: &str| value.strip_prefix(&source_prefix).unwrap_or(value);
+    let strip_source = |value: &str| {
+        value.strip_prefix(&source_prefix).unwrap_or(value).to_owned()
+    };
 
     if let Some(id) = key.strip_prefix("itemGroup.") {
         return Some(format!("itemGroup.{target_mod_id}.{}", strip_source(id)));
