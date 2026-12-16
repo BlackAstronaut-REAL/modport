@@ -543,7 +543,8 @@ fn gradle_properties() -> &'static str {
 org.gradle.daemon=true
 org.gradle.parallel=true
 org.gradle.caching=true
-org.gradle.configuration-cache=true
+# NeoGradle's neoFormRecompile task is not configuration-cache compatible.
+org.gradle.configuration-cache=false
 
 neogradle.subsystems.parchment.minecraftVersion=1.21.1
 neogradle.subsystems.parchment.mappingsVersion=2024.11.17
@@ -779,6 +780,9 @@ mod tests {
         assert!(output.join("src/main/resources/META-INF/neoforge.mods.toml").is_file());
         assert!(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java").is_file());
         assert!(output.join("modport/port-status.json").is_file());
+
+        let gradle_properties = fs::read_to_string(output.join("gradle.properties")).unwrap();
+        assert!(gradle_properties.lines().any(|line| line.trim() == "org.gradle.configuration-cache=false"));
 
         let settings = fs::read_to_string(output.join("settings.gradle")).unwrap();
         let neoforge_repo = settings.find("https://maven.neoforged.net/releases").unwrap();
