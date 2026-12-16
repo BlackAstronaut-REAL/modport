@@ -10048,16 +10048,17 @@ fn entity_sound_ids(entities: &[EntityMetadata]) -> BTreeSet<String> {
     out
 }
 
-/// Map recovered legacy Forge or Mojmap goal registrations to NeoForge 1.21.1.
-/// Returns (Java expression, note); unsupported tasks remain visible as TODO comments and in analysis.
-/// Translate an explicit vanilla legacy entity class literal into its 1.21.1
+/// Translate explicit vanilla legacy entity class literals into their 1.21.1
 /// Mojmap type. Unknown/mod-owned targets deliberately stay LivingEntity.
 fn legacy_target_entity_class(name: &str) -> &'static str {
     match name.rsplit(['.', '/', '
 fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     let numbers: Vec<f64> = task.args.iter().filter_map(|arg| arg.parse::<f64>().ok()).collect();
     let class_arg = task.args.iter().find(|arg| {
-        arg.starts_with("Entity") || arg.ends_with("Player") || arg.ends_with("Villager")
+        arg.starts_with("Entity")
+            || arg.ends_with("Player")
+            || arg.ends_with("Villager")
+            || legacy_target_entity_class(arg) != "net.minecraft.world.entity.LivingEntity.class"
     });
     let target_class = match class_arg {
         Some(value) => legacy_target_entity_class(value),
@@ -19018,77 +19019,51 @@ mod projectile_trail_tests {
 }
 
 ]).next().unwrap_or(name) {
-        "EntityPlayer" | "EntityPlayerMP" | "ServerPlayer" | "Player" =>
-            "net.minecraft.world.entity.player.Player.class",
-        "EntityVillager" | "Villager" =>
-            "net.minecraft.world.entity.npc.Villager.class",
-        "EntityAnimal" | "Animal" =>
-            "net.minecraft.world.entity.animal.Animal.class",
-        "EntityMob" | "EntityMonster" | "Monster" =>
-            "net.minecraft.world.entity.monster.Monster.class",
-        "EntityCreeper" | "Creeper" =>
-            "net.minecraft.world.entity.monster.Creeper.class",
-        "EntityZombie" | "Zombie" =>
-            "net.minecraft.world.entity.monster.Zombie.class",
-        "EntitySkeleton" | "Skeleton" =>
-            "net.minecraft.world.entity.monster.Skeleton.class",
-        "EntitySpider" | "Spider" =>
-            "net.minecraft.world.entity.monster.Spider.class",
-        "EntityEnderman" | "EnderMan" =>
-            "net.minecraft.world.entity.monster.EnderMan.class",
-        "EntityPigZombie" | "EntityZombiePigman" | "ZombifiedPiglin" =>
-            "net.minecraft.world.entity.monster.ZombifiedPiglin.class",
-        "EntityGhast" | "Ghast" =>
-            "net.minecraft.world.entity.monster.Ghast.class",
-        "EntityBlaze" | "Blaze" =>
-            "net.minecraft.world.entity.monster.Blaze.class",
-        "EntitySlime" | "Slime" =>
-            "net.minecraft.world.entity.monster.Slime.class",
-        "EntityMagmaCube" | "MagmaCube" =>
-            "net.minecraft.world.entity.monster.MagmaCube.class",
-        "EntityWitch" | "Witch" =>
-            "net.minecraft.world.entity.monster.Witch.class",
-        "EntityIronGolem" | "IronGolem" =>
-            "net.minecraft.world.entity.animal.IronGolem.class",
-        "EntityWolf" | "Wolf" =>
-            "net.minecraft.world.entity.animal.Wolf.class",
-        "EntityOcelot" | "Ocelot" =>
-            "net.minecraft.world.entity.animal.Ocelot.class",
-        "EntityHorse" | "Horse" =>
-            "net.minecraft.world.entity.animal.horse.Horse.class",
-        "EntityBat" | "Bat" =>
-            "net.minecraft.world.entity.ambient.Bat.class",
-        "EntitySquid" | "Squid" =>
-            "net.minecraft.world.entity.animal.Squid.class",
-        "EntityCow" | "Cow" =>
-            "net.minecraft.world.entity.animal.Cow.class",
-        "EntityPig" | "Pig" =>
-            "net.minecraft.world.entity.animal.Pig.class",
-        "EntitySheep" | "Sheep" =>
-            "net.minecraft.world.entity.animal.Sheep.class",
-        "EntityChicken" | "Chicken" =>
-            "net.minecraft.world.entity.animal.Chicken.class",
-        "EntityRabbit" | "Rabbit" =>
-            "net.minecraft.world.entity.animal.Rabbit.class",
-        "EntityPolarBear" | "PolarBear" =>
-            "net.minecraft.world.entity.animal.PolarBear.class",
-        "EntityFox" | "Fox" =>
-            "net.minecraft.world.entity.animal.Fox.class",
-        "EntityTurtle" | "Turtle" =>
-            "net.minecraft.world.entity.animal.Turtle.class",
-        "EntityDolphin" | "Dolphin" =>
-            "net.minecraft.world.entity.animal.Dolphin.class",
-        "EntityGuardian" | "Guardian" =>
-            "net.minecraft.world.entity.monster.Guardian.class",
-        "EntityElderGuardian" | "ElderGuardian" =>
-            "net.minecraft.world.entity.monster.ElderGuardian.class",
+        "EntityPlayer" | "EntityPlayerMP" | "ServerPlayer" | "Player" => "net.minecraft.world.entity.player.Player.class",
+        "EntityVillager" | "Villager" => "net.minecraft.world.entity.npc.Villager.class",
+        "EntityAnimal" | "Animal" => "net.minecraft.world.entity.animal.Animal.class",
+        "EntityMob" | "EntityMonster" | "Monster" => "net.minecraft.world.entity.monster.Monster.class",
+        "EntityCreeper" | "Creeper" => "net.minecraft.world.entity.monster.Creeper.class",
+        "EntityZombie" | "Zombie" => "net.minecraft.world.entity.monster.Zombie.class",
+        "EntitySkeleton" | "Skeleton" => "net.minecraft.world.entity.monster.Skeleton.class",
+        "EntitySpider" | "Spider" => "net.minecraft.world.entity.monster.Spider.class",
+        "EntityEnderman" | "EnderMan" => "net.minecraft.world.entity.monster.EnderMan.class",
+        "EntityPigZombie" | "EntityZombiePigman" | "ZombifiedPiglin" => "net.minecraft.world.entity.monster.ZombifiedPiglin.class",
+        "EntityGhast" | "Ghast" => "net.minecraft.world.entity.monster.Ghast.class",
+        "EntityBlaze" | "Blaze" => "net.minecraft.world.entity.monster.Blaze.class",
+        "EntitySlime" | "Slime" => "net.minecraft.world.entity.monster.Slime.class",
+        "EntityMagmaCube" | "MagmaCube" => "net.minecraft.world.entity.monster.MagmaCube.class",
+        "EntityWitch" | "Witch" => "net.minecraft.world.entity.monster.Witch.class",
+        "EntityIronGolem" | "IronGolem" => "net.minecraft.world.entity.animal.IronGolem.class",
+        "EntityWolf" | "Wolf" => "net.minecraft.world.entity.animal.Wolf.class",
+        "EntityOcelot" | "Ocelot" => "net.minecraft.world.entity.animal.Ocelot.class",
+        "EntityHorse" | "Horse" => "net.minecraft.world.entity.animal.horse.Horse.class",
+        "EntityBat" | "Bat" => "net.minecraft.world.entity.ambient.Bat.class",
+        "EntitySquid" | "Squid" => "net.minecraft.world.entity.animal.Squid.class",
+        "EntityCow" | "Cow" => "net.minecraft.world.entity.animal.Cow.class",
+        "EntityPig" | "Pig" => "net.minecraft.world.entity.animal.Pig.class",
+        "EntitySheep" | "Sheep" => "net.minecraft.world.entity.animal.Sheep.class",
+        "EntityChicken" | "Chicken" => "net.minecraft.world.entity.animal.Chicken.class",
+        "EntityRabbit" | "Rabbit" => "net.minecraft.world.entity.animal.Rabbit.class",
+        "EntityPolarBear" | "PolarBear" => "net.minecraft.world.entity.animal.PolarBear.class",
+        "EntityFox" | "Fox" => "net.minecraft.world.entity.animal.Fox.class",
+        "EntityTurtle" | "Turtle" => "net.minecraft.world.entity.animal.Turtle.class",
+        "EntityDolphin" | "Dolphin" => "net.minecraft.world.entity.animal.Dolphin.class",
+        "EntityGuardian" | "Guardian" => "net.minecraft.world.entity.monster.Guardian.class",
+        "EntityElderGuardian" | "ElderGuardian" => "net.minecraft.world.entity.monster.ElderGuardian.class",
         _ => "net.minecraft.world.entity.LivingEntity.class",
     }
 }
+
+/// Map recovered legacy Forge or Mojmap goal registrations to NeoForge 1.21.1.
+/// Returns (Java expression, note); unsupported tasks remain visible as TODO comments and in analysis.
 fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     let numbers: Vec<f64> = task.args.iter().filter_map(|arg| arg.parse::<f64>().ok()).collect();
     let class_arg = task.args.iter().find(|arg| {
-        arg.starts_with("Entity") || arg.ends_with("Player") || arg.ends_with("Villager")
+        arg.starts_with("Entity")
+            || arg.ends_with("Player")
+            || arg.ends_with("Villager")
+            || legacy_target_entity_class(arg) != "net.minecraft.world.entity.LivingEntity.class"
     });
     let target_class = match class_arg {
         Some(value) => legacy_target_entity_class(value),
