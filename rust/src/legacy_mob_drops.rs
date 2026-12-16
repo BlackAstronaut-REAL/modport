@@ -465,3 +465,90 @@ public final class LegacyDrops {{
 }}
 "#)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytecode::{ClassFile, CodeAttribute, MemberInfo};
+    use crate::bytecode::classfile::ConstantPoolEntry as Cp;
+
+    fn compiled_drop_fixture() -> ClassFile {
+        ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(Cp::Utf8("demo/EntityDropper".into())), // 1
+                Some(Cp::Class { name_index: 1 }), // 2
+                Some(Cp::Utf8("java/lang/Object".into())), // 3
+                Some(Cp::Class { name_index: 3 }), // 4
+                Some(Cp::Utf8("net/minecraft/init/Items".into())), // 5
+                Some(Cp::Class { name_index: 5 }), // 6
+                Some(Cp::Utf8("wheat".into())), // 7
+                Some(Cp::Utf8("Lnet/minecraft/item/Item;".into())), // 8
+                Some(Cp::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+                Some(Cp::Fieldref { class_index: 6, name_and_type_index: 9 }), // 10
+                Some(Cp::Utf8("demo/EntityDropper".into())), // 11
+                Some(Cp::Class { name_index: 11 }), // 12
+                Some(Cp::Utf8("func_145779_a".into())), // 13
+                Some(Cp::Utf8("(Lnet/minecraft/item/Item;I)Lnet/minecraft/entity/item/EntityItem;".into())), // 14
+                Some(Cp::NameAndType { name_index: 13, descriptor_index: 14 }), // 15
+                Some(Cp::Methodref { class_index: 12, name_and_type_index: 15 }), // 16
+                Some(Cp::Utf8("func_70628_a".into())), // 17
+                Some(Cp::Utf8("(ZI)V".into())), // 18
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0,
+                name: "func_70628_a".into(),
+                descriptor: "(ZI)V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    max_stack: 3,
+                    max_locals: 3,
+                    code: vec![
+                        0x2a,             // ALOAD_0
+                        0xb2, 0x00, 0x0a, // GETSTATIC Items.wheat
+                        0x05,             // ICONST_2
+                        0xb6, 0x00, 0x10, // dropItem(Items.wheat, 2)
+                        0x57,             // POP
+                        0xb1,             // RETURN
+                    ],
+                    ..Default::default()
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn recovers_simple_compiled_vanilla_mob_death_drops() {
+        assert_eq!(
+            compiled_drop_rewards(&compiled_drop_fixture()),
+            Some(vec![("minecraft:wheat".to_owned(), 2)])
+        );
+    }
+
+    #[test]
+    fn leaves_compiled_random_or_branching_drop_tables_unsupported() {
+        let mut class = compiled_drop_fixture();
+        class.methods[0].code.as_mut().unwrap().code = vec![
+            0x2a,
+            0x03,             // ICONST_0
+            0x99, 0x00, 0x09, // IFEQ -> branch
+            0x2a,
+            0xb2, 0x00, 0x0a,
+            0x05,
+            0xb6, 0x00, 0x10,
+            0x57,
+            0xb1,
+        ];
+        assert_eq!(compiled_drop_rewards(&class), None);
+    }
+}
+
