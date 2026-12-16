@@ -2945,7 +2945,7 @@ pub fn port_to_neoforge(
                     Err(error) => warnings.push(format!("Could not convert mob drops: {error:#}")),
                 }
                 match crate::legacy_mob_drops::write_compiled(
-                    output_root, &target_package, &target_mod_id, &graph.class_files
+                    output_root, &target_package, &target_mod_id, &graph.class_files, &graph.field_registry
                 ) {
                     Ok((0, 0)) => {}
                     Ok((written, skipped)) => warnings.push(format!(
