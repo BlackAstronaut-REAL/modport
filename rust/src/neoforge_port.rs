@@ -10126,23 +10126,38 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             "EntityAIMoveIndoors" | "MoveIndoorsGoal" =>
                 Some(format!(
                     "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new {g}.MoveTowardsRestrictionGoal(this, 1.0D) : new {g}.RandomLookAroundGoal(this)")),
-            "EntityAITempt" | "TemptGoal" if task.args.iter().any(|arg| arg.contains("field_")) || task.args.get(2).map(String::as_str) == Some("?") => {
-                // The only Tempt goal whose item is a block (unresolved "?") is the Girlfriend's poppy.
-                let unresolved_block = task.args.get(2).map(String::as_str) == Some("?");
-                let item = if unresolved_block { Some("minecraft:poppy".to_owned()) } else { task.args.iter().find_map(|arg| {
+            "EntityAITempt" | "TemptGoal" => {
+                // Keep the real Items/Blocks field from source or bytecode. An unresolved
+                // item is not silently replaced with an unrelated vanilla food.
+                let item = task.args.iter().find_map(|arg| {
+                    if arg == "Blocks.field_150328_O" || arg == "field_150328_O" {
+                        return Some("minecraft:poppy".to_owned());
+                    }
+                    if arg.starts_with("Items.") || arg.starts_with("Blocks.") {
+                        return crate::legacy_recipes::vanilla_item_for_field(arg);
+                    }
                     let start = arg.find("field_")?;
                     let field: String = arg[start..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     if field == "field_150328_O" { return Some("minecraft:poppy".to_owned()); }
                     crate::legacy_recipes::vanilla_item_for_field(&field)
-                }) };
+                });
                 item.map(|item| format!(
-                    "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{item}\"))), {})",
+                    "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse({item:?}))), {})",
                     speed(0, 1.0), numbers.get(1).copied().unwrap_or(0.0) != 0.0))
             }
             "EntityAIOpenDoor" | "OpenDoorGoal" =>
                 Some(format!("new {g}.OpenDoorGoal(this, true)")),
             "EntityAIMoveTowardsRestriction" | "MoveTowardsRestrictionGoal" =>
                 Some(format!("new {g}.MoveTowardsRestrictionGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAIMoveTowardsTarget" | "MoveTowardsTargetGoal" =>
+                Some(format!("new {g}.MoveTowardsTargetGoal(this, {:?}D, {})",
+                    speed(0, 1.0), numbers.get(1).copied().unwrap_or(8.0) as i32)),
+            "EntityAIFollowParent" | "FollowParentGoal" =>
+                Some(format!("new {g}.FollowParentGoal(this, {:?}D)", speed(0, 1.0))),
+            "EntityAISit" | "SitWhenOrderedToGoal" =>
+                Some(format!("new {g}.SitWhenOrderedToGoal(this)")),
+            "EntityAIBreakDoor" | "BreakDoorGoal" =>
+                Some(format!("new {g}.BreakDoorGoal(this)")),
             "EntityAIFleeSun" | "FleeSunGoal" =>
                 Some(format!("new {g}.FleeSunGoal(this, {:?}D)", speed(0, 1.0))),
             "EntityAILeapAtTarget" | "LeapAtTargetGoal" =>
@@ -10705,7 +10720,10 @@ fn generate_entity_java_with_mutation(
             let (expr, note) = map_ai_task(task);
             let selector = if task.target { "targetSelector" } else { "goalSelector" };
             let expr = expr.filter(|e| {
-                (!e.contains("FollowOwnerGoal") || behavior.tameable) && (!e.contains("BreedGoal") || behavior.breedable)
+                (!e.contains("FollowOwnerGoal") || behavior.tameable)
+                    && (!e.contains("SitWhenOrderedToGoal") || behavior.tameable)
+                    && (!e.contains("BreedGoal") || behavior.breedable)
+                    && (!e.contains("FollowParentGoal") || behavior.breedable)
             });
             match expr {
                 Some(expr) => goals.push_str(&format!("        this.{selector}.addGoal({}, {expr});{note}\n", task.priority)),
@@ -10845,10 +10863,17 @@ fn generate_entity_java_with_mutation(
     };
     let _ = base_members;
     let breed_offspring = if behavior.tameable || behavior.breedable {
+        let breeding_food = if behavior.breeding_items.is_empty() {
+            "false".to_owned()
+        } else {
+            behavior.breeding_items.iter().map(|item| format!(
+                "stack.is(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse({item:?})))"
+            )).collect::<Vec<_>>().join(" || ")
+        };
         format!(r#"
     @Override
     public boolean isFood(net.minecraft.world.item.ItemStack stack) {{
-        return false;
+        return {breeding_food};
     }}
 
     @Override
@@ -14897,9 +14922,49 @@ mod tests {
         assert_eq!(expr.unwrap(), "net.minecraft.world.entity.ai.util.GoalUtils.hasGroundPathNavigation(this) ? new net.minecraft.world.entity.ai.goal.MoveTowardsRestrictionGoal(this, 1.0D) : new net.minecraft.world.entity.ai.goal.RandomLookAroundGoal(this)");
         let (expr, _) = map_ai_task(&task(true, 2, "NearestAttackableTargetGoal", &["?", "EntityVillager"]));
         assert!(expr.unwrap().contains("Villager.class"));
+        let (expr, _) = map_ai_task(&task(false, 7, "EntityAIFollowParent", &["?", "1.4"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.FollowParentGoal(this, 1.4D)");
+        let (expr, _) = map_ai_task(&task(false, 8, "EntityAISit", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.SitWhenOrderedToGoal(this)");
+        let (expr, _) = map_ai_task(&task(false, 9, "EntityAIMoveTowardsTarget", &["?", "1.1", "12"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal(this, 1.1D, 12)");
+        let (expr, _) = map_ai_task(&task(false, 10, "EntityAITempt", &["?", "1.2", "Items.wheat", "false"]));
+        assert!(expr.unwrap().contains("minecraft:wheat"));
+        let (expr, _) = map_ai_task(&task(false, 10, "EntityAITempt", &["?", "1.2", "?", "false"]));
+        assert!(expr.is_none(), "an unknown food must remain unsupported instead of becoming poppy");
         assert_eq!(entity_sound_id("orespawn:Alo_Hurt").as_deref(), Some("alo_hurt"));
         assert_eq!(entity_sound_id("mob.cow.say"), None);
     }
+    #[test]
+    fn emits_recovered_vanilla_breeding_items_in_the_generated_animal() {
+        let mut entity = EntityMetadata {
+            class_name: "EntityWheatBeast".into(),
+            display_name: "Wheat Beast".into(),
+            registry_name: "wheat_beast".into(),
+            superclass: "EntityAnimal".into(),
+            width: 0.9,
+            height: 1.2,
+            health: 24.0,
+            movement_speed: 0.28,
+            attack_damage: 2.0,
+            armor: 0.0,
+            follow_range: 16.0,
+            xp: 5,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: vec!["EntityAIMate".into()],
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        entity.behavior.breedable = true;
+        entity.behavior.breeding_items = vec!["minecraft:wheat".into(), "minecraft:carrot".into()];
+        let generated = generate_entity_java("com.example", &entity, None, None);
+        assert!(generated.contains("minecraft:wheat"));
+        assert!(generated.contains("minecraft:carrot"));
+        assert!(!generated.contains("return false;"));
+    }
+
     use tempfile::tempdir;
     use std::io::Write;
 
