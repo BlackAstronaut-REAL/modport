@@ -3045,7 +3045,7 @@ mod tests {
                         ..Default::default()
                     }),
                 },
-            }],
+            ],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
         };
