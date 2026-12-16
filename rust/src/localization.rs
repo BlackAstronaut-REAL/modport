@@ -758,6 +758,131 @@ fn direct_creative_tab(source: &str) -> Option<String> {
     }.to_owned())
 }
 
+
+/// Convert Forge 1.12 language keys into the namespaced keys used by modern
+/// registries. The source language file is kept as input data; generated output
+/// receives the target keys so effects, enchantments, menus and tabs render
+/// names instead of their registry identifiers.
+fn migrated_language_key(key: &str, source_mod_id: &str, target_mod_id: &str) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() { return None; }
+    let source_prefix = format!("{source_mod_id}.");
+    let strip_source = |value: &str| value.strip_prefix(&source_prefix).unwrap_or(value);
+
+    if let Some(id) = key.strip_prefix("itemGroup.") {
+        return Some(format!("itemGroup.{target_mod_id}.{}", strip_source(id)));
+    }
+    if let Some(rest) = key.strip_prefix("item.") {
+        if let Some(id) = rest.strip_suffix(".name") {
+            return Some(format!("item.{target_mod_id}.{}", strip_source(id)));
+        }
+        if let Some(id) = rest.strip_suffix(".desc")
+            .or_else(|| rest.strip_suffix(".description"))
+            .or_else(|| rest.strip_suffix(".tooltip")) {
+            return Some(format!("item.{target_mod_id}.{}.description", strip_source(id)));
+        }
+    }
+    if let Some(rest) = key.strip_prefix("tile.") {
+        if let Some(id) = rest.strip_suffix(".name") {
+            return Some(format!("block.{target_mod_id}.{}", strip_source(id)));
+        }
+    }
+    if let Some(rest) = key.strip_prefix("block.") {
+        if let Some(id) = rest.strip_suffix(".name") {
+            return Some(format!("block.{target_mod_id}.{}", strip_source(id)));
+        }
+    }
+    if let Some(rest) = key.strip_prefix("entity.") {
+        if let Some(id) = rest.strip_suffix(".name") {
+            return Some(format!("entity.{target_mod_id}.{}", strip_source(id)));
+        }
+    }
+    for prefix in ["effect.", "potion.", "enchantment."] {
+        if let Some(id) = key.strip_prefix(prefix) {
+            let id = id.strip_suffix(".name").unwrap_or(id);
+            let category = if prefix == "potion." { "effect." } else { prefix };
+            return Some(format!("{category}{target_mod_id}.{}", strip_source(id)));
+        }
+    }
+    if let Some(id) = key.strip_prefix("container.") {
+        return Some(format!("container.{target_mod_id}.{}", strip_source(id)));
+    }
+    if let Some(id) = key.strip_prefix("gui.") {
+        return Some(format!("container.{target_mod_id}.{}", strip_source(id)));
+    }
+    for prefix in ["description.", "death.attack.", "subtitles.", "advancements.", "tooltip."] {
+        if let Some(rest) = key.strip_prefix(prefix) {
+            if let Some(rest) = rest.strip_prefix(&source_prefix) {
+                return Some(format!("{prefix}{target_mod_id}.{rest}"));
+            }
+        }
+    }
+    // Preserve already-modern keys, Minecraft keys, and unclassified custom
+    // strings rather than discarding text that another generated adapter uses.
+    Some(key.to_owned())
+}
+
+/// Read English language files belonging to the source mod and return modern
+/// translation keys. Dependency language files are intentionally excluded.
+pub fn migrate_legacy_language_entries(
+    roots: &[PathBuf],
+    source_mod_id: &str,
+    target_mod_id: &str,
+) -> BTreeMap<String, String> {
+    let mut output = BTreeMap::new();
+    let asset_marker = format!("/assets/{source_mod_id}/");
+    let relative_asset_marker = format!("assets/{source_mod_id}/");
+    let mut paths = Vec::new();
+    for root in roots {
+        if !root.exists() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let path = entry.into_path();
+            let filename = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if !filename.eq_ignore_ascii_case("en_us.lang")
+                && !filename.eq_ignore_ascii_case("en_us.json") {
+                continue;
+            }
+            let normalized = path.to_string_lossy().replace('\\', "/");
+            if !normalized.contains(&asset_marker)
+                && !normalized.starts_with(&relative_asset_marker) {
+                continue;
+            }
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let mut source_entries = BTreeMap::<String, String>::new();
+        if path.extension().and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case("json")) {
+            if let Ok(Value::Object(entries)) = serde_json::from_slice::<Value>(&bytes) {
+                for (key, value) in entries {
+                    if let Some(value) = value.as_str() {
+                        source_entries.insert(key, value.to_owned());
+                    }
+                }
+            }
+        } else {
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                let line = line.trim_start_matches('\u{feff}').trim();
+                if line.is_empty() || line.starts_with('#') { continue; }
+                if let Some((key, value)) = line.split_once('=') {
+                    source_entries.insert(key.trim().to_owned(), decode_java_string(value));
+                }
+            }
+        }
+        for (key, value) in source_entries {
+            if value.trim().is_empty() { continue; }
+            if let Some(modern_key) = migrated_language_key(&key, source_mod_id, target_mod_id) {
+                output.insert(modern_key, value);
+            }
+        }
+    }
+    output
+}
+
 pub fn compact_registry(value: &str) -> String {
     value.chars().filter(|ch| ch.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase).collect()
@@ -916,4 +1041,39 @@ mod tests {
             vec!["§oVery sharp"]
         );
     }
+
+    #[test]
+    fn migrates_legacy_lang_keys_for_items_blocks_entities_effects_enchants_tabs_and_guis() {
+        let temp = tempdir().unwrap();
+        let lang = temp.path().join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(&lang, concat!(
+            "item.module_container.name=Module Container\n",
+            "tile.cthulhu_spawner.name=Inter-dimensional Rift Generator\n",
+            "entity.lostinfinity.portaleffect.name=Portal\n",
+            "effect.shocked=Shocked\n",
+            "effect.blood_toxin=Blood Toxin\n",
+            "enchantment.ancient_power=Ancient Power\n",
+            "itemGroup.tab_stones=Lost Infinity Stones\n",
+            "gui.fusion_table=Fusion Table\n",
+            "container.starforge=The Starforge\n",
+            "description.lostinfinity.jei.ingots=Forged in Nonexistence\n",
+            "subtitles.lostinfinity.starforge=The Starforge hums\n"
+        )).unwrap();
+        let entries = migrate_legacy_language_entries(
+            &[temp.path().to_path_buf()], "lostinfinity", "lostinfinity"
+        );
+        assert_eq!(entries["item.lostinfinity.module_container"], "Module Container");
+        assert_eq!(entries["block.lostinfinity.cthulhu_spawner"], "Inter-dimensional Rift Generator");
+        assert_eq!(entries["entity.lostinfinity.portaleffect"], "Portal");
+        assert_eq!(entries["effect.lostinfinity.shocked"], "Shocked");
+        assert_eq!(entries["effect.lostinfinity.blood_toxin"], "Blood Toxin");
+        assert_eq!(entries["enchantment.lostinfinity.ancient_power"], "Ancient Power");
+        assert_eq!(entries["itemGroup.lostinfinity.tab_stones"], "Lost Infinity Stones");
+        assert_eq!(entries["container.lostinfinity.fusion_table"], "Fusion Table");
+        assert_eq!(entries["container.lostinfinity.starforge"], "The Starforge");
+        assert_eq!(entries["description.lostinfinity.jei.ingots"], "Forged in Nonexistence");
+        assert_eq!(entries["subtitles.lostinfinity.starforge"], "The Starforge hums");
+    }
+
 }

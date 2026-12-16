@@ -2596,6 +2596,21 @@ pub fn port_to_neoforge(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     apply_source_armor_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
+    let migrated_language = crate::localization::migrate_legacy_language_entries(
+        roots, &source_mod_id, &target_mod_id
+    );
+    if !migrated_language.is_empty() {
+        let lang_path = resources_root.join("assets").join(&target_mod_id).join("lang/en_us.json");
+        if let Some(parent) = lang_path.parent() { fs::create_dir_all(parent)?; }
+        let mut entries = if lang_path.is_file() {
+            serde_json::from_slice::<Value>(&fs::read(&lang_path)?).ok()
+                .and_then(|value| value.as_object().cloned()).unwrap_or_default()
+        } else { Map::new() };
+        for (key, value) in migrated_language {
+            entries.insert(key, json!(value));
+        }
+        fs::write(&lang_path, format!("{}\n", serde_json::to_string_pretty(&Value::Object(entries))?))?;
+    }
     let mut mode_model_variants = BTreeMap::<String, usize>::new();
     if let Some(combat) = native_combat.as_ref() {
         for rule in &combat.mode_switch_melee_items {
@@ -5283,6 +5298,7 @@ fn native_creative_tab_assignments(
 
 fn generate_creative_tabs_java(
     package: &str,
+    mod_id: &str,
     assignments: &BTreeMap<String, BTreeSet<String>>,
     fluids: &[NativeFluidSource],
     custom_tabs: &BTreeMap<String, CustomCreativeTab>,
@@ -5319,10 +5335,9 @@ public final class ModCreativeTabs {{
             .or_else(|| assignments.values().flat_map(|fields| fields.iter()).next())
         else { continue };
         let registry_id = serde_json::to_string(id).unwrap_or_else(|_| "\"custom_tab\"".to_owned());
-        let title = serde_json::to_string(&tab.title).unwrap_or_else(|_| "\"Custom Tab\"".to_owned());
-        let field_name = java_field_name(id, "TAB");
+                let field_name = java_field_name(id, "TAB");
         body.push_str(&format!(
-            "    public static final Supplier<CreativeModeTab> {field_name} = CREATIVE_TABS.register({registry_id}, () -> CreativeModeTab.builder()\n    .title(Component.literal({title}))\n    .icon(() -> new ItemStack(ModItems.{icon_field}.get()))\n    .displayItems((parameters, output) -> {{\n"
+            "    public static final Supplier<CreativeModeTab> {field_name} = CREATIVE_TABS.register({registry_id}, () -> CreativeModeTab.builder()\n    .title(Component.translatable(\"itemGroup.{mod_id}.{id}\"))\n    .icon(() -> new ItemStack(ModItems.{icon_field}.get()))\n    .displayItems((parameters, output) -> {{\n"
         ));
         if let Some(fields) = fields {
             for field in fields {
@@ -5573,7 +5588,7 @@ fn write_native_registries(
     if !creative_tabs.is_empty() || !fluids.is_empty() {
         fs::write(
             registry_root.join("ModCreativeTabs.java"),
-            generate_creative_tabs_java(package, creative_tabs, fluids, custom_creative_tabs),
+            generate_creative_tabs_java(package, mod_id, creative_tabs, fluids, custom_creative_tabs),
         )?;
         generated.push(format!(
             "src/main/java/{}/registry/ModCreativeTabs.java",
@@ -10618,6 +10633,15 @@ fn generate_entity_java_with_mutation(
     }
 
     @Override
+    public void initializeMultiversalOwner(String ownerId, int pose) {
+        this.entityData.set(MODPORT_GHOST_OWNER, ownerId);
+        this.entityData.set(MODPORT_GHOST_POSE, net.minecraft.util.Mth.clamp(pose, 0, 2));
+        if (!this.level().isClientSide()) {
+            this.getPersistentData().putString("modport_multiversal_owner", ownerId);
+        }
+    }
+
+    @Override
     public void tick() {
         super.tick();
         if (this.level().isClientSide()) return;
@@ -10704,6 +10728,11 @@ fn generate_entity_java_with_mutation(
         }
         code
     }).unwrap_or_default();
+    let ghost_interface = if multiversal_ghost {
+        format!(" implements {package}.combat.RightClickTrueDamage.MultiversalGhostOwner")
+    } else {
+        String::new()
+    };
     let ghost_constructor = if multiversal_ghost {
         "        this.setNoAi(true);\n        this.setNoGravity(true);\n        this.setInvulnerable(true);\n        this.noPhysics = true;\n".to_owned()
     } else {
@@ -10940,15 +10969,26 @@ fn generate_entity_java_with_mutation(
                 && !task.args.iter().any(|argument| argument.starts_with("Entity") || argument.ends_with("Player")))
         )
     });
+    let has_nearest_target = behavior.tasks.iter().any(|task| {
+        task.target && task.class_name.to_ascii_lowercase().contains("nearestattackabletarget")
+    }) || ai.contains("nearestattackabletarget");
     let has_hurt_target = behavior.tasks.iter().any(|task| {
         task.target && task.class_name.to_ascii_lowercase().contains("hurtby")
     });
+    let hostile_mob = entity_category(entity) == "MONSTER";
+    // Some legacy monsters inherit their attack and target selectors from
+    // EntityMob/EntityDeviantMob. Those parent tasks are not repeated in every
+    // concrete class, so recover a conservative melee/player-target fallback.
+    let hostile_melee_fallback = hostile_mob && entity.attack_damage > 0.0 && !has_melee && !has_ranged;
     let mut goals = String::new();
     if behavior.tasks.is_empty() {
-        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t)) || has_melee || has_ranged;
+        let has_target = ["nearestattackabletarget", "hurtbytarget"].iter().any(|t| ai.contains(t))
+            || has_melee || has_ranged || hostile_mob;
         let g = "net.minecraft.world.entity.ai.goal";
         goals.push_str(&format!("        this.goalSelector.addGoal(0, new {g}.FloatGoal(this));\n"));
-        if has_melee { goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n")); }
+        if has_melee || hostile_melee_fallback {
+            goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n"));
+        }
         goals.push_str(&format!("        this.goalSelector.addGoal(5, new {g}.RandomStrollGoal(this, 1.0D));\n"));
         goals.push_str(&format!("        this.goalSelector.addGoal(6, new {g}.LookAtPlayerGoal(this, net.minecraft.world.entity.player.Player.class, 8.0F));\n"));
         goals.push_str(&format!("        this.goalSelector.addGoal(7, new {g}.RandomLookAroundGoal(this));\n"));
@@ -10972,12 +11012,16 @@ fn generate_entity_java_with_mutation(
                 None => goals.push_str(&format!("        //{note} (priority {}, args {:?})\n", task.priority, task.args)),
             }
         }
-        if has_melee || has_ranged || ranged_delay.is_some() {
+        if hostile_melee_fallback {
+            let g = "net.minecraft.world.entity.ai.goal";
+            goals.push_str(&format!("        this.goalSelector.addGoal(2, new {g}.MeleeAttackGoal(this, 1.0D, true));\n"));
+        }
+        if has_melee || has_ranged || hostile_melee_fallback || ranged_delay.is_some() {
             let g = "net.minecraft.world.entity.ai.goal";
             if !has_hurt_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
             }
-            if !behavior.tameable && !has_player_target {
+            if !behavior.tameable && !has_nearest_target && !has_player_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
             }
         }
@@ -11221,7 +11265,7 @@ import net.minecraft.world.entity.EntityType;
 import {base_import};
 import net.minecraft.world.level.Level;
 
-public final class {class_name} extends {base_class} {{
+public final class {class_name} extends {base_class}{ghost_interface} {{
 {mutation_state}{multiversal_ghost_members}{ranged_attack_goal_members}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
@@ -11235,6 +11279,7 @@ public final class {class_name} extends {base_class} {{
 {sounds}}}
 "#,
         ranged_attack_goal_members = ranged_attack_goal_members,
+        ghost_interface = ghost_interface,
         ranged_before_shoot_method = ranged_before_shoot_method,
         max_attack_entity_hooks_constructor = max_attack_entity_hooks_constructor,
         conditional_damage_immune_constructor = conditional_damage_immune_constructor,
@@ -12995,13 +13040,12 @@ public final class ModGuiCommands {{
         body.push_str(&format!(
             "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
             ServerPlayer player = context.getSource().getPlayerOrException();\n\
-            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.literal(\"{title}\")));\n\
+            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n\
             return 1;\n\
         }}));\n",
             key = gui.key,
             menu = generated_gui_menu_class(gui),
             slots = generated_gui_slot_count(gui),
-            title = gui.source_gui_id.replace('"', ""),
         ));
     }
     body.push_str("        dispatcher.register(root);\n    }\n}\n");
@@ -16091,7 +16135,7 @@ mod tests {
         assert!(assignments["CUSTOM::modern_ruby"].contains("ITEM_RUBY_BLADE"));
         assert!(!assignments.get("COMBAT").is_some_and(|fields| fields.contains("ITEM_RUBY_BLADE")));
 
-        let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
+        let generated = generate_creative_tabs_java("com.example", "example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
         assert!(generated.contains("modEventBus.addListener(ModCreativeTabs::addConvertedItems)"));
         assert!(generated.contains("CreativeModeTabs.BUILDING_BLOCKS"));
@@ -16100,8 +16144,8 @@ mod tests {
         assert!(generated.contains("DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID)"));
         assert!(generated.contains("CREATIVE_TABS.register(\"ruby_gems\""));
         assert!(generated.contains("CREATIVE_TABS.register(\"modern_ruby\""));
-        assert!(generated.contains(".title(Component.literal(\"The Ruby Arsenal\"))"));
-        assert!(generated.contains(".title(Component.literal(\"Ruby Gems\"))"));
+        assert!(generated.contains(".title(Component.translatable(\"itemGroup.example.modern_ruby\"))"));
+        assert!(generated.contains(".title(Component.translatable(\"itemGroup.example.ruby_gems\"))"));
         assert!(generated.contains("output.accept(ModItems.ITEM_RUBY_GEM.get())"));
         assert!(generated.contains("ITEM_RUBY_GEM.get()"));
         assert!(generated.find("CREATIVE_TABS.register(\"ruby_gems\"").unwrap()
@@ -17257,6 +17301,26 @@ mod tests {
         assert!(renderers.contains("context.bakeLayer(LEGACY_BIPED_64X") && !renderers.contains("ModelLayers.PLAYER"));
         let main = fs::read_to_string(java.join("NeoForgeMod.java")).unwrap();
         assert!(main.contains("ModEntityAttributes::createAttributes"));
+    }
+
+    #[test]
+    fn recovers_inherited_hostile_attack_and_player_target_goals() {
+        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        let entity = EntityMetadata {
+            class_name: "EntityInheritedDeviant".into(),
+            display_name: "Inherited Deviant".into(),
+            registry_name: "inherited_deviant".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.8, health: 100.0,
+            movement_speed: 0.3, attack_damage: 8.0, armor: 2.0,
+            follow_range: 32.0, xp: 25, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let java = generate_entity_java("com.example", &entity, None, None);
+        assert!(java.contains("MeleeAttackGoal(this, 1.0D, true)"));
+        assert!(java.contains("NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)"));
+        assert!(java.contains("HurtByTargetGoal(this)"));
     }
 
     #[test]
