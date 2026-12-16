@@ -178,6 +178,9 @@ pub struct ModGraph {
     pub entities: BTreeMap<String, EntityMetadata>,
     #[serde(default)]
     pub registry_names: BTreeMap<String, String>,
+    /// Static JVM field -> registry path recovered from compiled item/block registration.
+    #[serde(default)]
+    pub field_registry: BTreeMap<String, String>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -2521,6 +2524,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         registrations,
         entities,
         registry_names: registry,
+        field_registry: compiled_content.field_registry,
         warnings,
     })
 }
