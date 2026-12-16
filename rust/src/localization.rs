@@ -222,6 +222,8 @@ pub struct CreativeTabCatalog {
     class_parents: BTreeMap<String, String>,
     class_custom_tabs: BTreeMap<String, String>,
     custom_fields: BTreeMap<String, String>,
+    /// Static item-holder fields explicitly accepted by modern tab builders.
+    pub custom_item_fields: BTreeMap<String, BTreeSet<String>>,
     pub custom_tabs: BTreeMap<String, CustomCreativeTab>,
 }
 
@@ -286,6 +288,9 @@ impl CreativeTabCatalog {
         let modern_tab_field = crate::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$.]*register\s*\(\s*"([^"]+)"\s*,[\s\S]{0,500}?\bCreativeModeTab\.builder\s*\("#
         ).expect("modern creative tab registration regex");
+        let accepted_item_field = crate::regex_cache::cached_regex(
+            r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)"
+        ).expect("creative tab accepted item field regex");
         let registry_tab_field = crate::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*CreativeTabRegistry\.register\s*\(\s*"([^"]+)""#
         ).expect("legacy creative tab registry regex");
@@ -332,7 +337,31 @@ impl CreativeTabCatalog {
                 }
             }
             for capture in modern_tab_field.captures_iter(body) {
-                register_field(&capture[1], &capture[2]);
+                let field = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+                let id = normalize_custom_tab_id(&capture[2]);
+                register_field(field, &capture[2]);
+
+                // Modern tabs own their item list in displayItems(), unlike legacy
+                // items which carry an individual setCreativeTab() call.
+                let registration_end = capture.get(0).map(|value| value.end()).unwrap_or(0);
+                if let Some(relative_display) = body[registration_end..].find(".displayItems") {
+                    let display_marker = registration_end + relative_display;
+                    if let Some(relative_open) = body[display_marker..].find('(') {
+                        let open = display_marker + relative_open;
+                        if let Ok((display_body, _)) = crate::source::java::extract_balanced(
+                            body, open, '(', ')'
+                        ) {
+                            if let Some(id) = id {
+                                let fields = catalog.custom_item_fields.entry(id).or_default();
+                                for accepted in accepted_item_field.captures_iter(&display_body) {
+                                    if let Some(field) = accepted.get(1) {
+                                        fields.insert(field.as_str().to_owned());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             for capture in registry_tab_field.captures_iter(body) {
                 register_field(&capture[1], &capture[2]);
