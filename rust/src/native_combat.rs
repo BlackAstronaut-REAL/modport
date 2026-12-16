@@ -12013,6 +12013,159 @@ mod tests {
         out
     }
 
+    fn append_code_method(
+        out: &mut Vec<u8>,
+        name_index: u16,
+        descriptor_index: u16,
+        code_name_index: u16,
+        code: &[u8],
+        max_stack: u16,
+        max_locals: u16,
+    ) {
+        class_u2(out, 0x0001);
+        class_u2(out, name_index);
+        class_u2(out, descriptor_index);
+        class_u2(out, 1);
+        class_u2(out, code_name_index);
+        class_u4(out, (12 + code.len()) as u32);
+        class_u2(out, max_stack);
+        class_u2(out, max_locals);
+        class_u4(out, code.len() as u32);
+        out.extend(code);
+        class_u2(out, 0);
+        class_u2(out, 0);
+    }
+
+    fn compiled_owner_reactive_minion_fixture() -> Vec<u8> {
+        let mut out = Vec::new();
+        class_u4(&mut out, 0xcafebabe);
+        class_u2(&mut out, 0);
+        class_u2(&mut out, 52);
+        class_u2(&mut out, 31);
+        class_utf8(&mut out, "EntityGuardian");                 // 1
+        class_u1(&mut out, 7); class_u2(&mut out, 1);            // 2 Class
+        class_utf8(&mut out, "xol/lostinfinity/EntityMinion");   // 3
+        class_u1(&mut out, 7); class_u2(&mut out, 3);            // 4 Class
+        class_utf8(&mut out, "xol/lostinfinity/IOwnerReactive");// 5
+        class_u1(&mut out, 7); class_u2(&mut out, 5);            // 6 Class
+        class_utf8(&mut out, "trueDamageEffect");                // 7
+        class_utf8(&mut out, "(Lxol/lostinfinity/CustomDamageResult;)V"); // 8
+        class_utf8(&mut out, "Code");                            // 9
+        class_utf8(&mut out, "setHitMissed");                    // 10
+        class_utf8(&mut out, "()V");                             // 11
+        class_u1(&mut out, 12); class_u2(&mut out, 10); class_u2(&mut out, 11); // 12 NT
+        class_utf8(&mut out, "xol/lostinfinity/CustomDamageResult"); // 13
+        class_u1(&mut out, 7); class_u2(&mut out, 13);            // 14 Class
+        class_u1(&mut out, 10); class_u2(&mut out, 14); class_u2(&mut out, 12); // 15 Methodref
+        class_utf8(&mut out, "removeLives");                      // 16
+        class_utf8(&mut out, "(I)V");                             // 17
+        class_u1(&mut out, 12); class_u2(&mut out, 16); class_u2(&mut out, 17); // 18 NT
+        class_u1(&mut out, 10); class_u2(&mut out, 4); class_u2(&mut out, 18); // 19 Methodref
+        class_utf8(&mut out, "getLives");                         // 20
+        class_utf8(&mut out, "()I");                              // 21
+        class_u1(&mut out, 12); class_u2(&mut out, 20); class_u2(&mut out, 21); // 22 NT
+        class_u1(&mut out, 10); class_u2(&mut out, 4); class_u2(&mut out, 22); // 23 Methodref
+        class_utf8(&mut out, "setDead");                          // 24
+        class_u1(&mut out, 12); class_u2(&mut out, 24); class_u2(&mut out, 11); // 25 NT
+        class_u1(&mut out, 10); class_u2(&mut out, 4); class_u2(&mut out, 25); // 26 Methodref
+        class_utf8(&mut out, "MAX_LIVES");                        // 27
+        class_utf8(&mut out, "I");                                // 28
+        class_utf8(&mut out, "ConstantValue");                    // 29
+        class_u1(&mut out, 3); class_u4(&mut out, 6);              // 30 Integer
+
+        class_u2(&mut out, 0x0021);
+        class_u2(&mut out, 2);
+        class_u2(&mut out, 4);
+        class_u2(&mut out, 1);
+        class_u2(&mut out, 6); // IOwnerReactive
+        class_u2(&mut out, 1); // fields
+        class_u2(&mut out, 0x0019);
+        class_u2(&mut out, 27);
+        class_u2(&mut out, 28);
+        class_u2(&mut out, 1);
+        class_u2(&mut out, 29);
+        class_u4(&mut out, 2);
+        class_u2(&mut out, 30);
+        class_u2(&mut out, 1); // methods
+        let method = [
+            0x2b,                         // aload_1
+            0xb6, 0x00, 0x0f,             // setHitMissed
+            0x2a, 0x04,                   // aload_0, iconst_1
+            0xb6, 0x00, 0x13,             // removeLives(1)
+            0x2a, 0xb6, 0x00, 0x17, 0x57, // getLives, pop
+            0x2a, 0xb6, 0x00, 0x1a,       // setDead
+            0xb1,                         // return
+        ];
+        append_code_method(&mut out, 7, 8, 9, &method, 2, 2);
+        class_u2(&mut out, 0); // class attributes
+        out
+    }
+
+    fn compiled_owner_reactive_summon_item_fixture() -> Vec<u8> {
+        let mut out = Vec::new();
+        class_u4(&mut out, 0xcafebabe);
+        class_u2(&mut out, 0);
+        class_u2(&mut out, 52);
+        class_u2(&mut out, 34);
+        class_utf8(&mut out, "ItemGuardianToken");              // 1
+        class_u1(&mut out, 7); class_u2(&mut out, 1);            // 2 Class
+        class_utf8(&mut out, "net/minecraft/world/item/Item");  // 3
+        class_u1(&mut out, 7); class_u2(&mut out, 3);            // 4 Class
+        class_utf8(&mut out, "xol/lostinfinity/ISummon");       // 5
+        class_u1(&mut out, 7); class_u2(&mut out, 5);            // 6 Class
+        class_utf8(&mut out, "onItemRightClick");                // 7
+        class_utf8(&mut out, "()V");                             // 8
+        class_utf8(&mut out, "Code");                            // 9
+        class_utf8(&mut out, "EntityGuardian");                 // 10
+        class_u1(&mut out, 7); class_u2(&mut out, 10);           // 11 Class
+        class_utf8(&mut out, "<init>");                         // 12
+        class_u1(&mut out, 12); class_u2(&mut out, 12); class_u2(&mut out, 8); // 13 NT
+        class_u1(&mut out, 10); class_u2(&mut out, 11); class_u2(&mut out, 13); // 14 Methodref
+        class_utf8(&mut out, "setOwner");                        // 15
+        class_utf8(&mut out, "(Lxol/lostinfinity/EntityPlayer;)V"); // 16
+        class_u1(&mut out, 12); class_u2(&mut out, 15); class_u2(&mut out, 16); // 17 NT
+        class_utf8(&mut out, "xol/lostinfinity/Entity");         // 18
+        class_u1(&mut out, 7); class_u2(&mut out, 18);           // 19 Class
+        class_u1(&mut out, 10); class_u2(&mut out, 19); class_u2(&mut out, 17); // 20 Methodref
+        class_utf8(&mut out, "setLives");                        // 21
+        class_utf8(&mut out, "(I)V");                            // 22
+        class_u1(&mut out, 12); class_u2(&mut out, 21); class_u2(&mut out, 22); // 23 NT
+        class_u1(&mut out, 10); class_u2(&mut out, 11); class_u2(&mut out, 23); // 24 Methodref
+        class_utf8(&mut out, "spawnEntity");                     // 25
+        class_utf8(&mut out, "(Lxol/lostinfinity/Entity;)V");    // 26
+        class_u1(&mut out, 12); class_u2(&mut out, 25); class_u2(&mut out, 26); // 27 NT
+        class_utf8(&mut out, "xol/lostinfinity/World");          // 28
+        class_u1(&mut out, 7); class_u2(&mut out, 28);           // 29 Class
+        class_u1(&mut out, 10); class_u2(&mut out, 29); class_u2(&mut out, 27); // 30 Methodref
+        class_utf8(&mut out, "getCooldown");                     // 31
+        class_utf8(&mut out, "()I");                             // 32
+        class_utf8(&mut out, "Unused");                          // 33
+        class_u1(&mut out, 1); class_u2(&mut out, 1); out.extend(b" "); // 34 Utf8, unused sentinel
+
+        class_u2(&mut out, 0x0021);
+        class_u2(&mut out, 2);
+        class_u2(&mut out, 4);
+        class_u2(&mut out, 1);
+        class_u2(&mut out, 6); // ISummon
+        class_u2(&mut out, 0); // fields
+        class_u2(&mut out, 2); // methods
+        let use_method = [
+            0xbb, 0x00, 0x0b,             // new EntityGuardian
+            0x59,                         // dup
+            0xb7, 0x00, 0x0e,             // invokespecial <init>
+            0x4c,                         // astore_1
+            0x2b, 0x2a, 0xb6, 0x00, 0x14, // setOwner
+            0x2b, 0x05, 0xb6, 0x00, 0x18, // setLives(2)
+            0x2a, 0x2b, 0xb6, 0x00, 0x1e, // spawnEntity
+            0xb1,                         // return
+        ];
+        append_code_method(&mut out, 7, 8, 9, &use_method, 3, 2);
+        let cooldown = [0x10, 0x28, 0xac]; // bipush 40; ireturn
+        append_code_method(&mut out, 31, 32, 9, &cooldown, 1, 1);
+        class_u2(&mut out, 0); // class attributes
+        out
+    }
+
     #[test]
     fn compiled_damage_source_ids_use_semantics_not_mod_specific_names() {
         assert_eq!(
@@ -12754,6 +12907,43 @@ mod tests {
         assert!(java.contains("new CooldownItemRule(ResourceLocation.fromNamespaceAndPath(\"ported\", \"cool_blade\"), 4000L, false)"));
         assert!(java.contains("Math.floor(maxDelay * (double)rule.fraction())"));
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn recovers_owner_reactive_minions_and_summon_links_from_compiled_classes() {
+        let temp = tempdir().unwrap();
+        let minion_path = temp.path().join("EntityGuardian.class");
+        let item_path = temp.path().join("ItemGuardianToken.class");
+        fs::write(&minion_path, compiled_owner_reactive_minion_fixture()).unwrap();
+        fs::write(&item_path, compiled_owner_reactive_summon_item_fixture()).unwrap();
+        let class_files = BTreeMap::from([
+            ("EntityGuardian".to_owned(), minion_path),
+            ("ItemGuardianToken".to_owned(), item_path),
+        ]);
+        let entities = vec![NativeHeldItemReductionInput {
+            registry_name: "entity_guardian".to_owned(),
+            class_name: "EntityGuardian".to_owned(),
+            source_text: String::new(),
+        }];
+        let items = vec![NativeHeldItemReductionInput {
+            registry_name: "guardian_token".to_owned(),
+            class_name: "ItemGuardianToken".to_owned(),
+            source_text: String::new(),
+        }];
+
+        let (minions, summons, warnings) = discover_owner_reactive_minions_with_classes(
+            &[], &entities, &items, &class_files
+        );
+        assert_eq!(minions.len(), 1);
+        assert!(minions[0].owner_reactive);
+        assert_eq!(minions[0].maximum_lives, 6);
+        assert_eq!(minions[0].initial_lives, 1);
+        assert_eq!(summons.len(), 1);
+        assert_eq!(summons[0].item_registry_name, "guardian_token");
+        assert_eq!(summons[0].entity_registry_name, "entity_guardian");
+        assert_eq!(summons[0].initial_lives, 2);
+        assert_eq!(summons[0].cooldown_millis, 40);
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
