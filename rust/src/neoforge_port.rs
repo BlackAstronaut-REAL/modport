@@ -5265,19 +5265,7 @@ public final class ModCreativeTabs {{
         CREATIVE_TABS.register(modEventBus);
     }}
 
-    @SubscribeEvent
-    public static void addConvertedItems(BuildCreativeModeTabContentsEvent event) {{
 "#);
-    for (tab, fields) in assignments {
-        if tab.starts_with("CUSTOM::") { continue; }
-        body.push_str(&format!(
-            "        if (event.getTabKey().equals(CreativeModeTabs.{tab})) {{\n"
-        ));
-        for field in fields {
-            body.push_str(&format!("            event.accept(ModItems.{field}.get());\n"));
-        }
-        body.push_str("        }\n");
-    }
     for (id, tab) in custom_tabs {
         let assignment_key = format!("CUSTOM::{id}");
         let Some(fields) = assignments.get(&assignment_key) else { continue };
@@ -5292,6 +5280,20 @@ public final class ModCreativeTabs {{
             body.push_str(&format!("        output.accept(ModItems.{field}.get());\n"));
         }
         body.push_str("    }).build());\n\n");
+    }
+
+    body.push_str(r#"    @SubscribeEvent
+    public static void addConvertedItems(BuildCreativeModeTabContentsEvent event) {
+"#);
+    for (tab, fields) in assignments {
+        if tab.starts_with("CUSTOM::") { continue; }
+        body.push_str(&format!(
+            "        if (event.getTabKey().equals(CreativeModeTabs.{tab})) {{\n"
+        ));
+        for field in fields {
+            body.push_str(&format!("            event.accept(ModItems.{field}.get());\n"));
+        }
+        body.push_str("        }\n");
     }
     if !fluids.is_empty() {
         body.push_str("        if (event.getTabKey().equals(CreativeModeTabs.INGREDIENTS)) {\n");
