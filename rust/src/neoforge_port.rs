@@ -15577,6 +15577,23 @@ mod tests {
             no_repair: false,
             warnings: Vec::new(),
         }];
+        items.push(ItemRecord {
+            id: "ruby_gem".to_owned(),
+            class_name: "RubyGem".to_owned(),
+            source_path: "CustomTabs.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 64,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        });
         let blocks = vec![BlockRecord {
             id: "cthulhu_spawner".to_owned(),
             class_name: "BlockCthulhuSpawner".to_owned(),
@@ -15865,8 +15882,16 @@ mod tests {
             }
             class RubyBlade extends BaseBlade { }
         "#).unwrap();
+        fs::write(temp.path().join("CustomTabs.java"), r#"
+            class CustomTabs {
+                public static final CreativeTabs RUBY_TAB = new CreativeTabs("ruby_gems");
+            }
+            class RubyGem extends Item {
+                RubyGem() { setCreativeTab(CustomTabs.RUBY_TAB); }
+            }
+        "#).unwrap();
         let catalog = CreativeTabCatalog::load(&[temp.path().to_path_buf()]);
-        let items = vec![ItemRecord {
+        let mut items = vec![ItemRecord {
             id: "ruby_blade".to_owned(),
             class_name: "RubyBlade".to_owned(),
             source_path: "RubyBlade.java".to_owned(),
@@ -15906,12 +15931,20 @@ mod tests {
         );
         assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
+        assert!(assignments["CUSTOM::ruby_gems"].contains("ITEM_RUBY_GEM"));
 
         let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
         assert!(generated.contains("CreativeModeTabs.COMBAT"));
         assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
         assert!(generated.contains("ModItems.BLOCK_ITEM_RUBY_ORE.get()"));
+        assert!(generated.contains("DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID)"));
+        assert!(generated.contains("CREATIVE_TABS.register(\"ruby_gems\""));
+        assert!(generated.contains(".title(Component.literal(\"Ruby Gems\"))"));
+        assert!(generated.contains("output.accept(ModItems.ITEM_RUBY_GEM.get())"));
+        assert!(generated.contains("ITEM_RUBY_GEM.get()"));
+        assert!(generated.find("CREATIVE_TABS.register(\"ruby_gems\"").unwrap()
+            < generated.find("addConvertedItems(BuildCreativeModeTabContentsEvent").unwrap());
     }
 
     #[test]
