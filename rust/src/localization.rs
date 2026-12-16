@@ -378,11 +378,16 @@ impl CreativeTabCatalog {
             catalog.custom_item_fields.entry(id).or_default().extend(fields);
         }
 
+        // Compiled-only inputs (including original jars) have no Java source to
+        // inspect. Recover the same tab declarations and item references from
+        // their class-file constructor/field bytecode before source overrides.
+        scan_compiled_creative_tabs(&mut catalog, roots);
+
         // Resolve custom tab selections from both constructor calls and
         // getCreativeTab() overrides, then propagate them through inheritance.
         for (class_name, body) in &class_bodies {
             if let Some(tab) = direct_custom_creative_tab(body, &catalog.custom_fields) {
-                catalog.class_custom_tabs.entry(class_name.clone()).or_insert(tab);
+                catalog.class_custom_tabs.insert(class_name.clone(), tab);
             }
         }
 
@@ -506,7 +511,180 @@ fn direct_custom_creative_tab(source: &str, fields: &BTreeMap<String, String>) -
 }
 
 fn simple_java_name(value: &str) -> String {
-    value.rsplit('.').next().unwrap_or(value).trim().to_owned()
+    value.rsplit(|ch| ch == '.' || ch == '/').next().unwrap_or(value).trim().to_owned()
+}
+
+fn is_creative_tab_type(value: &str) -> bool {
+    matches!(
+        simple_java_name(value).as_str(),
+        "CreativeTabs" | "CreativeTab" | "CreativeModeTab"
+    )
+}
+
+fn is_creative_tab_descriptor(value: &str) -> bool {
+    value.contains("CreativeTabs") || value.contains("CreativeTab")
+}
+
+fn compiled_ldc_string(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => instruction.operands.first().map(|value| *value as u16),
+        0x13 | 0x14 if instruction.operands.len() >= 2 => {
+            Some(u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]))
+        }
+        _ => None,
+    }?;
+    match class.constant(index)? {
+        crate::bytecode::ConstantValue::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn compiled_new_class(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    if instruction.opcode != 0xbb || instruction.operands.len() < 2 { return None; }
+    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+    class.class_name(index).map(simple_java_name)
+}
+
+fn compiled_constructor_tab_id(class: &crate::bytecode::ClassFile) -> Option<String> {
+    let parent = class.super_name()?;
+    if !is_creative_tab_type(parent) { return None; }
+    for method in class.methods.iter().filter(|method| method.name == "<init>") {
+        let Some(code) = &method.code else { continue };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue };
+        let mut last_string = None;
+        for instruction in &instructions {
+            if let Some(value) = compiled_ldc_string(class, instruction) {
+                last_string = Some(value);
+            }
+            if instruction.opcode != 0xb7 || instruction.operands.len() < 2 { continue; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((owner, name, descriptor)) = class.member_reference(index) else { continue };
+            if name == "<init>"
+                && simple_java_name(&owner) == simple_java_name(parent)
+                && descriptor.contains("Ljava/lang/String;")
+            {
+                if let Some(id) = last_string.as_deref().and_then(normalize_custom_tab_id) {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn compiled_custom_tab_field_reference(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+    fields: &BTreeMap<String, String>,
+) -> Option<String> {
+    if instruction.opcode != 0xb2 || instruction.operands.len() < 2 { return None; }
+    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+    let (owner, field, descriptor) = class.member_reference(index)?;
+    if !is_creative_tab_descriptor(&descriptor) { return None; }
+    let qualified = format!("{}.{}", simple_java_name(&owner), field);
+    fields.get(&qualified).or_else(|| fields.get(&field)).cloned()
+}
+
+fn scan_compiled_creative_tabs(catalog: &mut CreativeTabCatalog, roots: &[PathBuf]) {
+    let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) else { return };
+    let mut classes: Vec<_> = index.parsed_classes.iter().collect();
+    classes.sort_by(|(left, _), (right, _)| left.cmp(right));
+
+    let mut compiled_tab_classes = BTreeMap::<String, String>::new();
+    for (_, class) in &classes {
+        let Some(class_name) = class.this_name().map(simple_java_name) else { continue };
+        if let Some(parent) = class.super_name() {
+            catalog.class_parents.entry(class_name.clone())
+                .or_insert_with(|| simple_java_name(parent));
+        }
+        if let Some(id) = compiled_constructor_tab_id(class) {
+            compiled_tab_classes.insert(class_name, id.clone());
+            catalog.custom_tabs.entry(id.clone()).or_insert_with(|| CustomCreativeTab {
+                title: creative_tab_display_title(&id),
+                id,
+            });
+        }
+    }
+
+    // Resolve static CreativeTabs fields from their initializer bytecode.
+    // Handles anonymous class instances, named subclasses which call super(String),
+    // and registry helper calls.
+    for (_, class) in &classes {
+        for method in &class.methods {
+            let Some(code) = &method.code else { continue };
+            let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue };
+            let mut new_tab_class: Option<String> = None;
+            let mut last_string: Option<String> = None;
+            for instruction in &instructions {
+                if let Some(value) = compiled_new_class(class, instruction) {
+                    new_tab_class = Some(value);
+                }
+                if let Some(value) = compiled_ldc_string(class, instruction) {
+                    last_string = Some(value);
+                }
+                if instruction.opcode != 0xb3 || instruction.operands.len() < 2 { continue; }
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let Some((owner, field, descriptor)) = class.member_reference(index) else { continue };
+                if is_creative_tab_descriptor(&descriptor) {
+                    let id = new_tab_class.as_ref()
+                        .and_then(|name| compiled_tab_classes.get(name).cloned())
+                        .or_else(|| last_string.as_deref().and_then(normalize_custom_tab_id));
+                    if let Some(id) = id {
+                        let simple_owner = simple_java_name(&owner);
+                        catalog.custom_fields.entry(format!("{simple_owner}.{field}"))
+                            .or_insert(id.clone());
+                        catalog.custom_fields.entry(field).or_insert(id.clone());
+                        catalog.custom_tabs.entry(id.clone()).or_insert_with(|| CustomCreativeTab {
+                            title: creative_tab_display_title(&id),
+                            id,
+                        });
+                    }
+                }
+                new_tab_class = None;
+                last_string = None;
+            }
+        }
+    }
+
+    // Recover item -> custom-tab references from getstatic; setCreativeTab()
+    // bytecode sequences. This supports compiled-only legacy jars.
+    for (_, class) in &classes {
+        let Some(class_name) = class.this_name().map(simple_java_name) else { continue };
+        for method in &class.methods {
+            let Some(code) = &method.code else { continue };
+            let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue };
+            let getter = matches!(method.name.as_str(), "getCreativeTab" | "getCreativeTabs");
+            for (instruction_index, instruction) in instructions.iter().enumerate() {
+                let mut selected = None;
+                if getter && instruction.opcode == 0xb2 {
+                    selected = compiled_custom_tab_field_reference(class, instruction, &catalog.custom_fields);
+                } else if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                    && instruction.operands.len() >= 2
+                {
+                    let method_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    let Some((_, name, _)) = class.member_reference(method_index) else { continue };
+                    if !matches!(name.as_str(), "setCreativeTab" | "func_77637_a" | "func_149647_a") {
+                        continue;
+                    }
+                    let start = instruction_index.saturating_sub(4);
+                    selected = instructions[start..instruction_index].iter().rev()
+                        .find_map(|previous| compiled_custom_tab_field_reference(
+                            class, previous, &catalog.custom_fields
+                        ));
+                }
+                if let Some(tab) = selected {
+                    catalog.class_custom_tabs.entry(class_name.clone()).or_insert(tab);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 fn direct_creative_tab(source: &str) -> Option<String> {
