@@ -415,7 +415,7 @@ impl CreativeTabCatalog {
 }
 
 fn normalize_custom_tab_id(value: &str) -> Option<String> {
-    let tail = value.trim().rsplit([':', '.', '/']).next().unwrap_or(value.trim());
+    let tail = value.trim().rsplit(|ch| matches!(ch, ':' | '.' | '/')).next().unwrap_or(value.trim());
     let mut id = String::new();
     let mut separator = false;
     for ch in tail.chars() {
@@ -584,6 +584,42 @@ mod tests {
             tabs.resolve("DirectItem", "setCreativeTab(CreativeTabs.tabCombat);"),
             Some("COMBAT".to_owned())
         );
+    }
+
+    #[test]
+    fn discovers_legacy_and_modern_custom_creative_tabs_and_item_inheritance() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("ModTabs.java"), r#"
+            class ModTabs {
+                public static final CreativeTabs RUBY_TAB = new CreativeTabs("ruby_gems") {
+                    @Override public Item getTabIconItem() { return Items.DIAMOND; }
+                };
+                public static final Supplier<CreativeModeTab> MAGIC_TAB =
+                    CREATIVE_TABS.register("magic_items", () -> CreativeModeTab.builder()
+                        .title(Component.literal("Magic Items"))
+                        .icon(() -> new ItemStack(Items.AMETHYST_SHARD))
+                        .displayItems((params, output) -> output.accept(Items.AMETHYST_SHARD))
+                        .build());
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("BaseRubyItem.java"), r#"
+            class BaseRubyItem extends Item {
+                BaseRubyItem() { setCreativeTab(ModTabs.RUBY_TAB); }
+            }
+            class RubyItem extends BaseRubyItem { }
+        "#).unwrap();
+        fs::write(temp.path().join("MagicItem.java"), r#"
+            class MagicItem extends Item {
+                public CreativeTabs getCreativeTab() { return ModTabs.MAGIC_TAB; }
+            }
+        "#).unwrap();
+
+        let tabs = CreativeTabCatalog::load(&[temp.path().to_path_buf()]);
+        assert_eq!(tabs.custom_tabs.get("ruby_gems").map(|tab| tab.title.as_str()), Some("Ruby Gems"));
+        assert_eq!(tabs.custom_tabs.get("magic_items").map(|tab| tab.title.as_str()), Some("Magic Items"));
+        assert_eq!(tabs.resolve_custom("BaseRubyItem", ""), Some("ruby_gems".to_owned()));
+        assert_eq!(tabs.resolve_custom("RubyItem", ""), Some("ruby_gems".to_owned()));
+        assert_eq!(tabs.resolve_custom("MagicItem", ""), Some("magic_items".to_owned()));
     }
 
     #[test]
