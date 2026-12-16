@@ -395,6 +395,15 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [x] Mob sounds, laser-field transparency, and armor head rotation are working.
 - [ ] Run an in-game equipment pass to verify armor appearance and held-item rendering across representative LIS items.
 
+### Mob behavior and lifecycle
+
+- [x] Mixed source + compiled inputs now merge source-ordered AI task registrations, explicit spawn predicates, pathfinding malus, and aquatic/flying traits instead of discarding source behavior whenever a .class file is also present.
+- [x] Recover vanilla animal breeding foods from legacy isBreedingItem / func_70877_b, modern isFood, and compiled GETSTATIC references; inherit the food list through modded mob base classes and emit it in the generated NeoForge isFood override.
+- [x] Preserve Items.* / Blocks.* constructor arguments for AI goals so temptation goals resolve their real vanilla ingredient; unresolved foods stay reported as unsupported instead of being replaced with an unrelated item.
+- [x] Expand generic AI goal generation for follow-parent, sit-when-ordered, and move-towards-target behavior while retaining recovered selectors and priorities. Follow-parent and sit goals are emitted only for compatible breedable/tameable entity bases.
+- [ ] Continue auditing LIS mob classes for custom movement, attacks, owner/follower rules, tame/breed behavior, boss phases, special death logic, and entity-specific interactions. Add generic adapters only when bytecode/source evidence is sufficient.
+- [ ] Run generated-world parity checks for ground, aquatic, flying, tameable, breedable, and custom-ability mobs; confirm target selection, pathfinding, foods, attack cadence, drops, sound cues, spawn conditions, and death behavior.
+
 ### Combat, interactions, and gameplay verification
 
 - [ ] **Weapon-specific abilities — in-game testing required.** Several abilities have been recovered and generated, and are believed to be partially ported, but they should not be marked complete until tested in-game. Check activation conditions, damage, cooldowns, effects, targets, and edge cases against the original behavior.
