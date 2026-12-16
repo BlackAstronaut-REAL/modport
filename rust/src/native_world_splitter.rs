@@ -564,7 +564,12 @@ public final class WorldSplitterAbility {{
         return null;
     }}
 
-    private static void cancel(PlayerInteractEvent event) {{
+    private static void cancel(PlayerInteractEvent.RightClickItem event) {{
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.SUCCESS);
+    }}
+
+    private static void cancel(PlayerInteractEvent.RightClickBlock event) {{
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
     }}
@@ -723,6 +728,9 @@ mod tests {
 
         let java = generate_world_splitter_java("com.example", "lostinfinity", &rules);
         assert!(java.contains("EntityTickEvent.Post"));
+        assert!(java.contains("cancel(PlayerInteractEvent.RightClickItem event)"));
+        assert!(java.contains("cancel(PlayerInteractEvent.RightClickBlock event)"));
+        assert!(!java.contains("cancel(PlayerInteractEvent event)"));
         assert!(java.contains("splitter.tickCount > rule.lifetimeTicks()"));
         assert!(java.contains("!candidate.isCreative()"));
         assert!(java.contains("!candidate.getUUID().equals(owner)"));
