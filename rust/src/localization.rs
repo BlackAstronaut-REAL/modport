@@ -283,7 +283,7 @@ impl CreativeTabCatalog {
             r#"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+(?:[A-Za-z_$][\w$.]*\.)?(?:CreativeTabs?|CreativeModeTab)\s*\(\s*"([^"]+)""#
         ).expect("legacy creative tab field regex");
         let legacy_tab_wrapper = crate::regex_cache::cached_regex(
-            r#"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+([A-Za-z_$][\w$.]*)\s*\("#
+            r#"\b[A-Za-z_$][\w$.<>?]*\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+([A-Za-z_$][\w$.]*)\s*\("#
         ).expect("wrapped creative tab field regex");
         let modern_tab_field = crate::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$.]*register\s*\(\s*"([^"]+)"\s*,[\s\S]{0,500}?\bCreativeModeTab\.builder\s*\("#
@@ -291,6 +291,9 @@ impl CreativeTabCatalog {
         let accepted_item_field = crate::regex_cache::cached_regex(
             r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)"
         ).expect("creative tab accepted item field regex");
+        let literal_tab_title = crate::regex_cache::cached_regex(
+            r#"(?s)\.title\s*\(\s*Component\.literal\s*\(\s*"((?:\\.|[^"\\])*)""#
+        ).expect("creative tab literal title regex");
         let registry_tab_field = crate::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*CreativeTabRegistry\.register\s*\(\s*"([^"]+)""#
         ).expect("legacy creative tab registry regex");
@@ -317,6 +320,7 @@ impl CreativeTabCatalog {
         }
 
         let mut pending_custom_item_fields = BTreeMap::<String, BTreeSet<String>>::new();
+        let mut pending_custom_tab_titles = BTreeMap::<String, String>::new();
         for (owner, body) in &class_bodies {
             let mut register_field = |field: &str, raw_id: &str| {
                 let Some(id) = normalize_custom_tab_id(raw_id) else { return };
@@ -350,6 +354,14 @@ impl CreativeTabCatalog {
                     .map(|matched| matched.start())
                     .unwrap_or(remaining.len());
                 let this_registration = &remaining[..next_registration];
+                if let Some(id) = id.as_ref() {
+                    if let Some(title) = literal_tab_title.captures(this_registration)
+                        .and_then(|capture| capture.get(1))
+                        .map(|value| decode_java_string(value.as_str()))
+                    {
+                        pending_custom_tab_titles.insert(id.clone(), title);
+                    }
+                }
                 if let Some(relative_display) = this_registration.find(".displayItems") {
                     let display_marker = registration_end + relative_display;
                     if let Some(relative_open) = body[display_marker..].find('(') {
@@ -376,6 +388,11 @@ impl CreativeTabCatalog {
 
         for (id, fields) in pending_custom_item_fields {
             catalog.custom_item_fields.entry(id).or_default().extend(fields);
+        }
+        for (id, title) in pending_custom_tab_titles {
+            if let Some(tab) = catalog.custom_tabs.get_mut(&id) {
+                tab.title = title;
+            }
         }
 
         // Compiled-only inputs (including original jars) have no Java source to
@@ -586,9 +603,10 @@ fn compiled_custom_tab_field_reference(
     if instruction.opcode != 0xb2 || instruction.operands.len() < 2 { return None; }
     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
     let (owner, field, descriptor) = class.member_reference(index)?;
-    if !is_creative_tab_descriptor(&descriptor) { return None; }
     let qualified = format!("{}.{}", simple_java_name(&owner), field);
-    fields.get(&qualified).or_else(|| fields.get(&field)).cloned()
+    fields.get(&qualified).or_else(|| {
+        is_creative_tab_descriptor(&descriptor).then(|| fields.get(&field)).flatten()
+    }).cloned()
 }
 
 fn scan_compiled_creative_tabs(catalog: &mut CreativeTabCatalog, roots: &[PathBuf]) {
@@ -631,9 +649,15 @@ fn scan_compiled_creative_tabs(catalog: &mut CreativeTabCatalog, roots: &[PathBu
                 if instruction.opcode != 0xb3 || instruction.operands.len() < 2 { continue; }
                 let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
                 let Some((owner, field, descriptor)) = class.member_reference(index) else { continue };
-                if is_creative_tab_descriptor(&descriptor) {
+                let declared_class = descriptor.strip_prefix('L')
+                    .and_then(|value| value.strip_suffix(';'))
+                    .map(simple_java_name);
+                let declared_tab = is_creative_tab_descriptor(&descriptor)
+                    || declared_class.as_ref().is_some_and(|name| compiled_tab_classes.contains_key(name));
+                if declared_tab {
                     let id = new_tab_class.as_ref()
                         .and_then(|name| compiled_tab_classes.get(name).cloned())
+                        .or_else(|| declared_class.as_ref().and_then(|name| compiled_tab_classes.get(name).cloned()))
                         .or_else(|| last_string.as_deref().and_then(normalize_custom_tab_id));
                     if let Some(id) = id {
                         let simple_owner = simple_java_name(&owner);
