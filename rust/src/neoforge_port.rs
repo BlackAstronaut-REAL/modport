@@ -10977,7 +10977,7 @@ fn generate_entity_java_with_mutation(
             if !has_hurt_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
             }
-            if !has_player_target {
+            if !behavior.tameable && !has_player_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
             }
         }
