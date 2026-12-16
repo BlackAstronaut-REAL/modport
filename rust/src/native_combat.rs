@@ -9344,19 +9344,12 @@ pub fn generate_owner_reactive_minion_hooks_java(
         "ResourceLocation.fromNamespaceAndPath({}, {})",
         java_string_literal(mod_id), java_string_literal(id)
     );
-    let entity_field = |id: &str| {
-        let mut field = String::from("ENTITY_");
-        let mut separator = false;
-        for ch in id.rsplit(':').next().unwrap_or(id).chars() {
-            if ch.is_ascii_alphanumeric() {
-                if separator && !field.ends_with('_') { field.push('_'); }
-                field.push(ch.to_ascii_uppercase());
-                separator = false;
-            } else {
-                separator = true;
-            }
-        }
-        field.trim_end_matches('_').to_owned()
+    let entity_location = |id: &str| {
+        let (namespace, path) = id.split_once(':').unwrap_or((mod_id, id));
+        format!(
+            "ResourceLocation.fromNamespaceAndPath({}, {})",
+            java_string_literal(namespace), java_string_literal(path)
+        )
     };
     let owner_entries = minion_rules.iter().map(|rule| {
         let mode_tag = rule.mode_tag.as_deref().map(java_string_literal)
@@ -9386,9 +9379,9 @@ pub fn generate_owner_reactive_minion_hooks_java(
         )
     }).collect::<Vec<_>>().join(",\n");
     let summon_entries = summon_rules.iter().map(|rule| format!(
-        "        new SummonRule({}, ModEntities.{}.get(), {}, {}, {}, {}L, {}, {}, {}, {}, {}, {})",
+        "        new SummonRule({}, {}, {}, {}, {}, {}L, {}, {}, {}, {}, {}, {})",
         item_location(&rule.item_registry_name),
-        entity_field(&rule.entity_registry_name),
+        entity_location(&rule.entity_registry_name),
         rule.maximum_lives,
         rule.initial_lives,
         rule.added_lives,
@@ -9427,7 +9420,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.phys.Vec3;
 import {package}.NeoForgeMod;
-import {package}.registry.ModEntities;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -9457,7 +9449,7 @@ public final class LegacyMinionHooks {{
         int standbyMode, int reactiveMode, int targetMode, int genocideMode, int poseCount,
         int attackDivisor, long attackCooldownMillis, double attackSpeed, double genocideRadius,
         List<String> damageClasses) {{}}
-    private record SummonRule(ResourceLocation item, EntityType<? extends Entity> entityType,
+    private record SummonRule(ResourceLocation item, ResourceLocation entityType,
         int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious,
         int spawnCount, boolean setsPose, boolean tracksItemStack, boolean setsHand, boolean setsLastSlot) {{}}
     private record HotbarTargetRule(ResourceLocation item, ResourceLocation minion,
@@ -9476,6 +9468,10 @@ public final class LegacyMinionHooks {{
         for (SummonRule rule : SUMMON_RULES) {{
             if (!rule.item().equals(itemId)) continue;
             event.setCanceled(true);
+            // Resolve the entity only during gameplay, after NeoForge has completed registration.
+            if (!BuiltInRegistries.ENTITY_TYPE.containsKey(rule.entityType())) return;
+            EntityType<?> entityType = BuiltInRegistries.ENTITY_TYPE.get(rule.entityType());
+            if (entityType == null) return;
             long now = System.currentTimeMillis();
             CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) return;
@@ -9488,7 +9484,7 @@ public final class LegacyMinionHooks {{
             Entity existing = null;
             if (rule.spawnCount() <= 1 && !rule.despawnPrevious()) {{
                 for (Entity minion : owned) {{
-                    if (minion.getType() == rule.entityType()) {{
+                    if (minion.getType() == entityType) {{
                         existing = minion;
                         break;
                     }}
@@ -9501,7 +9497,7 @@ public final class LegacyMinionHooks {{
             }} else {{
                 int spawnCount = Math.max(1, rule.spawnCount());
                 for (int spawnIndex = 0; spawnIndex < spawnCount; spawnIndex++) {{
-                    Entity minion = rule.entityType().create(player.level());
+                    Entity minion = entityType.create(player.level());
                     if (minion == null) continue;
                     minion.setPos(player.getX(), player.getY(), player.getZ());
                     CompoundTag minionData = minion.getPersistentData();
@@ -12673,6 +12669,12 @@ mod tests {
         );
         assert!(java.contains("int spawnCount = Math.max(1, rule.spawnCount());"));
         assert!(java.contains("spawnIndex < spawnCount"));
+        assert!(java.contains("private record SummonRule(ResourceLocation item, ResourceLocation entityType,"));
+        assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.containsKey(rule.entityType())"));
+        assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.get(rule.entityType())"));
+        assert!(java.contains("Entity minion = entityType.create(player.level());"));
+        assert!(java.contains("new SummonRule(ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"lost_blades_of_infinity\\"), ResourceLocation.fromNamespaceAndPath(\\"ported\\", \\"lost_blade\\"),"));
+        assert!(!java.contains("ModEntities."));
         assert!(java.contains(", true, 6, true, true, true, true)"));
         assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
         assert!(java.contains("tickCommandMinion(player, minion, rule)"));
