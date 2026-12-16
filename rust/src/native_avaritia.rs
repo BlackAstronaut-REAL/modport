@@ -176,22 +176,22 @@ public abstract class AvaritiaToolUtilsMixin {{
 "#)
 }
 
-pub fn generate_avaritia_mixin_config() -> String {
-    r#"{
+pub fn generate_avaritia_mixin_config(package: &str) -> String {
+    format!(r#"{{
   "required": false,
   "minVersion": "0.8",
-  "package": "modport.generated.combat.compat",
+  "package": "{package}.combat.compat",
   "refmap": "modport.refmap.json",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AvaritiaInfinitySwordMixin",
     "AvaritiaToolUtilsMixin"
   ],
-  "injectors": {
+  "injectors": {{
     "defaultRequire": 0
-  }
-}
-"#.to_owned()
+  }}
+}}
+"#)
 }
 
 pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package: &str) -> Result<Vec<String>> {
@@ -202,7 +202,7 @@ pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package:
         generate_infinity_sword_mixin_java(package))?;
     fs::write(mixin_root.join("AvaritiaToolUtilsMixin.java"),
         generate_tool_utils_mixin_java(package))?;
-    fs::write(resources_root.join("modport.mixins.json"), generate_avaritia_mixin_config())?;
+    fs::write(resources_root.join("modport.mixins.json"), generate_avaritia_mixin_config(package))?;
     let java_root = format!("src/main/java/{}/combat/compat", package.replace('.', "/"));
     Ok(vec![
         format!("{java_root}/AvaritiaInfinitySwordMixin.java"),
@@ -229,7 +229,7 @@ mod tests {
         assert!(aoe.contains("EnderDragon;setHealth"));
         assert!(aoe.contains("source.getEntity()"));
 
-        let config = generate_avaritia_mixin_config();
+        let config = generate_avaritia_mixin_config("com.example");
         assert!(config.contains("AvaritiaInfinitySwordMixin"));
         assert!(config.contains("AvaritiaToolUtilsMixin"));
         assert!(config.contains("\"required\": false"));
