@@ -7294,7 +7294,7 @@ pub fn generate_name_selection_ability_java(
             java_string_literal(&rule.cycling_tag.replace('"', "").replace('\\', "")),
             rule.cycle_interval_ticks, patterns, cycle_sound
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     format!(r#"package {package}.combat;
 
 import java.util.List;
@@ -7402,7 +7402,7 @@ pub fn generate_forbidden_blade_area_java(
                 java_string_literal(mod_id), java_string_literal(name))
         }).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name),
             java_string_literal(&rule.mode_tag),
@@ -13949,6 +13949,16 @@ mod tests {
         // Attack filtering/damage is emitted by the max-health item adapter;
         // this listener owns only the mode toggle and five-tick cycling.
         assert!(!java.contains("AttackEntityEvent"));
+
+        let mut multiple_rules = rules.clone();
+        let mut second_rule = rule.clone();
+        second_rule.registry_name = "sniper_of_selection".to_owned();
+        multiple_rules.push(second_rule);
+        let multiple_java = generate_name_selection_ability_java(
+            "com.example", "example", &multiple_rules
+        );
+        assert!(multiple_java.contains("),\n        new Rule("));
+        assert!(!multiple_java.contains("),\\n        new Rule("));
     }
 
     #[test]
@@ -15338,6 +15348,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("LegacyParticleRegistry.QUANTUM_MARK.get()"));
         assert!(java.contains("rule.particleSpreadX(), rule.particleSpreadY()"));
         assert!(java.contains("candidate.getY() + candidate.getBbHeight() / 2.0D"));
+        assert!(java.contains("SoundSource.PLAYERS, 0.7F, 0.7F, 0.6F"));
+        assert!(!java.contains("SoundSource.0.7F"));
     }
 
     #[test]

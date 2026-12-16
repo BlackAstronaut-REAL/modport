@@ -10808,7 +10808,7 @@ fn generate_entity_java_with_mutation(
                 "() -> {}"
             };
         goals.push_str(&format!(
-            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile, {before_callback}));\\n",
+            "        this.goalSelector.addGoal(7, new LegacyMutableRangedAttackGoal(this, () -> {{ int mutation = Math.max(0, this.getLegacyMutation()); return mutation == 0 ? {default_delay} : Math.max(1, (int)Math.round({base}D + {per_mutation}D * mutation)); }}, 64.0D, this::fireLegacyRangedProjectile, {before_callback}));\n",
         ));
     }
     let mut sounds = String::new();
@@ -18461,6 +18461,8 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("new ConvertedProjectileEntityDeviantFireball(com.example.registry.ModEntities.PROJECTILE_DEVIANT_FIREBALL.get(), this.level(), this, direction, 4, 8)"));
         assert!(java.contains("Recovered source projectile factory arguments: this.field_70170_p, parent, x, y, z, 8, 4.0F"));
         assert!(java.contains("this::playLegacyRangedBeforeShootSound"));
+        assert!(java.contains("this::fireLegacyRangedProjectile, this::playLegacyRangedBeforeShootSound));\n    }"));
+        assert!(!java.contains("this::playLegacyRangedBeforeShootSound));\\n"));
         assert!(java.contains("delay - 10) this.beforeShoot.run()"));
         assert!(java.contains("ENTITY_GHAST_WARN"));
         assert!(java.contains("beforePitch"));

@@ -463,20 +463,20 @@ pub fn generate_pickle_man_buff_java(
         let sweep_particles = rule.attack_particle_registry_name.as_deref()
             .is_some_and(|name| name.eq_ignore_ascii_case("sweep_attack"));
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}F, {}F, {}F, {}, {}, SoundSource.{}, {}F, {}F, {}F, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {}, {}, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name),
             java_string_literal(mod_id), java_string_literal(&rule.target_entity_registry_name),
             rule.range, rule.cooldown_ticks, java_string_literal(&rule.stacks_tag),
             java_float_literal(rule.true_damage_per_stack), java_float_literal(rule.scale_per_stack),
-            rule.lives_per_stack, sound, rule.sound_category, rule.sound_volume,
-            rule.sound_pitch_base, rule.sound_pitch_random_range,
+            rule.lives_per_stack, sound, rule.sound_category, java_float_literal(rule.sound_volume),
+            java_float_literal(rule.sound_pitch_base), java_float_literal(rule.sound_pitch_random_range),
             rule.attack_max_health_divisor, attack_sound, rule.attack_sound_category,
             java_float_literal(rule.attack_sound_volume),
             java_float_literal(rule.attack_sound_pitch_base),
             java_float_literal(rule.attack_sound_pitch_random_range),
             sweep_particles
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
 
     format!(r#"package {package}.combat;
 
@@ -731,5 +731,20 @@ mod tests {
         assert!(java.contains("rule.attackSoundPitchBase()"));
         assert!(java.contains("ParticleTypes.SWEEP_ATTACK"));
         assert!(java.contains("attacker.getY() + 1.5D"));
+        assert!(java.contains("SoundSource.PLAYERS, 0.7F, 0.7F, 0.6F"));
+        assert!(java.contains("SoundSource.HOSTILE, 1.0F, 0.7F, 0.6F, true"));
+        assert!(!java.contains("1.0FF"));
+        assert!(!java.contains("0.7FF"));
+        assert!(!java.contains("0.6FF"));
+
+        let mut multiple_rules = rules.clone();
+        let mut second_rule = rules[0].clone();
+        second_rule.registry_name = "sabre_of_the_pickle_lord_variant".to_owned();
+        multiple_rules.push(second_rule);
+        let multiple_java = generate_pickle_man_buff_java(
+            "com.example", "lostinfinity", &multiple_rules
+        );
+        assert!(multiple_java.contains("),\n        new Rule("));
+        assert!(!multiple_java.contains("),\\n        new Rule("));
     }
 }
