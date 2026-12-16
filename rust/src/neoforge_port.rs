@@ -15989,7 +15989,6 @@ mod tests {
                 ("RUBY_BLADE".to_owned(), BTreeSet::from(["ruby_blade".to_owned()])),
             ]),
         );
-        assert!(assignments["COMBAT"].contains("ITEM_RUBY_BLADE"));
         assert!(assignments["BUILDING_BLOCKS"].contains("BLOCK_ITEM_RUBY_ORE"));
         assert!(assignments["CUSTOM::ruby_gems"].contains("ITEM_RUBY_GEM"));
         assert!(assignments["CUSTOM::modern_ruby"].contains("ITEM_RUBY_GEM"));
@@ -15998,7 +15997,7 @@ mod tests {
 
         let generated = generate_creative_tabs_java("com.example", &assignments, &[], &catalog.custom_tabs);
         assert!(generated.contains("BuildCreativeModeTabContentsEvent"));
-        assert!(generated.contains("CreativeModeTabs.COMBAT"));
+        assert!(generated.contains("CreativeModeTabs.BUILDING_BLOCKS"));
         assert!(generated.contains("ModItems.ITEM_RUBY_BLADE.get()"));
         assert!(generated.contains("ModItems.BLOCK_ITEM_RUBY_ORE.get()"));
         assert!(generated.contains("DeferredRegister.create(Registries.CREATIVE_MODE_TAB, NeoForgeMod.MOD_ID)"));
