@@ -293,6 +293,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twelfth conversion/target move:** compiled pickle-man item-to-entity buff recognition and normalized `NativePickleManBuffRule` data now live in `conversion/entities/pickle_man_buff.rs`. NeoForge 1.21.1 `PickleManBuffAbility` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/pickle_man_buff.rs`. The root and nested legacy namespaces remain compatible; the port orchestrator now imports the scanner and emitter from their owners. The fixture-driven discovery test and runtime-output tests were separated; a writer test now covers empty and populated rule sets.
 
+**Thirteenth target move:** Avaritia compatibility Mixin Java generation, per-mod Mixin config generation, and target resource/file writing now live in `targets/neoforge/v1_21_1/runtime/avaritia_mixins.rs`. The original `crate::native_avaritia` and historical target-runtime namespace remain compatibility facades; `native_combat` now calls the target writer directly. This is an ownership move only; mod-specific activation gating remains assigned to Phase 6.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

@@ -10386,7 +10386,7 @@ pub fn write_native_combat(
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
-    let avaritia_mixin_java = crate::native_avaritia::write_avaritia_mixins(output_root, resources_root, package, mod_id)?;
+    let avaritia_mixin_java = crate::targets::neoforge::v1_21_1::runtime::avaritia_mixins::write_avaritia_mixins(output_root, resources_root, package, mod_id)?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
     fs::write(
         java_root.join("DamagePolicyRegistry.java"),

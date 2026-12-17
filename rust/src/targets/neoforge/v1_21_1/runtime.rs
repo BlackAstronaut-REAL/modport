@@ -1,3 +1,15 @@
+/// NeoForge 1.21.1 Avaritia compatibility Mixin and refmap resources.
+pub mod avaritia_mixins;
+pub use self::avaritia_mixins::{
+    generate_avaritia_mixin_config, generate_infinity_sword_mixin_java,
+    generate_tool_utils_mixin_java, write_avaritia_mixins,
+};
+
+/// Historical Avaritia runtime namespace retained for downstream callers.
+pub mod native_avaritia {
+    pub use super::avaritia_mixins::*;
+}
+
 //! NeoForge 1.21.1 target runtime adapters.
 
 pub use crate::{
