@@ -1,0 +1,333 @@
+# Rust Module Inventory and Ownership Map
+
+**Inspected ref:** `refactor/rust-module-layout`  
+**Inspection scope:** `rust/src`, its nested module directories, and the direct Rust crate consumers.  
+**Purpose:** Phase 1 deliverable. This is an ownership and dependency map, not a move plan or a claim that every module is already cleanly separated.
+
+## Inventory conclusions
+
+- `rust/src/lib.rs` declares **106 module paths**, counting nested modules, the private `mcreator_projectile_base` implementation, and the public projectile compatibility wrapper.
+- The source tree has **104 root-level Rust source files**. The nested `animation`, `bytecode`, and `source` modules contain the lower-level submodules shown below.
+- `rust/src/main.rs` is a separate CLI entry point. The desktop app is a separate crate at `rust/desktop` and consumes the library's public API.
+- The code is not yet cleanly divided into source recognizers, normalized plans, and target emitters. Several large modules contain two or all three responsibilities; those are explicitly marked **mixed** and are not candidates for blind moves.
+- The project currently detects or supports source API families **1.7.10, 1.8.9, 1.12.2, and 1.21.1**. The presence of a version name in a fixture or comment is not proof that a whole file is tied to that version.
+- In the map, **shared Forge** means the code uses common Forge-era source patterns or normalized contracts and should not be assigned to one legacy version without stronger evidence. It does not mean every possible legacy API shape is supported.
+- **Target dependency** names the current output/runtime coupling. A shared source recognizer may still have a NeoForge or MCreator writer embedded in the same file.
+
+## Refined destination rules
+
+Use these as the Phase 1 routing rules when moving files:
+
+| Destination | Ownership rule |
+|---|---|
+| `parsing/` | Low-level Java, JVM, archive, scalar-expression, and metadata parsing. No gameplay policy and no generated Java. |
+| `source/forge/common/<feature>/` | Forge-era source/bytecode recognition that is not demonstrably tied to one source release. Keep version-independent recognizers shared. |
+| `source/forge/v1_7_10/`, `v1_8_9/`, `v1_12_2/` | Only parsers/mappings that rely on APIs, SRG/MCP names, signatures, or data layouts specific to that release. Do not create a version folder just because a fixture comes from that version. |
+| `conversion/<feature>/` | Normalized plans, behavior interpretation, and decisions that should not depend on generated Java syntax. |
+| `conversion/mappings/` | Source-to-target API knowledge and semantic mapping catalogues. Keep source-version facts distinct from target-version API contracts. |
+| `targets/neoforge/v1_21_1/` | NeoForge project creation, target registry/runtime code, Java emitters, and 1.21.1 resource/data-pack layout. |
+| `targets/mcreator/` | MCreator workspace and element serialization, MCreator model/element exporters, and workspace validation. |
+| `mods/orespan/` | OreSpawn-only generators, item/mob hooks, fixed tables, and the existing Miner's Dream exception. |
+| `mods/lost_infinity/` | LIS-only behavior that cannot be represented as a generic recognizer/plan. Prefer generic source discovery plus a narrow LIS adapter. |
+| `mods/compat/avaritia/` | Optional runtime integration with the external Avaritia mod. |
+| `discovery/`, `models/`, `assets/`, `pipeline/` | Shared mod graph/registration discovery, model IR and viewer/export formats, resource indexing, and orchestration respectively. |
+
+A file's **initial destination** below is its primary owner when moved intact. The mixed-responsibility notes are binding follow-up work: do not silently leave the target emitter or mod exception behind in a generic module during later split phases.
+
+---
+
+## File-to-destination map
+
+### Parsing, metadata, and bytecode
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `archive.rs` | Bounded JAR/ZIP extraction; rejects unsafe paths, symlinks, and expansion. | None; archive format only. | None. | `parsing/archive.rs` | `extract_archive`, size/entry limits; 2 tests. |
+| `bytecode/classfile.rs` | JVM class-file structures, constant pool, attributes, members, bootstrap methods. | JVM class-file format, not a Minecraft version. | None. | `parsing/bytecode/classfile.rs` | `ClassFile`, `MemberInfo`, constant-pool/attribute types; 2 tests. |
+| `bytecode/descriptor.rs` | JVM field/method descriptor parser and slot-width accounting. | JVM descriptor format. | None. | `parsing/bytecode/descriptor.rs` | `JvmType`, `MethodDescriptor`, descriptor parsers; 2 tests. |
+| `bytecode/instructions.rs` | JVM instruction boundary decoder, including switch and WIDE instructions. | JVM bytecode format. | None. | `parsing/bytecode/instructions.rs` | `Instruction`, `decode_instructions`; 3 tests. |
+| `bytecode/mod.rs` | Public façade/re-exports for bytecode submodules. | JVM format. | None. | `parsing/bytecode/mod.rs` | Re-exports class-file, descriptor, instruction and model parsers. |
+| `bytecode/legacy_model.rs` | Compiled `ModelBase`/`ModelRenderer` geometry recovery. | Forge/Minecraft legacy model APIs; evidence spans 1.7.10–1.12.2. | Model IR only. | `source/forge/common/rendering/compiled_model.rs` | `parse_legacy_class_file`; 3 tests, including LIS armor/model fixture. |
+| `bytecode/modern_model.rs` | Compiled modern Mojmap model reconstruction. | Modern model bytecode; currently aligned to the 1.21.1 source/target API family. | Model IR only. | `source/modern/models/compiled_model.rs` | `parse_modern_bytecode_class_file`, `is_modern_model_class`, `parse_any_model_class`; no local tests counted in this file. |
+| `java_scalar.rs` | Conservative affine arithmetic parser for legacy Java callback expressions. | Java expression semantics; used by legacy behavior analysis. | None. | `parsing/java/scalar.rs` | `AffineScalar`, affine/return-expression parsers; 6 tests. |
+| `metadata.rs` | Reads mod metadata and dependency version ranges from legacy and modern loader descriptors. | Cross-loader metadata; not tied to one source release. | None. | `parsing/metadata.rs` | `ModMetadata`, `infer_mod_metadata`, dependency range parser; 4 tests. |
+| `regex_cache.rs` | Process-wide regex cache used by scanners and exporters. | None. | None. | `parsing/regex_cache.rs` | `cached_regex`; no local tests. |
+| `source/java.rs` | Java lexical helpers, comment stripping, balanced delimiters, top-level splitting, string and numeric parsing. | Java language, shared. | None. | `parsing/java/lexer.rs` | `JavaParseError` and shared Java helpers; 5 tests. |
+| `source/mod.rs` | Source parser façade and re-exports. | Shared Java source. | None. | `parsing/java/mod.rs` | Re-exports Java/model parsing entry points. |
+| `source_version.rs` | Evidence-based detection of 1.7.10, 1.8.9, 1.12.2, and 1.21.1 source/API families. Imports `metadata`. | Explicitly multi-version. | Target-aware only through API-release selection. | `source/version_detection.rs` | `VersionEvidence`, `SourceVersionDetection`, `detect_source_version`; 6 tests. |
+
+### Shared discovery and registration analysis
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `compiled_registry.rs` | Scans loose classes and archives, resolves registrations, retains parsed classes. Imports `bytecode`. | Multiple compiled Forge/modern registration patterns; shared index. | None directly. | `discovery/compiled_registry.rs` | `CompiledClassInfo`, `CompiledRegistryIndex`, `scan_compiled_registrations`; 6 tests. |
+| `compiled_block_properties.rs` | Interprets compiled block property methods using bytecode and the compiled registry. | Legacy/modern class patterns; keep shared until evidence separates them. | Block property results are consumed by MCreator/NeoForge writers. | `source/forge/common/blocks/compiled_properties.rs` | `extract_block_properties`, source-fragment scanners; 2 tests. |
+| `discovery.rs` | Finds model, renderer, texture, animation, resource and source roots. | None; filesystem layout. | None. | `discovery/layout.rs` | `ModLayout`, `discover_mod_layout`; 1 test. |
+| `scan.rs` | Combines layout, metadata, file counts, model candidates, class/source/resource inventory. Imports `discovery` and `metadata`. | Cross-version inventory. | None. | `discovery/project_scan.rs` | `RootScan`, `ProjectScan`, `scan_project`; integration coverage in `tests/native_baseline.rs`. |
+| `mod_graph.rs` | Connects registry classes, entity metadata, AI, sounds, renderers, models and constructor arguments from source and bytecode. Imports `bytecode`, `source/java`, `compiled_registry`. | Mixed legacy and modern registrations. | Produces normalized discovery data; consumed by MCreator and NeoForge. | `discovery/mod_graph.rs` | `RendererRegistration`, `EntityMetadata`, `ModGraph`, `scan_mod_graph`; 23 tests. **Mixed**: large discovery graph should be split by discovery stage only after dependency boundaries are clear. |
+
+### Model, animation, and asset processing
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `model.rs` | Shared serializable geometry/model IR (`Cube`, `Part`, `ParsedModel`). | None; normalized model format. | None. | `models/ir.rs` | Model structs and render-instance expansion; 2 tests. |
+| `source/legacy_model.rs` | Java-source `ModelBiped`/`ModelRenderer` model parsing. Imports shared Java parsing and model IR. | Legacy Forge model APIs, 1.7.10–1.12.2. | Model IR only. | `source/forge/common/rendering/java_model.rs` | `parse_legacy_java_model`, biped base-part definitions; 5 tests. |
+| `source/model.rs` | Modern Mojmap Java model parsing; imports Java parser and model IR. | Modern Mojmap model API; currently 1.21.1-oriented. | Model IR only. | `source/modern/models/java_model.rs` | `parse_modern_java_model`, `parse_java_model`; 2 tests. |
+| `blockbench.rs` | Serializes model IR to Blockbench and preserves Beta 12 UUID/coordinate behavior. Imports `model`. | None; Blockbench format. | Blockbench asset format, not a game target. | `models/blockbench.rs` | `deterministic_uuid`, `calculate_origins`, `model_to_bbmodel`; 2 tests. |
+| `block_model_bridge.rs` | Blockstate/model inference, resource texture materialization, MCreator block-model metadata and source block resource copying. | Reads legacy and modern resource/model shapes. | Strong MCreator/workspace coupling. | `targets/mcreator/blocks/model_bridge.rs` | Nine public helpers/types including `mcreator_block_model_info`, `source_block_model_render_info`, and `copy_source_block_model_resources`; 19 tests. **Mixed** source resource interpretation plus MCreator representation. |
+| `animation/eval.rs` | Evaluates animation scalar expressions and trigonometric coefficients. | Generic expressions. | None. | `models/animation/eval.rs` | `evaluate`, `trig_coefficients`; 2 tests. |
+| `animation/legacy.rs` | Extracts animation formulas from compiled legacy model classes. Imports bytecode and model IR. | Legacy model APIs; broad Forge-era family. | Normalized animation representation. | `source/forge/common/rendering/animation.rs` | `LegacyAnimation`, `extract_legacy_animation`; 3 tests. |
+| `animation/source.rs` | Extracts animation formulas and helper calls from Java model source. Imports model IR and Java parsing. | Legacy and modern Java model source shapes. | Normalized animation representation. | `source/models/animation_source.rs` | `SourceAnimation`, `extract_java_animation`; 3 tests. |
+| `animation/preview.rs` | Bakes sampled animation into Blockbench preview clips. Imports `blockbench` and model IR. | None; consumes normalized animation. | Blockbench asset format. | `models/animation/blockbench_preview.rs` | `bake_blockbench_animations`; 2 tests. |
+| `animation/mod.rs` | Animation façade and re-exports. | Shared plus legacy source extraction. | Blockbench preview format. | `models/animation/mod.rs` | Re-exports evaluators, legacy/source extractors, and preview baker. |
+| `legacy_model_motion.rs` | Translates compiled legacy `ModelBase` rotation logic and helper calls into animation/runtime logic. Imports bytecode. | 1.7.10–1.12.2 legacy model API. | Currently emits Java/model animation snippets; target-coupled. | `source/forge/common/rendering/model_motion.rs` | `LegacyMotion`, `translate_model_motion`; 1 test (LIS Piglin fixture). **Mixed** source bytecode translation and target-ready Java. |
+| `texture.rs` | Indexes source textures and ranks model/body/auxiliary texture candidates. | Filesystem/resource layout only. | None. | `assets/texture_index.rs` | `TextureIndex`, `TextureReference`, resolution types and lookup methods; 5 tests. |
+| `viewer.rs` | Renderer-neutral model scene and animation sampling for the desktop viewer. Imports Blockbench UUID/model IR. | None. | Desktop viewer data contract. | `models/viewer_scene.rs` | Scene/node/cube/keyframe types and `sample_pose`; 2 tests. |
+| `pipeline.rs` | Loads model previews and converts source models to the Blockbench pipeline. Imports discovery, bytecode, Java source, model IR and texture index. | Multi-format source models. | Blockbench/preview pipeline. | `pipeline/model_pipeline.rs` | `ModelPreviewAsset`, `ModelConversion`, `load_model_preview`, `convert_model_source`; no local tests. |
+
+### Shared Forge-era source handlers
+
+These are the files whose primary responsibility is recognizing Forge-era source behavior. Their initial destination is a shared feature folder unless the notes identify a proven version or mod boundary. Any embedded generated-Java/resource writer is a target-coupling to extract in Phase 5.
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `legacy_item_actions.rs` | Item/block/fluid teleport and dimension action discovery; imports MCreator source types and Java parser. | Forge-era source patterns; do not assume one release. | Emits action plans consumed by NeoForge. | `source/forge/common/items/actions.rs` | Route/action plan types and `scan_legacy_item_actions` / block scanner; 8 tests. **Mixed** source recovery and generated event integration downstream. |
+| `legacy_held_items.rs` | Held-item sounds, cooldowns, effect refresh, toggles and runtime event helper generation. Imports bytecode and equipment discovery. | Legacy source/bytecode methods; shared where method contract is shared. | Contains NeoForge Java generators. | `source/forge/common/items/held_items.rs` | `LegacyHeldItemPlan`, effect tick plan, scanners and Java generators; 6 tests. **Mixed**. |
+| `legacy_enchant_on_create.rs` | Recovers legacy item-crafted enchantment calls. Imports bytecode. | SRG enchantment fields are specifically 1.7.10-era evidence. | Writes NeoForge event runtime. | `source/forge/v1_7_10/items/enchant_on_create.rs` | `scan`, `write_enchant_on_create`; no local tests. **Mixed** parser plus NeoForge writer. |
+| `legacy_item_models.rs` | Reads legacy custom held-item renderers and their transforms from compiled classes. | Legacy Forge item renderer API, primarily 1.7.10-era. | Writes NeoForge item renderer/model support. | `source/forge/common/rendering/item_renderer.rs` | `GlOp`, `ItemRender`, `scan`, `write_item_models`; no local tests. **Mixed**. |
+| `legacy_block_drops.rs` | Reads legacy block drop/quantity overrides. | Explicit 1.7.10 block method names and shapes. | Writes modern loot resources. | `source/forge/v1_7_10/blocks/drops.rs` | `write_block_drops`; no local tests. **Mixed** parser/resource writer. |
+| `legacy_block_render.rs` | Reads opacity/render-layer overrides and source block render-layer calls. Imports bytecode and Java parser. | Includes 1.12 `BlockRenderLayer` semantics plus older SRG aliases. | Maps to NeoForge render types. | `source/forge/common/blocks/render_layer.rs` | `source_render_type`, `render_type`; 1 test. **Mixed** source contract and target render mapping. |
+| `legacy_block_transparency.rs` | Counts transparent/semi-transparent pixels and patches generated block model render types. | None; resource alpha inspection. | NeoForge resource/model mutation. | `conversion/blocks/texture_render_policy.rs` | `write`; no local tests. Target-coupled writer. |
+| `legacy_flying.rs` | Detects flyers from superclass and movement/fall behavior in compiled entities. Imports bytecode/registry. | Legacy entity superclass/method patterns; not one source release proven. | Feeds entity AI/runtime output. | `source/forge/common/entities/flying.rs` | `flying_entity_classes`, `water_entity_classes`; 1 test. |
+| `legacy_mob_drops.rs` | Reads mob death-drop logic from decompiled source and compiled classes; uses recipe resolver/bytecode. | Primarily old Forge drop methods; keep shared until version-specific signatures are isolated. | Emits NeoForge entity/drop behavior. | `source/forge/common/entities/drops.rs` | `write`, `write_compiled`; 4 tests. **Mixed** source parsing and target Java. |
+| `legacy_mob_interactions.rs` | Recovers item/entity interactions, deviants, mutation, special harvest, max-attack hooks and projectile block rewards. Imports bytecode, MCreator block/equipment data and `mod_graph`. | Mixed Forge-era source/bytecode patterns. | Contains plans and NeoForge runtime/event generation. | `conversion/entities/legacy_interactions.rs` | Many public plan types and scanner/generator APIs; 36 tests. **High-priority mixed module**: includes LIS-oriented behavior and should be split between generic recognizers, normalized plans, and LIS adapter/runtime. |
+| `legacy_spawn.rs` | Recovers entity spawn weights, categories and biome restrictions from compiled registrations. Imports bytecode/registry. | Forge-era registration patterns, shared. | Emits NeoForge biome modifiers. | `source/forge/common/entities/spawn.rs` | `SpawnRule`, `scan_spawn_rules`, `write_spawn_rules`; 2 tests. **Mixed**. |
+| `legacy_sounds.rs` | Maps legacy sound names and 1.12.2 SoundEvents SRG fields to normalized sound constants. | Explicit 1.12.2 mapping table plus legacy string aliases. | Runtime sound resolution. | `source/forge/v1_12_2/audio/sound_events.rs` plus shared alias data if required. | `vanilla_sound_constant`, `legacy_sounds_java`; 1 test. Versioned mapping plus target helper. |
+| `legacy_translucent_mobs.rs` | Detects alpha in entity textures and patches generated renderer render type. | Texture alpha only. | NeoForge renderer output. | `conversion/entities/translucent_rendering.rs` | `write`; no local tests. Target-coupled writer. |
+| `legacy_dimension.rs` | Recovers legacy WorldProvider flags and emits dimension/dimension-type definitions. Imports bytecode/registry/grid plans. | Forge-era dimension provider APIs; several legacy releases. | Writes 1.21.1 dimension JSON. | `source/forge/common/dimensions/providers.rs` | `LegacyDimension`, scanner, JSON builders/writers; 7 tests. **Mixed**. |
+| `legacy_dimension_mirror.rs` | Detects chunk-watch handlers that mirror another dimension (Infinite Murk is a fixture/use case). Imports bytecode/registry/dimension plan. | Forge event/source pattern, not inherently LIS-only. | Emits NeoForge chunk-watch handler. | `source/forge/common/dimensions/mirror.rs` | `LegacyDimensionMirrorPlan`, scanner and Java writers; 4 tests. **Mixed**, with LIS fixture coverage but no reason to make the generic detector LIS-only. |
+| `legacy_dimension_travel.rs` | Finds entity dimension-transfer actions and village structure sets. Imports `LegacyDimension`. | Legacy Forge APIs. | Writes NeoForge travel and structure-set Java/resources. | `source/forge/common/dimensions/travel.rs` | `write_entity_travel`, `write_village_sets`; no local tests. **Mixed**. |
+| `legacy_biome.rs` | Recovers legacy biome climate and relocates pre-1.13 structure NBT assets. Imports bytecode/registry. | Legacy biome APIs; pre-1.13 resource layout. | Writes modern biome/structure resources. | `source/forge/common/worldgen/biomes.rs` | `LegacyBiome`, scanner, JSON writer, structure relocation helpers; 3 tests. **Mixed**. |
+| `legacy_biome_decoration.rs` | Recovers source biome decoration and paired biome bands; imports biome/noise plans and bytecode/registry. | Legacy biome.decorate source patterns; shared with data-driven fixtures. | Writes NeoForge feature/modifier output. | `source/forge/common/worldgen/biome_decoration.rs` | `LegacyBiomeDecorationPlan`, scan/write APIs; 3 tests. **Mixed**; LIS Shadow/Molten Sea fixtures are coverage, not by themselves a version boundary. |
+| `legacy_bytecode_dimensions.rs` | Recovers flat/noise dimensions from compiled chunk providers and joins biome/structure information. Imports bytecode, registry, biome, structure, dimension and noise modules. | Legacy compiled chunk-provider patterns. | Writes dimension content. | `source/forge/common/dimensions/compiled_generators.rs` | Flat-dimension scan/write and noise/dimension spawn APIs; no local tests. **Mixed**. |
+| `legacy_fixed_placements.rs` | Small bounded bytecode interpreter for fixed structure placements and builder calls. Imports bytecode and registry. | JVM interpreter is shared; legacy generator call contracts vary. | Feeds modern structure placement output. | `source/forge/common/worldgen/fixed_placements.rs` | `FixedPlacement`, recorded placement types, recovery/builder helpers; 4 tests. |
+| `legacy_grid_bytecode.rs` | Interprets compiled CSV-grid generator resolver methods and produces the common grid plan. Imports bytecode, registry and grid plan types. | Legacy compiled generator bytecode; shared interpreter. | Grid plan consumed by NeoForge generator writers. | `source/forge/common/worldgen/grid_bytecode.rs` | `generates_no_terrain`, `plan_from_bytecode`; 3 tests. |
+| `legacy_grid_worldgen.rs` | Source parser and normalized plans for CSV grids, Cartographer rooms, outpost random templates and placements. Imports registry. | Legacy Java source patterns; no fixed mod IDs/CSV names in core recognizers. | Contains NeoForge generator/template writers. | `source/forge/common/worldgen/grid_source.rs` | Grid/Cartographer/random-template plan types and scan/write APIs; 13 tests. **Mixed**. |
+| `legacy_noise_worldgen.rs` | Source-backed classic octave terrain, biome bands, cave and block registry recovery. Imports bytecode, registry, biome and dimension plans. | Legacy noise/chunk provider APIs; source patterns span legacy Forge. | Emits custom NeoForge generator Java. | `source/forge/common/worldgen/noise.rs` | Noise/cave plan types, scanners and generator writer; 5 tests. **Mixed**; LIS Shadow Sea coverage is not a reason for a LIS-only home. |
+| `legacy_model_motion.rs` | See model/animation table. | Legacy compiled model APIs. | Java animation snippets. | `source/forge/common/rendering/model_motion.rs` | Listed above. |
+| `legacy_projectile_hits.rs` | Recognizes OreSpawn projectile impact behavior and emits target hit code. | Current implementation is OreSpawn-specific. | NeoForge projectile runtime. | `mods/orespan/projectiles/hits.rs` | `write`; 2 tests. |
+| `legacy_recipes.rs` | Legacy Java recipe parsing/resolution; embeds the 1.7.10 MCP field CSV and includes OreSpawn registration assumptions. Imports shared Java parser. | Has explicit 1.7.10 MCP names and OreSpawn-specific source assumptions. | Current output includes MCreator recipe representation. | `mods/orespan/recipes.rs` initially; extract reusable recipe parsing to `source/forge/v1_7_10/recipes` / `conversion/recipes`. | Resolver, field-to-item mapping, recipe writers; no local tests. **Mixed and mod-coupled**. |
+
+### Explicit OreSpawn implementation
+
+These files contain OreSpawn class names, item IDs, entity names, templates, or `OreSpawnMain` assumptions. Their current implementations must not be moved into generic source/Forge handlers intact.
+
+| Current file/module | Confirmed responsibility | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `legacy_beaver_chop.rs` | OreSpawn Beaver tree-felling AI and generated goal. | OreSpawn entity source plus Forge-era mob AI. | NeoForge Java goal. | `mods/orespan/entities/beaver_chop.rs` | `write`; no tests. |
+| `legacy_cages.rs` | OreSpawn CritterCage/EntityCage capture and release tables. | OreSpawn classes and 1.7.10-era registrations. | NeoForge cage runtime. | `mods/orespan/entities/cages.rs` | `CageTables`, `scan`, `write_cages`; no tests. |
+| `legacy_chaos_dimension.rs` | OreSpawn Chaos dimension generator/template patch. | OreSpawn `ChunkProviderOreSpawn6`. | NeoForge dimension and generator Java. | `mods/orespan/worldgen/chaos_dimension.rs` | `write`; no tests. |
+| `legacy_chest_loot.rs` | Parses legacy chest hooks and builder loot tables. | Forge-era loot API; generic concepts but currently tied to the OreSpawn structure/chest pipeline. | Modern loot resources/event handler. | `mods/orespan/worldgen/chest_loot.rs` initially; split shared loot parsing in a later pass. | Loot types, `scan`, table lookup/JSON and hook writer; no local tests. |
+| `legacy_code_structures.rs` | Bakes in-code structures; hardcodes OreSpawn builder class names and includes tree/dungeon special cases. Imports bytecode, registry and fixed-placement interpreter. | Generic bytecode builder mechanics mixed with OreSpawn-specific builder inventory. | NBT templates and NeoForge feature/placement registrations. | `mods/orespan/worldgen/code_structures.rs` initially; extract generic builder interpreter separately. | `CodeStructure`, structure recovery, tree/variant and writer helpers; 3 tests (2 require the compiled OreSpawn tree and are baseline-ignored). **Mixed**. |
+| `legacy_crystal_dungeon.rs` | OreSpawn Crystal Maze and Crystal chest/spawner runtime. | OreSpawn CrystalMaze/loot conventions. | NeoForge feature Java. | `mods/orespan/worldgen/crystal_dungeon.rs` | `write`; no tests. |
+| `legacy_food_effects.rs` | OreSpawn fish food potion-effect recovery. | OreSpawn fish classes and legacy potion fields. | NeoForge food properties. | `mods/orespan/items/food_effects.rs` | `write`; no tests. |
+| `legacy_item_uses.rs` | Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream. | Explicit OreSpawn item classes. | NeoForge item behavior Java. | `mods/orespan/items/uses.rs` | `write`; no tests. |
+| `legacy_mob_stats.rs` | Patches OreSpawn configured health/attack/defense values into generated entity attributes. | `OreSpawnMain.get_mobstats`. | NeoForge entity attributes. | `mods/orespan/entities/stats.rs` | `write`; no tests. |
+| `legacy_ore_gen.rs` | OreSpawn world/chunk ore generation. | OreSpawn registration/source conventions. | NeoForge configured/placed features and biome modifiers. | `mods/orespan/worldgen/ore_generation.rs` | `write`; no tests. |
+| `legacy_skylands.rs` | OreSpawn Islands floating island feature. | OreSpawn Island/IslandBlock classes. | NeoForge worldgen feature. | `mods/orespan/worldgen/skylands.rs` | `has_island_generator`, `write_skylands`; no tests. |
+| `legacy_spawn_eggs.rs` | Parses OreSpawn ItemSpawnEgg mapping and emits matching spawn egg behavior. | OreSpawn ItemSpawnEgg class. | NeoForge item/entity spawning runtime. | `mods/orespan/entities/spawn_eggs.rs` | `write`; no tests. |
+| `legacy_spawn_rules.rs` | OreSpawnMain natural spawn rules and mappings. | OreSpawnMain registration table. | NeoForge biome modifiers and placements. | `mods/orespan/entities/spawn_rules.rs` | `write`; no tests. |
+| `legacy_sword_hits.rs` | Poison/Fairy/Rat/Experience sword special hit behavior. | OreSpawn sword classes and registrations. | NeoForge combat event runtime. | `mods/orespan/items/sword_hits.rs` | `write`; no tests. |
+| `legacy_ultimate_bow.rs` | OreSpawn Ultimate Bow instant-fire and enchantment behavior. | Explicit UltimateBow/UtlimateArrow classes and 1.7.10 fields. | NeoForge item/projectile runtime. | `mods/orespan/items/ultimate_bow.rs` | `write`; no tests. |
+| `legacy_vanilla_machines.rs` | OreSpawn workbench/crystal furnace rebuilt on vanilla machine behavior. | OreSpawn machine registrations plus Forge-era machine APIs. | NeoForge block/menu/furnace runtime. | `mods/orespan/blocks/vanilla_machines.rs` | `write_vanilla_machines`; no tests. |
+| `legacy_veggies.rs` | OreSpawn addVeggies worldgen feature and placement probabilities. | OreSpawn worldgen calls and registered crop IDs. | NeoForge feature/modifier JSON. | `mods/orespan/worldgen/veggies.rs` | `write`; no tests. |
+| `legacy_block_tints.rs` | Recovers OreSpawnMain registration and OreSpawn leaf/AntBlock tint rules. | Explicit OreSpawn classes and 1.7.10 rendering calls. | NeoForge block color handlers. | `mods/orespan/blocks/tints.rs` | `write`; no tests. |
+| `mod_specific.rs` | Current OreSpawn Miner's Dream command/config exception. | OreSpawn ID/package conventions. | NeoForge command and saved-data Java. | `mods/orespan/miners_dream.rs` | `write`; no tests. |
+
+### Combat, health, entity abilities, and optional compatibility
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `native_combat.rs` | Very large behavior-driven discovery of custom health damage, IMaxAttack-style contracts, item-specific actions and combat plans. Imports bytecode. | Legacy source/bytecode conventions; not one source release. Heavy LIS parity coverage. | Contains substantial NeoForge Java/runtime generation. | `conversion/combat/native_combat.rs` initially; extract target runtime in Phase 8. | Many public plan/rule types and discovery/writer functions; 88 tests. **Critical mixed module**. |
+| `native_multilife.rs` | Detects entities with multiple lives, dynamic caps, true-death follow-up spawns and writes death runtime. Imports bytecode, Java parsing and `mod_graph`. | Legacy entity behavior, shared recognizer with LIS deviants fixture. | NeoForge death-event Java. | `conversion/entities/multi_life.rs` initially; runtime moves to NeoForge target in Phase 5/8. | Multi-life plan/death effect types, discovery and runtime writers; 10 tests. **Mixed**. |
+| `native_health.rs` | Detects legacy custom health HUD texture/layout and emits client overlay runtime. Imports bytecode. | Legacy client render/source pattern. | NeoForge client renderer and GUI overlay. | `conversion/combat/health_overlay.rs` initially; runtime to NeoForge target. | `NativeHealthOverlayPlan`, discovery, texture copy and Java generator APIs; 5 tests. **Mixed**. |
+| `native_life.rs` | Player life vessel and armor passive plan/runtime; names include Life Vessel, Pickle, Blightcyst, Bionic Veggitron and Pickle Man. | Current behavior is LIS-specific, not a generic Forge feature. | NeoForge player/death event runtime. | `mods/lost_infinity/player_life.rs` | `NativePlayerLifePlan`, discovery and event writers; 3 tests. |
+| `native_pickle_buff.rs` | Pickle Man per-stack combat buff recovery and runtime. | LIS Pickle Man/Sabre semantics. | NeoForge entity combat runtime. | `mods/lost_infinity/pickle_buff.rs` | `NativePickleManBuffRule`, compiled discovery and Java writer; 1 test. |
+| `native_tool_charges.rs` | Discovers crystal-charge tools/stations/materials and ore replenishment relationships. | Pattern-based discovery; current fixtures are LIS Starforge/Reactive Crystal. No fixed LIS lookup table was found in the inspected interface. | NeoForge block/item event runtime. | `conversion/items/tool_charges.rs` initially; keep pattern discovery generic, move truly LIS-only policy to adapter. | Charge plan/material/input types, discovery and event writer; 3 tests. **Mixed**. |
+| `native_world_splitter.rs` | Detects stationary area-effect entities summoned by items and emits aura/lifetime runtime. Imports bytecode and combat input types. | Source behavior pattern; LIS fixture currently exercises it. | NeoForge entity/item runtime. | `conversion/combat/world_splitter.rs` initially; runtime to NeoForge target. | `NativeWorldSplitterRule`, discovery and writer; 1 test. **Mixed**. |
+| `native_nullable.rs` | Recovers IMaxNullable-style radial projectile reactions and merges them into combat rules. Imports `native_combat`. | Legacy interface/source pattern. | NeoForge combat runtime via combat plan. | `conversion/combat/nullable_projectiles.rs` | Discovery/merge functions; 1 test. |
+| `native_avaritia.rs` | Optional Avaritia Sword of the Cosmos/tool compatibility mixins; routes external damage through the LIS combat policy. | External Avaritia integration, not a legacy source parser. | NeoForge mixin config and Java runtime. | `mods/compat/avaritia/neoforge.rs` | Mixin generators and writer; 2 tests. |
+| `legacy_sword_hits.rs` | OreSpawn-only sword effects; see OreSpawn table. | OreSpawn-specific. | NeoForge. | `mods/orespan/items/sword_hits.rs` | Listed above. |
+| `legacy_mob_interactions.rs` | Contains LIS-oriented deviator, mutation, true-death, special harvest and projectile reward behavior mixed with generic source interaction scanners. | Mixed Forge-era. | NeoForge event runtime. | See shared source table; split generic scan and `mods/lost_infinity` behavior before final ownership. | 36 tests. |
+
+### Native feature discovery and NeoForge runtime adapters
+
+These files have the `native_` prefix but are not one ownership family. The target coupling column is important: discovery plans should not be stranded under the target merely because the current module also emits Java.
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `native_block_entity.rs` | Links BlockEntityType registrations to actual generated blocks. | Modern NeoForge source registration shapes plus legacy tile-entity patterns. | Generated NeoForge registration. | `conversion/blocks/block_entities.rs` initially; split target registration writer later. | `BlockEntitySourceRecord`, `discover_block_entities`; 2 tests. |
+| `native_fluid.rs` | Discovers fluids, still/flow textures and associated block/bucket registrations. Imports MCreator block types. | Legacy and modern Java registrations. | NeoForge fluid/block/bucket registries. | `conversion/blocks/fluids.rs` initially; target emitters later. | `NativeFluidSource`, fluid discovery/texture normalization; 2 tests. |
+| `native_gui.rs` | Reconstructs legacy block openGui → IGuiHandler → screen/menu chain, slots, buttons and packets. Imports Java parser, bytecode and compiled registry. | Legacy Forge GUI/container APIs. | NeoForge menu/screen/event runtime. | `conversion/blocks/gui.rs` initially; target runtime split later. | GUI slot/button/plan types and source/compiled discovery; 6 tests. **Mixed**. |
+| `native_machine_recipes.rs` | Discovers recipes tied to custom machine classes/menus and generates runtime support. Imports bytecode, registry, GUI and recipe bridge. | Legacy machine/menu source and compiled patterns. | NeoForge machine menu/recipe runtime. | `conversion/recipes/machine_recipes.rs` initially; runtime target split later. | Ingredient/recipe plan types, source/compiled discovery and Java writer; 25 tests. **Mixed**. |
+| `native_recipe_bridge.rs` | Materializes Java helper and JSON recipes into 1.21.1 datapack recipe files. Imports `recipe_bridge`. | Legacy source recipes and modern JSON. | NeoForge 1.21.1 recipe schema and unlock advancement. | `conversion/recipes/native_recipe_plan.rs` initially; writer to NeoForge target. | `NativeRecipeReport`, brewing payload and `export_native_recipes`; 4 tests. **Mixed**. |
+| `native_lore.rs` | Extracts formatted tooltip/lore from legacy source, bytecode, constructor variants and language entries. Imports bytecode. | Legacy tooltip/localization APIs; multiple releases. | Produces native component style expressions and language data. | `conversion/localization/lore.rs` | Lore/language index types and source/compiled extraction functions; 12 tests. **Mixed** parsing plus target component styling. |
+| `localization.rs` | Reads legacy .lang and en_us.json, language registry calls, tooltip descriptions and creative-tab catalogs/migrations. | Multiple legacy and modern localization formats. | Has both MCreator and NeoForge-facing consumers. | `conversion/localization/catalog.rs` | `LocalizationCatalog`, `CustomCreativeTab`, `CreativeTabCatalog`, name/description/language migration APIs; 6 tests. **Mixed** source discovery and target migration. |
+| `sound_aliases.rs` | Repairs missing sound event keys by matching registered sounds to sound resources. | No version-specific source API. | Rewrites NeoForge `sounds.json`/sound registrations. | `conversion/audio/sound_aliases.rs` initially; target writer split later. | `alias_missing_events`; no local tests. |
+| `legacy_spawn_eggs.rs` | OreSpawn ItemSpawnEgg behavior. | OreSpawn-specific. | NeoForge spawn behavior. | `mods/orespan/entities/spawn_eggs.rs` | See OreSpawn table. |
+| `legacy_spawn_rules.rs` | OreSpawn natural spawn table. | OreSpawn-specific. | NeoForge biome modifiers. | `mods/orespan/entities/spawn_rules.rs` | See OreSpawn table. |
+
+### MCreator target
+
+All `mcreator_*` modules below own the MCreator workspace schema or exporter. They should live under `targets/mcreator/`, not alongside source parsers or NeoForge registry code. Several still include reusable source discovery and model parsing; keep those imports pointing to shared/source modules rather than cloning them into the MCreator tree.
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `mcreator_armor.rs` | Discovers armor sets/stats/textures and serializes MCreator armor elements. Imports source/bytecode/registry. | Source and compiled legacy/modern armor registration. | MCreator element schema. | `targets/mcreator/elements/armor.rs` | Armor source/record/report, discovery/build/export APIs; 12 tests. |
+| `mcreator_block.rs` | Discovers block classes/properties and serializes block elements. Imports source parser. | Legacy and modern block classes. | MCreator element schema. | `targets/mcreator/elements/blocks.rs` | Block source/record/report, discovery/property/build/export APIs; 16 tests. |
+| `mcreator_entity.rs` | Builds/writes living entity elements from entity metadata and animation/model records. Imports `mod_graph` and `mcreator_model`. | Consumes normalized source metadata. | MCreator element schema/template. | `targets/mcreator/elements/entities.rs` | Template/build/write helpers; 4 tests. |
+| `mcreator_equipment.rs` | Discovers items/tools, classifies tool types and material stats, builds item elements. Imports bytecode/source. | Legacy and modern item registration. | MCreator item schema. | `targets/mcreator/elements/equipment.rs` | Equipment/material/source/record/report types, discovery/classification/build/export APIs; 35 tests. |
+| `mcreator_model.rs` | Parses model source and emits MCreator/NeoForge model Java and animations. Imports bytecode, model IR and Java model parsing. | Both legacy and modern model source. | MCreator model format and NeoForge Java model output coexist. | `targets/mcreator/models.rs` initially; move common parsing to `models/` and NeoForge generation to its target in Phase 5/7. | Model/animation records, Java generators and model export APIs; 16 tests. **Mixed across targets**. |
+| `mcreator_plant.rs` | Builds plant element schema and discovers registered flower/plant classes. | Legacy/modern source registration. | MCreator plant element schema. | `targets/mcreator/elements/plants.rs` | Plant record/report/build/export APIs; 2 tests. |
+| `mcreator_worldgen.rs` | Converts resource biome/dimension definitions to MCreator workspace elements. | Resource layout normalized from source. | MCreator worldgen schema. | `targets/mcreator/elements/worldgen.rs` | Worldgen record/report/export APIs; 2 tests. |
+| `mcreator_projectile.rs` | Discovers and exports projectiles, models, launchers and projectile metadata. | Legacy and modern source/bytecode. | MCreator projectile elements; shares implementation with the visual pass. | `targets/mcreator/elements/projectiles.rs` | Projectile source/record/report, discovery/export APIs; 9 tests. |
+| `mcreator_projectile_visuals.rs` | Applies renderer/model/texture visual metadata to exported projectile elements. Imports `mod_graph` and model IR. | Shared source renderer metadata. | MCreator projectile/model schema. | `targets/mcreator/elements/projectile_visuals.rs` | `ProjectileVisualReport`, `apply_projectile_visuals`; 2 tests. |
+| `mcreator_workspace.rs` | Coordinates entity model exports, renderer links and workspace entity serialization. Imports MCreator entity/model, graph, source bridge and texture index. | Source model/renderer discovery. | MCreator workspace. | `targets/mcreator/workspace/entities.rs` | Workspace report and scan/export APIs; 1 test. |
+| `mcreator_pipeline.rs` | Sequences MCreator export stages and aggregates reports/validation. | None beyond stage inputs. | MCreator workspace. | `targets/mcreator/workspace/pipeline.rs` | Stage/export report types and `export_all_to_workspace`; 6 tests. |
+| `workspace_validation.rs` | Validates MCreator workspace descriptors, elements, IDs and resource references. | None; validates target artifact. | MCreator schema. | `targets/mcreator/workspace/validation.rs` | Validation report/issue types and `validate_workspace`; 4 tests. |
+| `source_bridge.rs` | Copies generated model/animation sources and updates MCreator element metadata/manifests. | Model source inputs from multiple formats. | Strong MCreator workspace coupling. | `targets/mcreator/workspace/source_bridge.rs` | Model/animation copy and workspace metadata helpers; 3 tests. |
+| `gradle_bridge.rs` | Compiles a generated workspace, validates it, records Gradle diagnostics and reports. | None; host build integration. | Currently used by MCreator workspace/CLI build flow; Gradle is also used by generated NeoForge smoke builds. | `targets/build/gradle.rs` with target adapters. | Compile diagnostic/report types and `compile_workspace`; 5 tests. **Mixed build orchestration**. |
+| `recipe_bridge.rs` | Parses legacy Java and JSON recipes, resolves vanilla/mod IDs, creates MCreator recipe tokens and reports. Imports Java parser. | Has source-side legacy Java recipe recovery. | MCreator output plus reusable normalized recipe data. | `conversion/recipes/legacy_recipes.rs` initially; MCreator token serializer under `targets/mcreator`. | Recipe mapping/export/report and Java recipe payload types/functions; 19 tests. **Mixed source parser, conversion map and MCreator serializer**. |
+
+### NeoForge 1.21.1 target, resource layout, and orchestration
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `data_layout_121.rs` | Normalizes data-pack folder names and recipe result shape for Minecraft 1.21. | None; target data format. | NeoForge/Minecraft 1.21.1 resources. | `targets/neoforge/v1_21_1/resources/data_layout.rs` | `normalize`; no local tests. |
+| `neoforge_docs.rs` | Offline, version-pinned NeoForge docs index/search/knowledge extraction. | None. | Strictly NeoForge 1.21.1 docs. | `targets/neoforge/v1_21_1/docs.rs` | Docs manifest/page/knowledge/index types, search/guide/status APIs; 7 tests. |
+| `neoforge_project.rs` | Creates NeoForge 1.21.1 project/Gradle scaffold. | None. | Strictly NeoForge 1.21.1. | `targets/neoforge/v1_21_1/project.rs` | Project report, create/launcher/version constants; 5 tests. |
+| `neoforge_port.rs` | Main conversion orchestrator: source scan, content discovery, resource copy, feature plans, registry/resource emission and analysis report. Imports a very large cross-section of source, conversion and target modules. | Multiple source formats/releases. | NeoForge 1.21.1 output. | `pipeline/neoforge_port.rs` initially; split orchestration from target writers and source recovery in Phase 8. | Port plan/report types and `port_to_neoforge`; 110 tests. **Largest mixed module**; do not move feature implementations into it. |
+| `resource_bridge.rs` | Copies/remaps source assets/data, canonicalizes resources and migrates selected Forge resource schemas. | Multiple source resource/data layouts. | NeoForge and MCreator resource assumptions are both present. | `conversion/resources/copy_and_remap.rs` initially; target-specific migration hooks split later. | Resource normalization/copy APIs; 13 tests. **Mixed**. |
+| `worldgen_bridge.rs` | Reads resource biome/dimension/type definitions and computes normalized updates/registry keys. | Resource-based source definitions. | Current consumers include target worldgen writers. | `conversion/worldgen/resource_definitions.rs` | `ResourceWorldgenDefinitions`, definition/update/namespace helpers; 3 tests. |
+| `legacy_sounds.rs` | See source handler table. | 1.12.2 SRG field map plus old sound names. | NeoForge sound runtime. | Versioned source mapping plus target sound resolver. | Listed above. |
+| `sound_aliases.rs` | See native feature table. | Shared. | NeoForge sound resource writer. | Conversion audio plus target adapter. | Listed above. |
+| `native_avaritia.rs` | See compatibility table. | External mod compatibility. | NeoForge mixin runtime. | `mods/compat/avaritia/neoforge.rs` | Listed above. |
+
+### Dictionaries and reference data
+
+These must be separated by what the facts describe, not by filename prefix. Source-version aliases do not belong in the NeoForge target dictionary, and exact target signatures do not belong in a legacy-source folder.
+
+| Current file/module or asset | Responsibility / evidence | Version boundary | Initial destination |
+|---|---|---|---|
+| `legacy_api_dictionary.rs` | Large Forge-era method/owner catalogue; entries carry source-version applicability, normalized behavior, target API, conversion status, notes and documentation links. Imports `target_api_dictionary`. | Explicit 1.7.10, 1.8.9, 1.12.2 version sets. | `conversion/mappings/forge_api.rs`, with data subdivided by source release only where entries differ. |
+| `item_method_dictionary.rs` | Legacy item method declarations mapped to NeoForge 1.21.1 hooks and required adapters. | Legacy source aliases plus fixed NeoForge 1.21.1 destination. | `conversion/mappings/item_methods.rs`; keep source aliases and target contracts separately typed. |
+| `target_api_dictionary.rs` | Structured target method signatures/contracts with NeoForge JavaDoc paths and legacy aliases. | Explicit target NeoForge 1.21.1. | `targets/neoforge/v1_21_1/api_dictionary.rs`. |
+| `mcp_1710_item_block_fields.csv` | Embedded SRG-to-MCP item/block field mapping consumed by `legacy_recipes.rs`. | Explicit 1.7.10. | `source/forge/v1_7_10/mappings/item_block_fields.csv`. |
+| `legacy_octaves.java.txt` | Java template fragment embedded by the OreSpawn Chaos generator. | OreSpawn's legacy noise implementation. | `mods/orespan/templates/legacy_octaves.java.txt`. |
+| `chaos_generator.java.txt` | OreSpawn ChaosChunkGenerator Java template. | OreSpawn's legacy generator. | `mods/orespan/templates/chaos_generator.java.txt`. |
+| `docs/neoforge/1.21.1/**` | Vendored, version-pinned NeoForge documentation corpus and manifest used by `neoforge_docs.rs`. | NeoForge 1.21.1. | `targets/neoforge/v1_21_1/docs/`. |
+| `rust/tests/fixtures/**` | Parser, model, compiled registry, LIS 1.12.2, Shadow Sea and fixed-worldgen fixtures. | Mixed; fixture metadata identifies exact source versions where known. | Remain under `rust/tests/fixtures`; organize by parser/feature/source family only as a separate test-fixture task. |
+
+### Crate facades and desktop consumer
+
+| Current file/module | Responsibility | Initial destination | Notes |
+|---|---|---|---|
+| `lib.rs` | Public library façade; declares 106 module paths, exports `VERSION` and `LEGACY_REFERENCE_VERSION`, and wraps projectile export to apply visuals. | Keep as thin crate root with compatibility re-exports. | The inline `mcreator_projectile` wrapper and private `mcreator_projectile_base` path are a real public-API compatibility constraint. Do not simply rename the implementation. |
+| `main.rs` | CLI commands for inspect/convert/export/docs/project/compile and command parser tests. Imports public library entry points. | Keep as `rust/src/main.rs` binary façade; move command implementations only if needed. | Two CLI command tests. |
+| `rust/desktop/src/main.rs` | Desktop application entry point; declares app/project/browser/renderer/resource-model/tooltip modules. | Keep in desktop crate. | Uses `mojmodelbridge` as a library dependency. |
+| `rust/desktop/src/app.rs` | Main egui application state/UI. | Desktop crate. | Large UI module; not part of `rust/src` source-handler migration. |
+| `rust/desktop/src/browser.rs` | Source/project browsing. | Desktop crate. | Uses the library's scan/discovery APIs. |
+| `rust/desktop/src/project.rs` | Desktop project state and paths. | Desktop crate. | Keep separate from conversion engine. |
+| `rust/desktop/src/renderer.rs` | Model viewer rendering. | Desktop crate. | Consumes viewer/model output. |
+| `rust/desktop/src/resource_model.rs` | Desktop resource/model inspection. | Desktop crate. | Consumes model/resource APIs. |
+| `rust/desktop/src/tooltip.rs` | Desktop tooltip rendering. | Desktop crate. | Consumes extracted lore/tooltip data. |
+
+### Modules with no safe single-owner move yet
+
+The following are intentionally not assigned to a version folder solely from their names:
+
+- `legacy_mob_interactions.rs`: generic scanners and LIS-specific deviation/mutation/special harvest logic are mixed with NeoForge runtime generation.
+- `native_combat.rs`: generic damage-policy discovery and a large number of LIS-oriented item/runtime rules share one file.
+- `neoforge_port.rs`: orchestration, source analysis, normalized plans, target registrations, resource writing and compatibility behavior are intertwined.
+- `mod_graph.rs`: compiled/source discovery and normalized entity/render graph; keep shared until its internal stages can be split without changing graph semantics.
+- `legacy_code_structures.rs`: reusable bytecode builder work is mixed with a hardcoded OreSpawn builder class list.
+- `legacy_recipes.rs` / `recipe_bridge.rs`: source parsing, resolver semantics and MCreator/NeoForge serialization are mixed.
+- `mcreator_model.rs`: common model parsing, MCreator model output and NeoForge model Java generation share the same implementation.
+- `resource_bridge.rs`: common file copy/namespace rewrite and target-specific resource migrations share the same module.
+- `localization.rs` / `native_lore.rs`: source language/lore extraction and target formatting/migration are mixed.
+- `native_machine_recipes.rs`, `native_gui.rs`, `native_fluid.rs`, and `native_block_entity.rs`: discovery plans and NeoForge runtime/registration writers are combined.
+
+These are Phase 5/8 extraction candidates, not reasons to block the initial module moves. Keep each intact during the first ownership move and preserve compatibility paths.
+
+---
+
+## Import and dependency map
+
+The following are the important internal dependency edges observed during inspection. They are the edges to preserve or invert when splitting modules.
+
+| Consumer | Important current imports | Ownership implication |
+|---|---|---|
+| `compiled_registry`, `compiled_block_properties`, legacy bytecode handlers | `bytecode` | Bytecode parser belongs in shared `parsing`; source recognizers consume it. |
+| `mod_graph` | `bytecode`, `source/java`, `compiled_registry` | Discovery depends on parsing, not on target output. |
+| `source/model`, `source/legacy_model`, animation source parsers | `model`, `source/java` | Shared IR and Java parsing must not be nested under either MCreator or NeoForge. |
+| Legacy worldgen handlers | `bytecode`, `compiled_registry`, other biome/dimension/noise/placement plans | Keep shared source recovery dependencies acyclic; move writers only after plans are independent. |
+| `legacy_item_actions` | `mcreator_block`, `mcreator_equipment`, `source/java` | Replace target-specific source types with shared source records in a later split. |
+| `legacy_held_items` | `mcreator_equipment`, `bytecode` | Equipment-source extraction needs a shared interface rather than a dependency on MCreator serialization. |
+| `legacy_mob_interactions` | `bytecode`, `mcreator_block`, `mcreator_equipment`, `mod_graph` | Strong coupling between discovery, MCreator source records, and behavior plans. |
+| `legacy_mob_drops` | `legacy_recipes`, `bytecode` | Item resolution should eventually consume a shared registry/recipe resolver, not the OreSpawn-specific recipe module. |
+| `legacy_dimension` / mirror / compiled dimension code | `bytecode`, `compiled_registry`, grid/noise/biome plans | Keep normalized dimension and generator plans in conversion; target dimension writers depend on them. |
+| `legacy_noise_worldgen` | `bytecode`, `compiled_registry`, `legacy_biome`, `legacy_dimension` | Source generator recovery consumes other source plans; separate write methods in a later pass. |
+| `native_machine_recipes` | `bytecode`, `compiled_registry`, `native_gui`, `recipe_bridge`, `source/java` | A normalized machine recipe plan should not depend on GUI target generation. |
+| `native_nullable`, `native_pickle_buff`, `native_world_splitter` | `native_combat` and bytecode | Separate generic combat input/rules from target runtime and LIS-only adapters. |
+| `native_recipe_bridge` | `recipe_bridge` | Source recipe payloads/resolution should be reusable independently of MCreator output. |
+| `mcreator_entity`, `mcreator_workspace` | `mod_graph`, `mcreator_model`, `source_bridge`, `texture` | Target exporter consumes shared graph/model/asset services; source parsing must not migrate into the workspace package. |
+| `mcreator_projectile_visuals` | `mod_graph`, `model` | Renderer/geometry inputs are shared, while element mutation is MCreator-specific. |
+| `neoforge_port` | archive/metadata/graph, MCreator source discovery, Forge feature handlers, native plans, localization, resource bridge, docs/project helpers | The top-level orchestration file currently couples all layers. It is a Phase 8 decomposition target, not a destination for those modules. |
+| `pipeline` | blockbench, bytecode, discovery, source, model, texture | Model conversion pipeline is shared/editor-facing and should remain separate from target-specific game code. |
+| `viewer` | blockbench, model | Desktop viewer contract depends on shared model data, not on an output target. |
+| `gradle_bridge` | `workspace_validation` | Build integration currently assumes MCreator workspace validation; introduce target-aware validation before using it for both target types. |
+
+## Explicit mod-specific boundaries
+
+### OreSpawn
+
+Confirmed OreSpawn-only files are listed in the OreSpawn table. The additional shared-looking modules with OreSpawn test/fixture references are not automatically OreSpawn-owned:
+
+- `legacy_fixed_placements.rs` is a bounded generic bytecode interpreter and includes LIS fixed-placement fixtures.
+- `legacy_grid_worldgen.rs` explicitly avoids hardcoded mod IDs, grid names, offsets and piece names.
+- `legacy_noise_worldgen.rs` recovers source-derived noise behavior; LIS is a regression fixture.
+- `legacy_biome_decoration.rs` recovers source-derived biome decoration patterns; LIS biomes are regression fixtures.
+- `legacy_dimension_mirror.rs` recognizes chunk mirroring; Infinite Murk motivates a generic source pattern.
+- `legacy_spawn.rs` recovers registration-shaped spawn rules rather than a fixed OreSpawn class table.
+
+### Lost Infinity
+
+- `native_life.rs` and `native_pickle_buff.rs` contain clear LIS item/armor/entity conventions and belong under the LIS adapter.
+- `legacy_mob_interactions.rs`, `native_combat.rs`, and `native_multilife.rs` include LIS-specific behavior alongside reusable source discovery or runtime contracts; split them instead of moving the entire file to `mods/lost_infinity`.
+- LIS references in a test name, fixture path, comment, or assertion do not alone make a generic parser LIS-specific. Preserve generic recognizers in shared feature modules.
+
+### Avaritia compatibility
+
+- `native_avaritia.rs` is an optional external compatibility shim that deliberately forwards external sword damage into the LIS combat policy. Keep it isolated under `mods/compat/avaritia`; do not add Avaritia class names to generic combat discovery.
+
+---
+
+## Validation and inventory limitations
+
+- This phase inspected the declared module tree, public module declarations, representative exported types/functions, internal `crate::` imports, source/target API markers, test declarations and fixture layout.
+- Test counts in the tables are the current per-file `#[test]` declarations observed in source, not a new local test execution. They are ownership/coverage pointers; the Phase 0 CI record remains the executable baseline.
+- Some helpers are private and intentionally omitted from the public-surface column. For unusually large modules, the column names the key public plans/entry points rather than reproducing every field and every public rule type (notably `native_combat.rs`, `neoforge_port.rs`, and `legacy_mob_interactions.rs`).
+- No code, module declaration, test, fixture, generated template, or resource was moved or edited in Phase 1.
+- File counts and module paths refer to the inspected branch ref. If files change before Phase 2, refresh this inventory before moving them.
+
+## Phase 1 conclusion
+
+The initial map in `migration.md` is refined by this file. The most important corrections are:
+
+1. A number of `legacy_*` files are OreSpawn-only and must move to `mods/orespan`, not generic Forge handlers.
+2. Some apparently generic `native_*` files are actually LIS-specific (`native_life`, `native_pickle_buff`) or optional compatibility code (`native_avaritia`).
+3. `legacy_mob_interactions`, `native_combat`, `neoforge_port`, `mod_graph`, `legacy_code_structures`, recipe bridges, and model/resource bridges must be marked mixed and split only after safe ownership boundaries are clear.
+4. The three source-version dictionaries/reference sets have different owners: versioned Forge source API catalogue, legacy-to-NeoForge item semantic map, and target NeoForge 1.21.1 API dictionary.
+5. The model IR, JVM parser, Java lexer, texture index, discovery graph and desktop viewer are shared foundations; they must not be buried under either output target.
+
+**Phase 1 exit gate:** satisfied. This reviewed file-to-destination map records feature ownership, source-version dependency, target dependency, representative public API/test coverage, important imports and known-mod boundaries. No behavior changes.
