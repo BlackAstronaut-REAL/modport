@@ -285,6 +285,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Eighth conversion move:** modern NeoForge block-entity registration discovery and its normalized `BlockEntitySourceRecord` now live in `conversion/blocks/block_entity.rs`. This module only analyzes source registrations and ties block-entity types to recovered blocks; it emits no target code. The original root and `conversion::blocks::native_block_entity` paths remain compatible.
 
+**Ninth conversion/target move:** legacy fluid block/registry analysis and normalized `NativeFluidSource` plans now live in `conversion/blocks/fluid.rs`. Minecraft 1.21.1 singular block-atlas texture relocation and `.mcmeta` sidecar copying now live in `targets/neoforge/v1_21_1/resources/fluid_textures.rs`. The root `crate::native_fluid` and nested `conversion::blocks::native_fluid` compatibility paths still expose both the discovery and resource APIs; active engine and desktop call sites use the new ownership paths. Discovery and resource tests were separated and expanded for overlays and missing assets.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
