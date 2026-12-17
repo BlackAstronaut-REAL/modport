@@ -1,8 +1,9 @@
 //! Recover and translate legacy dimensions whose empty chunk generator is
-//! populated by mirroring another dimension in a chunk-load event.
+//! populated by mirroring another dimension immediately before a watched chunk
+//! is sent to the client.
 //!
 //! Infinite Murk is the motivating pattern: the legacy generator creates an
-//! empty chunk, then a server-side ChunkEvent.Load handler copies the matching
+//! empty chunk, then a server-side chunk-watch handler copies the matching
 //! Overworld chunk and remaps its blocks. This module recognizes that behavior
 //! from source or bytecode and emits a native NeoForge handler.
 
@@ -327,9 +328,10 @@ pub fn scan_legacy_dimension_mirror_plans(
     plans
 }
 
-/// Emit a first-generation-only chunk mirror handler and register it on the
-/// NeoForge game event bus. The event is deferred onto the server thread to
-/// avoid requesting chunks while the load callback is holding a chunk ticket.
+/// Emit a chunk mirror handler for watched chunks. NeoForge fires
+/// ChunkEvent.Load before a chunk reaches FULL, so the generated handler uses
+/// ChunkWatchEvent.Watch: the LevelChunk is ready and the mirrored state is
+/// applied before the chunk is sent to the client.
 pub fn write_legacy_dimension_mirror_java(
     output_root: &Path,
     package: &str,
@@ -408,7 +410,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ChunkWatchEvent;
 
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -428,49 +430,47 @@ public final class LegacyDimensionMirrorHandler {{
     private static final Map<String, MirrorSpec> SPECS = Map.ofEntries(
         {specs}
     );
-    // A chunk is inspected/mirrored at most once per server session. This also
-    // prevents duplicate deferred tasks for the same newly generated chunk.
+    // A chunk is mirrored at most once per server session, even when several
+    // players begin watching it at nearly the same time.
     private static final Set<String> CHECKED_CHUNKS = ConcurrentHashMap.newKeySet();
 
     private LegacyDimensionMirrorHandler() {{}}
 
     public static void register() {{
-        NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkLoad);
+        NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkWatch);
     }}
 
-    private static void onChunkLoad(ChunkEvent.Load event) {{
-        if (!(event.getLevel() instanceof ServerLevel level)) return;
-        // Reject unrelated dimensions before doing any per-block work. Previously
-        // every loaded chunk in every dimension could trigger a 65,536-block scan.
+    private static void onChunkWatch(ChunkWatchEvent.Watch event) {{
+        ServerLevel level = event.getLevel();
+        // Reject unrelated dimensions before resolving blocks or scanning sections.
         MirrorSpec spec = SPECS.get(level.dimension().location().toString());
         if (spec == null) return;
 
-        ChunkAccess chunk = event.getChunk();
+        // Watch fires with a fully promoted LevelChunk just before its first client
+        // transmission. ChunkEvent.Load fires earlier, before FULL, and level chunk
+        // requests from that callback can deadlock chunk promotion.
+        LevelChunk chunk = event.getChunk();
         ChunkPos pos = chunk.getPos();
-        // Include the active server identity and world seed so opening a second
-        // singleplayer world in the same JVM cannot inherit the first world's cache.
         String serverKey = Integer.toHexString(System.identityHashCode(level.getServer()))
             + ":" + level.getSeed();
         String chunkKey = serverKey + ":" + level.dimension().location() + ":" + ChunkPos.asLong(pos.x, pos.z);
         if (!CHECKED_CHUNKS.add(chunkKey)) return;
-        // Repair old void chunks once per server session, but do not overwrite
-        // chunks containing player edits.
-        if (!event.isNewChunk() && !isEntirelyAir(chunk)) return;
+
+        // Repair pristine void chunks, including old empty chunks, but never
+        // overwrite a chunk that already contains player-built or generated blocks.
+        if (!isEntirelyAir(chunk)) return;
 
         ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) {{
             CHECKED_CHUNKS.remove(chunkKey);
             return;
         }}
-        // Do not synchronously request Overworld chunks from the ChunkEvent.Load callback.
-        level.getServer().execute(() -> {{
-            try {{
-                mirrorChunk(level, overworld, pos, spec);
-            }} catch (RuntimeException exception) {{
-                CHECKED_CHUNKS.remove(chunkKey);
-                throw exception;
-            }}
-        }});
+        try {{
+            mirrorChunk(level, overworld, pos, chunk, spec);
+        }} catch (RuntimeException exception) {{
+            CHECKED_CHUNKS.remove(chunkKey);
+            throw exception;
+        }}
     }}
 
     private static boolean isEntirelyAir(ChunkAccess chunk) {{
@@ -487,9 +487,8 @@ public final class LegacyDimensionMirrorHandler {{
         return true;
     }}
 
-    private static void mirrorChunk(ServerLevel level, ServerLevel overworld, ChunkPos pos, MirrorSpec spec) {{
+    private static void mirrorChunk(ServerLevel level, ServerLevel overworld, ChunkPos pos, LevelChunk target, MirrorSpec spec) {{
         LevelChunk source = overworld.getChunk(pos.x, pos.z);
-        LevelChunk target = level.getChunk(pos.x, pos.z);
         Map<String, Block> targetBlocks = resolveTargets(spec);
         Map<Block, SourceRule> sourceRules = new IdentityHashMap<>();
         // Most source chunks contain long runs of identical block states. Cache
@@ -744,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_handler_defers_chunk_access_and_only_runs_for_new_chunks() {
+    fn generated_handler_mirrors_fully_loaded_chunks_before_client_transmission() {
         let plan = LegacyDimensionMirrorPlan {
             dimension_slug: "infinite_murk".into(), handler_class: "EventsMurk".into(),
             target_blocks: BTreeMap::from([
@@ -758,16 +757,20 @@ mod tests {
             preserve_source_blocks: BTreeSet::new(),
         };
         let source = generate_handler("com.example", "ported", &[plan]);
-        assert!(source.contains("event.isNewChunk()"));
+        assert!(source.contains("ChunkWatchEvent.Watch event"));
+        assert!(source.contains("event.getChunk()"));
         assert!(source.contains("isEntirelyAir(chunk)"));
         let dimension_lookup = source.find("MirrorSpec spec = SPECS.get").unwrap();
-        let old_chunk_scan = source.find("isEntirelyAir(chunk)").unwrap();
-        assert!(dimension_lookup < old_chunk_scan);
+        let empty_chunk_check = source.find("isEntirelyAir(chunk)").unwrap();
+        assert!(dimension_lookup < empty_chunk_check);
         assert!(source.contains("CHECKED_CHUNKS.add(chunkKey)"));
         assert!(source.contains("ChunkPos.asLong(pos.x, pos.z)"));
         assert!(source.contains("System.identityHashCode(level.getServer())"));
         assert!(source.contains("level.getSeed()"));
-        assert!(source.contains("level.getServer().execute(() ->"));
+        assert!(source.contains("NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkWatch)"));
+        assert!(source.contains("mirrorChunk(level, overworld, pos, chunk, spec)"));
+        assert!(!source.contains("ChunkEvent.Load event"));
+        assert!(!source.contains("level.getServer().execute"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
         assert!(source.contains("Map<BlockState, BlockState> baseConversions = new HashMap<>()"));
@@ -780,7 +783,8 @@ mod tests {
         assert!(source.contains("chunk.getMinBuildHeight() >> 4"));
         assert!(source.contains("LevelChunkSection[] sections = source.getSections()"));
         assert!(source.contains("if (!converted.isAir()) target.setBlockState"));
-        assert!(source.contains("getChunk(pos.x, pos.z)"));
+        assert!(source.contains("LevelChunk source = overworld.getChunk(pos.x, pos.z)"));
+        assert!(!source.contains("LevelChunk target = level.getChunk(pos.x, pos.z)"));
         assert!(source.contains("y < 25 && random.nextInt(100) == 0"));
         assert!(source.contains("y < 65 && random.nextInt(150) == 0"));
         assert!(source.trim_end().ends_with("}"), "generated Java handler must close its class");
