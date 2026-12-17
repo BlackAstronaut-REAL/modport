@@ -1,0 +1,257 @@
+# Rust Source Layout Migration
+
+**Branch:** refactor/rust-module-layout  
+**Scope:** rust/src (active Rust engine)  
+**Status:** Planning only. This first commit does not move or modify Rust source files.
+
+## Goal
+
+Organize the engine by source platform/version, feature area, and target platform/version. Keep shared parsing, discovery, conversion models, and orchestration separate. Do not duplicate a shared implementation into every source-version folder.
+
+This is a structural migration, not a behavior rewrite. Existing LIS and OreSpawn support, generated output, registry recovery, tooltips, models, and parity behavior must remain intact.
+
+## Migration rules
+
+- Do all work on this branch, not directly on main.
+- Move code in small, reviewable batches, preferably one feature family per commit.
+- Keep file moves separate from behavior changes. A move commit should change paths and module declarations/imports only.
+- Run the existing Rust formatting, tests, and relevant generated-project smoke checks after every batch. Do not proceed while a batch is red.
+- Preserve old crate module paths temporarily with re-exports or compatibility modules. Remove them only after all callers and tests use the new paths.
+- Keep tests and fixtures; do not weaken or delete regression coverage to make a move pass.
+- Do not classify modules from their filenames alone. A legacy_ module is not automatically tied to one Minecraft version; a native_ module is not automatically pure target-emission code.
+- Put code in a version-specific folder only when its API, bytecode, mapping, or data-layout dependency is proven to be version-specific. Shared recognizers stay shared.
+- Keep known-mod exceptions out of generic scanners.
+- Preserve the currently detected source API families (1.7.10, 1.8.9, 1.12.2, and 1.21.1) and current NeoForge 1.21.1 / MCreator output paths. Do not imply all source versions have equal conversion coverage.
+
+## Proposed destination layout
+
+This is the target shape, not a requirement to create every empty directory immediately. Refine names during the inventory phase.
+
+~~~text
+rust/src/
+├── parsing/
+│   ├── java/
+│   ├── bytecode/
+│   ├── archive/
+│   └── metadata/
+├── source/
+│   ├── models/
+│   └── forge/
+│       ├── common/
+│       │   ├── items/
+│       │   ├── blocks/
+│       │   ├── entities/
+│       │   ├── dimensions/
+│       │   ├── worldgen/
+│       │   ├── recipes/
+│       │   ├── rendering/
+│       │   └── audio/
+│       ├── v1_7_10/
+│       ├── v1_8_9/
+│       └── v1_12_2/
+├── conversion/
+│   ├── items/
+│   ├── blocks/
+│   ├── entities/
+│   ├── combat/
+│   ├── dimensions/
+│   ├── worldgen/
+│   ├── recipes/
+│   ├── localization/
+│   ├── rendering/
+│   └── resources/
+├── targets/
+│   ├── neoforge/
+│   │   └── v1_21_1/
+│   │       ├── project/
+│   │       ├── registry/
+│   │       ├── items/
+│   │       ├── blocks/
+│   │       ├── entities/
+│   │       ├── combat/
+│   │       ├── worldgen/
+│   │       ├── localization/
+│   │       └── resources/
+│   └── mcreator/
+│       └── workspace/
+├── mods/
+│   ├── orespan/
+│   └── lost_infinity/
+├── registries/
+├── discovery/
+├── models/
+├── assets/
+└── pipeline/
+~~~
+
+### Ownership boundaries
+
+| Area | Owns | Does not own |
+|---|---|---|
+| parsing | Java parsing, bytecode/class-file decoding, archive reading, low-level metadata | Gameplay assumptions or generated Java |
+| source/forge/common | Legacy Forge source/bytecode recognizers shared across versions | NeoForge output |
+| source/forge/vX | Logic proven to depend on one source API version | General behavior that can be shared |
+| conversion | Normalized feature plans and version-independent conversion decisions | Target-specific Java syntax and registration boilerplate |
+| targets/neoforge/v1_21_1 | NeoForge 1.21.1 project, registries, runtime support, and resource emission | Legacy source parsing |
+| targets/mcreator | MCreator workspace and element generation | NeoForge registration code |
+| mods/<id> | Narrow exceptions for one known mod | Generic conversion rules |
+| pipeline | Orchestration and stage sequencing | Feature-specific parsers or emitters |
+
+Some modules currently mix these responsibilities. Initially move each intact module to its primary owner and record the mixed responsibilities. Split those files only in a later phase.
+
+## Initial ownership map
+
+This map is a starting point based on current module names and inspected file contents. Phase 1 must confirm every assignment before files move.
+
+| Current modules | Initial destination |
+|---|---|
+| bytecode.rs, bytecode/*, java_scalar.rs, source/java.rs | parsing and shared Java parsing |
+| archive.rs, metadata.rs, regex_cache.rs | parsing/shared infrastructure |
+| source/model.rs, source/legacy_model.rs, animation/*, model.rs, blockbench.rs, texture.rs, viewer.rs | models/assets and model parsing |
+| legacy_item_actions.rs, legacy_held_items.rs, legacy_item_uses.rs, legacy_ultimate_bow.rs, legacy_enchant_on_create.rs | source/forge/common/items unless version-specific evidence says otherwise |
+| legacy_block_drops.rs, legacy_block_render.rs, legacy_block_tints.rs, legacy_block_transparency.rs, legacy_vanilla_machines.rs | source/forge/common/blocks |
+| legacy_mob_interactions.rs, legacy_mob_drops.rs, legacy_mob_stats.rs, legacy_spawn.rs, legacy_spawn_eggs.rs, legacy_spawn_rules.rs, legacy_flying.rs, legacy_translucent_mobs.rs | source/forge/common/entities |
+| legacy_dimension.rs, legacy_dimension_mirror.rs, legacy_dimension_travel.rs, legacy_bytecode_dimensions.rs, legacy_skylands.rs | source/forge/common/dimensions |
+| legacy_biome.rs, legacy_biome_decoration.rs, legacy_grid_bytecode.rs, legacy_grid_worldgen.rs, legacy_noise_worldgen.rs, legacy_ore_gen.rs, legacy_fixed_placements.rs | source/forge/common/worldgen |
+| legacy_recipes.rs, recipe_bridge.rs, native_recipe_bridge.rs, native_machine_recipes.rs | split between source recovery, conversion plans, and target emission after inspection |
+| legacy_projectile_hits.rs, legacy_sword_hits.rs, native_combat.rs, native_multilife.rs, native_health.rs, native_life.rs, native_avaritia.rs, native_pickle_buff.rs, native_tool_charges.rs, native_world_splitter.rs | combat/behavior family; separate source analysis from NeoForge runtime emission where mixed |
+| legacy_sounds.rs, sound_aliases.rs | source audio recovery and shared sound mapping |
+| native_lore.rs, localization.rs | conversion localization/lore, with target formatting kept in target layer |
+| neoforge_port.rs, neoforge_project.rs, neoforge_docs.rs, data_layout_121.rs | targets/neoforge/v1_21_1 |
+| mcreator_*.rs, gradle_bridge.rs, workspace_validation.rs, mcreator_pipeline.rs | targets/mcreator and target build/workspace support |
+| mod_specific.rs | replace with narrow per-mod adapters; current OreSpawn-only behavior belongs under mods/orespan |
+| mod_graph.rs, compiled_registry.rs, compiled_block_properties.rs, discovery.rs, scan.rs | discovery and registry recovery; keep shared until their responsibilities are clear |
+| pipeline.rs, source_bridge.rs, resource_bridge.rs, worldgen_bridge.rs | pipeline or bridge modules, assigned by whether they orchestrate or implement a feature |
+
+The large dictionaries (legacy_api_dictionary.rs, item_method_dictionary.rs, and target_api_dictionary.rs) need a separate inventory. Group them by source API, target API, or shared semantic mapping, then by version only where entries are actually version-bound. Do not blindly split generated/reference-heavy data.
+
+## Step-by-step migration
+
+### Phase 0 — Establish a reliable baseline
+
+- [ ] Record the branch base commit and current CI state.
+- [ ] Run the existing Rust formatting and test commands on the untouched branch.
+- [ ] Record which parity fixtures and generated NeoForge smoke checks are green.
+- [ ] Note unrelated pre-existing failures so they are not blamed on path-only changes.
+
+**Exit gate:** baseline results are recorded and the branch is based on current main.
+
+### Phase 1 — Complete the module inventory
+
+- [ ] Enumerate modules declared by lib.rs and main.rs.
+- [ ] For each file, record primary responsibility, source-version dependency, target dependency, feature area, public structs/functions, tests, and important imports.
+- [ ] Mark mixed modules (especially neoforge_port.rs, native_combat.rs, legacy_mob_interactions.rs, and mod_graph.rs) for later extraction.
+- [ ] Identify generated/reference data separately from hand-maintained logic.
+- [ ] Confirm where LIS and OreSpawn-specific behavior lives.
+
+**Deliverable:** a reviewed file-to-destination map. No behavior changes.
+
+### Phase 2 — Create the module skeleton and compatibility layer
+
+- [ ] Add parent modules and module declarations without moving implementations.
+- [ ] Wire the new tree into lib.rs.
+- [ ] Preserve old crate::legacy_*, crate::native_*, and other public paths with re-exports or thin compatibility modules.
+- [ ] Verify binary entrypoints, tests, and desktop consumers still compile.
+
+**Exit gate:** build and tests remain unchanged with only module wiring added.
+
+### Phase 3 — Move shared parsing and discovery infrastructure
+
+- [ ] Group archive, Java parsing, bytecode, metadata, and regex utilities.
+- [ ] Group registry and compiled-class discovery helpers.
+- [ ] Keep these modules version-neutral unless a specific parser demonstrably depends on a source version.
+- [ ] Update imports through the compatibility layer instead of rewriting every caller at once.
+
+**Exit gate:** parser fixtures and discovery/registry tests pass; generated output is unchanged.
+
+### Phase 4 — Move legacy source handlers by feature
+
+Move one feature family at a time, in this order:
+
+1. [ ] Items and held-item actions.
+2. [ ] Blocks, block interactions, drops, and rendering properties.
+3. [ ] Entities, mob interactions, drops, stats, and spawn rules.
+4. [ ] Dimensions and travel.
+5. [ ] World generation, biomes, structures, grids, and ore generation.
+6. [ ] Recipes, enchantment hooks, and loot.
+7. [ ] Projectiles, combat source hooks, and sounds.
+
+For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
+
+**Exit gate:** all tests for a feature family pass before the next family starts.
+
+### Phase 5 — Separate conversion plans from target implementation
+
+- [ ] Identify structs that represent recovered behavior independently of NeoForge.
+- [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
+- [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
+- [ ] Keep MCreator workspace serialization and element generation in the MCreator target.
+- [ ] Classify each native_* function by what it reads and emits; do not move the whole family blindly.
+
+**Exit gate:** conversion tests pass and generated output remains byte-for-byte or semantically equivalent where exact bytes are unstable.
+
+### Phase 6 — Isolate mod-specific adapters
+
+- [ ] Replace the single mod_specific.rs entrypoint with a registry of narrowly scoped adapters.
+- [ ] Move the existing OreSpawn Miner's Dream special case under mods/orespan.
+- [ ] Add a Lost Infinity adapter only for behavior that genuinely cannot be represented by generic recovery.
+- [ ] Keep mod-ID checks out of generic item, mob, combat, and worldgen scanners.
+- [ ] Test LIS, OreSpawn, and a mod that should activate neither adapter.
+
+**Exit gate:** known-mod behavior remains correct and unrelated mods receive no mod-specific output.
+
+### Phase 7 — Move target implementations
+
+- [ ] Move NeoForge project setup, 1.21.1 registry generation, resource emission, and runtime helpers under targets/neoforge/v1_21_1.
+- [ ] Move MCreator exporters and workspace-specific code under targets/mcreator.
+- [ ] Keep target version in the path when generated APIs differ; do not create version directories without a real implementation boundary.
+- [ ] Keep current CLI and desktop-facing entrypoints stable.
+
+**Exit gate:** generated NeoForge 1.21.1 projects compile, MCreator export tests pass, and public entrypoints still work.
+
+### Phase 8 — Split the large mixed modules
+
+Do this only after the inventory and initial moves make ownership clear.
+
+- [ ] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
+- [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
+- [ ] Split legacy_mob_interactions.rs by scanner family only where it materially improves ownership.
+- [ ] Split mod_graph.rs into discovery stages only where dependencies and tests are clear.
+- [ ] Keep each extraction small, with tests moved alongside the extracted code.
+
+**Exit gate:** no behavior regression, duplicate implementation, or unclear module ownership is introduced.
+
+### Phase 9 — Remove transition shims and finish documentation
+
+- [ ] Update internal imports to the new paths.
+- [ ] Remove compatibility re-exports only after repository-wide search proves they are unused and public API impact is understood.
+- [ ] Update rust/README.md architecture references and contributor guidance.
+- [ ] Add a short ownership rule so new features do not return to the flat root.
+- [ ] Review the final tree against this plan and record deliberate deviations.
+
+**Exit gate:** no stale root-level feature modules remain, all supported commands/tests pass, and the layout is documented.
+
+## Validation checklist
+
+Use the exact commands already configured by repository CI after each migration batch:
+
+- [ ] Rust formatting check.
+- [ ] Rust unit and integration tests.
+- [ ] Existing engine/parity fixture suites.
+- [ ] NeoForge 1.21.1 generated-project smoke build.
+- [ ] MCreator export/workspace validation tests.
+- [ ] Desktop/CLI compilation where affected.
+- [ ] Review generated output diffs for accidental registry, localization, resource, or behavior changes.
+
+A green Rust test suite alone is not sufficient when a move touches generated Java or target resources.
+
+## Completion criteria
+
+- Source handlers are separated by source platform/version and feature area.
+- Shared logic is not duplicated across version folders.
+- Conversion plans are distinct from target-specific emission.
+- NeoForge 1.21.1 and MCreator implementations have clear ownership.
+- Known-mod adapters are isolated from generic conversion logic.
+- Large orchestration files have been decomposed into understandable modules.
+- LIS/OreSpawn parity, fixtures, generated projects, and builds remain green.
+- Compatibility shims are removed or deliberately retained as supported public API.
