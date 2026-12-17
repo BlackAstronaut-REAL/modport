@@ -2928,6 +2928,16 @@ pub fn port_to_neoforge(
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
                 }
+                match crate::legacy_dimension_travel::write_entity_travel(output_root, &target_package, &target_mod_id, &graph.java_files, &dimensions) {
+                    Ok(0) => {}
+                    Ok(n) => warnings.push(format!("{n} entity(ies) that teleported players between dimensions on right-click now do so again (empty hand).")),
+                    Err(error) => warnings.push(format!("Could not add dimension travel: {error:#}")),
+                }
+                match crate::legacy_dimension_travel::write_village_sets(output_root, &target_mod_id, &graph.java_files, &dimensions) {
+                    Ok(0) => {}
+                    Ok(n) => warnings.push(format!("{n} custom village generator(s) were rebuilt as structure sets with the original spacing.")),
+                    Err(error) => warnings.push(format!("Could not add village structure sets: {error:#}")),
+                }
                 match crate::mod_specific::write(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn /minersdream command to choose which blocks Miner's Dream destroys.".to_owned()),
