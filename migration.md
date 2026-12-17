@@ -291,6 +291,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Eleventh target move:** NeoForge 1.21.1 datapack recipe JSON migration, brewing recipe reporting, and recipe-book unlock advancement emission now live in `targets/neoforge/v1_21_1/resources/recipes.rs`. The source-side recipe helper scanners remain in `recipe_bridge` and `legacy_recipes`; the materializer owns target-specific schema conversion and resource writing. The root and conversion recipe-bridge paths remain compatibility re-exports, while the port orchestrator calls the target resource module directly. All four materialization tests move with the target implementation.
 
+**Twelfth conversion/target move:** compiled pickle-man item-to-entity buff recognition and normalized `NativePickleManBuffRule` data now live in `conversion/entities/pickle_man_buff.rs`. NeoForge 1.21.1 `PickleManBuffAbility` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/pickle_man_buff.rs`. The root and nested legacy namespaces remain compatible; the port orchestrator now imports the scanner and emitter from their owners. The fixture-driven discovery test and runtime-output tests were separated; a writer test now covers empty and populated rule sets.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

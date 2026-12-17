@@ -66,6 +66,16 @@ pub mod native_life {
     pub use super::player_life::{generate_player_life_events_java, write_player_life_events_java};
 }
 
+/// NeoForge 1.21.1 runtime writer for pickle-man stack buff behavior.
+pub mod pickle_man_buff;
+pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
+
+/// Historical pickle-buff namespace retained for downstream callers.
+pub mod native_pickle_buff {
+    pub use crate::conversion::entities::pickle_man_buff::*;
+    pub use super::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
+}
+
 /// NeoForge 1.21.1 target implementation for multi-life death-event behavior.
 pub mod multilife;
 pub use self::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
