@@ -392,8 +392,10 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 ### Items, lore, and equipment
 
 - [x] Item lore colors and formatting are fixed.
+- [x] Static item/tool durability now recovers legacy max-damage setters, NeoForge .durability(...), and constant compiled getMaxDamage getters; dynamic values are not guessed.
+- [x] Generic item discovery excludes wearable armor through indirect legacy ItemArmor and modern ArmorItem superclass chains, preventing duplicate ordinary-item entries for armor pieces.
 - [x] Mob sounds, laser-field transparency, and armor head rotation are working.
-- [ ] Run an in-game equipment pass to verify armor appearance and held-item rendering across representative LIS items.
+- [ ] Run an in-game equipment pass to verify armor appearance and held-item rendering across representative LIS items, including the reported Pickle armor duplicate/UV issue.
 
 ### Mob behavior and lifecycle
 

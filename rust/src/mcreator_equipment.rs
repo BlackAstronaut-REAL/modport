@@ -379,6 +379,17 @@ fn method_return_number(text: &str, names: &[&str]) -> Option<f64> {
     None
 }
 
+/// Recover a static maximum-damage value without confusing use duration or
+/// unrelated numeric constants for item durability. Dynamic getters remain
+/// unsupported and therefore fall through to material/default handling.
+fn recover_static_max_damage(source_text: &str) -> Option<i64> {
+    let value = integer_after_call(source_text, &["func_77656_e", "setMaxDamage"])
+        .or_else(|| regex_number(source_text, &[r"\.durability\s*\(\s*(-?\d+)\s*\)"]).map(|value| value as i64))
+        .or_else(|| method_return_number(source_text, &["getMaxDamage", "func_77612_l"]).map(|value| value.round() as i64))
+        .or_else(|| source_field_number(source_text, &["maxDamage", "MAX_DAMAGE"]).map(|value| value.round() as i64));
+    value.filter(|value| *value >= 0)
+}
+
 fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     let mut updates = Map::new();
     let lower = superclass.to_ascii_lowercase();
@@ -582,8 +593,7 @@ pub fn build_item_element(
     sanitize_item_template(&mut definition, "item");
     let stack = integer_after_call(source_text, &["func_77625_d", "setMaxStackSize"])
         .unwrap_or(64).clamp(1, 64);
-    let durability = integer_after_call(source_text, &["func_77656_e", "setMaxDamage"])
-        .unwrap_or(0).max(0);
+    let durability = recover_static_max_damage(source_text).unwrap_or(0).max(0);
 
     let mut updates = Map::new();
     updates.insert("name".to_owned(), json!(item_display_name(registry)));
@@ -682,10 +692,7 @@ pub fn build_tool_element(
     sanitize_item_template(&mut definition, "tool");
     let mut warnings = Vec::new();
 
-    let mut durability = integer_after_call(source_text, &["func_77656_e", "setMaxDamage"]);
-    if durability.is_none() {
-        durability = regex_number(source_text, &[r"\.durability\s*\(\s*(-?\d+)\s*\)"]).map(|v| v as i64);
-    }
+    let mut durability = recover_static_max_damage(source_text);
     let mut damage = source_field_number(source_text, &[
         "weaponDamage","WEAPON_DAMAGE","attackDamage","ATTACK_DAMAGE","damageVsEntity","DAMAGE","damage"
     ]).or_else(|| method_return_number(source_text, &["getDamageVsEntity","getAttackDamage","func_150931_i"]));
@@ -1206,6 +1213,20 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     None
 }
 
+fn superclass_is_armor(superclass: &str, class_parents: &BTreeMap<String, String>, depth: usize) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    let parent = simple_java_name(superclass).to_ascii_lowercase();
+    if parent == "itemarmor" || parent == "armoritem"
+        || parent.contains("itemarmor") || parent.contains("armoritem")
+    {
+        return true;
+    }
+    class_parents.get(&simple_java_name(superclass))
+        .is_some_and(|next| superclass_is_armor(next, class_parents, depth + 1))
+}
+
 fn equipment_kind(
     class: &str,
     superclass: &str,
@@ -1219,7 +1240,11 @@ fn equipment_kind(
     {
         return None;
     }
-    if superclass.to_ascii_lowercase().contains("itemarmor")
+    // Armor discovery owns wearable pieces. Walk custom parent classes as well
+    // as direct vanilla subclasses so armor never also enters the plain item
+    // exporter with an unrelated icon-derived element name.
+    if superclass_is_armor(superclass, parents, 0)
+        || superclass.to_ascii_lowercase().contains("itemarmor")
         || class.to_ascii_lowercase().ends_with("armor")
     {
         return None;
@@ -2334,6 +2359,31 @@ mod equipment_discovery_tests {
 
 
     #[test]
+    fn excludes_legacy_and_modern_armor_descendants_from_generic_item_discovery() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("ModItems.java"), r#"
+            public abstract class LegacyArmorBase extends net.minecraft.item.ItemArmor { }
+            public class ItemPickleHelmet extends LegacyArmorBase { }
+            public abstract class ModernArmorBase extends net.minecraft.world.item.ArmorItem { }
+            public class ItemPickleBoots extends ModernArmorBase { }
+            public class ModItems {
+                public static final ItemPickleHelmet PICKLE_HELMET = new ItemPickleHelmet();
+                public static final ItemPickleBoots PICKLE_BOOTS = new ItemPickleBoots();
+                public static void register() {
+                    GameRegistry.registerItem(PICKLE_HELMET, "pickle_armor_helmet");
+                    GameRegistry.registerItem(PICKLE_BOOTS, "pickle_armor_boots");
+                }
+            }
+        "#).unwrap();
+
+        let found = discover_equipment_sources(&[root.to_path_buf()]).unwrap();
+        assert!(!found.iter().any(|source| {
+            source.class_name == "ItemPickleHelmet" || source.class_name == "ItemPickleBoots"
+        }), "wearable armor must be handled by the armor exporter, not emitted again as ordinary items");
+    }
+
+    #[test]
     fn resolves_truncated_pickaxe_registry_from_its_localized_item_key() {
         let temp = tempdir().unwrap();
         let root = temp.path();
@@ -2871,6 +2921,38 @@ mod tests {
         assert_eq!(classify_tool("net.minecraft.world.item.PickaxeItem", "Custom"), Some("Pickaxe".to_owned()));
         assert_eq!(classify_tool("net.minecraft.world.item.Item", "ExampleBow"), Some("Bow".to_owned()));
         assert_eq!(classify_tool("LivingEntity", "EntityDragon"), None);
+    }
+
+    #[test]
+    fn recovers_item_durability_from_legacy_setters_and_modern_properties() {
+        let (legacy, _) = build_item_element(
+            None, "LegacyDurableItem", "Item",
+            "setMaxDamage(238);", "legacy_durable_item", "legacy.png", 89
+        );
+        assert_eq!(legacy["definition"]["damageCount"], 238);
+
+        let (modern, _) = build_item_element(
+            None, "ModernDurableItem", "Item",
+            "new Item.Properties().durability(444);", "modern_durable_item", "modern.png", 89
+        );
+        assert_eq!(modern["definition"]["damageCount"], 444);
+    }
+
+    #[test]
+    fn consumes_compiled_max_damage_getter_stubs_for_items_and_tools() {
+        let compiled_stubs = "public double getMaxDamage() { return 987.0; }";
+        let (item, _) = build_item_element(
+            None, "CompiledDurableItem", "Item",
+            compiled_stubs, "compiled_durable_item", "compiled.png", 89
+        );
+        assert_eq!(item["definition"]["damageCount"], 987);
+
+        let (tool, _) = build_tool_element(
+            None, "CompiledDurableSword", "ItemSword",
+            compiled_stubs, "compiled_durable_sword", "sword.png",
+            "Sword", None, 89
+        );
+        assert_eq!(tool["definition"]["usageCount"], 987);
     }
 
     #[test]
