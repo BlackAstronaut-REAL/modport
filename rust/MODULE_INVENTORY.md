@@ -116,7 +116,12 @@ These are the files whose primary responsibility is recognizing Forge-era source
 | `legacy_noise_worldgen.rs` | Source-backed classic octave terrain, biome bands, cave and block registry recovery. Imports bytecode, registry, biome and dimension plans. | Legacy noise/chunk provider APIs; source patterns span legacy Forge. | Emits custom NeoForge generator Java. | `source/forge/common/worldgen/noise.rs` | Noise/cave plan types, scanners and generator writer; 5 tests. **Mixed**; LIS Shadow Sea coverage is not a reason for a LIS-only home. |
 | `legacy_model_motion.rs` | See model/animation table. | Legacy compiled model APIs. | Java animation snippets. | `source/forge/common/rendering/model_motion.rs` | Listed above. |
 | `legacy_projectile_hits.rs` | Recognizes OreSpawn projectile impact behavior and emits target hit code. | Current implementation is OreSpawn-specific. | NeoForge projectile runtime. | `mods/orespan/projectiles/hits.rs` | `write`; 2 tests. |
-| `legacy_recipes.rs` | Legacy Java recipe parsing/resolution; embeds the 1.7.10 MCP field CSV and includes OreSpawn registration assumptions. Imports shared Java parser. | Has explicit 1.7.10 MCP names and OreSpawn-specific source assumptions. | Current output includes MCreator recipe representation. | `mods/orespan/recipes.rs` initially; extract reusable recipe parsing to `source/forge/v1_7_10/recipes` / `conversion/recipes`. | Resolver, field-to-item mapping, recipe writers; no local tests. **Mixed and mod-coupled**. |
+
+### Version-specific Forge handlers
+
+| Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
+|---|---|---|---|---|---|
+| `legacy_recipes.rs` | Parses Forge 1.7.10 `GameRegistry.addRecipe` / `addShapelessRecipe` / `addSmelting` calls and resolves legacy item fields/registration strings; generic across 1.7.10 mods. | Explicit 1.7.10 `GameRegistry`, MCP/SRG names and `ItemStack` expressions. | Emits NeoForge 1.21.1 recipe JSON. | `source/forge/v1_7_10/recipes.rs` after separating the resolver contract from the mob-drop caller. | `Resolver`, field-to-item mapping, `write_recipes`, `clean_recipes`; no local tests. **Mixed source parser and target resource writer**. |
 
 ### Explicit OreSpawn implementation
 
@@ -222,7 +227,7 @@ These must be separated by what the facts describe, not by filename prefix. Sour
 | `legacy_api_dictionary.rs` | Large Forge-era method/owner catalogue; entries carry source-version applicability, normalized behavior, target API, conversion status, notes and documentation links. Imports `target_api_dictionary`. | Explicit 1.7.10, 1.8.9, 1.12.2 version sets. | `conversion/mappings/forge_api.rs`, with data subdivided by source release only where entries differ. |
 | `item_method_dictionary.rs` | Legacy item method declarations mapped to NeoForge 1.21.1 hooks and required adapters. | Legacy source aliases plus fixed NeoForge 1.21.1 destination. | `conversion/mappings/item_methods.rs`; keep source aliases and target contracts separately typed. |
 | `target_api_dictionary.rs` | Structured target method signatures/contracts with NeoForge JavaDoc paths and legacy aliases. | Explicit target NeoForge 1.21.1. | `targets/neoforge/v1_21_1/api_dictionary.rs`. |
-| `mcp_1710_item_block_fields.csv` | Embedded SRG-to-MCP item/block field mapping consumed by `legacy_recipes.rs`. | Explicit 1.7.10. | `source/forge/v1_7_10/mappings/item_block_fields.csv`. |
+| `mcp_1710_item_block_fields.csv` | Embedded SRG-to-MCP item/block field mapping consumed by `legacy_recipes.rs` and `conversion/entities/legacy_interactions.rs`; relocated as a source-version asset. | Explicit Forge 1.7.10. | Compile-time mapping data. | `source/forge/v1_7_10/mappings/item_block_fields.csv`. |
 | `legacy_octaves.java.txt` | Java template fragment embedded by the OreSpawn Chaos generator. | OreSpawn's legacy noise implementation. | `mods/orespan/templates/legacy_octaves.java.txt`. |
 | `chaos_generator.java.txt` | OreSpawn ChaosChunkGenerator Java template. | OreSpawn's legacy generator. | `mods/orespan/templates/chaos_generator.java.txt`. |
 | `docs/neoforge/1.21.1/**` | Vendored, version-pinned NeoForge documentation corpus and manifest used by `neoforge_docs.rs`. | NeoForge 1.21.1. | `targets/neoforge/v1_21_1/docs/`. |
@@ -266,7 +271,7 @@ These are Phase 5/8 extraction candidates, not reasons to block the initial modu
 Resolve these before moving the named owners intact:
 
 1. Resolved in Phase 4: `legacy_bytecode_dimensions.rs` now imports the shared `registries::block_ids` mapping directly; `legacy_code_structures` retains a re-export for compatibility.
-2. `legacy_mob_drops.rs` imports `legacy_recipes::build_resolver`, while `legacy_recipes.rs` includes OreSpawn and 1.7.10-specific assumptions. Introduce a shared registry-item resolver contract before moving either module; keep OreSpawn recipe parsing behind its adapter.
+2. `source/forge/common/entities/drops.rs` still imports the `GameRegistry` resolver through the `legacy_recipes` compatibility path. Before moving the recipe module, separate the 1.7.10 item-reference resolver contract from its common mob-drop consumer. The recipe parser is generic across Forge 1.7.10 mods; do not classify it as OreSpawn-only.
 3. `legacy_item_actions.rs` and `legacy_held_items.rs` import source records from MCreator exporters. Replace those type dependencies with shared source item/block records before moving them out of the MCreator area.
 4. `native_machine_recipes.rs` imports `recipe_bridge` and `native_gui`; normalized machine recipe data should depend on shared recipe/GUI plans, not MCreator token serialization or target screen writers.
 5. Preserve the public `mcreator_projectile` wrapper in `lib.rs` while relocating its implementation and visual pass. This is an API compatibility shim, not an independent implementation.

@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–2 complete; Phase 3 source-version detection is being placed in its final source namespace. The first Phase 4 handler batches are also committed and gated on CI.
+**Status:** Phases 0–3 complete; Phase 4 source-handler moves are in progress and gated on CI.
 
 ## Goal
 
@@ -242,10 +242,12 @@ Move one feature family at a time, in this order:
 3. [x] Generic entity handlers, mob interactions, drops, and compiled spawn recognition (OreSpawn-specific stats/spawn tables remain in Phase 6; target renderer patching remains in Phase 7).
 4. [x] Dimensions and travel.
 5. [x] Shared world generation, biomes, structures, grids, and noise recovery (OreSpawn-specific ore/skylands/builders remain for Phase 6; target emitters are split in Phase 5/7).
-6. [ ] Recipes, enchantment hooks, and loot.
+6. [ ] Recipe and loot source handlers (the 1.7.10 enchant-on-create hook was already moved under `source/forge/v1_7_10/items/` in the first Phase 4 batch).
 7. [ ] Projectiles, combat source hooks, and sounds.
 
 For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
+
+**Recipe/loot ownership note:** the shared 1.7.10 SRG-to-MCP item/block CSV now lives at `rust/src/source/forge/v1_7_10/mappings/item_block_fields.csv`; the recipe parser and both conversion-entity include sites point to that single asset. The recipe module itself stays at its compatibility path until its `GameRegistry` resolver is separated from the common mob-drop caller. `legacy_chest_loot` remains a mixed 1.7.10 scanner: vanilla `ChestGenHooks` additions are generic, while structure call-graph recovery is coupled to the OreSpawn builder pipeline. Split those responsibilities rather than moving the file intact.
 
 **First batch:** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with old MCreator module paths retained as re-exports. Generic item action and held-item scanners live under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler lives under `source/forge/v1_7_10/items/`. Historical crate paths remain compatibility façades. [Rust checks #2379](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49995410681) and [NeoForge smoke #1573](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49995410847) completed successfully.
 

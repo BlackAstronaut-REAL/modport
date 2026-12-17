@@ -1985,7 +1985,7 @@ fn discover_projectile_block_drops(
     let spawns_drop_pattern = Regex::new(
         r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
     ).unwrap();
-    let vanilla_fields = include_str!("../../mcp_1710_item_block_fields.csv");
+    let vanilla_fields = include_str!("../../source/forge/v1_7_10/mappings/item_block_fields.csv");
     let namespace = entity.registry_name.split_once(':')
         .map(|(namespace, _)| namespace).unwrap_or("mod");
     let mut rules = Vec::new();
@@ -2133,7 +2133,7 @@ fn discover_compiled_projectile_block_drops(
     let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new() };
     let namespace = entity.registry_name.split_once(':')
         .map(|(namespace, _)| namespace).unwrap_or("mod");
-    let vanilla_fields = include_str!("../../mcp_1710_item_block_fields.csv");
+    let vanilla_fields = include_str!("../../source/forge/v1_7_10/mappings/item_block_fields.csv");
 
     let resolve_block_field = |instruction: &crate::bytecode::Instruction| -> Option<String> {
         if instruction.opcode != 0xb2 { return None; }

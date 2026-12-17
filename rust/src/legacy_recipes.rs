@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 use crate::source::java::split_top_level;
 
-const FIELDS: &str = include_str!("mcp_1710_item_block_fields.csv");
+const FIELDS: &str = include_str!("source/forge/v1_7_10/mappings/item_block_fields.csv");
 
 fn mcp_name(field: &str) -> Option<&'static str> {
     FIELDS.lines().find_map(|line| {
