@@ -3,6 +3,11 @@
 /// Shared helpers for Java source generation by the NeoForge runtime.
 pub(crate) mod java;
 
+/// NeoForge 1.21.1 runtime for source-recovered hotbar damage charging.
+pub mod hotbar_charge;
+pub use self::hotbar_charge::generate_hotbar_damage_charge_java;
+
+
 /// Damage policy registry and biome bootstrap runtime writers.
 pub mod damage_policy;
 pub use self::damage_policy::{

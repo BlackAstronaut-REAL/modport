@@ -307,6 +307,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Nineteenth conversion move:** the reusable Java source method-body extractor now lives in `conversion/combat/java_source.rs`, shared by combat source recognizers. Source recovery of potion-based damage modifiers, damage-channel classification, lethal guards, effect consumption, and random policy rules now lives in `conversion/combat/potion_damage.rs` and produces normalized `NativePotionDamageRule` data. The original `crate::native_combat::discover_potion_damage_rules` path remains a compatibility re-export; existing integration tests still exercise it.
 
+**Twentieth conversion/target move:** source-backed hotbar damage-charge recognition now lives in `conversion/combat/hotbar_charge.rs` and produces normalized `NativeHotbarDamageChargeRule` data. Its shared `dealMaxHealth` argument reader now lives in `conversion/combat/legacy_patterns.rs`, and the common Java method-body extractor is reused from `conversion/combat/java_source.rs`. NeoForge 1.21.1 `HotbarDamageCharge.java` event/runtime emission now lives in `targets/neoforge/v1_21_1/runtime/hotbar_charge.rs`. The original `crate::native_combat::discover_hotbar_damage_charge_items` and `generate_hotbar_damage_charge_java` paths remain compatibility re-exports; existing end-to-end scanner tests remain in place.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

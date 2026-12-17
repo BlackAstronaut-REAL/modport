@@ -9,6 +9,8 @@ pub mod biome_damage;
 pub mod bytecode;
 pub mod potion_effects;
 pub mod java_source;
+pub mod legacy_patterns;
+pub mod hotbar_charge;
 pub mod potion_damage;
 pub use self::plan::*;
 
