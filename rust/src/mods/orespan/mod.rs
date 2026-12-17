@@ -1,9 +1,7 @@
 //! Confirmed OreSpawn-specific handlers. legacy_code_structures includes a
 //! reusable interpreter that must be extracted before its final move.
 
-pub mod blocks {
-    pub use crate::{legacy_block_tints, legacy_vanilla_machines};
-}
+pub mod blocks;
 
 pub mod entities;
 

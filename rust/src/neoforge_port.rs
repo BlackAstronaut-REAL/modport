@@ -2893,7 +2893,7 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                match crate::legacy_vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
+                match crate::mods::orespan::blocks::vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
                     Ok(files) => {
                         if !files.is_empty() {
                             for file in files {
@@ -2961,7 +2961,7 @@ pub fn port_to_neoforge(
                     Ok(_) => warnings.push("Item uses: Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream now work.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add item uses: {error:#}")),
                 }
-                match crate::legacy_block_tints::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::blocks::tints::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(count) => warnings.push(format!("Block tints: {count} blocks (leaves, ant blocks, crystal leaves) now get their original render-time colour.")),
                     Err(error) => warnings.push(format!("Could not add block tints: {error:#}")),
