@@ -303,6 +303,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Seventeenth conversion/target move:** source and compiled legacy potion-effect definition recovery, including constructor stack interpretation and static-field registry mapping, now live in `conversion/combat/potion_effects.rs`. NeoForge 1.21.1 legacy `MobEffect` class generation, `ModEffects` registry emission, entrypoint registration, PNG atlas decoding, and effect-icon resource writing now live in `targets/neoforge/v1_21_1/runtime/potion_effects.rs`. The old `crate::native_combat` discovery and writer APIs remain re-exported; the idempotent entrypoint/icon test moved with the target writer, while compiled discovery regression coverage remains at the compatibility boundary.
 
+**Eighteenth target move:** the NeoForge `DamagePolicyRegistry` Java emitter is now owned by `targets/neoforge/v1_21_1/runtime/damage_policy.rs`, alongside the biome policy bootstrap writer. Its normalized `NativePotionDamageRule` inputs remain in conversion. The common Java float literal formatter now lives in `runtime/java.rs` and is shared by remaining combat runtime emitters. `crate::native_combat::generate_damage_policy_registry_java` remains available as a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

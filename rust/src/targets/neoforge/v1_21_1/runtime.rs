@@ -1,5 +1,15 @@
 //! NeoForge 1.21.1 target runtime adapters.
 
+/// Shared helpers for Java source generation by the NeoForge runtime.
+pub(crate) mod java;
+
+/// Damage policy registry and biome bootstrap runtime writers.
+pub mod damage_policy;
+pub use self::damage_policy::{
+    generate_damage_policy_bootstrap_java, generate_damage_policy_registry_java,
+};
+
+
 /// NeoForge 1.21.1 legacy potion effect classes, registry, and icon resources.
 pub mod potion_effects;
 pub use self::potion_effects::{
@@ -7,10 +17,6 @@ pub use self::potion_effects::{
     legacy_effect_java_field_name, write_legacy_potion_effect_icons, write_legacy_potion_effects,
 };
 
-
-/// NeoForge 1.21.1 bootstrap for source-recovered biome damage restrictions.
-pub mod damage_policy;
-pub use self::damage_policy::generate_damage_policy_bootstrap_java;
 
 
 /// NeoForge 1.21.1 Avaritia compatibility Mixin and refmap resources.
