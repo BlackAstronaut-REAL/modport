@@ -1944,7 +1944,7 @@ pub fn port_to_neoforge(
             &held_item_reduction_inputs, &owner_reactive_minions
         );
     let hotbar_death_save_items =
-        crate::native_combat::discover_hotbar_death_save_items(
+        crate::conversion::combat::hotbar_death_save::discover_hotbar_death_save_items(
             &held_item_reduction_inputs, &projectile_effect_registry_names
         );
     let pickle_entity_registry_names = graph.entities.values().map(|entity| (

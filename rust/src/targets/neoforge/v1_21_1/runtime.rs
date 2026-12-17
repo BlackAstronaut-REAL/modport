@@ -7,6 +7,10 @@ pub(crate) mod java;
 pub mod hotbar_charge;
 pub use self::hotbar_charge::generate_hotbar_damage_charge_java;
 
+/// NeoForge 1.21.1 runtime for source-recovered hotbar death-save behavior.
+pub mod hotbar_death_save;
+pub use self::hotbar_death_save::generate_hotbar_death_save_java;
+
 
 /// Damage policy registry and biome bootstrap runtime writers.
 pub mod damage_policy;

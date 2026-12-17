@@ -14,6 +14,8 @@ use crate::conversion::combat::java_source::source_method_bodies;
 use crate::conversion::combat::legacy_patterns::source_max_health_attack_parameters;
 pub use crate::conversion::combat::hotbar_charge::discover_hotbar_damage_charge_items;
 pub use crate::targets::neoforge::v1_21_1::runtime::hotbar_charge::generate_hotbar_damage_charge_java;
+pub use crate::conversion::combat::hotbar_death_save::discover_hotbar_death_save_items;
+pub use crate::targets::neoforge::v1_21_1::runtime::hotbar_death_save::generate_hotbar_death_save_java;
 pub use crate::conversion::combat::potion_damage::discover_potion_damage_rules;
 use crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal;
 pub use crate::targets::neoforge::v1_21_1::runtime::damage_policy::generate_damage_policy_registry_java;
@@ -3677,117 +3679,6 @@ fn discover_successful_hit_effects(
     effects
 }
 
-
-fn source_hotbar_death_save_rule(
-    item: &NativeHeldItemReductionInput,
-    effect_registry_names: &BTreeMap<String, String>,
-) -> Option<NativeHotbarDeathSaveRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
-        &item.source_text, &item.registry_name
-    ).unwrap_or_else(|| item.source_text.clone());
-    let source = crate::source::java::strip_java_comments(&variant_source);
-    let methods = source_method_bodies(&source);
-    let (_, death_body) = methods.iter().find(|(name, _)| name == "playedKilled")?;
-
-    if !Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\(")
-        .ok()?.is_match(death_body)
-        || !death_body.contains("System.currentTimeMillis")
-        || !death_body.contains("lastUse") {
-        return None;
-    }
-
-    let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
-        .and_then(|(_, body)| Regex::new(r"(?is)return\s+(\d+)\s*;").ok()?.captures(body))
-        .and_then(|capture| capture.get(1)?.as_str().parse::<u64>().ok())
-        .filter(|value| *value > 0 && *value <= 3_600_000)?;
-
-    let heal_to_full = Regex::new(
-        r"(?is)(?:func_70691_i|heal)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\("
-    ).ok()?.is_match(death_body);
-    if !heal_to_full { return None; }
-
-    let last_use_tag = Regex::new(
-        r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"([^"]+)"\s*,\s*System\s*\.\s*currentTimeMillis"#
-    ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
-        .map(|value| value.as_str().to_owned())?;
-
-    let damage_stack_tag = Regex::new(
-        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#
-    ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
-        .map(|value| value.as_str().to_owned());
-    let damage_stack_divisor = if let Some(tag) = damage_stack_tag.as_deref() {
-        let reads_stack = Regex::new(&format!(
-            r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{}"\s*\)"#,
-            regex::escape(tag)
-        )).ok()?.is_match(death_body);
-        let max_health_divisor = Regex::new(
-            r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+)\s*(?:\.0)?[fFdD]?"
-        ).ok()?.captures(death_body).and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .filter(|value| *value > 0);
-        if reads_stack { max_health_divisor } else { None }
-    } else {
-        None
-    };
-    let damage_stack_maximum = damage_stack_tag.as_ref().and_then(|_| {
-        Regex::new(r"(?is)Math\s*\.\s*min\s*\([^,]+,\s*(\d+)\s*\)")
-            .ok()?.captures(death_body).and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .filter(|value| *value > 0)
-    });
-
-    let (potion_effect_registry_name, potion_duration_ticks) =
-        Regex::new(r"(?is)new\s+PotionEffect\s*\(\s*(?:PotionInit|Potion)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)")
-            .ok()?.captures(death_body).and_then(|capture| {
-                let field = capture.get(1)?.as_str();
-                let effect = effect_registry_names.get(field)?.clone();
-                let duration = capture.get(2)?.as_str().parse::<u32>().ok()?;
-                Some((Some(effect), Some(duration)))
-            }).unwrap_or((None, None));
-    let sound = Regex::new(
-        r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:SoundCategory|SoundSource)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
-    ).ok()?.captures(death_body);
-    let sound_registry_name = sound.as_ref().and_then(|capture| capture.get(1))
-        .map(|value| value.as_str().to_ascii_lowercase());
-    let sound_category = sound.as_ref().and_then(|capture| capture.get(2))
-        .map(|value| value.as_str().to_owned());
-    let sound_volume = sound.as_ref().and_then(|capture| capture.get(3))
-        .and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(1.0);
-    let sound_pitch = sound.as_ref().and_then(|capture| capture.get(4))
-        .and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(1.0);
-
-    Some(NativeHotbarDeathSaveRule {
-        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
-            .trim().to_ascii_lowercase(),
-        last_use_tag,
-        cooldown_millis,
-        heal_to_full,
-        damage_stack_tag: damage_stack_tag.filter(|_| damage_stack_divisor.is_some()),
-        damage_stack_divisor,
-        damage_stack_maximum,
-        potion_effect_registry_name,
-        potion_duration_ticks,
-        sound_registry_name,
-        sound_category,
-        sound_volume,
-        sound_pitch,
-    })
-}
-
-/// Recover the IHotbarDeath contract used by max-health damage when a player would
-/// otherwise be killed. Rules preserve the item's own cooldown, heal, stack, and
-/// potion side effects rather than replacing the hook with a generic resurrection.
-pub fn discover_hotbar_death_save_items(
-    items: &[NativeHeldItemReductionInput],
-    effect_registry_names: &BTreeMap<String, String>,
-) -> Vec<NativeHotbarDeathSaveRule> {
-    let mut rules = items.iter()
-        .filter_map(|item| source_hotbar_death_save_rule(item, effect_registry_names))
-        .collect::<Vec<_>>();
-    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
-    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
-    rules
-}
 
 fn source_selection_sound_profile(
     body: &str,
@@ -8736,7 +8627,9 @@ pub fn write_native_combat(
 
     fs::write(
         java_root.join("HotbarDeathSave.java"),
-        generate_hotbar_death_save_java(package, mod_id, &plan.hotbar_death_save_items),
+        crate::targets::neoforge::v1_21_1::runtime::hotbar_death_save::generate_hotbar_death_save_java(
+            package, mod_id, &plan.hotbar_death_save_items,
+        ),
     )?;
     fs::write(
         java_root.join("LegacyMinionHooks.java"),
@@ -8959,119 +8852,6 @@ pub fn write_native_combat(
     Ok((generated_java, generated_resources))
 }
 
-
-pub fn generate_hotbar_death_save_java(
-    package: &str,
-    mod_id: &str,
-    rules: &[NativeHotbarDeathSaveRule],
-) -> String {
-    let entries = rules.iter().map(|rule| {
-        let effect = rule.potion_effect_registry_name.as_deref().map(|value| {
-            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
-            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
-                java_string_literal(namespace), java_string_literal(path))
-        }).unwrap_or_else(|| "null".to_owned());
-        let sound = rule.sound_registry_name.as_deref().map(|value| {
-            let (namespace, path) = value.split_once(':').unwrap_or((mod_id, value));
-            format!("ResourceLocation.fromNamespaceAndPath({}, {})",
-                java_string_literal(namespace), java_string_literal(path))
-        }).unwrap_or_else(|| "null".to_owned());
-        format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}L, {}, {}, {}, {}, {}, {}, {}, SoundSource.{}, {}, {})",
-            java_string_literal(mod_id),
-            java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
-            java_string_literal(&rule.last_use_tag.replace('"', "").replace('\\', "")),
-            rule.cooldown_millis,
-            rule.heal_to_full,
-            rule.damage_stack_tag.as_deref().map(|tag| java_string_literal(tag)).unwrap_or_else(|| "null".to_owned()),
-            rule.damage_stack_divisor.unwrap_or(0),
-            rule.damage_stack_maximum.unwrap_or(0),
-            rule.potion_duration_ticks.unwrap_or(0),
-            effect,
-            sound,
-            rule.sound_category.as_deref().unwrap_or("MASTER"),
-            java_float_literal(rule.sound_volume),
-            java_float_literal(rule.sound_pitch)
-        )
-    }).collect::<Vec<_>>().join(",\n");
-    format!(r#"package {package}.combat;
-
-import java.util.List;
-import net.minecraft.core.Holder;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.effect.MobEffect;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomData;
-
-/** Recreates legacy IHotbarDeath saves before max-health damage is committed. */
-public final class HotbarDeathSave {{
-    private static final List<Rule> RULES = List.of(
-{entries}
-    );
-    private record Rule(ResourceLocation item, String lastUseTag, long cooldownMillis,
-        boolean healToFull, String damageStackTag, int damageStackDivisor,
-        int damageStackMaximum, int potionDurationTicks, ResourceLocation potionEffect,
-        ResourceLocation sound, SoundSource soundCategory, float soundVolume,
-        float soundPitch) {{}}
-
-    private HotbarDeathSave() {{}}
-
-    public static boolean trySave(Player player, Entity attacker, float damageDealt) {{
-        if (player == null || player.level().isClientSide()) return false;
-        List<ItemStack> hotbar = player.getInventory().items;
-        long now = System.currentTimeMillis();
-        for (int slot = 0; slot < Math.min(9, hotbar.size()); slot++) {{
-            ItemStack stack = hotbar.get(slot);
-            if (stack.isEmpty()) continue;
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            if (id == null) continue;
-            for (Rule rule : RULES) {{
-                if (!id.equals(rule.item())) continue;
-                CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-                if (now - data.getLong(rule.lastUseTag()) <= rule.cooldownMillis()) break;
-
-                data.putLong(rule.lastUseTag(), now);
-                if (rule.damageStackTag() != null && rule.damageStackDivisor() > 0
-                    && rule.damageStackMaximum() > 0 && player.getMaxHealth() > 0.0F) {{
-                    float cappedDamage = Math.min(Math.max(0.0F, damageDealt), player.getMaxHealth());
-                    float oneStackDamage = player.getMaxHealth() / (float)rule.damageStackDivisor();
-                    int stacksToAdd = oneStackDamage <= 0.0F ? 0
-                        : (int)Math.floor(cappedDamage / oneStackDamage);
-                    data.putInt(rule.damageStackTag(), Math.min(rule.damageStackMaximum(),
-                        data.getInt(rule.damageStackTag()) + stacksToAdd));
-                }}
-                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-                if (rule.healToFull()) player.setHealth(player.getMaxHealth());
-                if (rule.potionEffect() != null) {{
-                    Holder<MobEffect> effect = BuiltInRegistries.MOB_EFFECT.getHolder(rule.potionEffect()).orElse(null);
-                    if (effect != null) player.addEffect(new MobEffectInstance(effect, rule.potionDurationTicks()));
-                }}
-                if (rule.sound() != null) {{
-                    BuiltInRegistries.SOUND_EVENT.getOptional(rule.sound()).ifPresent(sound ->
-                        player.level().playSound(null, player.blockPosition(), sound,
-                            rule.soundCategory(), rule.soundVolume(), rule.soundPitch())
-                    );
-                }}
-                return true;
-            }}
-        }}
-        return false;
-    }}
-
-}}
-"#,
-        entries=if entries.is_empty() {
-            "        // No source-backed hotbar death saves were identified.".to_owned()
-        } else { entries }
-    )
-}
 
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.combat;

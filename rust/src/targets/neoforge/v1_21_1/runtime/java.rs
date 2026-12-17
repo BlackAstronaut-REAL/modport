@@ -6,3 +6,7 @@ pub(crate) fn java_float_literal(value: f32) -> String {
     if rendered.ends_with('.') { rendered.push('0'); }
     format!("{rendered}F")
 }
+
+pub(crate) fn java_string_literal(value: &str) -> String {
+    format!("\\\"{}\\\"", value.replace('\\\\', "\\\\\\\\").replace('"', "\\\\\"").replace('\\n', "\\\\n"))
+}
