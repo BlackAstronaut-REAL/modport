@@ -1,3 +1,7 @@
 //! Shared legacy item behavior source recovery.
+//!
+//! Source records live here so scanners do not depend on MCreator workspace exporters.
 
-pub use crate::{legacy_held_items, legacy_item_actions};
+pub mod actions;
+pub mod held_items;
+pub mod source;

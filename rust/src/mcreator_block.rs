@@ -7,15 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct BlockSource {
-    pub class_name: String,
-    pub superclass: String,
-    pub registry_name: String,
-    pub source_path: String,
-    #[serde(skip)]
-    pub source_text: String,
-}
+pub use crate::source::forge::common::blocks::source::BlockSource;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BlockExportRecord {

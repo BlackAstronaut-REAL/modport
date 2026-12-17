@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–2 complete; Phase 3 shared parsing/discovery migration is underway. The first infrastructure move batch is pushed and validation is running.
+**Status:** Phases 0–3 complete; Phase 4 legacy source-handler migration is underway.
 
 ## Goal
 
@@ -222,9 +222,11 @@ These results establish the path-only migration baseline. They do not replace ma
 
 **Implementation note:** the original implementations now live in `parsing/{archive,metadata,regex_cache}.rs`, `parsing/java/`, `parsing/bytecode/`, and `discovery/`. The legacy root modules are thin shims. Relative fixture paths in the relocated compiled registry and mod graph tests were adjusted to point to the same checked-in fixtures. No scanner rules, parsed data models, or generated output logic were intentionally changed.
 
-**Validation history:** The first CI run identified a missing legacy re-export of `parse_any_model_class` from `crate::bytecode`; the same compile error blocked engine tests and the NeoForge CLI build. The compatibility facade now explicitly re-exports the legacy and modern model parser functions in commit `8fdcbe6005b5ac9aed8bd38da8c28588527ccf83`. Formatting has passed on that corrected commit. The Rust engine tests and generated NeoForge CLI/smoke build are currently running on that exact commit; see [Rust engine checks #2378](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480811) and [Generated NeoForge mod smoke test #1572](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480792).
+**Validation history:** The first CI run identified a missing legacy re-export of `parse_any_model_class` from `crate::bytecode`; the same compile error blocked engine tests and the NeoForge CLI build. The compatibility facade now explicitly re-exports the legacy and modern model parser functions in commit `8fdcbe6005b5ac9aed8bd38da8c28588527ccf83`.
 
-**Exit gate:** parser fixtures and discovery/registry tests pass; generated output is unchanged.
+**Final validation:** [Rust engine checks #2378](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480811) and [Generated NeoForge mod smoke test #1572](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480792) both completed successfully on the corrected code commit. Formatting, engine tests, desktop tests, release CLI/desktop builds, generated port assertions, and Gradle smoke compilation passed.
+
+**Exit gate:** satisfied. Phase 3 is complete.
 
 ### Phase 4 — Move legacy source handlers by feature
 
@@ -239,6 +241,8 @@ Move one feature family at a time, in this order:
 7. [ ] Projectiles, combat source hooks, and sounds.
 
 For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
+
+**First batch implementation (validation pending):** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with the old MCreator module paths retained as re-exports. The generic item action and held-item scanners are being moved under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler under `source/forge/v1_7_10/items/`. Their historical crate paths remain compatibility façades. These moves preserve the existing implementations and tests; no scanner rules or generated behavior are intentionally changed. OreSpawn-only item behavior remains assigned to the Phase 6 adapter move, and custom item renderer handling remains with the rendering family.
 
 **Exit gate:** all tests for a feature family pass before the next family starts.
 
