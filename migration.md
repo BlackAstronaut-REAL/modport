@@ -323,6 +323,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-seventh target move:** the NeoForge 1.21.1 melee mode-switch ability emitter now lives in `targets/neoforge/v1_21_1/runtime/mode_switch_melee.rs`, consuming `NativeModeSwitchMeleeRule` data. The combat writer uses the target module directly and the former `crate::native_combat::generate_mode_switch_melee_java` path remains as a compatibility re-export.
 
+**Twenty-eighth target move:** the NeoForge 1.21.1 registry-driven item-mode toggle emitter now lives in `targets/neoforge/v1_21_1/runtime/item_mode_toggle.rs`, consuming `NativeMaxHealthAttackItemRule`. The combat writer invokes the target module directly; the prior `crate::native_combat::generate_item_mode_toggle_java` API remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

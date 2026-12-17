@@ -23,6 +23,7 @@ pub use crate::targets::neoforge::v1_21_1::runtime::equipment_reduction::generat
 pub use crate::targets::neoforge::v1_21_1::runtime::name_selection::generate_name_selection_ability_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::forbidden_blade::generate_forbidden_blade_area_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::mode_switch_melee::generate_mode_switch_melee_java;
+pub use crate::targets::neoforge::v1_21_1::runtime::item_mode_toggle::generate_item_mode_toggle_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
     generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,
@@ -6220,82 +6221,6 @@ public final class PhantomBladeAbility {{
     )
 }
 
-pub fn generate_item_mode_toggle_java(
-    package: &str,
-    mod_id: &str,
-    rules: &[NativeMaxHealthAttackItemRule],
-) -> String {
-    let entries = rules.iter().filter_map(|rule| {
-        let tag = rule.mode_toggle_tag.as_ref()?;
-        let id = rule.registry_name.replace('"', "").replace('\\', "");
-        let tag = tag.replace('"', "").replace('\\', "");
-        Some(format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{id}\"), \"{tag}\")"
-        ))
-    }).collect::<Vec<_>>().join(",\n");
-    format!(r#"package {package}.combat;
-
-import java.util.List;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomData;
-import net.minecraft.world.item.component.CustomModelData;
-import {package}.NeoForgeMod;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-
-/** Registry-driven NBT mode toggles recovered from legacy item source. */
-@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
-public final class ItemModeToggle {{
-    private static final List<Rule> RULES = List.of(
-{entries}
-    );
-    private record Rule(ResourceLocation item, String tag) {{}}
-
-    private ItemModeToggle() {{}}
-
-    @SubscribeEvent
-    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
-        Player player = event.getEntity();
-        if (!player.isShiftKeyDown()) return;
-        ItemStack stack = player.getItemInHand(event.getHand());
-        if (stack.isEmpty()) return;
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        if (itemId == null) return;
-        for (Rule rule : RULES) {{
-            if (!itemId.equals(rule.item())) continue;
-            if (!player.level().isClientSide()) {{
-                CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-                boolean nextMode = !tag.getBoolean(rule.tag());
-                tag.putBoolean(rule.tag(), nextMode);
-                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
-            }}
-            event.setCanceled(true);
-            return;
-        }}
-    }}
-}}
-"#,
-        entries=if entries.is_empty() {
-            "        // No source-backed item mode toggles were identified.".to_owned()
-        } else {
-            entries
-        }
-    )
-}
-
-
-
-/// Emit item hit-hook behavior that is discovered from source/bytecode rather than
-/// special-casing a weapon name. This covers percentage-health exchange, potion-scaled
-/// melee damage, conditional hit effects, and source-derived post-hit effects.
 pub fn generate_melee_max_health_ability_java(
     package: &str,
     mod_id: &str,
@@ -7557,7 +7482,7 @@ pub fn write_native_combat(
 
     fs::write(
         java_root.join("ItemModeToggle.java"),
-        generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
+        crate::targets::neoforge::v1_21_1::runtime::item_mode_toggle::generate_item_mode_toggle_java(package, mod_id, &plan.max_health_attack_items),
     )?;
     fs::write(
         java_root.join("MeleeMaxHealthAbility.java"),

@@ -31,6 +31,10 @@ pub use self::forbidden_blade::generate_forbidden_blade_area_java;
 pub mod mode_switch_melee;
 pub use self::mode_switch_melee::generate_mode_switch_melee_java;
 
+/// NeoForge 1.21.1 registry-driven item mode-toggle runtime.
+pub mod item_mode_toggle;
+pub use self::item_mode_toggle::generate_item_mode_toggle_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{
