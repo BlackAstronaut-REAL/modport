@@ -19,6 +19,10 @@ pub use self::combat_damage::{generate_combat_damage_java, generate_damage_resul
 pub mod equipment_reduction;
 pub use self::equipment_reduction::generate_equipment_damage_reduction_java;
 
+/// NeoForge 1.21.1 target runtime for name-selection item abilities.
+pub mod name_selection;
+pub use self::name_selection::generate_name_selection_ability_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{

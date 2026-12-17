@@ -317,6 +317,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-fourth target move:** the NeoForge 1.21.1 `EquipmentDamageReduction.java` emitter now lives in `targets/neoforge/v1_21_1/runtime/equipment_reduction.rs`, consuming only the normalized `NativeEquipmentReductionPlan` and shared Java literal helpers. The combat writer calls the target module directly, and the prior `crate::native_combat::generate_equipment_damage_reduction_java` path remains a compatibility re-export.
 
+**Twenty-fifth target move:** the NeoForge 1.21.1 name-selection item ability emitter now lives in `targets/neoforge/v1_21_1/runtime/name_selection.rs`, consuming the normalized `NativeNameSelectionRule` and shared Java literal helpers. The native combat writer calls the target module directly; `crate::native_combat::generate_name_selection_ability_java` remains available as a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
