@@ -15120,7 +15120,7 @@ mod tests {
         ];
         merge_compiled_lore_styles(&mut selected, &compiled);
         assert_eq!(selected, vec![
-            "Shared description",
+            "§6Shared description",
             "§dTargets below half health",
         ]);
     }
