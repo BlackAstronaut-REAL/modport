@@ -48,7 +48,9 @@ pub use crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate
 pub use crate::targets::neoforge::v1_21_1::runtime::damage_policy::{
     generate_damage_policy_bootstrap_java, generate_damage_policy_registry_java,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat;
+pub use crate::targets::neoforge::v1_21_1::runtime::combat::{
+    write_native_combat, write_native_combat_with_player_life,
+};
 pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
     generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,

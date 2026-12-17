@@ -83,7 +83,7 @@ pub use self::mining_bonus_drops::generate_mining_bonus_drop_events_java;
 
 /// NeoForge 1.21.1 combat runtime orchestration and resource emission.
 pub mod combat;
-pub use self::combat::write_native_combat;
+pub use self::combat::{write_native_combat, write_native_combat_with_player_life};
 
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;

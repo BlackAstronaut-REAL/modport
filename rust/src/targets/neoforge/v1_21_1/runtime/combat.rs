@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::conversion::combat::plan::NativeCombatPlan;
 
-/// Write the shared runtime classes and its armor-bypassing damage type.
+/// Write the shared runtime classes with the historical Lost Infinity callback contract.
 pub fn write_native_combat(
     output_root: &Path,
     resources_root: &Path,
@@ -15,9 +15,21 @@ pub fn write_native_combat(
     mod_id: &str,
     plan: &NativeCombatPlan,
 ) -> Result<(Vec<String>, Vec<String>)> {
+    write_native_combat_with_player_life(output_root, resources_root, package, mod_id, plan, true)
+}
+
+/// Write generic combat output with optional Lost Infinity player-life integration.
+pub fn write_native_combat_with_player_life(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    plan: &NativeCombatPlan,
+    include_player_life_hooks: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
-    fs::write(java_root.join("CombatDamage.java"), crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_combat_damage_java(package, mod_id))?;
+    fs::write(java_root.join("CombatDamage.java"), crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_combat_damage_java_with_player_life(package, mod_id, include_player_life_hooks))?;
     let avaritia_mixin_java = crate::targets::neoforge::v1_21_1::runtime::avaritia_mixins::write_avaritia_mixins(output_root, resources_root, package, mod_id)?;
     fs::write(java_root.join("DamageResult.java"), crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_damage_result_java(package))?;
     fs::write(

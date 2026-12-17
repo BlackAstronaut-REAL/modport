@@ -3252,8 +3252,9 @@ match crate::mods::orespan::worldgen::ore_generation::write(output_root, &target
     }
 
     if let Some(combat) = native_combat.as_ref() {
-        let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
-            output_root, &resources_root, &target_package, &target_mod_id, combat
+        let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat_with_player_life(
+            output_root, &resources_root, &target_package, &target_mod_id, combat,
+            lost_infinity_adapter_active,
         )?;
         generated_java_files.extend(java_files);
         generated_resource_files.extend(resource_files);
@@ -3315,8 +3316,9 @@ match crate::mods::orespan::worldgen::ore_generation::write(output_root, &target
             let mut baseline_combat = NativeCombatPlan::default();
             baseline_combat.source_class = "LifeVesselCombatAdapter".to_owned();
             baseline_combat.source_path = "generated/life-vessel".to_owned();
-            let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
-                output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
+            let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat_with_player_life(
+                output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat,
+                lost_infinity_adapter_active,
             )?;
             generated_java_files.extend(java_files);
             generated_resource_files.extend(resource_files);

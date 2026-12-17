@@ -1,6 +1,28 @@
 //! NeoForge 1.21.1 runtime Java for custom combat damage and damage-result tracking.
 
+/// Generate the legacy-compatible combat bridge with Lost Infinity life callbacks.
 pub fn generate_combat_damage_java(package: &str, mod_id: &str) -> String {
+    generate_combat_damage_java_with_player_life(package, mod_id, true)
+}
+
+/// Generate the shared combat bridge, optionally integrating Lost Infinity player-life hooks.
+pub fn generate_combat_damage_java_with_player_life(
+    package: &str,
+    mod_id: &str,
+    include_player_life_hooks: bool,
+) -> String {
+    let player_life_pre_damage_hooks = if include_player_life_hooks {
+        r#"{player_life_pre_damage_hooks}
+"#
+    } else {
+        ""
+    };
+    let player_life_post_damage_hooks = if include_player_life_hooks {
+        r#"{player_life_post_damage_hooks}
+"#
+    } else {
+        ""
+    };
     format!(r#"package {package}.combat;
 
 import java.util.Collection;
@@ -476,4 +498,23 @@ public final class DamageResult {{
     public List<String> getDamageClassifications() {{ return List.copyOf(this.damageClassifications); }}
 }}
 "#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{generate_combat_damage_java, generate_combat_damage_java_with_player_life};
+
+    #[test]
+    fn shared_combat_output_does_not_require_lost_infinity_classes() {
+        let generic = generate_combat_damage_java_with_player_life("com.example", "example", false);
+        assert!(!generic.contains("PlayerLifeEvents"));
+        assert!(generic.contains("EquipmentDamageReduction.apply(target, amount, result)"));
+
+        let lis = generate_combat_damage_java_with_player_life("com.example", "example", true);
+        assert!(lis.contains("PlayerLifeEvents.applyMaxHealthMitigation(target, amount)"));
+        assert!(lis.contains("PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus)"));
+
+        let legacy = generate_combat_damage_java("com.example", "example");
+        assert!(legacy.contains("PlayerLifeEvents.chargeLifeVessel(target)"));
+    }
 }
