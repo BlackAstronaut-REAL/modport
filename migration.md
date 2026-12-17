@@ -269,6 +269,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 ### Phase 5 — Separate conversion plans from target implementation
 
+**First conversion-plan move:** `native_nullable` is now classified for `conversion/combat/nullable_projectiles.rs`; the recognizer produces normalized projectile-reaction rules and merges them into the combat plan, while target Java generation remains in the combat emitter. The old root module path remains a compatibility façade. Its dependency on the large `native_combat` plan types is intentionally retained until those plan structs are extracted.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

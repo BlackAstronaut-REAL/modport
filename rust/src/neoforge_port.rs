@@ -2212,7 +2212,7 @@ pub fn port_to_neoforge(
             )
         }).collect::<BTreeMap<_, _>>();
         let (nullable_projectile_reactions, nullable_reaction_warnings) =
-            crate::native_nullable::discover_nullable_projectile_reactions(
+            crate::conversion::combat::nullable_projectiles::discover_nullable_projectile_reactions(
                 &held_item_reduction_inputs, &entity_class_to_registry_name
             );
         warnings.extend(nullable_reaction_warnings);
@@ -2222,7 +2222,7 @@ pub fn port_to_neoforge(
                 nullable_projectile_reactions.len()
             ));
         }
-        combat.equipment_reduction = crate::native_nullable::merge_nullable_projectile_reactions(
+        combat.equipment_reduction = crate::conversion::combat::nullable_projectiles::merge_nullable_projectile_reactions(
             combat.equipment_reduction.take(), nullable_projectile_reactions
         );
         let bound_target_restrictions =
