@@ -315,6 +315,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-third target move:** the NeoForge 1.21.1 legacy particle registry, claw-mark/quantum-mark/laser-fizzle providers, and recovered projectile trail emitter now live in `targets/neoforge/v1_21_1/runtime/particles.rs`. The combat writer calls the target implementations directly, while all six former `crate::native_combat` generator paths remain compatibility re-exports. Their existing use in the generated combat pipeline is unchanged.
 
+**Twenty-fourth target move:** the NeoForge 1.21.1 `EquipmentDamageReduction.java` emitter now lives in `targets/neoforge/v1_21_1/runtime/equipment_reduction.rs`, consuming only the normalized `NativeEquipmentReductionPlan` and shared Java literal helpers. The combat writer calls the target module directly, and the prior `crate::native_combat::generate_equipment_damage_reduction_java` path remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

@@ -15,6 +15,10 @@ pub use self::hotbar_death_save::generate_hotbar_death_save_java;
 pub mod combat_damage;
 pub use self::combat_damage::{generate_combat_damage_java, generate_damage_result_java};
 
+/// NeoForge 1.21.1 equipment mitigation and armor aura runtime.
+pub mod equipment_reduction;
+pub use self::equipment_reduction::generate_equipment_damage_reduction_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{
