@@ -4274,6 +4274,43 @@ fn item_properties_java(item: &ItemRecord) -> String {
     properties
 }
 
+fn visible_lore_text(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut visible = String::with_capacity(line.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        if matches!(chars[index], '\u{00a7}' | '&') && index + 1 < chars.len() {
+            let code = chars[index + 1].to_ascii_lowercase();
+            if matches!(code, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r') {
+                index += 2;
+                continue;
+            }
+        }
+        visible.push(chars[index]);
+        index += 1;
+    }
+    visible
+}
+
+fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[String]) {
+    // Source switches identify the correct item variant, while bytecode can
+    // retain a formatting constant that the source parser could not resolve.
+    // Reuse compiled styling only when the visible text matches that selected
+    // source line exactly; never append the other variants from the class.
+    for source_line in selected_lore {
+        if visible_lore_text(source_line) == *source_line {
+            let visible = visible_lore_text(source_line);
+            if let Some(compiled) = compiled_lore.iter().find(|candidate| {
+                candidate != &source_line
+                    && visible_lore_text(candidate) == visible
+                    && visible_lore_text(candidate) != **candidate
+            }) {
+                *source_line = compiled.clone();
+            }
+        }
+    }
+}
+
 fn collect_source_lore(
     source_path: &str,
     source_text: &str,
@@ -4282,11 +4319,11 @@ fn collect_source_lore(
 ) -> Vec<String> {
     let (mut lore, has_registry_variant) =
         crate::native_lore::extract_legacy_lore_for_registry(source_text, registry);
-    // A shared item class may hold four color/variant branches in one tooltip
-    // method. Its source-selected branch is authoritative; compiled string
-    // constants contain every branch and would reintroduce the other variants.
-    if !has_registry_variant {
-        let compiled_lore = crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
+    let compiled_lore =
+        crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
+    if has_registry_variant {
+        merge_compiled_lore_styles(&mut lore, &compiled_lore);
+    } else {
         for line in compiled_lore {
             if !lore.contains(&line) {
                 lore.push(line);
@@ -15069,6 +15106,41 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_lore_restores_missing_styles_without_importing_other_variants() {
+        let mut selected = vec![
+            "Shared description".to_owned(),
+            "Targets below half health".to_owned(),
+        ];
+        let compiled = vec![
+            "§6Shared description".to_owned(),
+            "§dTargets below half health".to_owned(),
+            "§aTargets above half health".to_owned(),
+        ];
+        merge_compiled_lore_styles(&mut selected, &compiled);
+        assert_eq!(selected, vec![
+            "Shared description",
+            "§dTargets below half health",
+        ]);
+    }
+
+    #[test]
+    fn selected_source_lore_keeps_its_own_style_over_compiled_variants() {
+        let mut selected = vec![
+            "§dTargets below half health".to_owned(),
+            "§aTargets above half health".to_owned(),
+        ];
+        let compiled = vec![
+            "§cTargets below half health".to_owned(),
+            "§eTargets above half health".to_owned(),
+        ];
+        merge_compiled_lore_styles(&mut selected, &compiled);
+        assert_eq!(selected, vec![
+            "§dTargets below half health",
+            "§aTargets above half health",
+        ]);
+    }
 
     #[test]
     fn armor_group_material_and_atlas_names_are_not_emitted_as_extra_items() {
