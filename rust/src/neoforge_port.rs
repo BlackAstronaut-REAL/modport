@@ -2858,14 +2858,14 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                if orespawn_adapter_active {
-                crate::mods::orespan::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
-                let mut code_structures = crate::mods::orespan::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
                 let provider_trees = if orespawn_adapter_active {
                     crate::mods::orespan::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id)
                 } else {
                     Vec::new()
                 };
+                if orespawn_adapter_active {
+                    crate::mods::orespan::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
+                    let mut code_structures = crate::mods::orespan::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
                 code_structures.extend(provider_trees.iter().cloned());
                 code_structures.extend(crate::mods::orespan::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
                 {
