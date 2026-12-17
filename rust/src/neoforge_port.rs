@@ -4298,14 +4298,20 @@ fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[Str
     // Reuse compiled styling only when the visible text matches that selected
     // source line exactly; never append the other variants from the class.
     for source_line in selected_lore {
-        if visible_lore_text(source_line) == *source_line {
-            let visible = visible_lore_text(source_line);
-            if let Some(compiled) = compiled_lore.iter().find(|candidate| {
-                candidate.as_str() != source_line.as_str()
-                    && visible_lore_text(candidate.as_str()) == visible
-                    && visible_lore_text(candidate.as_str()) != candidate.as_str()
-            }) {
-                *source_line = compiled.clone();
+        let visible = visible_lore_text(source_line);
+        if visible != source_line.as_str() {
+            continue;
+        }
+        let matching_styles: Vec<&String> = compiled_lore.iter().filter(|candidate| {
+            candidate.as_str() != source_line.as_str()
+                && visible_lore_text(candidate.as_str()) == visible
+                && visible_lore_text(candidate.as_str()) != candidate.as_str()
+        }).collect();
+        // A repeated sentence can occur in two item variants with different
+        // colors. Only restore a compiled style when every match agrees.
+        if let Some(first) = matching_styles.first() {
+            if matching_styles.iter().all(|candidate| candidate.as_str() == first.as_str()) {
+                *source_line = (*first).clone();
             }
         }
     }
@@ -15140,6 +15146,17 @@ mod tests {
             "§dTargets below half health",
             "§aTargets above half health",
         ]);
+    }
+
+    #[test]
+    fn ambiguous_compiled_variant_colors_do_not_override_source_lore() {
+        let mut selected = vec!["Shared warning".to_owned()];
+        let compiled = vec![
+            "§cShared warning".to_owned(),
+            "§6Shared warning".to_owned(),
+        ];
+        merge_compiled_lore_styles(&mut selected, &compiled);
+        assert_eq!(selected, vec!["Shared warning"]);
     }
 
     #[test]
