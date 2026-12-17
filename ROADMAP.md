@@ -345,7 +345,7 @@ The key constraint remains: **one engine, multiple workflows.** The porter, prev
 
 ## 9. Lost Infinity port follow-ups
 
-**Current status:** the latest user gameplay report confirms that Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), Shadow Sea, and Infinite Murk terrain generation work. Infinite Murk is not a known generation-correctness failure; its remaining issue is very poor client/server performance during generation. The mirror handler now rejects unrelated dimensions before scanning, avoids duplicate chunk work within a server session, caches source-block classification, target-block resolution, and deterministic source-state conversions per chunk, and skips redundant air writes. Height-based bedrock/ore rolls remain per block so the original distribution is preserved. Live profiling and generated-world verification are still required to measure the improvement and identify remaining chunk-copy costs. Several block/model/texture and lore issues previously listed are also fixed.
+**Current status:** Nonexistence, Grandmaster Outpost, all three Cartographer realms, Celestial Void (the user's "Empty Void"), and Shadow Sea were previously reported working. Infinite Murk has a new gameplay regression report: the user saw no terrain and the game hung during generation. The previous mirror handler ran from `ChunkEvent.Load`, which NeoForge 1.21.1 fires before a chunk reaches `FULL`; requesting other chunks from that callback can deadlock promotion. The generated handler now mirrors from `ChunkWatchEvent.Watch`, after full promotion and before the chunk is sent to the client, and reuses the watched `LevelChunk` instead of requesting it again. This removes the known pre-FULL deadlock path, but terrain output and performance still require in-game verification.
 
 Status key: `[x]` reported working/fixed; `[ ]` unresolved; `[?]` needs identification or confirmation. Items marked for in-game testing are implemented or believed to be partially implemented, but are not yet considered verified.
 
@@ -362,7 +362,7 @@ The original `xol.lostinfinity.init.DimensionInit` registers these eight dimensi
 | Cartographer Realm — Bot | `lostinfinity:cartographerrealmbot` | [x] Working |
 | Celestial Void (user calls it Empty Void) | `lostinfinity:celestialvoid` | [x] Working |
 | Shadow Sea | `lostinfinity:shadowsea` | [x] Appears to work; verify in gameplay pass |
-| Infinite Murk | `lostinfinity:infinitemurk` | [x] Terrain generation works; mirror-path optimizations are committed, but live client/server performance still needs profiling. |
+| Infinite Murk | `lostinfinity:infinitemurk` | [ ] Reported empty terrain and generation hang; mirror handler moved to the fully loaded chunk-watch event. Verify terrain output and server performance in-game. |
 
 Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate dimension.
 
@@ -424,7 +424,7 @@ Note: `BiomeMoltenSea` is also registered as a biome, but it is not a separate d
 - [ ] **Full gameplay validation — pending.** Exercise dimension travel, gates, mob/block item interactions, deviation/supermutation rods and charging, weapon abilities, projectiles, mob spawning/AI/movement/scale, crafting, loot, and machines in a generated NeoForge world.
 - [ ] Record each test as pass, partial, or fail, with the relevant log and a concrete reproduction path for failures.
 
-**Next LIS milestone:** audit and verify special machine recipes, profile and optimize Infinite Murk generation without changing its working terrain/structure output, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
+**Next LIS milestone:** verify Infinite Murk terrain generation and profile its chunk-mirroring path, audit and verify special machine recipes, identify the remaining block/fluid outliers, resolve transparent-block face visibility, then complete the in-game gameplay regression pass. Do not treat uncertain items such as `holodeckpiece` as confirmed defects until their purpose and current state are established.
 
 ---
 
