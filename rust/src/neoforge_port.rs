@@ -4276,6 +4276,24 @@ fn collect_source_lore(
     lore
 }
 
+fn compact_armor_registry_alias(value: &str) -> String {
+    let basename = value.rsplit(':').next().unwrap_or(value).rsplit('/').next().unwrap_or(value);
+    let basename = basename.strip_suffix(".png").or_else(|| basename.strip_suffix(".PNG")).unwrap_or(basename);
+    basename.chars().filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase).collect()
+}
+
+/// A legacy ArmorSet has one material/group identifier in addition to its
+/// four registered wearable piece IDs. Some legacy scanners also surface the
+/// material's atlas basename as a generic item registration. That alias is a
+/// render/material resource, not a fifth item.
+fn is_armor_group_registry_alias(registry_name: &str, armor_sources: &[ArmorSetSource]) -> bool {
+    let candidate = compact_armor_registry_alias(registry_name);
+    !candidate.is_empty() && armor_sources.iter().any(|armor| {
+        candidate == compact_armor_registry_alias(&armor.registry_name)
+    })
+}
+
 fn collect_items(
     equipment: &[EquipmentSource],
     armor_sources: &[ArmorSetSource],
@@ -4293,6 +4311,7 @@ fn collect_items(
         // Armor is handled by the dedicated ArmorMaterial/ArmorItem path below;
         // do not accidentally register the same piece as a plain Item too.
         if armor_classes.contains(&compact(&source.class_name))
+            || is_armor_group_registry_alias(&source.registry_name, armor_sources)
             || source.tool_type.as_deref().is_some_and(is_native_tool_kind) {
             continue;
         }
@@ -15048,6 +15067,34 @@ fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armor_group_material_and_atlas_names_are_not_emitted_as_extra_items() {
+        let armor = ArmorSetSource {
+            prefix: "BionicVeggitron".to_owned(),
+            registry_name: "bionic_veggitron_armor".to_owned(),
+            fields: BTreeMap::from([
+                ("helmet".to_owned(), "ItemBionicVeggitronArmor".to_owned()),
+                ("body".to_owned(), "ItemBionicVeggitronArmor".to_owned()),
+                ("leggings".to_owned(), "ItemBionicVeggitronArmor".to_owned()),
+                ("boots".to_owned(), "ItemBionicVeggitronArmor".to_owned()),
+            ]),
+            registered_piece_ids: BTreeMap::new(),
+            source_paths: Vec::new(),
+            source_text: String::new(),
+        };
+        let armor_sources = vec![armor];
+
+        assert!(is_armor_group_registry_alias(
+            "lostinfinity:bionic_veggitron_armor", &armor_sources
+        ));
+        assert!(is_armor_group_registry_alias(
+            "lostinfinity:textures/armor/bionic_veggitron_armor.png", &armor_sources
+        ));
+        assert!(!is_armor_group_registry_alias(
+            "lostinfinity:bionic_veggitron_chestplate", &armor_sources
+        ));
+    }
 
     #[test]
     fn recovers_parent_only_delayed_projectile_split_profile() {
