@@ -3020,7 +3020,7 @@ pub fn port_to_neoforge(
                     )),
                     Err(error) => warnings.push(format!("Could not recover compiled mob drops: {error:#}")),
                 }
-                match crate::legacy_crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::worldgen::crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
                     Ok(Some(files)) => {
                         generated_java_files.extend(files);
                         warnings.push("Crystal dimension underground: the 4x4 bedrock maze at y=25 and its scattered chests and spawners are regenerated for every new Crystal chunk.".to_owned());
@@ -3102,7 +3102,7 @@ pub fn port_to_neoforge(
                         }
                     }
                 }
-                match crate::legacy_chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::worldgen::chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Chaos dimension: terrain now uses a port of the original Nether-style noise generator.".to_owned()),
                     Err(error) => warnings.push(format!("Could not port the Chaos terrain: {error:#}")),

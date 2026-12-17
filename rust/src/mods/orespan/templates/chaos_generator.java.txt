@@ -1,0 +1,320 @@
+package __PACKAGE__.worldgen;
+
+import com.mojang.serialization.MapCodec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NoiseColumn;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.RegisterEvent;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * Port of the original Chaos dimension chunk provider: the 1.7.10 Nether noise terrain shape
+ * (17 vertical samples per 4x4 cell over 128 blocks) made of stone, grass and dirt on top, with a
+ * ragged ceiling and floor and no fluid.
+ */
+public final class ChaosChunkGenerator extends ChunkGenerator {
+    public static final MapCodec<ChaosChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+        Biome.CODEC.fieldOf("biome").forGetter(generator -> generator.biome)
+    ).apply(instance, ChaosChunkGenerator::new));
+
+    private static final int HEIGHT = 128;
+
+    private final Holder<Biome> biome;
+    private volatile Noise cachedNoise;
+
+    public ChaosChunkGenerator(Holder<Biome> biome) {
+        super(new FixedBiomeSource(biome), b -> b.value().getGenerationSettings());
+        this.biome = biome;
+    }
+
+    public static void register(IEventBus modEventBus) {
+        modEventBus.addListener(ChaosChunkGenerator::onRegister);
+    }
+
+    private static void onRegister(RegisterEvent event) {
+        event.register(Registries.CHUNK_GENERATOR, helper -> helper.register(
+            ResourceLocation.fromNamespaceAndPath("__MOD__", "chaos_noise"), CODEC));
+    }
+
+    @Override
+    protected MapCodec<? extends ChunkGenerator> codec() { return CODEC; }
+
+    private static double lerp(double amount, double start, double end) {
+        return start + amount * (end - start);
+    }
+
+    private static final class Noise {
+        final LegacyOctaves gen1, gen2, gen3, slowsandGravel, netherrackExclusivity, gen6, gen7;
+        Noise(long seed) {
+            Random random = new Random(seed);
+            this.gen1 = new LegacyOctaves(random, 16);
+            this.gen2 = new LegacyOctaves(random, 16);
+            this.gen3 = new LegacyOctaves(random, 8);
+            this.slowsandGravel = new LegacyOctaves(random, 4);
+            this.netherrackExclusivity = new LegacyOctaves(random, 4);
+            this.gen6 = new LegacyOctaves(random, 10);
+            this.gen7 = new LegacyOctaves(random, 16);
+        }
+    }
+
+    private Noise noise(RandomState randomState) {
+        Noise result = this.cachedNoise;
+        if (result != null) return result;
+        synchronized (this) {
+            if (this.cachedNoise == null) {
+                RandomSource seeded = randomState.getOrCreateRandomFactory(
+                    ResourceLocation.fromNamespaceAndPath("__MOD__", "chaos_noise_seed")).at(0, 0, 0);
+                this.cachedNoise = new Noise(seeded.nextLong());
+            }
+            return this.cachedNoise;
+        }
+    }
+
+    /** Terrain shape: index = x << 11 | z << 7 | y; true where solid. */
+    private boolean[] shape(Noise noise, int chunkX, int chunkZ) {
+        final int b0 = 4, k = b0 + 1, b2 = 17, l = b0 + 1;
+        double[] field = this.noiseField(noise, chunkX * b0, 0, chunkZ * b0, k, b2, l);
+        boolean[] solid = new boolean[16 * 16 * HEIGHT];
+        for (int i1 = 0; i1 < b0; i1++) {
+            for (int j1 = 0; j1 < b0; j1++) {
+                for (int k1 = 0; k1 < 16; k1++) {
+                    double d1 = field[((i1) * l + j1) * b2 + k1];
+                    double d2 = field[((i1) * l + j1 + 1) * b2 + k1];
+                    double d3 = field[((i1 + 1) * l + j1) * b2 + k1];
+                    double d4 = field[((i1 + 1) * l + j1 + 1) * b2 + k1];
+                    double d5 = (field[((i1) * l + j1) * b2 + k1 + 1] - d1) * 0.125D;
+                    double d6 = (field[((i1) * l + j1 + 1) * b2 + k1 + 1] - d2) * 0.125D;
+                    double d7 = (field[((i1 + 1) * l + j1) * b2 + k1 + 1] - d3) * 0.125D;
+                    double d8 = (field[((i1 + 1) * l + j1 + 1) * b2 + k1 + 1] - d4) * 0.125D;
+                    for (int l1 = 0; l1 < 8; l1++) {
+                        double d10 = d1, d11 = d2;
+                        double d12 = (d3 - d1) * 0.25D, d13 = (d4 - d2) * 0.25D;
+                        for (int i2 = 0; i2 < 4; i2++) {
+                            int index = ((i2 + i1 * 4) << 11) | ((j1 * 4) << 7) | (k1 * 8 + l1);
+                            double d15 = d10;
+                            double d16 = (d11 - d10) * 0.25D;
+                            for (int k2 = 0; k2 < 4; k2++) {
+                                solid[index] = !(d15 > 0.0D);
+                                index += HEIGHT;
+                                d15 += d16;
+                            }
+                            d10 += d12;
+                            d11 += d13;
+                        }
+                        d1 += d5; d2 += d6; d3 += d7; d4 += d8;
+                    }
+                }
+            }
+        }
+        return solid;
+    }
+
+    private double[] noiseField(Noise noise, int x0, int y0, int z0, int xs, int ys, int zs) {
+        double[] out = new double[xs * ys * zs];
+        double d0 = 684.412D, d1 = 2053.236D;
+        double[] n4 = noise.gen6.generate(x0, y0, z0, xs, 1, zs, 1.0D, 0.0D, 1.0D);
+        double[] n5 = noise.gen7.generate(x0, y0, z0, xs, 1, zs, 100.0D, 0.0D, 100.0D);
+        double[] n1 = noise.gen3.generate(x0, y0, z0, xs, ys, zs, d0 / 80.0D, d1 / 60.0D, d0 / 80.0D);
+        double[] n2 = noise.gen1.generate(x0, y0, z0, xs, ys, zs, d0, d1, d0);
+        double[] n3 = noise.gen2.generate(x0, y0, z0, xs, ys, zs, d0, d1, d0);
+        double[] profile = new double[ys];
+        for (int i = 0; i < ys; i++) {
+            profile[i] = Math.cos((double)i * Math.PI * 6.0D / (double)ys) * 2.0D;
+            double d2 = i;
+            if (i > ys / 2) d2 = ys - 1 - i;
+            if (d2 < 4.0D) {
+                d2 = 4.0D - d2;
+                profile[i] -= d2 * d2 * d2 * 10.0D;
+            }
+        }
+        int k1 = 0, l1 = 0;
+        for (int i = 0; i < xs; i++) {
+            for (int k2 = 0; k2 < zs; k2++) {
+                double d4 = 0.0D;
+                double d5 = n5[l1] / 8000.0D;
+                if (d5 < 0.0D) d5 = -d5;
+                d5 = d5 * 3.0D - 3.0D;
+                if (d5 < 0.0D) {
+                    d5 /= 2.0D;
+                    if (d5 < -1.0D) d5 = -1.0D;
+                }
+                l1++;
+                for (int j2 = 0; j2 < ys; j2++) {
+                    double d7 = profile[j2];
+                    double d8 = n2[k1] / 512.0D;
+                    double d9 = n3[k1] / 512.0D;
+                    double d10 = (n1[k1] / 10.0D + 1.0D) / 2.0D;
+                    double d6;
+                    if (d10 < 0.0D) d6 = d8;
+                    else if (d10 > 1.0D) d6 = d9;
+                    else d6 = d8 + (d9 - d8) * d10;
+                    d6 -= d7;
+                    if (j2 > ys - 4) {
+                        double d11 = (double)((float)(j2 - (ys - 4)) / 3.0F);
+                        d6 = d6 * (1.0D - d11) + -10.0D * d11;
+                    }
+                    if ((double)j2 < d4) {
+                        double d11 = Math.min(1.0D, Math.max(0.0D, (d4 - (double)j2) / 4.0D));
+                        d6 = d6 * (1.0D - d11) + -10.0D * d11;
+                    }
+                    out[k1] = d6;
+                    k1++;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Surface pass of the original provider; writes into the same flat index as {@link #shape}. */
+    private BlockState[] columns(Noise noise, int chunkX, int chunkZ, boolean[] solid) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        BlockState dirt = Blocks.DIRT.defaultBlockState();
+        BlockState[] blocks = new BlockState[solid.length];
+        for (int i = 0; i < solid.length; i++) blocks[i] = solid[i] ? stone : null;
+        Random rng = new Random((long)chunkX * 341873128712L + (long)chunkZ * 132897987541L);
+        final int sea = 64;
+        double d0 = 0.03125D;
+        double[] slowsand = noise.slowsandGravel.generate(chunkX * 16, chunkZ * 16, 0, 16, 16, 1, d0, d0, 1.0D);
+        double[] gravel = noise.slowsandGravel.generate(chunkX * 16, 109, chunkZ * 16, 16, 1, 16, d0, 1.0D, d0);
+        double[] exclusivity = noise.netherrackExclusivity.generate(chunkX * 16, chunkZ * 16, 0, 16, 16, 1, d0 * 2.0D, d0 * 2.0D, d0 * 2.0D);
+        for (int k = 0; k < 16; k++) {
+            for (int l = 0; l < 16; l++) {
+                boolean flag = slowsand[k + l * 16] + rng.nextDouble() * 0.2D > 0.0D;
+                boolean flag1 = gravel[k + l * 16] + rng.nextDouble() * 0.2D > 0.0D;
+                int i1 = (int)(exclusivity[k + l * 16] / 3.0D + 3.0D + rng.nextDouble() * 0.25D);
+                int j1 = -1;
+                BlockState top = grass;
+                BlockState filler = dirt;
+                for (int k1 = 127; k1 >= 0; k1--) {
+                    int index = (l * 16 + k) * 128 + k1;
+                    if (k1 < 127 - rng.nextInt(5) && k1 > rng.nextInt(5)) {
+                        BlockState current = blocks[index];
+                        if (current != null) {
+                            if (current == stone) {
+                                if (j1 == -1) {
+                                    if (i1 <= 0) {
+                                        top = null;
+                                        filler = stone;
+                                    } else if (k1 >= sea - 4 && k1 <= sea + 1) {
+                                        top = stone;
+                                        filler = stone;
+                                        if (flag1) { top = grass; filler = dirt; }
+                                        if (flag) { top = grass; filler = dirt; }
+                                    }
+                                    j1 = i1;
+                                    blocks[index] = k1 >= sea - 1 ? top : filler;
+                                } else if (j1 > 0) {
+                                    j1--;
+                                    blocks[index] = filler;
+                                }
+                            }
+                        } else {
+                            j1 = -1;
+                        }
+                    } else {
+                        blocks[index] = null;
+                    }
+                }
+            }
+        }
+        return blocks;
+    }
+
+    @Override
+    public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState,
+            StructureManager structureManager, ChunkAccess chunk) {
+        Noise noise = this.noise(randomState);
+        ChunkPos pos = chunk.getPos();
+        BlockState[] blocks = this.columns(noise, pos.x, pos.z, this.shape(noise, pos.x, pos.z));
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        int top = Math.min(HEIGHT, chunk.getMaxBuildHeight());
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                for (int y = Math.max(0, chunk.getMinBuildHeight()); y < top; y++) {
+                    BlockState state = blocks[(x << 11) | (z << 7) | y];
+                    if (state != null) {
+                        at.set(pos.getMinBlockX() + x, y, pos.getMinBlockZ() + z);
+                        chunk.setBlockState(at, state, false);
+                    }
+                }
+            }
+        }
+        return CompletableFuture.completedFuture(chunk);
+    }
+
+    @Override
+    public void buildSurface(WorldGenRegion level, StructureManager structureManager, RandomState randomState, ChunkAccess chunk) {}
+
+    @Override
+    public void applyCarvers(WorldGenRegion level, long seed, RandomState random,
+            net.minecraft.world.level.biome.BiomeManager biomeManager, StructureManager structureManager,
+            ChunkAccess chunk, GenerationStep.Carving step) {}
+
+    @Override
+    public void spawnOriginalMobs(WorldGenRegion level) {}
+
+    @Override
+    public int getGenDepth() { return 256; }
+
+    @Override
+    public int getSeaLevel() { return 64; }
+
+    @Override
+    public int getMinY() { return 0; }
+
+    @Override
+    public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor height, RandomState random) {
+        NoiseColumn column = this.getBaseColumn(x, z, height, random);
+        int min = height.getMinBuildHeight();
+        for (int y = height.getMaxBuildHeight() - 1; y >= min; y--) {
+            if (type.isOpaque().test(column.getBlock(y))) return y + 1;
+        }
+        return min;
+    }
+
+    @Override
+    public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
+        int min = height.getMinBuildHeight();
+        BlockState[] states = new BlockState[height.getMaxBuildHeight() - min];
+        Arrays.fill(states, Blocks.AIR.defaultBlockState());
+        Noise noise = this.noise(random);
+        int chunkX = Math.floorDiv(x, 16), chunkZ = Math.floorDiv(z, 16);
+        boolean[] solid = this.shape(noise, chunkX, chunkZ);
+        int lx = Math.floorMod(x, 16), lz = Math.floorMod(z, 16);
+        for (int y = Math.max(0, min); y < Math.min(HEIGHT, min + states.length); y++) {
+            if (solid[(lx << 11) | (lz << 7) | y]) states[y - min] = Blocks.STONE.defaultBlockState();
+        }
+        return new NoiseColumn(min, states);
+    }
+
+    @Override
+    public void addDebugScreenInfo(List<String> info, RandomState random, BlockPos pos) {
+        info.add("Chaos dimension: legacy Nether-style noise terrain");
+    }
+
+__OCTAVES__
+}
