@@ -325,6 +325,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-eighth target move:** the NeoForge 1.21.1 registry-driven item-mode toggle emitter now lives in `targets/neoforge/v1_21_1/runtime/item_mode_toggle.rs`, consuming `NativeMaxHealthAttackItemRule`. The combat writer invokes the target module directly; the prior `crate::native_combat::generate_item_mode_toggle_java` API remains a compatibility re-export.
 
+**Twenty-ninth target move:** NeoForge 1.21.1 melee max-health and health-exchange ability Java generation now lives in `targets/neoforge/v1_21_1/runtime/max_health_melee.rs`, consuming the existing normalized `NativeMaxHealthAttackItemRule` and shared Java literal helpers. The combat writer calls the target module directly; the original `crate::native_combat::generate_melee_max_health_ability_java` API remains a compatibility re-export. Existing emitter regression tests remain at the compatibility boundary.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

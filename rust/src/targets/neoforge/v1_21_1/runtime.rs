@@ -35,6 +35,10 @@ pub use self::mode_switch_melee::generate_mode_switch_melee_java;
 pub mod item_mode_toggle;
 pub use self::item_mode_toggle::generate_item_mode_toggle_java;
 
+/// NeoForge 1.21.1 melee max-health and health-exchange ability runtime.
+pub mod max_health_melee;
+pub use self::max_health_melee::generate_melee_max_health_ability_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{
