@@ -55,6 +55,12 @@ pub use self::melee_true_damage::generate_melee_true_damage_ability_java;
 pub mod right_click_max_health;
 pub use self::right_click_max_health::generate_right_click_max_health_java;
 
+/// NeoForge 1.21.1 server/client player-tracker runtime and HUD.
+pub mod headhunter_tracker;
+pub use self::headhunter_tracker::{
+    generate_headhunter_tracker_client_java, generate_headhunter_tracker_java,
+};
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;

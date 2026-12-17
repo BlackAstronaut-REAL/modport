@@ -337,6 +337,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-fourth target move:** NeoForge 1.21.1 ray-based max-health attacks (including chained targets, health predicates, potion scaling, name-group selection, and multi-life removal) now live in `targets/neoforge/v1_21_1/runtime/right_click_max_health.rs`, consuming `NativeRightClickMaxHealthRule` data and shared Java literal helpers. The combat writer calls the target module directly; `crate::native_combat::generate_right_click_max_health_java` remains a compatibility re-export. Hyper Knuckle's existing function documentation was also moved onto its owning target module.
 
+**Thirty-fifth target move:** the server-side Head Hunter location feed, NeoForge payload registration, and client directional HUD generators now live together in `targets/neoforge/v1_21_1/runtime/headhunter_tracker.rs`, consuming normalized `NativeRightClickTrueDamageRule` items. The writer calls the target module directly; both original `crate::native_combat` generator paths remain compatibility re-exports.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
