@@ -295,6 +295,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirteenth target move:** Avaritia compatibility Mixin Java generation, per-mod Mixin config generation, and target resource/file writing now live in `targets/neoforge/v1_21_1/runtime/avaritia_mixins.rs`. The original `crate::native_avaritia` and historical target-runtime namespace remain compatibility facades; `native_combat` now calls the target writer directly. This is an ownership move only; mod-specific activation gating remains assigned to Phase 6.
 
+**Fourteenth conversion move:** legacy source/compiled item tooltip extraction, vanilla formatting-code interpretation, constructor-derived lore, and language-description indexing now live in `conversion/items/lore.rs`. The module contains no NeoForge or MCreator writer; the root `crate::native_lore` and nested `conversion::items::native_lore` paths remain compatibility facades. The port orchestrator now imports the lore plan and scanner API from the conversion owner. All 12 existing lore extraction/style tests were retained.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

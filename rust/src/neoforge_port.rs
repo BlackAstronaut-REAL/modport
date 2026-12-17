@@ -41,7 +41,7 @@ use crate::conversion::combat::health_overlay::NativeHealthOverlayPlan;
 use crate::native_combat::NativeCombatPlan;
 use crate::native_multilife::NativeMultiLifePlan;
 use crate::native_machine_recipes::{discover_compiled_native_machine_recipes, discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
-use crate::native_lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
+use crate::conversion::items::lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::localization::{CreativeTabCatalog, CustomCreativeTab};
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
 use crate::legacy_api_dictionary::{map_legacy_api_methods, map_legacy_api_usages, LegacyApiMethodMapping};
@@ -4324,9 +4324,9 @@ fn collect_source_lore(
     registry: &str,
 ) -> Vec<String> {
     let (mut lore, has_registry_variant) =
-        crate::native_lore::extract_legacy_lore_for_registry(source_text, registry);
+        crate::conversion::items::lore::extract_legacy_lore_for_registry(source_text, registry);
     let compiled_lore =
-        crate::native_lore::extract_compiled_legacy_lore(Path::new(source_path));
+        crate::conversion::items::lore::extract_compiled_legacy_lore(Path::new(source_path));
     if has_registry_variant {
         merge_compiled_lore_styles(&mut lore, &compiled_lore);
     } else {
@@ -4792,7 +4792,7 @@ fn collect_native_armors(
             let mut piece_lore = equipment_lore.get(&compact(class)).cloned()
                 .unwrap_or_else(|| extract_legacy_lore(&source.source_text));
             if !matching_class_path.is_empty() {
-                for line in crate::native_lore::extract_compiled_legacy_lore(Path::new(&matching_class_path)) {
+                for line in crate::conversion::items::lore::extract_compiled_legacy_lore(Path::new(&matching_class_path)) {
                     if !piece_lore.contains(&line) {
                         piece_lore.push(line);
                     }

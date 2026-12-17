@@ -1,4 +1,7 @@
-//! Item behavior plans and item-method mapping compatibility exports.
+//! Item behavior plans, lore extraction, and compatibility exports.
+
+pub mod lore;
+pub use self::lore as native_lore;
 
 pub mod tool_charges;
 
