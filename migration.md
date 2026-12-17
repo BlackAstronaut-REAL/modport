@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–1 complete; Phase 2 namespace facades and branch CI triggers are in place, with validation pending. No implementation files have been moved or conversion behavior changed.
+**Status:** Phases 0–2 complete; Phase 3 shared parsing/discovery migration is underway. The first infrastructure move batch is pushed and validation is running.
 
 ## Goal
 
@@ -209,16 +209,20 @@ These results establish the path-only migration baseline. They do not replace ma
 
 **CI note:** Push triggers for Rust engine checks and the generated NeoForge smoke test now include `refactor/rust-module-layout`, so each migration batch can be validated directly on this branch.
 
-**Remaining CI validation:** release CLI/desktop builds and the generated NeoForge project build are still running in GitHub Actions.
+**Final validation:** [Rust engine checks #2376](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49978920255) and [Generated NeoForge mod smoke test #1570](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49978920346) both completed successfully on the Phase 2 code commit. Formatting, engine/desktop tests, release builds, generated port assertions, and Gradle smoke compilation passed.
 
-**Exit gate:** core module wiring, formatting, engine tests, and desktop tests pass. Keep Phase 2 open until release builds and generated NeoForge smoke validation finish.
+**Exit gate:** satisfied. Phase 2 is complete.
 
 ### Phase 3 — Move shared parsing and discovery infrastructure
 
-- [ ] Group archive, Java parsing, bytecode, metadata, and regex utilities.
-- [ ] Group registry and compiled-class discovery helpers.
-- [ ] Keep these modules version-neutral unless a specific parser demonstrably depends on a source version.
-- [ ] Update imports through the compatibility layer instead of rewriting every caller at once.
+- [x] Move archive reading, Java lexical/scalar parsing, low-level JVM class-file/descriptor/instruction parsing, metadata, and regex caching under `parsing/`.
+- [x] Group filesystem layout scanning, project scans, compiled registration indexing, and the cross-source mod graph under `discovery/`.
+- [x] Keep generic parsers and discovery version-neutral; retain legacy/modern model interpreters on their existing compatibility module paths because they are feature-specific rather than low-level JVM decoding.
+- [x] Preserve old `crate::archive`, `crate::bytecode`, `crate::metadata`, `crate::regex_cache`, `crate::java_scalar`, `crate::source::java`, `crate::discovery`, `crate::scan`, `crate::compiled_registry`, and `crate::mod_graph` paths through compatibility façades.
+
+**Implementation note:** the original implementations now live in `parsing/{archive,metadata,regex_cache}.rs`, `parsing/java/`, `parsing/bytecode/`, and `discovery/`. The legacy root modules are thin shims. Relative fixture paths in the relocated compiled registry and mod graph tests were adjusted to point to the same checked-in fixtures. No scanner rules, parsed data models, or generated output logic were intentionally changed.
+
+**Validation:** Phase 3 CI is running on commit `5f6bbf3c6a046037e0dee856103f3dd0a38ebe62`. See the Rust engine and generated NeoForge workflow runs after they complete.
 
 **Exit gate:** parser fixtures and discovery/registry tests pass; generated output is unchanged.
 
