@@ -339,6 +339,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-fifth target move:** the server-side Head Hunter location feed, NeoForge payload registration, and client directional HUD generators now live together in `targets/neoforge/v1_21_1/runtime/headhunter_tracker.rs`, consuming normalized `NativeRightClickTrueDamageRule` items. The writer calls the target module directly; both original `crate::native_combat` generator paths remain compatibility re-exports.
 
+**Thirty-sixth target move:** the `LegacyMaxAttackCallbacks` NeoForge runtime for paired-item projectile wards and hotbar cooldown acceleration now lives in `targets/neoforge/v1_21_1/runtime/hit_reactions.rs`, consuming normalized `NativeProjectileWardHitReactionRule` and `NativeCooldownAccelerationHitReactionRule` data. The writer calls the target implementation directly and the old generator path remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

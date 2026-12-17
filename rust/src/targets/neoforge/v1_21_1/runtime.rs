@@ -61,6 +61,10 @@ pub use self::headhunter_tracker::{
     generate_headhunter_tracker_client_java, generate_headhunter_tracker_java,
 };
 
+/// NeoForge 1.21.1 item hit-reaction callbacks for projectile wards and cooldown acceleration.
+pub mod hit_reactions;
+pub use self::hit_reactions::generate_max_attack_item_hit_reactions_java;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;
