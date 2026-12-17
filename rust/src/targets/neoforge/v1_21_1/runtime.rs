@@ -73,6 +73,10 @@ pub use self::damage_routing::generate_legacy_damage_routing_java;
 pub mod owner_reactive_minions;
 pub use self::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
 
+/// NeoForge 1.21.1 melee weapon potion-effect runtime.
+pub mod melee_potion_effects;
+pub use self::melee_potion_effects::generate_melee_potion_effects_java;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;
