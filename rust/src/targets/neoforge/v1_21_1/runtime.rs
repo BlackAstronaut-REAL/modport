@@ -47,6 +47,10 @@ pub use self::phantom_blade::generate_phantom_blade_ability_java;
 pub mod hyper_knuckle_execute;
 pub use self::hyper_knuckle_execute::generate_hyper_knuckle_execute_java;
 
+/// NeoForge 1.21.1 melee true-damage and kill-reward ability runtime.
+pub mod melee_true_damage;
+pub use self::melee_true_damage::generate_melee_true_damage_ability_java;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;

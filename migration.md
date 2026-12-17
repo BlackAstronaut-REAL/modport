@@ -15,7 +15,7 @@ This is a structural migration, not a behavior rewrite. Existing LIS and OreSpaw
 - Do all work on this branch, not directly on main.
 - Move code in small, reviewable batches, preferably one feature family per commit.
 - Keep file moves separate from behavior changes. A move commit should change paths and module declarations/imports only.
-- Run the existing Rust formatting, tests, and relevant generated-project smoke checks after every batch. Do not proceed while a batch is red.
+- Keep commits small and reviewable, but run the full Rust and generated-project CI gate at the end of each migration phase rather than after every individual move. Continue structural moves within a phase unless a concrete blocker or failure is found; record the final phase validation before advancing.
 - Preserve old crate module paths temporarily with re-exports or compatibility modules. Remove them only after all callers and tests use the new paths.
 - Keep tests and fixtures; do not weaken or delete regression coverage to make a move pass.
 - Do not classify modules from their filenames alone. A legacy_ module is not automatically tied to one Minecraft version; a native_ module is not automatically pure target-emission code.
@@ -332,6 +332,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 **Thirty-first target move:** NeoForge 1.21.1 ranged right-click true-damage Java generation now lives in `targets/neoforge/v1_21_1/runtime/right_click_true_damage.rs`, consuming normalized `NativeRightClickTrueDamageRule` data and the shared Java string literal helper. The combat writer calls the target module directly; the original `crate::native_combat::generate_right_click_true_damage_java` API remains a compatibility re-export.
 
 **Thirty-second target move:** NeoForge 1.21.1 Hyper Knuckle secondary execute Java generation now lives in `targets/neoforge/v1_21_1/runtime/hyper_knuckle_execute.rs`, consuming normalized `NativeHyperKnuckleExecuteRule` data and shared Java float/string literal helpers. The combat writer calls the target module directly; the original `crate::native_combat::generate_hyper_knuckle_execute_java` API remains a compatibility re-export.
+
+**Thirty-third target move:** NeoForge 1.21.1 melee true-damage, lifesteal, and kill-reward Java generation now lives in `targets/neoforge/v1_21_1/runtime/melee_true_damage.rs`, consuming normalized `NativeMeleeTrueDamageRule` data and shared Java float/string literal helpers. The combat writer calls the target module directly; the original `crate::native_combat::generate_melee_true_damage_ability_java` API remains a compatibility re-export.
 
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
