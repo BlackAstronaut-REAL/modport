@@ -8,5 +8,5 @@ pub(crate) fn java_float_literal(value: f32) -> String {
 }
 
 pub(crate) fn java_string_literal(value: &str) -> String {
-    format!("\\\"{}\\\"", value.replace('\\\\', "\\\\\\\\").replace('"', "\\\\\"").replace('\\n', "\\\\n"))
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
