@@ -5,6 +5,8 @@ pub mod nullable_projectiles;
 pub mod health_overlay;
 pub mod world_splitter;
 pub mod plan;
+pub mod biome_damage;
+pub mod bytecode;
 pub use self::plan::*;
 
 pub use crate::native_combat;

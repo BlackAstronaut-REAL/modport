@@ -299,6 +299,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Fifteenth conversion-plan move:** the shared `NativeCombatPlan` aggregate and its normalized damage, equipment-reduction, weapon-reaction, minion, projectile, and item-behavior rule/input structs now live in `conversion/combat/plan.rs`. This is data-only ownership: source discovery and NeoForge runtime generation remain in `native_combat` for now. `crate::native_combat` re-exports the complete plan surface for compatibility, while the new `conversion::combat::plan` path is the direct owner. The serde default helper used by the plan models moved with them.
 
+**Sixteenth conversion/target move:** source and compiled biome damage-class allowlist recovery, custom `DamageSource` identifier recovery, and normalized biome/damage-type plan production now live in `conversion/combat/biome_damage.rs`. The shared compiled-method string reader now lives in `conversion/combat/bytecode.rs`. NeoForge 1.21.1 `DamagePolicyBootstrap` Java generation now lives in `targets/neoforge/v1_21_1/runtime/damage_policy.rs`. Existing `crate::native_combat` discovery and generator paths remain available as re-exports; source-discovery and target-generation tests now live with their owners.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

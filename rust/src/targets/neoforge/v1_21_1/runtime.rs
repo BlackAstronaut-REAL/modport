@@ -1,5 +1,10 @@
 //! NeoForge 1.21.1 target runtime adapters.
 
+/// NeoForge 1.21.1 bootstrap for source-recovered biome damage restrictions.
+pub mod damage_policy;
+pub use self::damage_policy::generate_damage_policy_bootstrap_java;
+
+
 /// NeoForge 1.21.1 Avaritia compatibility Mixin and refmap resources.
 pub mod avaritia_mixins;
 pub use self::avaritia_mixins::{
