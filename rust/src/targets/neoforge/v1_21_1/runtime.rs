@@ -39,6 +39,10 @@ pub use self::item_mode_toggle::generate_item_mode_toggle_java;
 pub mod max_health_melee;
 pub use self::max_health_melee::generate_melee_max_health_ability_java;
 
+/// NeoForge 1.21.1 source-recovered Phantom Blade ability runtime.
+pub mod phantom_blade;
+pub use self::phantom_blade::generate_phantom_blade_ability_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{
