@@ -7,4 +7,4 @@ pub mod legacy_sounds {
     pub use super::sound_events::*;
 }
 
-pub use sound_events::{legacy_sounds_java, vanilla_sound_constant};
+pub use self::sound_events::{legacy_sounds_java, vanilla_sound_constant};
