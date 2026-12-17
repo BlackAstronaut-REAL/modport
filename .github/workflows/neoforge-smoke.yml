@@ -2,7 +2,7 @@ name: Generated NeoForge mod smoke test
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/rust-module-layout]
     paths:
       - "rust/**"
       - ".github/workflows/neoforge-smoke.yml"

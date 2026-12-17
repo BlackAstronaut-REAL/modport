@@ -2,7 +2,7 @@ name: Rust engine checks
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main, rust-rewrite, refactor/rust-module-layout]
     paths:
       - "rust/**"
       - ".github/workflows/rust-check.yml"
