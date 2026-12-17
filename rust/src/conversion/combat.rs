@@ -4,6 +4,8 @@
 pub mod nullable_projectiles;
 pub mod health_overlay;
 pub mod world_splitter;
+pub mod plan;
+pub use self::plan::*;
 
 pub use crate::native_combat;
 pub use self::nullable_projectiles as native_nullable;

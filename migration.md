@@ -297,6 +297,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Fourteenth conversion move:** legacy source/compiled item tooltip extraction, vanilla formatting-code interpretation, constructor-derived lore, and language-description indexing now live in `conversion/items/lore.rs`. The module contains no NeoForge or MCreator writer; the root `crate::native_lore` and nested `conversion::items::native_lore` paths remain compatibility facades. The port orchestrator now imports the lore plan and scanner API from the conversion owner. All 12 existing lore extraction/style tests were retained.
 
+**Fifteenth conversion-plan move:** the shared `NativeCombatPlan` aggregate and its normalized damage, equipment-reduction, weapon-reaction, minion, projectile, and item-behavior rule/input structs now live in `conversion/combat/plan.rs`. This is data-only ownership: source discovery and NeoForge runtime generation remain in `native_combat` for now. `crate::native_combat` re-exports the complete plan surface for compatibility, while the new `conversion::combat::plan` path is the direct owner. The serde default helper used by the plan models moved with them.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
