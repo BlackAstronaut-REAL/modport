@@ -349,6 +349,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Fortieth target move:** NeoForge 1.21.1 mining bonus-drop event generation now lives in `targets/neoforge/v1_21_1/runtime/mining_bonus_drops.rs`, consuming normalized `NativeMiningBonusDropRule` values. Its ModItems field-name helper moved with the emitter from the melee-potion module, and the original generator path remains a compatibility re-export.
 
+**Forty-first target move:** the `write_native_combat` NeoForge Java/resource orchestrator now lives in `targets/neoforge/v1_21_1/runtime/combat.rs`. It consumes only the normalized `NativeCombatPlan`, delegates each Java emitter to its owning runtime module, writes target-specific particle/damage resources, and returns generated-file manifests. The main port orchestration calls the target writer directly while `crate::native_combat::write_native_combat` remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

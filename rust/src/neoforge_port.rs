@@ -3208,7 +3208,7 @@ pub fn port_to_neoforge(
     }
 
     if let Some(combat) = native_combat.as_ref() {
-        let (java_files, resource_files) = crate::native_combat::write_native_combat(
+        let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
             output_root, &resources_root, &target_package, &target_mod_id, combat
         )?;
         generated_java_files.extend(java_files);
@@ -3270,7 +3270,7 @@ pub fn port_to_neoforge(
         let mut baseline_combat = NativeCombatPlan::default();
         baseline_combat.source_class = "LifeVesselCombatAdapter".to_owned();
         baseline_combat.source_path = "generated/life-vessel".to_owned();
-        let (java_files, resource_files) = crate::native_combat::write_native_combat(
+        let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
             output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
         )?;
         generated_java_files.extend(java_files);

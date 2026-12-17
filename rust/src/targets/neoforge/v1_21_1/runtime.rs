@@ -81,6 +81,10 @@ pub use self::melee_potion_effects::generate_melee_potion_effects_java;
 pub mod mining_bonus_drops;
 pub use self::mining_bonus_drops::generate_mining_bonus_drop_events_java;
 
+/// NeoForge 1.21.1 combat runtime orchestration and resource emission.
+pub mod combat;
+pub use self::combat::write_native_combat;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;
