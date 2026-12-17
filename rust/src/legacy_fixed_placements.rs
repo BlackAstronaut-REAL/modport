@@ -228,6 +228,13 @@ impl<'a> Machine<'a> {
                 if let Some(entry) = self.rec.out.blocks.get_mut(&(int(0)?, int(1)?, int(2)?)) { entry.1 = int(3)?; }
                 ret(V::I(1))
             }
+            ("Boolean", "valueOf") => ret(V::I(int(0)?)),
+            ("Boolean", "booleanValue") => ret(V::I(receiver.as_ref()?.int().ok()?)),
+            ("World", "func_147437_c") => {
+                let air = self.rec.out.blocks.get(&(int(0)?, int(1)?, int(2)?)).map_or(true, |e| e.0 == "field_150350_a");
+                ret(V::I(air as i32))
+            }
+            ("OreSpawnMain", "setBlockSuperFast") => { self.put(int(1)?, int(2)?, int(3)?, args.get(4)?, int(5).unwrap_or(0)); ret(V::I(1)) }
             ("World", "func_147439_a") => {
                 let b = new_obj("net/minecraft/block/Block");
                 let key = self.rec.out.blocks.get(&(int(0)?, int(1)?, int(2)?)).map(|e| e.0.clone()).unwrap_or_else(|| "field_150350_a".into());
@@ -479,6 +486,20 @@ impl<'a> Machine<'a> {
                 0x74 => { let a = pop!(); stack.push(a.int().map(|v| V::I(v.wrapping_neg())).unwrap_or(V::Unk)); }
                 0x75 => { let a = pop!(); stack.push(a.long().map(|v| V::L(v.wrapping_neg())).unwrap_or(V::Unk)); }
                 0x76 | 0x77 => { let a = pop!(); stack.push(match a { V::F(v) => V::F(-v), V::D(v) => V::D(-v), _ => V::Unk }); }
+                0xc4 => {
+                    // wide: the next opcode with a 16-bit local index (and a 16-bit increment for iinc).
+                    let inner = *i.operands.first().ok_or(Abort)?;
+                    let n = u16::from_be_bytes([*i.operands.get(1).ok_or(Abort)?, *i.operands.get(2).ok_or(Abort)?]) as usize;
+                    match inner {
+                        0x15..=0x19 => stack.push(locals.get(n).cloned().ok_or(Abort)?),
+                        0x36..=0x3a => { let v = pop!(); if n < locals.len() { locals[n] = v; } }
+                        0x84 => {
+                            let delta = i16::from_be_bytes([*i.operands.get(3).ok_or(Abort)?, *i.operands.get(4).ok_or(Abort)?]) as i32;
+                            if let Some(V::I(v)) = locals.get(n).cloned() { locals[n] = V::I(v.wrapping_add(delta)); } else if n < locals.len() { locals[n] = V::Unk; }
+                        }
+                        _ => return Err(Abort),
+                    }
+                }
                 0x84 => {
                     let n = *i.operands.first().ok_or(Abort)? as usize;
                     let delta = *i.operands.get(1).ok_or(Abort)? as i8 as i32;
@@ -854,6 +875,44 @@ pub fn record_builder(index: &CompiledRegistryIndex, class_simple: &str, method:
     let result = machine.call_with_limit(class, m, args);
     if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() {
         eprintln!("builder {method}: ok={} steps={} blocks={} fail={}", result.is_some(), machine.steps, machine.rec.out.blocks.len(), machine.fail);
+    }
+    (result.is_some() && !machine.rec.out.blocks.is_empty()).then_some(machine.rec.out)
+}
+
+/// Records an instance builder of any parameter shape: `(World, int x, int y, int z, ...)`, with the
+/// remaining parameters filled from `ints` (every further `I`/`Z`, in order), `blocks` (each `Block`,
+/// as a `Blocks` field name or `os:Field`) and a fresh `Chunk` where one is asked for.
+pub fn record_tree_method(index: &CompiledRegistryIndex, class_simple: &str, method: &str, ints: &[i32], blocks: &[&str], seed: u64) -> Option<Recorded> {
+    let classes: HashMap<&str, &ClassFile> = index.parsed_classes.values()
+        .filter_map(|c| c.this_name().map(|n| (n, &**c))).collect();
+    let class = classes.values().copied().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class_simple)))?;
+    let m = class.methods.iter().find(|m| m.name == method && m.descriptor.starts_with("(Lnet/minecraft/world/World;III") && m.code.is_some())?;
+    let name = class.this_name()?.to_owned();
+    let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: BUILD_STEP_LIMIT, fail: String::new(), last: (0, 0), rec: Rec { seed: (seed ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
+    let mut args = vec![new_obj(&name)];
+    let descriptor = &m.descriptor;
+    let bytes = descriptor.as_bytes();
+    let (mut i, mut next_int, mut next_block) = (1, 0usize, 0usize);
+    while i < bytes.len() && bytes[i] != b')' {
+        match bytes[i] {
+            b'I' | b'Z' => { args.push(V::I(ints.get(next_int).copied().unwrap_or(0))); next_int += 1; i += 1; }
+            b'L' => {
+                let end = descriptor[i..].find(';')? + i;
+                let ty = &descriptor[i + 1..end];
+                if ty.ends_with("/Block") {
+                    let b = new_obj("net/minecraft/block/Block");
+                    if let V::Obj(o) = &b { o.borrow_mut().text = Some(blocks.get(next_block)?.to_string()); }
+                    next_block += 1;
+                    args.push(b);
+                } else { args.push(new_obj(ty)); }
+                i = end + 1;
+            }
+            _ => return None,
+        }
+    }
+    let result = machine.call_with_limit(class, m, args);
+    if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() {
+        eprintln!("tree {method}: ok={} steps={} blocks={} fail={}", result.is_some(), machine.steps, machine.rec.out.blocks.len(), machine.fail);
     }
     (result.is_some() && !machine.rec.out.blocks.is_empty()).then_some(machine.rec.out)
 }

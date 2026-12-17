@@ -2853,6 +2853,7 @@ pub fn port_to_neoforge(
                 let mut code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
                 let provider_trees = crate::legacy_code_structures::recover_provider_trees(&index, &target_mod_id);
                 code_structures.extend(provider_trees.iter().cloned());
+                code_structures.extend(crate::legacy_code_structures::recover_huge_trees(&index, &target_mod_id));
                 if !code_structures.is_empty() {
                     match crate::legacy_code_structures::write_code_structures(
                         output_root, &resources_root, &target_package, &target_mod_id, &code_structures,

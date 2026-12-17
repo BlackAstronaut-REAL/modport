@@ -529,6 +529,48 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
     out
 }
 
+/// Utopia-style giant trees: `OreSpawnWorld.addHugeTree` rolls one of three builders on the Magic
+/// Apple item (square, circular, round) with random type/radius. The builders take block arguments, so
+/// each style is recorded for several type/radius/seed combinations and mixed as variants.
+pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
+    let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some("OreSpawnWorld"))) else { return Vec::new() };
+    let Some(dims) = dimension_branches(world).get("addHugeTree").cloned() else { return Vec::new() };
+    let class = "ItemMagicApple";
+    let mut out = Vec::new();
+    // (method, style name, share of the 1-in-50 chunk roll in percent)
+    for (method, style, percent) in [("MakeBigSquareTree", "square", 25), ("MakeBigCircularTree", "circular", 60), ("MakeBigRoundTree", "round", 15)] {
+        let mut runs: Vec<Recorded> = Vec::new();
+        let mut seed = 7000u64;
+        for tree_type in 0..4 {
+            for radius in [4, 5, 6] {
+                for leaf in ["field_150362_t", "os:MyAppleLeaves"] {
+                    // Apple leaves only decorate the non-jungle types, rarely: keep them to one radius.
+                    if leaf.starts_with("os:") && (tree_type == 3 || radius != 6) { continue; }
+                    seed += 7919;
+                    // ints: x y z, tree_type, radius; booleans: no chests or critters; Round has none.
+                    let ints = [0, 0, 0, tree_type, radius, 1];
+                    if let Some(r) = crate::legacy_fixed_placements::record_tree_method(index, class, method, &ints, &["field_150364_r", leaf, "field_150341_Y"], seed) {
+                        runs.push(r);
+                    }
+                }
+            }
+        }
+        // Roots only reach a few blocks below the grass line; the original filled until stone.
+        for r in &mut runs { r.blocks.retain(|(_, y, _), _| *y >= -4); }
+        let Some(lo) = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
+        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
+        if baked.is_empty() { continue; }
+        let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
+        out.push(CodeStructure {
+            name: format!("huge_tree_{style}"), class: class.to_owned(), method: method.to_owned(),
+            chance: 50 * 100 / percent, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
+            provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(),
+            nbt: baked.into_iter().map(|b| b.0).collect(),
+        });
+    }
+    out
+}
+
 const TREE_PROVIDERS: [&str; 3] = ["ChunkProviderOreSpawn4", "ChunkProviderOreSpawn5", "ChunkProviderOreSpawn6"];
 const TREE_VARIANTS: u64 = 6;
 
