@@ -392,10 +392,14 @@ jobs:
           $murkMirrorHandlerPath = Join-Path $output "src/main/java/com/modport/smoke_mod/worldgen/LegacyDimensionMirrorHandler.java"
           if (!(Test-Path $murkMirrorHandlerPath)) { throw "Infinite Murk did not emit its Overworld chunk-mirroring handler." }
           $murkMirrorHandler = Get-Content -Raw $murkMirrorHandlerPath
-          if ($murkMirrorHandler -notmatch 'event\.isNewChunk\(\)' -or
+          if ($murkMirrorHandler -notmatch 'ChunkWatchEvent\.Watch event' -or
+              $murkMirrorHandler -notmatch 'event\.getChunk\(\)' -or
               $murkMirrorHandler -notmatch 'isEntirelyAir\(chunk\)' -or
-              $murkMirrorHandler -notmatch 'getChunk\(pos\.x, pos\.z\)') {
-              throw "Infinite Murk chunk mirroring did not preserve new/empty-chunk handling and Overworld copying."
+              $murkMirrorHandler -notmatch 'mirrorChunk\(level, overworld, pos, chunk, spec\)' -or
+              $murkMirrorHandler -notmatch 'getChunk\(pos\.x, pos\.z\)' -or
+              $murkMirrorHandler -match 'ChunkEvent\.Load event' -or
+              $murkMirrorHandler -match 'level\.getServer\(\)\.execute') {
+              throw "Infinite Murk must mirror a fully loaded watched chunk before it is sent to the client, without the pre-FULL ChunkEvent.Load path."
           }
           $murkDimensionTypePath = Join-Path $output "src/main/resources/data/smoke_mod/dimension_type/infinite_murk.json"
           if (!(Test-Path $murkDimensionTypePath)) { throw "Infinite Murk dimension type JSON was not generated." }
