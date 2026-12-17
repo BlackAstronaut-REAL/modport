@@ -331,6 +331,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-first target move:** NeoForge 1.21.1 ranged right-click true-damage Java generation now lives in `targets/neoforge/v1_21_1/runtime/right_click_true_damage.rs`, consuming normalized `NativeRightClickTrueDamageRule` data and the shared Java string literal helper. The combat writer calls the target module directly; the original `crate::native_combat::generate_right_click_true_damage_java` API remains a compatibility re-export.
 
+**Thirty-second target move:** NeoForge 1.21.1 Hyper Knuckle secondary execute Java generation now lives in `targets/neoforge/v1_21_1/runtime/hyper_knuckle_execute.rs`, consuming normalized `NativeHyperKnuckleExecuteRule` data and shared Java float/string literal helpers. The combat writer calls the target module directly; the original `crate::native_combat::generate_hyper_knuckle_execute_java` API remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
