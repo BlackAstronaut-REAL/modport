@@ -121,7 +121,8 @@ These are the files whose primary responsibility is recognizing Forge-era source
 
 | Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
 |---|---|---|---|---|---|
-| `legacy_recipes.rs` | Parses Forge 1.7.10 `GameRegistry.addRecipe` / `addShapelessRecipe` / `addSmelting` calls and resolves legacy item fields/registration strings; generic across 1.7.10 mods. | Explicit 1.7.10 `GameRegistry`, MCP/SRG names and `ItemStack` expressions. | Emits NeoForge 1.21.1 recipe JSON. | `source/forge/v1_7_10/recipes.rs` after separating the resolver contract from the mob-drop caller. | `Resolver`, field-to-item mapping, `write_recipes`, `clean_recipes`; no local tests. **Mixed source parser and target resource writer**. |
+| `legacy_recipes.rs` | Parses Forge 1.7.10 `GameRegistry.addRecipe` / `addShapelessRecipe` / `addSmelting` calls and resolves legacy item fields/registration strings; generic across 1.7.10 mods. | Explicit 1.7.10 `GameRegistry`, MCP/SRG names and `ItemStack` expressions. | Emits NeoForge 1.21.1 recipe JSON. | `source/forge/v1_7_10/recipes.rs` after separating the resolver contract from the mob-drop caller. | `Resolver`, `build_resolver`, `registration_texts`, `write_recipes`, `clean_recipes`; no local tests. **Mixed source parser and target resource writer**. |
+| `source/forge/v1_7_10/mappings.rs` | Owns SRG-to-MCP field lookup, 1.7.10 item/block aliases, and the embedded item/block field CSV. | Explicit Forge 1.7.10. | Compile-time mapping functions returning 1.21 item identifiers. | Keep under `source/forge/v1_7_10/mappings.rs`. | `mcp_name`, `vanilla_id`, `vanilla_item_for_field`; no tests. The former `legacy_recipes::vanilla_item_for_field` path remains a compatibility re-export. |
 
 ### Explicit OreSpawn implementation
 
