@@ -239,7 +239,7 @@ Move one feature family at a time, in this order:
 
 1. [x] Items and held-item actions.
 2. [x] Blocks, block interactions, drops, and rendering properties.
-3. [ ] Entities, mob interactions, drops, stats, and spawn rules.
+3. [x] Generic entity handlers, mob interactions, drops, and compiled spawn recognition (OreSpawn-specific stats/spawn tables remain in Phase 6; target renderer patching remains in Phase 7).
 4. [ ] Dimensions and travel.
 5. [ ] World generation, biomes, structures, grids, and ore generation.
 6. [ ] Recipes, enchantment hooks, and loot.
@@ -251,7 +251,11 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Second batch:** compiled block-property recovery and render-layer recognition now live under `source/forge/common/blocks/`; the 1.7.10 custom block-drop handler lives under `source/forge/v1_7_10/blocks/`. The old root modules remain re-export shims. Existing tests moved with their implementations; no scanner rules or generated output were intentionally changed. OreSpawn-only item/block behavior remains assigned to the Phase 6 adapter move. [Rust checks #2379](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49997588989) and [NeoForge smoke #1574](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49997589010) completed successfully.
 
-**Third batch (1.7.10 entity handlers):** compiled entity drop recovery, natural spawn recovery, and flying/water-mob recognition now live under `source/forge/v1_7_10/entities/`; custom spawn-egg recovery lives under `source/forge/v1_7_10/items/`. The original `crate::legacy_mob_drops`, `crate::legacy_spawn`, `crate::legacy_flying`, and `crate::legacy_spawn_eggs` paths remain thin compatibility façades. Existing tests moved unchanged (four drop tests, two spawn tests, and one flying/water classification test). The handlers depend on 1.7.10 names/signatures, so they are not placed in shared Forge code. OreSpawn-only mob stats and spawn tables stay reserved for the Phase 6 adapter; mixed mob interactions stay reserved for careful extraction in Phase 8; the renderer-writing translucent-mob helper remains target-coupled for Phase 7.
+**Third batch (initial entity placement):** the first entity commit moved compiled drop, spawn, and flying/water classification handlers into the 1.7.10 namespace and moved spawn eggs there as well. Review against the Phase 1 inventory found that the compiled spawn/flying/drop handlers are shared Forge logic, while spawn eggs are OreSpawn-specific. The fourth batch below corrects those ownership assignments without changing scanner behavior.
+
+**Fourth batch (entity handlers):** shared compiled death-drop recovery, natural-spawn recognition, and flying/water-mob classification now live in `source/forge/common/entities/`. The mixed source/plan/runtime interaction module moved intact to `conversion/entities/legacy_interactions.rs`; its 36 existing tests were retained, and its two CSV fixture include paths were updated for the new location. The public paths `crate::legacy_mob_drops`, `crate::legacy_spawn`, `crate::legacy_flying`, and `crate::legacy_mob_interactions` remain compatibility façades. The earlier 1.7.10 placements for shared spawn/flying/drop recognition were removed. `legacy_spawn_eggs` remains untouched for Phase 6 because it recognizes OreSpawn's `ItemSpawnEgg`; OreSpawn-only mob stats and spawn tables also remain for Phase 6. `legacy_translucent_mobs` stays target-coupled for Phase 7.
+
+**Validation:** [Rust checks #2381](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622203) and [Generated NeoForge smoke test #1576](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622259) validate the preceding entity commit. The ownership-correction commit will trigger both workflows again.
 
 **Exit gate:** all tests for a feature family pass before the next family starts.
 

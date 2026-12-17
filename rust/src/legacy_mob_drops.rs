@@ -1,3 +1,3 @@
-//! Compatibility façade for 1.7.10 mob death-drop recovery.
+//! Compatibility façade for shared legacy entity death-drop recovery.
 
-pub use crate::source::forge::v1_7_10::entities::mob_drops::*;
+pub use crate::source::forge::common::entities::drops::*;

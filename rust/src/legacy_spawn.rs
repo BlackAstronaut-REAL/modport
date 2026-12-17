@@ -1,3 +1,3 @@
-//! Compatibility façade for 1.7.10 compiled natural-spawn recovery.
+//! Compatibility façade for shared compiled entity spawn recovery.
 
-pub use crate::source::forge::v1_7_10::entities::spawn::*;
+pub use crate::source::forge::common::entities::spawn::*;

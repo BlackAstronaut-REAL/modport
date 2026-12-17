@@ -1,4 +1,6 @@
 //! Generic entity behavior and multi-life conversion facades.
-//! LIS-specific policy remains under mods::lost_infinity when it has a clear boundary.
+//! Mixed interaction recovery remains here until its scanner, plans, and target writer are split in Phase 8.
 
-pub use crate::{legacy_mob_interactions, native_multilife, native_world_splitter};
+pub mod legacy_interactions;
+pub use self::legacy_interactions as legacy_mob_interactions;
+pub use crate::{native_multilife, native_world_splitter};
