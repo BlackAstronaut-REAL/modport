@@ -15,6 +15,14 @@ pub use self::hotbar_death_save::generate_hotbar_death_save_java;
 pub mod combat_damage;
 pub use self::combat_damage::{generate_combat_damage_java, generate_damage_result_java};
 
+/// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
+pub mod particles;
+pub use self::particles::{
+    generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
+    generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,
+    generate_legacy_projectile_trails_java, generate_legacy_quantum_mark_particle_java,
+};
+
 
 /// Damage policy registry and biome bootstrap runtime writers.
 pub mod damage_policy;
