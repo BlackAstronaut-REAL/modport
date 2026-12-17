@@ -75,7 +75,7 @@ rust/src/
 │   └── mcreator/
 │       └── workspace/
 ├── mods/
-│   ├── orespan/
+│   ├── orespawn/
 │   └── lost_infinity/
 ├── registries/
 ├── discovery/
@@ -119,7 +119,7 @@ This map is a starting point based on current module names and inspected file co
 | native_lore.rs, localization.rs | conversion localization/lore, with target formatting kept in target layer |
 | neoforge_port.rs, neoforge_project.rs, neoforge_docs.rs, data_layout_121.rs | targets/neoforge/v1_21_1 |
 | mcreator_*.rs, gradle_bridge.rs, workspace_validation.rs, mcreator_pipeline.rs | targets/mcreator and target build/workspace support |
-| mod_specific.rs | replace with narrow per-mod adapters; current OreSpawn-only behavior belongs under mods/orespan |
+| mod_specific.rs | replace with narrow per-mod adapters; current OreSpawn-only behavior belongs under mods/orespawn |
 | mod_graph.rs, compiled_registry.rs, compiled_block_properties.rs, discovery.rs, scan.rs | discovery and registry recovery; keep shared until their responsibilities are clear |
 | pipeline.rs, source_bridge.rs, resource_bridge.rs, worldgen_bridge.rs | pipeline or bridge modules, assigned by whether they orchestrate or implement a feature |
 
@@ -264,7 +264,7 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 ### Phase 6 — Isolate mod-specific adapters
 
 - [ ] Replace the single mod_specific.rs entrypoint with a registry of narrowly scoped adapters.
-- [ ] Move the existing OreSpawn Miner's Dream special case under mods/orespan.
+- [ ] Move the existing OreSpawn Miner's Dream special case under mods/orespawn.
 - [ ] Add a Lost Infinity adapter only for behavior that genuinely cannot be represented by generic recovery.
 - [ ] Keep mod-ID checks out of generic item, mob, combat, and worldgen scanners.
 - [ ] Test LIS, OreSpawn, and a mod that should activate neither adapter.
@@ -326,3 +326,37 @@ A green Rust test suite alone is not sufficient when a move touches generated Ja
 - Large orchestration files have been decomposed into understandable modules.
 - LIS/OreSpawn parity, fixtures, generated projects, and builds remain green.
 - Compatibility shims are removed or deliberately retained as supported public API.
+
+## Notes added during OreSpawn work (2026-12-16)
+
+These come from features added on `main` while this branch was open. They are suggestions for the phases above, not behavior changes.
+
+### Ownership corrections
+
+- `legacy_item_uses.rs` only contains OreSpawn item ids (Thunder Staff, Squid Zooka, Step items, Instant Shelter/Garden, Miner's Dream, Elevator, Ray Gun). It belongs under `mods/orespawn` in Phase 6, not `source/forge/common/items`.
+- `legacy_veggies.rs` is new and missing from the ownership map. `recover_huge_trees` and `veggie_dimension_suffixes` in `legacy_code_structures.rs` hardcode `OreSpawnWorld`, `ItemMagicApple` and `orespawn_duplicatorlog`. Either move them to `mods/orespawn` or generalize them before Phase 4 step 5 (worldgen).
+- `legacy_dimension_travel.rs` is generic: it reads each entity's interact code and the `registerProviderType` calls. It stays under `source/forge/common/dimensions`.
+- `legacy_bytecode_dimensions.rs` and `legacy_fixed_placements.rs` hold the bytecode interpreter used by tree/structure recording. Its opcode coverage grows as new builders are recorded (recently `wide`, `Boolean.valueOf`). Treat it as `parsing/bytecode` infrastructure, not a feature handler.
+
+### Validation gaps
+
+- The OreSpawn builder tests are ignored in CI because the compiled jar is absent, so OreSpawn output has no automated coverage. Before Phase 4, add a golden-output check: run the port on OreSpawn and LIS locally and diff or hash the output tree before and after each batch. The port is deterministic.
+- A trimmed fixture with a few OreSpawn classes would let some of those ignored tests run in CI.
+
+### Branch hygiene
+
+- `main` keeps moving (OreSpawn fixes, engine work). Merge `main` into this branch after every batch, and move first the families nobody is editing.
+- Once Phase 4 starts, put new files straight into the new layout and add a CI check that rejects new flat feature modules under `rust/src/`.
+
+### Phase 8 suggestions
+
+- `neoforge_port.rs` has a long run of near-identical `match write(...)` post-pass blocks. Replace them with a registry of post-pass entries (name, gate, function) that the orchestrator runs in order, so a new feature is one entry instead of an edit to the giant file.
+- Several generators embed hundreds of lines of Java as raw strings. Moving them to `.java` template files loaded with `include_str!` would make them easier to edit and review.
+
+### Resolved: Mixin config name collision
+
+Every generated project used `modport.mixins.json` and `modport.refmap.json`. Two ported mods in one pack (OreSpawn and Lost Infinity) therefore shipped the same config name. On `main` these are now `<modId>.mixins.json` and `<modId>.refmap.json` (`neoforge_project.rs`, `native_avaritia.rs`, `native_combat.rs`, and the smoke workflow). Carry this into Phase 7 when `neoforge_project.rs` moves.
+
+### Mod-specific leakage to fix in Phase 6
+
+- Every port currently ships the Avaritia compat Mixins (`@Pseudo`, so harmless when Avaritia is absent), though only the Lost Infinity port needs them. Gate them on the mod adapter.
