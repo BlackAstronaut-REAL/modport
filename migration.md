@@ -219,7 +219,7 @@ These results establish the path-only migration baseline. They do not replace ma
 - [x] Group filesystem layout scanning, project scans, compiled registration indexing, and the cross-source mod graph under `discovery/`.
 - [x] Keep generic parsers and discovery version-neutral; retain legacy/modern model interpreters on their existing compatibility module paths because they are feature-specific rather than low-level JVM decoding.
 - [x] Preserve old `crate::archive`, `crate::bytecode`, `crate::metadata`, `crate::regex_cache`, `crate::java_scalar`, `crate::source::java`, `crate::discovery`, `crate::scan`, `crate::compiled_registry`, and `crate::mod_graph` paths through compatibility façades.
-- [ ] Move evidence-based source API family detection to `source/version/detection.rs`, retaining `crate::source_version` as a compatibility façade.
+- [x] Move evidence-based source API family detection to `source/version/detection.rs`, retaining `crate::source_version` as a compatibility façade.
 
 **Implementation note:** the original implementations now live in `parsing/{archive,metadata,regex_cache}.rs`, `parsing/java/`, `parsing/bytecode/`, and `discovery/`. The legacy root modules are thin shims. Relative fixture paths in the relocated compiled registry and mod graph tests were adjusted to point to the same checked-in fixtures. No scanner rules, parsed data models, or generated output logic were intentionally changed.
 
@@ -227,16 +227,18 @@ These results establish the path-only migration baseline. They do not replace ma
 
 **Final validation:** [Rust engine checks #2378](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480811) and [Generated NeoForge mod smoke test #1572](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480792) both completed successfully on the corrected code commit. Formatting, engine tests, desktop tests, release CLI/desktop builds, generated port assertions, and Gradle smoke compilation passed.
 
-**Final Phase 3 closure batch (validation pending):** source-version detection is being moved from the root module into `source/version/detection.rs`. Its public API remains exposed by both `crate::source::version` and the original `crate::source_version` path. Detection logic and all six existing tests are preserved without behavior changes.
+**Final Phase 3 closure batch:** source-version detection now lives in `source/version/detection.rs`. Its public API remains exposed by both `crate::source::version` and the original `crate::source_version` path. Detection logic and all six existing tests were preserved without behavior changes.
 
-**Exit gate:** pending formatting, engine/desktop tests, release builds, and generated NeoForge smoke validation for the final version-detection move.
+**Final validation:** [Rust engine checks #2380](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49998491120) and [Generated NeoForge mod smoke test #1575](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49998490909) both completed successfully. Formatting, engine and desktop tests, release CLI/desktop builds, generated port assertions, and Gradle smoke compilation passed.
+
+**Exit gate:** satisfied. Phase 3 is complete.
 
 ### Phase 4 — Move legacy source handlers by feature
 
 Move one feature family at a time, in this order:
 
-1. [ ] Items and held-item actions.
-2. [ ] Blocks, block interactions, drops, and rendering properties.
+1. [x] Items and held-item actions.
+2. [x] Blocks, block interactions, drops, and rendering properties.
 3. [ ] Entities, mob interactions, drops, stats, and spawn rules.
 4. [ ] Dimensions and travel.
 5. [ ] World generation, biomes, structures, grids, and ore generation.
@@ -245,9 +247,11 @@ Move one feature family at a time, in this order:
 
 For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
 
-**First batch:** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with old MCreator module paths retained as re-exports. Generic item action and held-item scanners live under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler lives under `source/forge/v1_7_10/items/`. Historical crate paths remain compatibility façades.
+**First batch:** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with old MCreator module paths retained as re-exports. Generic item action and held-item scanners live under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler lives under `source/forge/v1_7_10/items/`. Historical crate paths remain compatibility façades. [Rust checks #2379](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49995410681) and [NeoForge smoke #1573](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49995410847) completed successfully.
 
-**Second batch (validation pending):** compiled block-property recovery and render-layer recognition are moved under `source/forge/common/blocks/`; the 1.7.10 custom block-drop handler is moved under `source/forge/v1_7_10/blocks/`. The old root modules remain re-export shims. Existing tests move with their implementations; no scanner rules or generated output are intentionally changed. OreSpawn-only item/block behavior remains assigned to the Phase 6 adapter move.
+**Second batch:** compiled block-property recovery and render-layer recognition now live under `source/forge/common/blocks/`; the 1.7.10 custom block-drop handler lives under `source/forge/v1_7_10/blocks/`. The old root modules remain re-export shims. Existing tests moved with their implementations; no scanner rules or generated output were intentionally changed. OreSpawn-only item/block behavior remains assigned to the Phase 6 adapter move. [Rust checks #2379](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49997588989) and [NeoForge smoke #1574](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49997589010) completed successfully.
+
+**Third batch (1.7.10 entity handlers):** compiled entity drop recovery, natural spawn recovery, and flying/water-mob recognition now live under `source/forge/v1_7_10/entities/`; custom spawn-egg recovery lives under `source/forge/v1_7_10/items/`. The original `crate::legacy_mob_drops`, `crate::legacy_spawn`, `crate::legacy_flying`, and `crate::legacy_spawn_eggs` paths remain thin compatibility façades. Existing tests moved unchanged (four drop tests, two spawn tests, and one flying/water classification test). The handlers depend on 1.7.10 names/signatures, so they are not placed in shared Forge code. OreSpawn-only mob stats and spawn tables stay reserved for the Phase 6 adapter; mixed mob interactions stay reserved for careful extraction in Phase 8; the renderer-writing translucent-mob helper remains target-coupled for Phase 7.
 
 **Exit gate:** all tests for a feature family pass before the next family starts.
 
