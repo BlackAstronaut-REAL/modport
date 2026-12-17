@@ -30,7 +30,7 @@ pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_projectile_trails_java, generate_legacy_quantum_mark_particle_java,
 };
 pub use crate::conversion::combat::potion_damage::discover_potion_damage_rules;
-use crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal;
+use crate::targets::neoforge::v1_21_1::runtime::java::{java_float_literal, java_string_literal};
 pub use crate::targets::neoforge::v1_21_1::runtime::damage_policy::generate_damage_policy_registry_java;
 pub use crate::conversion::combat::plan::*;
 pub use crate::conversion::combat::biome_damage::{

@@ -432,7 +432,3 @@ public final class EquipmentDamageReduction {{
         aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
 }
-
-fn java_string_literal(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
-}
