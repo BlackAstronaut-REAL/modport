@@ -27,6 +27,10 @@ pub use self::name_selection::generate_name_selection_ability_java;
 pub mod forbidden_blade;
 pub use self::forbidden_blade::generate_forbidden_blade_area_java;
 
+/// NeoForge 1.21.1 melee mode-switch ability runtime.
+pub mod mode_switch_melee;
+pub use self::mode_switch_melee::generate_mode_switch_melee_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{

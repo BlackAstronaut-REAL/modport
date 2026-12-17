@@ -321,6 +321,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-sixth target move:** the NeoForge 1.21.1 forbidden-blade area attack Java emitter now lives in `targets/neoforge/v1_21_1/runtime/forbidden_blade.rs`, consuming `NativeForbiddenBladeAreaRule` and shared Java literal helpers. The combat writer calls the target module directly, and the former `crate::native_combat::generate_forbidden_blade_area_java` path remains a compatibility re-export.
 
+**Twenty-seventh target move:** the NeoForge 1.21.1 melee mode-switch ability emitter now lives in `targets/neoforge/v1_21_1/runtime/mode_switch_melee.rs`, consuming `NativeModeSwitchMeleeRule` data. The combat writer uses the target module directly and the former `crate::native_combat::generate_mode_switch_melee_java` path remains as a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
