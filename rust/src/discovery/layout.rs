@@ -155,15 +155,6 @@ pub fn discover_mod_layout(mod_root: &Path) -> Result<ModLayout> {
     })
 }
 
-#[path = "discovery/layout.rs"]
-pub mod layout;
-#[path = "discovery/project_scan.rs"]
-pub mod project_scan;
-#[path = "discovery/compiled_registry.rs"]
-pub mod compiled_registry;
-#[path = "discovery/mod_graph.rs"]
-pub mod mod_graph;
-
 #[cfg(test)]
 mod tests {
     use super::*;
