@@ -135,7 +135,7 @@ fn decode_png_rgba(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
     Ok((frame.width, frame.height, rgba))
 }
 
-fn write_legacy_potion_effect_icons(
+pub fn write_legacy_potion_effect_icons(
     resources_root: &Path,
     mod_id: &str,
     effects: &[NativeLegacyPotionEffect],
