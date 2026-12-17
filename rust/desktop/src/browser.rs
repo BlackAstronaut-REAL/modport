@@ -8,7 +8,7 @@ use mojmodelbridge::compiled_registry::scan_compiled_registrations;
 use mojmodelbridge::legacy_biome::scan_legacy_biomes;
 use mojmodelbridge::legacy_dimension::scan_legacy_dimensions;
 use mojmodelbridge::native_fluid::discover_native_fluids;
-use mojmodelbridge::native_gui::{discover_block_guis, discover_compiled_block_guis};
+use mojmodelbridge::conversion::blocks::gui::{discover_block_guis, discover_compiled_block_guis};
 use mojmodelbridge::source::java::{extract_balanced, split_top_level};
 use regex::Regex;
 use serde_json::Value;
