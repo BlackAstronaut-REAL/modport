@@ -257,6 +257,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Validation:** [Rust checks #2381](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622203) and [Generated NeoForge smoke test #1576](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622259) validate the preceding entity commit. The ownership-correction commit will trigger both workflows again.
 
+**Dimension/travel staging:** the provider scanner, dimension-mirror recognizer, and travel/village-set recovery are grouped under `source/forge/common/dimensions/`. Their legacy root paths remain compatibility façades. The compiled-only terrain module is deliberately held for a follow-up because it still imports `block_id_for_key` from the OreSpawn-heavy `legacy_code_structures`; extract a version-neutral block-id resolver before moving that module. The moved provider/mirror/travel files also contain NeoForge JSON/Java writers, so target emission remains recorded for the later conversion/target split.
+
 **Exit gate:** all tests for a feature family pass before the next family starts.
 
 ### Phase 5 — Separate conversion plans from target implementation

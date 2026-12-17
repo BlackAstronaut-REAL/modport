@@ -1,3 +1,5 @@
-//! Shared dimension provider, travel, mirror, and compiled dimension recognizers.
+//! Shared dimension provider, mirror, and travel recovery.
 
-pub use crate::{legacy_bytecode_dimensions, legacy_dimension, legacy_dimension_mirror, legacy_dimension_travel};
+pub mod mirror;
+pub mod providers;
+pub mod travel;
