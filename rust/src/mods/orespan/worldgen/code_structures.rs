@@ -816,6 +816,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn provider_suffix_matches_orespawn_dimension_class_names() {
+        assert_eq!(provider_suffix("xol/lostinfinity/WorldProviderOreSpawn6"), "6");
+        assert_eq!(provider_suffix("WorldProviderOreSpawn"), "");
+        assert_eq!(provider_suffix("other/Provider"), "Provider");
+    }
+
+    #[test]
+    fn duplicator_detection_only_matches_the_generated_block_registry() {
+        let output = tempfile::tempdir().unwrap();
+        assert!(!has_duplicator_block(output.path(), "com.example"));
+
+        let registry = output
+            .path()
+            .join("src/main/java/com/example/registry/ModBlocks.java");
+        fs::create_dir_all(registry.parent().unwrap()).unwrap();
+        fs::write(&registry, "register(\\\"example_block\\\");").unwrap();
+        assert!(!has_duplicator_block(output.path(), "com.example"));
+
+        fs::write(&registry, "register(\\\"orespawn_duplicatorlog\\\");").unwrap();
+        assert!(has_duplicator_block(output.path(), "com.example"));
+    }
+
+    #[test]
     fn names_and_states_map() {
         assert_eq!(structure_name("GenericDungeon", "makeFrogPond"), "frog_pond");
         assert_eq!(structure_name("NightmareDungeon", "makeDungeon"), "nightmare_dungeon");
