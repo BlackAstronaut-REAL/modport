@@ -1,4 +1,6 @@
-//! Registry discovery and property recovery facades.
+//! Registry discovery, property recovery, and shared block-id mapping.
+
+pub mod block_ids;
 
 pub use crate::{compiled_block_properties, compiled_registry};
 

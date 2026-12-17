@@ -250,7 +250,7 @@ The following are intentionally not assigned to a version folder solely from the
 - `native_combat.rs`: generic damage-policy discovery and a large number of LIS-oriented item/runtime rules share one file.
 - `neoforge_port.rs`: orchestration, source analysis, normalized plans, target registrations, resource writing and compatibility behavior are intertwined.
 - `mod_graph.rs`: compiled/source discovery and normalized entity/render graph; keep shared until its internal stages can be split without changing graph semantics.
-- `legacy_code_structures.rs`: reusable bytecode builder work is mixed with a hardcoded OreSpawn builder class list.
+- `legacy_code_structures.rs`: reusable bytecode builder work is mixed with a hardcoded OreSpawn builder class list; its generic block-ID/state mapping has been extracted to `registries/block_ids.rs`.
 - `legacy_recipes.rs` / `recipe_bridge.rs`: source parsing, resolver semantics and MCreator/NeoForge serialization are mixed.
 - `mcreator_model.rs`: common model parsing, MCreator model output and NeoForge model Java generation share the same implementation.
 - `resource_bridge.rs`: common file copy/namespace rewrite and target-specific resource migrations share the same module.
@@ -265,7 +265,7 @@ These are Phase 5/8 extraction candidates, not reasons to block the initial modu
 
 Resolve these before moving the named owners intact:
 
-1. `legacy_bytecode_dimensions.rs` currently imports `block_id_for_key` from `legacy_code_structures.rs`. The latter contains OreSpawn builder tables as well as reusable structure work. Extract the registry/block-ID resolver into a shared source/discovery module first; generic compiled dimension recovery must not depend on `mods/orespan`.
+1. Resolved in Phase 4: `legacy_bytecode_dimensions.rs` now imports the shared `registries::block_ids` mapping directly; `legacy_code_structures` retains a re-export for compatibility.
 2. `legacy_mob_drops.rs` imports `legacy_recipes::build_resolver`, while `legacy_recipes.rs` includes OreSpawn and 1.7.10-specific assumptions. Introduce a shared registry-item resolver contract before moving either module; keep OreSpawn recipe parsing behind its adapter.
 3. `legacy_item_actions.rs` and `legacy_held_items.rs` import source records from MCreator exporters. Replace those type dependencies with shared source item/block records before moving them out of the MCreator area.
 4. `native_machine_recipes.rs` imports `recipe_bridge` and `native_gui`; normalized machine recipe data should depend on shared recipe/GUI plans, not MCreator token serialization or target screen writers.

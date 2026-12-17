@@ -240,7 +240,7 @@ Move one feature family at a time, in this order:
 1. [x] Items and held-item actions.
 2. [x] Blocks, block interactions, drops, and rendering properties.
 3. [x] Generic entity handlers, mob interactions, drops, and compiled spawn recognition (OreSpawn-specific stats/spawn tables remain in Phase 6; target renderer patching remains in Phase 7).
-4. [ ] Dimensions and travel.
+4. [x] Dimensions and travel.
 5. [ ] World generation, biomes, structures, grids, and ore generation.
 6. [ ] Recipes, enchantment hooks, and loot.
 7. [ ] Projectiles, combat source hooks, and sounds.
