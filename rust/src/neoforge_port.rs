@@ -4311,7 +4311,7 @@ fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[Str
         // colors. Only restore a compiled style when every match agrees.
         if let Some(first) = matching_styles.first() {
             if matching_styles.iter().all(|candidate| candidate.as_str() == first.as_str()) {
-                *source_line = (*first).clone();
+                *source_line = first.as_str().to_owned();
             }
         }
     }
