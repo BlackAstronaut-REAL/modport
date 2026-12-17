@@ -3,7 +3,7 @@
 
 pub use crate::{
     native_combat, native_gui, native_machine_recipes, native_multilife,
-    native_nullable, native_recipe_bridge, native_tool_charges,
+    native_nullable, native_recipe_bridge,
 };
 
 /// NeoForge 1.21.1 target implementation for world-splitter runtime behavior.
@@ -28,4 +28,17 @@ pub mod native_health {
         discover_compiled_health_overlay, discover_health_overlay, NativeHealthOverlayPlan,
     };
     pub use super::health_overlay::{copy_health_overlay_texture, generate_health_overlay_java};
+}
+
+/// NeoForge 1.21.1 target implementation for crystal-charge tool event handling.
+pub mod tool_charges;
+pub use self::tool_charges::write_native_tool_charge_events_java;
+
+/// Historical runtime namespace retained for downstream callers.
+pub mod native_tool_charges {
+    pub use crate::conversion::items::tool_charges::{
+        discover_native_tool_charge_systems, NativeToolChargeBlockInput, NativeToolChargeItemInput,
+        NativeToolChargeMaterial, NativeToolChargePlan,
+    };
+    pub use super::tool_charges::write_native_tool_charge_events_java;
 }

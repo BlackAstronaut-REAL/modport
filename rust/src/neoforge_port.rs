@@ -244,7 +244,7 @@ pub struct NeoForgePortReport {
     pub health_overlay: Option<NativeHealthOverlayPlan>,
     pub native_combat: Option<NativeCombatPlan>,
     #[serde(default)]
-    pub tool_charge_systems: Vec<crate::native_tool_charges::NativeToolChargePlan>,
+    pub tool_charge_systems: Vec<crate::conversion::items::tool_charges::NativeToolChargePlan>,
     pub multi_life: Option<NativeMultiLifePlan>,
     pub entities: Vec<NativeEntityPlan>,
     pub entity_models: Vec<NativeEntityModelPlan>,
@@ -1883,20 +1883,20 @@ pub fn port_to_neoforge(
         }
     }).collect::<Vec<_>>();
     let tool_charge_item_inputs = held_item_reduction_inputs.iter().map(|item| {
-        crate::native_tool_charges::NativeToolChargeItemInput {
+        crate::conversion::items::tool_charges::NativeToolChargeItemInput {
             registry_name: item.registry_name.clone(),
             class_name: item.class_name.clone(),
         }
     }).collect::<Vec<_>>();
     let tool_charge_block_inputs = block_sources.iter().map(|block| {
-        crate::native_tool_charges::NativeToolChargeBlockInput {
+        crate::conversion::items::tool_charges::NativeToolChargeBlockInput {
             registry_name: block.registry_name.clone(),
             class_name: block.class_name.clone(),
             source_text: block.source_text.clone(),
         }
     }).collect::<Vec<_>>();
     let native_tool_charge_systems =
-        crate::native_tool_charges::discover_native_tool_charge_systems(
+        crate::conversion::items::tool_charges::discover_native_tool_charge_systems(
             &tool_charge_item_inputs, &tool_charge_block_inputs
         );
     if !native_tool_charge_systems.is_empty() {
@@ -3236,7 +3236,7 @@ pub fn port_to_neoforge(
 
     for charge_plan in &native_tool_charge_systems {
         generated_java_files.extend(
-            crate::native_tool_charges::write_native_tool_charge_events_java(
+            crate::targets::neoforge::v1_21_1::runtime::tool_charges::write_native_tool_charge_events_java(
                 output_root, &target_package, &target_mod_id, charge_plan
             )?
         );
@@ -5646,7 +5646,7 @@ fn write_native_registries(
     health_overlay: Option<&NativeHealthOverlayPlan>,
     multi_life: Option<&NativeMultiLifePlan>,
     native_combat: Option<&NativeCombatPlan>,
-    tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
+    tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
     entity_models: &[NativeEntityModelSource],
     projectile_models: &[NativeProjectileModelSource],
     armor_models: &[NativeArmorModelSource],
@@ -12516,7 +12516,7 @@ fn generate_blocks_java(
     mod_id: &str,
     blocks: &[BlockRecord],
     block_entities: &[NativeBlockEntityPlan],
-    tool_charge_systems: &[crate::native_tool_charges::NativeToolChargePlan],
+    tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
 ) -> String {
     let starforge_replenishment_ore_fields = tool_charge_systems.iter()
         .filter(|plan| plan.depleted_ore_registry_name.is_some())
