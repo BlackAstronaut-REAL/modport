@@ -21,4 +21,4 @@ pub mod worldgen {
     };
 }
 
-pub use crate::mod_specific as miners_dream;
+pub mod miners_dream;

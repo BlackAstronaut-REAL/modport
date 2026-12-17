@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–4 complete; Phase 5 conversion/target separation is in progress and gated on CI.
+**Status:** Phases 0–5 complete; Phase 6 mod-specific adapter isolation is in progress.
 
 ## Goal
 
@@ -355,23 +355,32 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 **Forty-second conversion move:** the remaining generic source/compiled combat and held-item recovery functions now live in `conversion/combat/recovery.rs`. Their inputs and normalized outputs come from the conversion plan layer; no NeoForge writer or registry emission remains in the module. The root `crate::native_combat` path is now a compatibility facade that re-exports the public recovery API and historical target generator names. Six private scanner helpers used by the retained regression suite are exposed only at crate visibility for compatibility; the scanner family is scheduled for feature-by-feature decomposition in Phase 8.
 
-- [ ] Identify structs that represent recovered behavior independently of NeoForge.
-- [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
-- [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
-- [ ] Keep MCreator workspace serialization and element generation in the MCreator target.
-- [ ] Classify each native_* function by what it reads and emits; do not move the whole family blindly.
+- [x] Identify structs that represent recovered behavior independently of NeoForge.
+- [x] Move normalized plans and conversion decisions into conversion/<feature>/.
+- [x] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
+- [x] Keep MCreator workspace serialization and element generation in the MCreator target.
+- [x] Classify each native_* function by what it reads and emits; do not move the whole family blindly.
 
 **Exit gate:** conversion tests pass and generated output remains byte-for-byte or semantically equivalent where exact bytes are unstable.
 
+**Phase 5 completion record — 2026-12-17:** normalized combat/behavior plans now have conversion ownership in `conversion/combat/plan.rs` and `conversion/combat/recovery.rs`; the NeoForge 1.21.1 combat writer and its generated Java/resource emitters live under `targets/neoforge/v1_21_1/runtime/`. Mixed `native_*` responsibilities were classified by ownership and split where a normalized plan/runtime boundary was clear; deliberately mixed remaining files are listed as Phase 7/8 work in `rust/MODULE_INVENTORY.md`. MCreator serializers remain explicitly target-owned through the `targets/mcreator` namespace; their physical implementation relocations remain Phase 7 rather than being mixed into this conversion pass.
+
+**Final validation:** [Rust engine checks #50173062044](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50173062044) and [Generated NeoForge mod smoke test #50173062179](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50173062179) both completed successfully on commit `fa65733317d46dce17e058169bf4033d9284ed0e`. The engine workflow passed formatting, engine and desktop tests, CLI/desktop builds, and its generated NeoForge verification; the standalone workflow passed native CLI build, sample conversion, and generated NeoForge compilation.
+
+**Exit gate:** satisfied. Phase 5 is complete.
+
 ### Phase 6 — Isolate mod-specific adapters
 
-- [ ] Replace the single mod_specific.rs entrypoint with a registry of narrowly scoped adapters.
-- [ ] Move the existing OreSpawn Miner's Dream special case under mods/orespawn.
+- [x] Replace the single `mod_specific.rs` entrypoint with a registry of narrowly scoped adapters.
+- [x] Move the existing OreSpawn Miner's Dream special case under `mods/orespan/miners_dream.rs`.
 - [ ] Add a Lost Infinity adapter only for behavior that genuinely cannot be represented by generic recovery.
 - [ ] Keep mod-ID checks out of generic item, mob, combat, and worldgen scanners.
 - [ ] Test LIS, OreSpawn, and a mod that should activate neither adapter.
 
-**Exit gate:** known-mod behavior remains correct and unrelated mods receive no mod-specific output.
+**First adapter move:** the former `mod_specific.rs` Miner's Dream generator now belongs to `mods/orespan/miners_dream.rs`. The new `mods::registry` dispatches adapter descriptors by project identity, while each adapter still verifies its own recovered feature IDs before writing. `crate::mod_specific` remains a compatibility re-export; `neoforge_port` now calls the registry rather than a single hardcoded adapter entrypoint. Registry tests cover OreSpawn ID/package matching and prove that Lost Infinity and unrelated IDs do not select the OreSpawn adapter.
+
+**Exit gate:** known-mod behavior remains correct and unrelated mods receive no mod-specific output. Phase 6 remains in progress until Lost Infinity adapter scope and all three integration fixtures are validated.
+
 
 ### Phase 7 — Move target implementations
 
