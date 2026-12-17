@@ -351,6 +351,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Forty-first target move:** the `write_native_combat` NeoForge Java/resource orchestrator now lives in `targets/neoforge/v1_21_1/runtime/combat.rs`. It consumes only the normalized `NativeCombatPlan`, delegates each Java emitter to its owning runtime module, writes target-specific particle/damage resources, and returns generated-file manifests. The main port orchestration calls the target writer directly while `crate::native_combat::write_native_combat` remains a compatibility re-export.
 
+**Forty-second conversion move:** the remaining generic source/compiled combat and held-item recovery functions now live in `conversion/combat/recovery.rs`. Their inputs and normalized outputs come from the conversion plan layer; no NeoForge writer or registry emission remains in the module. The root `crate::native_combat` path is now a compatibility facade that re-exports the public recovery API and historical target generator names. Six private scanner helpers used by the retained regression suite are exposed only at crate visibility for compatibility; the scanner family is scheduled for feature-by-feature decomposition in Phase 8.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

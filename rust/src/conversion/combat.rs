@@ -1,5 +1,5 @@
 //! Combat conversion plans and runtime compatibility facades.
-//! native_combat remains mixed while its plan/runtime boundary is split.
+//! native_combat is a compatibility facade; recovery and target runtime ownership are separate.
 
 pub mod nullable_projectiles;
 pub mod health_overlay;
@@ -10,6 +10,8 @@ pub mod bytecode;
 pub mod potion_effects;
 pub mod java_source;
 pub mod legacy_patterns;
+pub mod recovery;
+pub use self::recovery::*;
 pub mod hotbar_charge;
 pub mod hotbar_death_save;
 pub mod potion_damage;
