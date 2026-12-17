@@ -37,6 +37,7 @@ pub use crate::targets::neoforge::v1_21_1::runtime::hit_reactions::generate_max_
 pub use crate::targets::neoforge::v1_21_1::runtime::damage_routing::generate_legacy_damage_routing_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::melee_potion_effects::generate_melee_potion_effects_java;
+pub use crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate_mining_bonus_drop_events_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
     generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,
@@ -5369,58 +5370,6 @@ pub fn merge_armor_set_auras(
 
 
 
-fn generate_mining_bonus_drop_events_java(
-    package: &str,
-    mod_id: &str,
-    rules: &[NativeMiningBonusDropRule],
-) -> String {
-    let mut java = format!(r#"package {package}.combat;
-
-import {package}.NeoForgeMod;
-import {package}.registry.ModItems;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.level.BlockDropsEvent;
-
-/** Adds source-recovered bonus drops for the matching tool and block. */
-@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
-public final class MiningBonusDrops {{
-    private MiningBonusDrops() {{}}
-
-    @SubscribeEvent
-    public static void onBlockDrops(BlockDropsEvent event) {{
-        if (event.getBreaker() == null || event.getTool().isEmpty()) return;
-        String toolId = BuiltInRegistries.ITEM.getKey(event.getTool().getItem()).toString();
-        String blockId = BuiltInRegistries.BLOCK.getKey(event.getState().getBlock()).toString();
-"#);
-    for rule in rules {
-        let block_condition = rule.block_registry_names.iter()
-            .map(|name| format!("\"{}\".equals(blockId)", name.replace('\\', "\\\\").replace('"', "\\\"")))
-            .collect::<Vec<_>>().join(" || ");
-        let item_field = native_combat_item_field_name(&rule.drop_registry_name);
-        java.push_str(&format!(
-            r#"        if ("{mod_id}:{tool}".equals(toolId) && ({block_condition})
-                && event.getLevel().getRandom().nextInt({denominator}) == {numerator}) {{
-            event.getDrops().add(new ItemEntity(event.getLevel(),
-                event.getPos().getX() + 0.5D, event.getPos().getY() + 0.5D, event.getPos().getZ() + 0.5D,
-                new ItemStack(ModItems.{item_field}.get(), {quantity})));
-        }}
-"#,
-            mod_id = mod_id,
-            tool = rule.tool_registry_name.replace('\\', "\\\\").replace('"', "\\\""),
-            block_condition = block_condition,
-            denominator = rule.chance_denominator,
-            numerator = rule.chance_numerator,
-            quantity = rule.quantity,
-        ));
-    }
-    java.push_str("    }\n}\n");
-    java
-}
-
 /// Write the shared runtime classes and its armor-bypassing damage type.
 pub fn write_native_combat(
     output_root: &Path,
@@ -5568,7 +5517,7 @@ pub fn write_native_combat(
     if !plan.mining_bonus_drops.is_empty() {
         fs::write(
             java_root.join("MiningBonusDrops.java"),
-            generate_mining_bonus_drop_events_java(package, mod_id, &plan.mining_bonus_drops),
+            crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate_mining_bonus_drop_events_java(package, mod_id, &plan.mining_bonus_drops),
         )?;
     }
 

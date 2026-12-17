@@ -347,6 +347,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-ninth target move:** melee weapon potion-effect Java generation now lives in `targets/neoforge/v1_21_1/runtime/melee_potion_effects.rs`, consuming normalized `NativeMeleePotionEffectRule` values and the shared Java literal helpers. The combat writer calls the target directly; `crate::native_combat::generate_melee_potion_effects_java` remains a compatibility re-export.
 
+**Fortieth target move:** NeoForge 1.21.1 mining bonus-drop event generation now lives in `targets/neoforge/v1_21_1/runtime/mining_bonus_drops.rs`, consuming normalized `NativeMiningBonusDropRule` values. Its ModItems field-name helper moved with the emitter from the melee-potion module, and the original generator path remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
