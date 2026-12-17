@@ -1,4 +1,4 @@
-//! Generic multi-life entity recovery and NeoForge death-event handling.
+//! Generic multi-life entity recovery and normalized death-behavior plans.
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
