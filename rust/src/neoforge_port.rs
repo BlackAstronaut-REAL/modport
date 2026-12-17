@@ -2986,7 +2986,7 @@ pub fn port_to_neoforge(
                     Ok(count) => warnings.push(format!("Food effects: {count} foods now apply their original potion effects when eaten.")),
                     Err(error) => warnings.push(format!("Could not convert food effects: {error:#}")),
                 }
-                match crate::legacy_beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
+                match crate::mods::orespan::entities::beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Beaver: now walks to nearby wood, fells the connected tree, heals and plays the chainsaw sound.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add the Beaver chopping goal: {error:#}")),
@@ -3001,7 +3001,7 @@ pub fn port_to_neoforge(
                     Ok((done, missed)) => warnings.push(format!("Natural spawning: {done} addSpawn rule groups became biome spawn modifiers, {missed} skipped (mob or biome not mapped).")),
                     Err(error) => warnings.push(format!("Could not convert spawn rules: {error:#}")),
                 }
-                match crate::legacy_mob_stats::write(output_root, &target_package, &graph.java_files) {
+                match crate::mods::orespan::entities::stats::write(output_root, &target_package, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, missed)) => warnings.push(format!("Mob stats: health/attack/armor patched on {done} mob entities from OreSpawnMain stats, {missed} not matched.")),
                     Err(error) => warnings.push(format!("Could not apply mob stats: {error:#}")),
@@ -3028,8 +3028,8 @@ pub fn port_to_neoforge(
                     Ok(None) => {}
                     Err(error) => warnings.push(format!("Could not emit the crystal dungeon: {error:#}")),
                 }
-                if let Some(tables) = crate::legacy_cages::scan(&graph.java_files, &target_mod_id) {
-                    match crate::legacy_cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
+                if let Some(tables) = crate::mods::orespan::entities::cages::scan(&graph.java_files, &target_mod_id) {
+                    match crate::mods::orespan::entities::cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
                         &native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))).collect::<Vec<_>>()) {
                         Ok(files) => {
                             generated_java_files.extend(files);

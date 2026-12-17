@@ -5,9 +5,7 @@ pub mod blocks {
     pub use crate::{legacy_block_tints, legacy_vanilla_machines};
 }
 
-pub mod entities {
-    pub use crate::{legacy_mob_stats, legacy_spawn_eggs, legacy_spawn_rules};
-}
+pub mod entities;
 
 pub mod items {
     pub use crate::{legacy_food_effects, legacy_item_uses, legacy_sword_hits, legacy_ultimate_bow};
