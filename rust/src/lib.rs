@@ -37,6 +37,7 @@ pub mod legacy_block_tints;
 pub mod legacy_item_uses;
 pub mod mod_specific;
 pub mod legacy_dimension_travel;
+pub mod legacy_veggies;
 pub mod legacy_chaos_dimension;
 pub mod legacy_ore_gen;
 pub mod legacy_mob_stats;

@@ -529,6 +529,14 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
     out
 }
 
+/// Custom-dimension suffixes whose `generate` branch calls `OreSpawnWorld.addVeggies`.
+pub fn veggie_dimension_suffixes(index: &CompiledRegistryIndex) -> Vec<String> {
+    let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some("OreSpawnWorld"))) else { return Vec::new() };
+    let found: Vec<String> = dimension_branches(world).get("addVeggies").map(|s| s.iter().cloned().collect()).unwrap_or_default();
+    if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("veggie dims {found:?}"); }
+    found
+}
+
 /// Utopia-style giant trees: `OreSpawnWorld.addHugeTree` rolls one of three builders on the Magic
 /// Apple item (square, circular, round) with random type/radius. The builders take block arguments, so
 /// each style is recorded for several type/radius/seed combinations and mixed as variants.

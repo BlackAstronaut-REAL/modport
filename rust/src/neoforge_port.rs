@@ -2854,6 +2854,20 @@ pub fn port_to_neoforge(
                 let provider_trees = crate::legacy_code_structures::recover_provider_trees(&index, &target_mod_id);
                 code_structures.extend(provider_trees.iter().cloned());
                 code_structures.extend(crate::legacy_code_structures::recover_huge_trees(&index, &target_mod_id));
+                {
+                    let veggie_biomes: Vec<String> = crate::legacy_code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
+                        dimensions.iter().filter(|d| !d.void_terrain).find(|d| d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class).trim_start_matches("WorldProviderOreSpawn") == suffix.as_str()).map(|d| {
+                            d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
+                                .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug))
+                        })
+                    }).collect();
+                    let has_duplicator = output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java").exists()
+                        && fs::read_to_string(output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java")).is_ok_and(|t| t.contains("\"orespawn_duplicatorlog\""));
+                    match crate::legacy_veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
+                        Ok(files) => generated_resource_files.extend(files),
+                        Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
+                    }
+                }
                 if !code_structures.is_empty() {
                     match crate::legacy_code_structures::write_code_structures(
                         output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
