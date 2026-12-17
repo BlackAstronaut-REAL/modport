@@ -15143,6 +15143,30 @@ mod tests {
     }
 
     #[test]
+    fn real_lost_infinity_compiled_lore_is_emitted_as_styled_native_components() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemAbyssalCurse.class");
+        let lore = collect_source_lore(
+            fixture.to_string_lossy().as_ref(),
+            "",
+            &LegacyLanguageLoreIndex::load(&[], "lostinfinity"),
+            "abyssal_curse",
+        );
+        assert!(lore.iter().any(|line| line.contains("Deals 100% Max Health Damage") && line.starts_with("§c")));
+        assert!(lore.iter().any(|line| line.contains("Applies Blood Toxin.") && line.starts_with("§2")));
+        assert!(lore.iter().any(|line| line.contains("If Blood Toxin is already applied") && line.starts_with("§6")));
+
+        let java = generate_lore_item_java(
+            "com.example", "LoreAbyssalCurse", "Item",
+            &["net.minecraft.world.item.Item"],
+            "Item.Properties properties", "super(properties);", &lore,
+        );
+        assert!(java.contains("ChatFormatting.RED"));
+        assert!(java.contains("ChatFormatting.DARK_GREEN"));
+        assert!(java.contains("ChatFormatting.GOLD"));
+    }
+
+    #[test]
     fn armor_group_material_and_atlas_names_are_not_emitted_as_extra_items() {
         let armor = ArmorSetSource {
             prefix: "BionicVeggitron".to_owned(),
