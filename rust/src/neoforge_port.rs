@@ -5656,7 +5656,7 @@ fn write_native_registries(
         generated.push(format!("src/main/java/{}/client/ModFluidClient.java", package.replace('.', "/")));
     }
 
-    if !creative_tabs.is_empty() || !fluids.is_empty() {
+    if !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty() {
         fs::write(
             registry_root.join("ModCreativeTabs.java"),
             generate_creative_tabs_java(package, mod_id, creative_tabs, fluids, custom_creative_tabs),
@@ -5665,39 +5665,6 @@ fn write_native_registries(
             "src/main/java/{}/registry/ModCreativeTabs.java",
             package.replace('.', "/")
         ));
-        let entrypoint = java_base.join("NeoForgeMod.java");
-        if let Ok(source) = fs::read_to_string(&entrypoint) {
-            let import_statement = format!("import {package}.registry.ModCreativeTabs;");
-            let registration = "        ModCreativeTabs.register(modEventBus);";
-            let mut updated = source.clone();
-            if !updated.contains(&import_statement) {
-                let package_declaration = format!("package {package};");
-                if updated.contains(&package_declaration) {
-                    updated = updated.replacen(
-                        &package_declaration,
-                        &format!("{package_declaration}\n\n{import_statement}"),
-                        1,
-                    );
-                } else {
-                    updated = format!("{import_statement}\n{updated}");
-                }
-            }
-            if !updated.contains(registration) {
-                let item_registration = "        ModItems.register(modEventBus);";
-                if updated.contains(item_registration) {
-                    updated = updated.replacen(
-                        item_registration,
-                        &format!("{item_registration}\n{registration}"),
-                        1,
-                    );
-                } else {
-                    anyhow::bail!("Generated NeoForgeMod.java is missing ModItems.register(modEventBus); cannot attach creative tabs");
-                }
-            }
-            if updated != source {
-                fs::write(&entrypoint, updated)?;
-            }
-        }
     }
 
     if !brewing_recipes.is_empty() {
@@ -5957,6 +5924,8 @@ fn write_native_registries(
         || !effect_ticks.is_empty()
         || !active_block_entities.is_empty()
         || !fluids.is_empty()
+        || !creative_tabs.is_empty()
+        || !custom_creative_tabs.is_empty()
         || health_overlay.is_some()
         || multi_life.is_some()
         || native_combat.is_some()
@@ -5987,6 +5956,7 @@ fn write_native_registries(
             native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
             !held_items.is_empty() || !effect_ticks.is_empty(),
             native_combat.is_some(),
+            !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }
@@ -12248,6 +12218,7 @@ fn generate_mod_entrypoint(
     has_damage_policy_bootstrap: bool,
     has_held_item_hooks: bool,
     has_legacy_particles: bool,
+    has_creative_tabs: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -12270,6 +12241,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_guis {
         body.push_str(&format!("import {package}.registry.ModMenus;\n"));
+    }
+    if has_creative_tabs {
+        body.push_str(&format!("import {package}.registry.ModCreativeTabs;\n"));
     }
     if has_fluids {
         body.push_str(&format!("import {package}.registry.ModFluids;\n"));
@@ -12301,6 +12275,9 @@ public final class NeoForgeMod {{
         body.push_str("        ModArmorMaterials.register(modEventBus);\n");
     }
     body.push_str("        ModItems.register(modEventBus);\n");
+    if has_creative_tabs {
+        body.push_str("        ModCreativeTabs.register(modEventBus);\n");
+    }
     if has_entity_registry {
         body.push_str("        ModEntities.register(modEventBus);\n");
     }
