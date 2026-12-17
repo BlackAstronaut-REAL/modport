@@ -373,13 +373,22 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 - [x] Replace the single `mod_specific.rs` entrypoint with a registry of narrowly scoped adapters.
 - [x] Move the existing OreSpawn Miner's Dream special case under `mods/orespan/miners_dream.rs`.
-- [ ] Add a Lost Infinity adapter only for behavior that genuinely cannot be represented by generic recovery.
-- [ ] Keep mod-ID checks out of generic item, mob, combat, and worldgen scanners.
-- [ ] Test LIS, OreSpawn, and a mod that should activate neither adapter.
+- [x] Add a Lost Infinity adapter only for behavior that genuinely cannot be represented by generic recovery.
+- [x] Keep mod-ID checks out of generic item, mob, combat, and worldgen scanners.
+- [x] Test LIS, OreSpawn, and a mod that should activate neither adapter.
 
 **First adapter move:** the former `mod_specific.rs` Miner's Dream generator now belongs to `mods/orespan/miners_dream.rs`. The new `mods::registry` dispatches adapter descriptors by project identity, while each adapter still verifies its own recovered feature IDs before writing. `crate::mod_specific` remains a compatibility re-export; `neoforge_port` now calls the registry rather than a single hardcoded adapter entrypoint. Registry tests cover OreSpawn ID/package matching and prove that Lost Infinity and unrelated IDs do not select the OreSpawn adapter.
 
+
+
+**OreSpawn adapter consolidation:** all confirmed OreSpawn-only block, entity, item, projectile, and worldgen implementations now physically live under `mods/orespan/{blocks,entities,items,projectiles,worldgen}/`. The embedded Chaos dimension templates live under `mods/orespan/templates/`; their `include_str!` paths now follow the moved generator. The old root `legacy_*` names remain re-export shims, and active port orchestration uses the adapter-owned module paths.
+
+**Lost Infinity adapter isolation:** `NativePlayerLifePlan` / discovery and Pickle Man per-stack buff discovery now live under `mods/lost_infinity/{player_life,pickle_buff}.rs`. The port gates both paths through `mods::registry::is_adapter_active("lost_infinity", ...)`; their NeoForge emitters remain in the target runtime. Generic combat, armor, and entity recognizers remain shared when their rules are behavior-derived rather than LIS-name-derived. The legacy `native_life`, `native_pickle_buff`, and conversion module paths remain compatibility facades.
+
+**Adapter integration coverage:** registry tests now assert that OreSpawn with a recovered Miner's Dream item emits its config, Lost Infinity selects only the LIS adapter, and an unrelated project with the same OreSpawn feature token receives no output. Existing LIS life-plan and compiled Pickle Man fixture tests remain alongside those moved adapter modules. The larger mixed deviant/mutation scanner remains scheduled for feature-level splitting in Phase 8; it contains no mod-ID dispatch.
+
 **Exit gate:** known-mod behavior remains correct and unrelated mods receive no mod-specific output. Phase 6 remains in progress until Lost Infinity adapter scope and all three integration fixtures are validated.
+
 
 
 ### Phase 7 — Move target implementations

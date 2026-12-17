@@ -68,7 +68,17 @@ pub fn write_registered_adapters(output_root: &Path, package: &str, mod_id: &str
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lost_infinity, is_orespawn};
+    use super::{is_lost_infinity, is_orespawn, write_registered_adapters, is_adapter_active};
+    use std::fs;
+
+    fn write_mod_items(root: &std::path::Path, package: &str) -> std::path::PathBuf {
+        let path = root.join("src/main/java")
+            .join(package.replace('.', "/"))
+            .join("registry/ModItems.java");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "register(\\\"orespawn_minersdream\\\");").unwrap();
+        path
+    }
 
     #[test]
     fn recognizes_orespawn_by_mod_id_or_package() {
@@ -85,7 +95,28 @@ mod tests {
     }
 
     #[test]
-    fn does_not_select_the_orespawn_writer_for_lost_infinity() {
-        assert!(!is_orespawn("lostinfinity", "com.lostinfinity"));
+    fn emits_miners_dream_output_for_matching_orespawn_projects() {
+        let output = tempfile::tempdir().unwrap();
+        write_mod_items(output.path(), "com.orespawn");
+        let warnings = write_registered_adapters(output.path(), "com.orespawn", "orespawn");
+        assert_eq!(warnings.len(), 1);
+        assert!(output.path().join("src/main/java/com/orespawn/modspecific/MinersDreamConfig.java").is_file());
+    }
+
+    #[test]
+    fn lis_and_unrelated_projects_do_not_receive_orespawn_output() {
+        let lis = tempfile::tempdir().unwrap();
+        write_mod_items(lis.path(), "xol.lostinfinity");
+        assert!(is_adapter_active("lost_infinity", "lostinfinity", "xol.lostinfinity"));
+        assert!(!is_adapter_active("orespawn", "lostinfinity", "xol.lostinfinity"));
+        assert!(write_registered_adapters(lis.path(), "xol.lostinfinity", "lostinfinity").is_empty());
+        assert!(!lis.path().join("src/main/java/xol/lostinfinity/modspecific/MinersDreamConfig.java").exists());
+
+        let unrelated = tempfile::tempdir().unwrap();
+        write_mod_items(unrelated.path(), "com.example");
+        assert!(!is_adapter_active("lost_infinity", "example", "com.example"));
+        assert!(!is_adapter_active("orespawn", "example", "com.example"));
+        assert!(write_registered_adapters(unrelated.path(), "com.example", "example").is_empty());
+        assert!(!unrelated.path().join("src/main/java/com/example/modspecific/MinersDreamConfig.java").exists());
     }
 }

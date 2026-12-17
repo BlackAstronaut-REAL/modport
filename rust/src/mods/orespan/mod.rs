@@ -1,5 +1,7 @@
-//! Confirmed OreSpawn-specific handlers. legacy_code_structures includes a
-//! reusable interpreter that must be extracted before its final move.
+//! Confirmed OreSpawn-specific adapters.
+//!
+//! The code-structure adapter owns OreSpawn's builder catalogue and uses the shared
+//! fixed-placement interpreter; generic bytecode interpretation remains outside this folder.
 
 pub mod blocks;
 
