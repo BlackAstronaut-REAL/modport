@@ -1956,7 +1956,7 @@ pub fn port_to_neoforge(
             &held_item_reduction_inputs, &graph.class_files, &pickle_entity_registry_names
         );
     let world_splitter_items =
-        crate::native_world_splitter::discover_compiled_world_splitters(
+        crate::conversion::combat::world_splitter::discover_compiled_world_splitters(
             &held_item_reduction_inputs,
             &graph.class_files,
             &pickle_entity_registry_names,
@@ -3228,7 +3228,7 @@ pub fn port_to_neoforge(
     }
     if !world_splitter_items.is_empty() {
         generated_java_files.extend(
-            crate::native_world_splitter::write_world_splitter_java(
+            crate::targets::neoforge::v1_21_1::runtime::world_splitter::write_world_splitter_java(
                 output_root, &target_package, &target_mod_id, &world_splitter_items
             )?
         );

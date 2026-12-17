@@ -303,7 +303,7 @@ The following are the important internal dependency edges observed during inspec
 | `legacy_dimension` / mirror / compiled dimension code | `bytecode`, `compiled_registry`, grid/noise/biome plans | Keep normalized dimension and generator plans in conversion; target dimension writers depend on them. |
 | `legacy_noise_worldgen` | `bytecode`, `compiled_registry`, `legacy_biome`, `legacy_dimension` | Source generator recovery consumes other source plans; separate write methods in a later pass. |
 | `native_machine_recipes` | `bytecode`, `compiled_registry`, `native_gui`, `recipe_bridge`, `source/java` | A normalized machine recipe plan should not depend on GUI target generation. |
-| `native_nullable`, `native_pickle_buff`, `native_world_splitter` | `native_combat` and bytecode | Separate generic combat input/rules from target runtime and LIS-only adapters. |
+| Remaining mixed feature modules | `native_combat`, `native_multilife`, `native_health`, `native_tool_charges` | Separate normalized source recovery from NeoForge target runtime; keep LIS-only policy in `mods/lost_infinity`. |
 | `native_recipe_bridge` | `recipe_bridge` | Source recipe payloads/resolution should be reusable independently of MCreator output. |
 | `mcreator_entity`, `mcreator_workspace` | `mod_graph`, `mcreator_model`, `source_bridge`, `texture` | Target exporter consumes shared graph/model/asset services; source parsing must not migrate into the workspace package. |
 | `mcreator_projectile_visuals` | `mod_graph`, `model` | Renderer/geometry inputs are shared, while element mutation is MCreator-specific. |
