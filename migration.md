@@ -242,7 +242,9 @@ Move one feature family at a time, in this order:
 
 For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
 
-**First batch implementation (validation pending):** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with the old MCreator module paths retained as re-exports. The generic item action and held-item scanners are being moved under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler under `source/forge/v1_7_10/items/`. Their historical crate paths remain compatibility façades. These moves preserve the existing implementations and tests; no scanner rules or generated behavior are intentionally changed. OreSpawn-only item behavior remains assigned to the Phase 6 adapter move, and custom item renderer handling remains with the rendering family.
+**First batch:** the shared `BlockSource` and `EquipmentSource` records now have source-layer ownership, with old MCreator module paths retained as re-exports. Generic item action and held-item scanners live under `source/forge/common/items/`, and the 1.7.10 enchant-on-create handler lives under `source/forge/v1_7_10/items/`. Historical crate paths remain compatibility façades.
+
+**Second batch (validation pending):** compiled block-property recovery and render-layer recognition are moved under `source/forge/common/blocks/`; the 1.7.10 custom block-drop handler is moved under `source/forge/v1_7_10/blocks/`. The old root modules remain re-export shims. Existing tests move with their implementations; no scanner rules or generated output are intentionally changed. OreSpawn-only item/block behavior remains assigned to the Phase 6 adapter move.
 
 **Exit gate:** all tests for a feature family pass before the next family starts.
 
