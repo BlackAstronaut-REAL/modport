@@ -6,6 +6,10 @@ use std::path::Path;
 
 use crate::conversion::items::tool_charges::NativeToolChargePlan;
 
+fn registry_path(value: &str) -> &str {
+    value.rsplit_once(':').map(|(_, path)| path).unwrap_or(value)
+}
+
 fn java_item_field_name(value: &str) -> String {
     let mut result = String::from("ITEM_");
     let mut last_separator = true;
