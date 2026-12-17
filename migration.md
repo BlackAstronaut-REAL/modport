@@ -277,6 +277,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Fourth conversion/target move:** tool-charge inputs, `NativeToolChargePlan`, and generic charging-station/crystal/ore relationship recovery now live in `conversion/items/tool_charges.rs`; the NeoForge 1.21.1 event writer lives in `targets/neoforge/v1_21_1/runtime/tool_charges.rs`. Root and historical runtime paths remain compatibility facades. Discovery tests stay with conversion and generated-event tests stay with the target.
 
+**Fifth conversion/target move:** generic multi-life entity recovery now lives in `conversion/entities/multilife.rs`, including normalized life-count/final-death plans and source/compiled discovery. NeoForge 1.21.1 `MultiLifeEvents` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/multilife.rs`. The old `crate::native_multilife`, `conversion::entities::native_multilife`, and target-runtime compatibility paths remain available. All existing multi-life discovery and generated-event regression tests were retained; fixture include paths were adjusted for the relocated conversion tests.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

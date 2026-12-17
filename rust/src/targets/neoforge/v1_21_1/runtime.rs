@@ -1,9 +1,7 @@
-//! Current NeoForge runtime adapters. Discovery/plan code remains in these
-//! mixed modules until the later conversion/target separation phase.
+//! NeoForge 1.21.1 target runtime adapters.
 
 pub use crate::{
-    native_combat, native_gui, native_machine_recipes, native_multilife,
-    native_nullable, native_recipe_bridge,
+    native_combat, native_gui, native_machine_recipes, native_nullable, native_recipe_bridge,
 };
 
 /// NeoForge 1.21.1 target implementation for world-splitter runtime behavior.
@@ -41,4 +39,14 @@ pub mod native_tool_charges {
         NativeToolChargeMaterial, NativeToolChargePlan,
     };
     pub use super::tool_charges::write_native_tool_charge_events_java;
+}
+
+/// NeoForge 1.21.1 target implementation for multi-life death-event behavior.
+pub mod multilife;
+pub use self::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
+
+/// Historical runtime namespace retained for downstream callers.
+pub mod native_multilife {
+    pub use crate::conversion::entities::multilife::*;
+    pub use super::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
 }
