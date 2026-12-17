@@ -387,6 +387,27 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
 }
 
 /// Custom-dimension suffixes whose `generate` branch calls `OreSpawnWorld.addVeggies`.
+/// Returns the suffix used by OreSpawn's provider class naming convention.
+///
+/// This mapping belongs to the OreSpawn adapter; generic dimension conversion
+/// must not assume the OreSpawn provider prefix.
+pub fn provider_suffix(provider_class: &str) -> &str {
+    provider_class
+        .rsplit('/')
+        .next()
+        .unwrap_or(provider_class)
+        .trim_start_matches("WorldProviderOreSpawn")
+}
+
+/// Checks whether the generated OreSpawn block registry contains the Duplicator log.
+pub fn has_duplicator_block(output_root: &Path, package: &str) -> bool {
+    let path = output_root
+        .join("src/main/java")
+        .join(package.replace('.', "/"))
+        .join("registry/ModBlocks.java");
+    fs::read_to_string(path).is_ok_and(|text| text.contains("\"orespawn_duplicatorlog\""))
+}
+
 pub fn veggie_dimension_suffixes(index: &CompiledRegistryIndex) -> Vec<String> {
     let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some("OreSpawnWorld"))) else { return Vec::new() };
     let found: Vec<String> = dimension_branches(world).get("addVeggies").map(|s| s.iter().cloned().collect()).unwrap_or_default();

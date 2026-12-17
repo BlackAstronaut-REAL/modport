@@ -2862,13 +2862,12 @@ pub fn port_to_neoforge(
                 code_structures.extend(crate::mods::orespan::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
                 {
                     let veggie_biomes: Vec<String> = crate::mods::orespan::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
-                        dimensions.iter().filter(|d| !d.void_terrain).find(|d| d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class).trim_start_matches("WorldProviderOreSpawn") == suffix.as_str()).map(|d| {
+                        dimensions.iter().filter(|d| !d.void_terrain).find(|d| crate::mods::orespan::worldgen::code_structures::provider_suffix(&d.provider_class) == suffix.as_str()).map(|d| {
                             d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
                                 .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug))
                         })
                     }).collect();
-                    let has_duplicator = output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java").exists()
-                        && fs::read_to_string(output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java")).is_ok_and(|t| t.contains("\"orespawn_duplicatorlog\""));
+                    let has_duplicator = crate::mods::orespan::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
                     match crate::mods::orespan::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
                         Ok(files) => generated_resource_files.extend(files),
                         Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
@@ -2878,8 +2877,7 @@ pub fn port_to_neoforge(
                     match crate::mods::orespan::worldgen::code_structures::write_code_structures(
                         output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
                         &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
-                            let suffix = d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class)
-                                .trim_start_matches("WorldProviderOreSpawn").to_owned();
+                            let suffix = crate::mods::orespan::worldgen::code_structures::provider_suffix(&d.provider_class).to_owned();
                             let biome = d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
                                 .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug));
                             (suffix, biome)
