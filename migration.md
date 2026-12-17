@@ -287,6 +287,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Ninth conversion/target move:** legacy fluid block/registry analysis and normalized `NativeFluidSource` plans now live in `conversion/blocks/fluid.rs`. Minecraft 1.21.1 singular block-atlas texture relocation and `.mcmeta` sidecar copying now live in `targets/neoforge/v1_21_1/resources/fluid_textures.rs`. The root `crate::native_fluid` and nested `conversion::blocks::native_fluid` compatibility paths still expose both the discovery and resource APIs; active engine and desktop call sites use the new ownership paths. Discovery and resource tests were separated and expanded for overlays and missing assets.
 
+**Tenth conversion/target move:** player-life item/entity discovery and normalized `NativePlayerLifePlan` recovery now live in `conversion/entities/player_life.rs`. NeoForge 1.21.1 `PlayerLifeEvents` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/player_life.rs`. Root and historical nested namespaces remain compatible; the port orchestrator now imports both sides from their owning modules. Discovery and event-generation tests were separated and retained.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

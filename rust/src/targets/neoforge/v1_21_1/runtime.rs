@@ -56,6 +56,16 @@ pub mod native_machine_recipes {
     };
 }
 
+/// NeoForge 1.21.1 player-life and armor passive runtime events.
+pub mod player_life;
+pub use self::player_life::{generate_player_life_events_java, write_player_life_events_java};
+
+/// Historical player-life namespace retained for downstream callers.
+pub mod native_life {
+    pub use crate::conversion::entities::player_life::*;
+    pub use super::player_life::{generate_player_life_events_java, write_player_life_events_java};
+}
+
 /// NeoForge 1.21.1 target implementation for multi-life death-event behavior.
 pub mod multilife;
 pub use self::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
