@@ -1869,7 +1869,19 @@ pub fn port_to_neoforge(
     })).collect::<Vec<_>>();
     let owner_reactive_entity_inputs = graph.entities.values().map(|entity| {
         let source_path = graph.java_files.get(&entity.class_name).or_else(|| {
-            let simple_name = entity.class_name.rsplit(['.', '/', '
+            let simple_name = entity.class_name.rsplit(['.', '/', '$']).next().unwrap_or(&entity.class_name);
+            graph.java_files.iter().find(|(class_name, _)| {
+                class_name.rsplit(['.', '/', '$']).next().unwrap_or(class_name) == simple_name
+            }).map(|(_, path)| path)
+        });
+        let source_text = source_path.and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        crate::native_combat::NativeHeldItemReductionInput {
+            registry_name: entity.registry_name.clone(),
+            class_name: entity.class_name.clone(),
+            source_text,
+        }
+    }).collect::<Vec<_>>();
     let tool_charge_item_inputs = held_item_reduction_inputs.iter().map(|item| {
         crate::native_tool_charges::NativeToolChargeItemInput {
             registry_name: item.registry_name.clone(),
