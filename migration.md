@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–1 complete; the branch contains documentation/inventory commits only. No Rust source files have been moved or behavior-modified.
+**Status:** Phases 0–1 complete; Phase 2 namespace facades and branch CI triggers are in place, with validation pending. No implementation files have been moved or conversion behavior changed.
 
 ## Goal
 
@@ -198,12 +198,16 @@ These results establish the path-only migration baseline. They do not replace ma
 
 ### Phase 2 — Create the module skeleton and compatibility layer
 
-- [ ] Add parent modules and module declarations without moving implementations.
-- [ ] Wire the new tree into lib.rs.
-- [ ] Preserve old crate::legacy_*, crate::native_*, and other public paths with re-exports or thin compatibility modules.
+- [x] Add parent modules and module declarations without moving implementations.
+- [x] Wire the new tree into lib.rs.
+- [x] Preserve old crate::legacy_*, crate::native_*, and other public paths with re-exports or thin compatibility modules.
 - [ ] Verify binary entrypoints, tests, and desktop consumers still compile.
 
-**Exit gate:** build and tests remain unchanged with only module wiring added.
+**Implementation note:** The new `parsing`, `source`, `conversion`, `targets`, `mods`, `registries`, `models`, `assets`, `discovery`, and `pipeline` paths are re-export facades over the existing implementation modules. The original root paths remain public. No parser, converter, writer, test, or fixture was moved or rewritten.
+
+**CI note:** Push triggers for Rust engine checks and the generated NeoForge smoke test now include `refactor/rust-module-layout`, so each migration batch can be validated directly on this branch.
+
+**Exit gate:** build and tests remain unchanged with only module wiring added. Pending the Rust and desktop checks plus generated NeoForge smoke build for the namespace commit.
 
 ### Phase 3 — Move shared parsing and discovery infrastructure
 
