@@ -222,7 +222,7 @@ These results establish the path-only migration baseline. They do not replace ma
 
 **Implementation note:** the original implementations now live in `parsing/{archive,metadata,regex_cache}.rs`, `parsing/java/`, `parsing/bytecode/`, and `discovery/`. The legacy root modules are thin shims. Relative fixture paths in the relocated compiled registry and mod graph tests were adjusted to point to the same checked-in fixtures. No scanner rules, parsed data models, or generated output logic were intentionally changed.
 
-**Validation:** Phase 3 CI is running on commit `5f6bbf3c6a046037e0dee856103f3dd0a38ebe62`. See the Rust engine and generated NeoForge workflow runs after they complete.
+**Validation history:** The first CI run identified a missing legacy re-export of `parse_any_model_class` from `crate::bytecode`; the same compile error blocked engine tests and the NeoForge CLI build. The compatibility facade now explicitly re-exports the legacy and modern model parser functions in commit `8fdcbe6005b5ac9aed8bd38da8c28588527ccf83`. Formatting has passed on that corrected commit. The Rust engine tests and generated NeoForge CLI/smoke build are currently running on that exact commit; see [Rust engine checks #2378](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480811) and [Generated NeoForge mod smoke test #1572](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480792).
 
 **Exit gate:** parser fixtures and discovery/registry tests pass; generated output is unchanged.
 
