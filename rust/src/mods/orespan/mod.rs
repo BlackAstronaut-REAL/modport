@@ -7,9 +7,7 @@ pub mod blocks {
 
 pub mod entities;
 
-pub mod items {
-    pub use crate::{legacy_food_effects, legacy_item_uses, legacy_sword_hits, legacy_ultimate_bow};
-}
+pub mod items;
 
 pub mod worldgen {
     pub use crate::{

@@ -2956,7 +2956,7 @@ pub fn port_to_neoforge(
                 warnings.extend(crate::mods::registry::write_registered_adapters(
                     output_root, &target_package, &target_mod_id,
                 ));
-                match crate::legacy_item_uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::items::uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Item uses: Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream now work.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add item uses: {error:#}")),
@@ -2981,7 +2981,7 @@ pub fn port_to_neoforge(
                     Ok(count) => warnings.push(format!("Sword hits: {count} swords now apply their original on-hit effects.")),
                     Err(error) => warnings.push(format!("Could not convert sword hit effects: {error:#}")),
                 }
-                match crate::legacy_food_effects::write(output_root, &target_package, &graph.java_files) {
+                match crate::mods::orespan::items::food_effects::write(output_root, &target_package, &graph.java_files) {
                     Ok(0) => {}
                     Ok(count) => warnings.push(format!("Food effects: {count} foods now apply their original potion effects when eaten.")),
                     Err(error) => warnings.push(format!("Could not convert food effects: {error:#}")),
