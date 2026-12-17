@@ -19,7 +19,30 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
     fs::write(dir.join("MinersDreamConfig.java"), MINERS_DREAM.replace("{package}", package).replace("{mod_id}", mod_id))?;
     let entities = output_root.join("src/main/java").join(&package_path).join("registry/ModEntities.java");
     let has_ants = fs::read_to_string(entities).is_ok_and(|text| text.contains("register(\"red_ant\"") && text.contains("register(\"unstable_ant\""));
-    let mut written = 1;
+    // Village Mania: original MapGenMoreVillages spacing (every ~9 chunks, min 7 apart) as a datapack structure set.
+    let worldgen = output_root.join("src/main/resources/data").join(mod_id).join("worldgen");
+    fs::create_dir_all(worldgen.join("structure"))?;
+    fs::create_dir_all(worldgen.join("structure_set"))?;
+    fs::write(worldgen.join("structure/more_villages.json"), format!(r#"{{
+  "type": "minecraft:jigsaw",
+  "biomes": "{mod_id}:dim_village_mania",
+  "step": "surface_structures",
+  "spawn_overrides": {{}},
+  "terrain_adaptation": "beard_thin",
+  "start_pool": "minecraft:village/plains/town_centers",
+  "size": 6,
+  "start_height": {{ "absolute": 0 }},
+  "project_start_to_heightmap": "WORLD_SURFACE_WG",
+  "max_distance_from_center": 80,
+  "use_expansion_hack": true
+}}
+"#))?;
+    fs::write(worldgen.join("structure_set/more_villages.json"), format!(r#"{{
+  "structures": [ {{ "structure": "{mod_id}:more_villages", "weight": 1 }} ],
+  "placement": {{ "type": "minecraft:random_spread", "spacing": 9, "separation": 7, "salt": 10387312 }}
+}}
+"#))?;
+    let mut written = 3;
     if has_ants {
         fs::write(dir.join("AntPortals.java"), ANT_PORTALS.replace("{package}", package).replace("{mod_id}", mod_id))?;
         written += 1;
