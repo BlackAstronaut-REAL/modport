@@ -243,9 +243,11 @@ Move one feature family at a time, in this order:
 4. [x] Dimensions and travel.
 5. [x] Shared world generation, biomes, structures, grids, and noise recovery (OreSpawn-specific ore/skylands/builders remain for Phase 6; target emitters are split in Phase 5/7).
 6. [x] Recipe, decompiled mob-drop, enchantment hook, and chest loot source handlers now have versioned 1.7.10 ownership; the old root crate paths remain compatibility façades.
-7. [ ] Projectiles, combat source hooks, and sounds.
+7. [x] Sound mapping ownership is now versioned; projectile/combat handler ownership has been audited and assigned to the correct later phases.
 
 For each handler, decide whether it belongs in shared Forge code or a specific source-version directory. Add a version-specific implementation only when fixtures or API evidence demonstrate a real difference. Keep normalized result types in conversion where practical.
+
+**Projectile/combat ownership note:** `legacy_sounds.rs` now lives under `source/forge/v1_12_2/audio/sound_events.rs`, with the old crate and nested audio paths preserved. The current standalone projectile impact and sword-hit handlers are explicitly OreSpawn-specific and remain assigned to Phase 6 rather than being exposed as generic Forge handlers. `native_combat`, `native_multilife`, `native_nullable`, and `native_world_splitter` combine normalized discovery with NeoForge runtime emission and remain Phase 5 conversion/target split candidates. `source/forge/common/combat.rs` is kept as the reserved shared namespace without re-exporting the OreSpawn handler.
 
 **Recipe/loot ownership note:** the SRG-to-MCP item/block mapper lives in `source/forge/v1_7_10/mappings.rs` with its CSV at `source/forge/v1_7_10/mappings/item_block_fields.csv`. Compiled mob drops remain shared; decompiled 1.7.10 death-drop adaptation and the `GameRegistry` recipe resolver now live under `source/forge/v1_7_10/`, with the former root module paths retained as compatibility façades. The common drop-body converter depends on `ItemExpressionResolver`, not on the concrete 1.7.10 resolver. Chest loot recovery now lives in `source/forge/v1_7_10/worldgen/chest_loot.rs`; its helper-call graph follows classes present in the scanned source registry, so it no longer has an OreSpawn package dependency. The OreSpawn structure builder remains a consumer through the historical `legacy_chest_loot` compatibility façade.
 

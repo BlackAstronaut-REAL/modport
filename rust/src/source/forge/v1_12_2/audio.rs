@@ -1,3 +1,10 @@
-//! 1.12.2 SoundEvents field mappings.
+//! Forge 1.12.2 SoundEvents mappings and legacy sound-name aliases.
 
-pub use crate::legacy_sounds;
+pub mod sound_events;
+
+/// Historical nested path retained for consumers of the source namespace.
+pub mod legacy_sounds {
+    pub use super::sound_events::*;
+}
+
+pub use sound_events::{legacy_sounds_java, vanilla_sound_constant};

@@ -1350,7 +1350,7 @@ fn resolve_sound_event_fields(
                     matches.next().is_none().then_some(first)
                 };
                 *slot = names.get(reference).cloned().or_else(by_field).or_else(|| {
-                    crate::legacy_sounds::vanilla_sound_constant(&format!("@{reference}"))
+                    crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant(&format!("@{reference}"))
                         .map(|constant| format!("vanilla:{constant}"))
                 });
             }
@@ -3466,7 +3466,7 @@ fn extract_sound_cues(text: &str) -> Vec<SoundCue> {
         if cue.sound == "splash" { cue.sound = "random.splash".to_owned(); }
     }
     cues.retain(|cue| {
-        crate::legacy_sounds::vanilla_sound_constant(&cue.sound).is_some() || cue.sound.starts_with("orespawn:") || !cue.sound.contains('.')
+        crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant(&cue.sound).is_some() || cue.sound.starts_with("orespawn:") || !cue.sound.contains('.')
     });
     cues
 }
