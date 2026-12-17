@@ -279,6 +279,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Fifth conversion/target move:** generic multi-life entity recovery now lives in `conversion/entities/multilife.rs`, including normalized life-count/final-death plans and source/compiled discovery. NeoForge 1.21.1 `MultiLifeEvents` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/multilife.rs`. The old `crate::native_multilife`, `conversion::entities::native_multilife`, and target-runtime compatibility paths remain available. All existing multi-life discovery and generated-event regression tests were retained; fixture include paths were adjusted for the relocated conversion tests.
 
+**Sixth conversion/target move:** legacy machine-recipe source/compiled discovery and normalized `NativeMachineRecipePlan` data now live in `conversion/recipes/machine_recipes.rs`. NeoForge 1.21.1 recipe JSON resource serialization and the `ModMachineRecipes` runtime Java writer now live in `targets/neoforge/v1_21_1/runtime/machine_recipes.rs`. Root, conversion, and target-runtime compatibility paths remain available. Discovery tests remain with conversion; generated-runtime tests moved alongside the target writer, with an added JSON resource emission test.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

@@ -1,7 +1,7 @@
 //! NeoForge 1.21.1 target runtime adapters.
 
 pub use crate::{
-    native_combat, native_gui, native_machine_recipes, native_nullable, native_recipe_bridge,
+    native_combat, native_gui, native_nullable, native_recipe_bridge,
 };
 
 /// NeoForge 1.21.1 target implementation for world-splitter runtime behavior.
@@ -39,6 +39,21 @@ pub mod native_tool_charges {
         NativeToolChargeMaterial, NativeToolChargePlan,
     };
     pub use super::tool_charges::write_native_tool_charge_events_java;
+}
+
+
+/// NeoForge 1.21.1 machine recipe resource and inventory runtime writer.
+pub mod machine_recipes;
+pub use self::machine_recipes::{
+    generate_machine_recipe_runtime_java, write_machine_recipe_resources,
+};
+
+/// Historical runtime namespace retained for downstream callers.
+pub mod native_machine_recipes {
+    pub use crate::conversion::recipes::machine_recipes::*;
+    pub use super::machine_recipes::{
+        generate_machine_recipe_runtime_java, write_machine_recipe_resources,
+    };
 }
 
 /// NeoForge 1.21.1 target implementation for multi-life death-event behavior.
