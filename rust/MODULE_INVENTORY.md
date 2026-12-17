@@ -261,6 +261,18 @@ These are Phase 5/8 extraction candidates, not reasons to block the initial modu
 
 ---
 
+## Move-order dependency constraints
+
+Resolve these before moving the named owners intact:
+
+1. `legacy_bytecode_dimensions.rs` currently imports `block_id_for_key` from `legacy_code_structures.rs`. The latter contains OreSpawn builder tables as well as reusable structure work. Extract the registry/block-ID resolver into a shared source/discovery module first; generic compiled dimension recovery must not depend on `mods/orespan`.
+2. `legacy_mob_drops.rs` imports `legacy_recipes::build_resolver`, while `legacy_recipes.rs` includes OreSpawn and 1.7.10-specific assumptions. Introduce a shared registry-item resolver contract before moving either module; keep OreSpawn recipe parsing behind its adapter.
+3. `legacy_item_actions.rs` and `legacy_held_items.rs` import source records from MCreator exporters. Replace those type dependencies with shared source item/block records before moving them out of the MCreator area.
+4. `native_machine_recipes.rs` imports `recipe_bridge` and `native_gui`; normalized machine recipe data should depend on shared recipe/GUI plans, not MCreator token serialization or target screen writers.
+5. Preserve the public `mcreator_projectile` wrapper in `lib.rs` while relocating its implementation and visual pass. This is an API compatibility shim, not an independent implementation.
+
+These are dependency-order notes, not additional Phase 1 scope or permission to change behavior during the file-move commits.
+
 ## Import and dependency map
 
 The following are the important internal dependency edges observed during inspection. They are the edges to preserve or invert when splitting modules.
