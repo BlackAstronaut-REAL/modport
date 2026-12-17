@@ -1,4 +1,4 @@
-//! Explicit Lost Infinity-specific player-life and Pickle Man mechanics.
-//! Other LIS-tested scanners stay shared until their LIS-only policy is isolated.
+//! Explicit Lost Infinity adapters for mechanics whose source semantics are mod-specific.
 
-pub use crate::{native_life as player_life, native_pickle_buff as pickle_buff};
+pub mod player_life;
+pub mod pickle_buff;
