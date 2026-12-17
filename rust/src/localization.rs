@@ -882,6 +882,59 @@ pub fn migrate_legacy_language_entries(
             }
         }
     }
+    // Forge projects often register translated strings in Java instead of
+    // packaging an en_us.lang resource. Recover those calls too, but only
+    // accept keys which belong to known game translation categories.
+    let field_registry_map = crate::recipe_bridge::source_field_registered_names(roots, source_mod_id);
+    let add_string = Regex::new(
+        r#"(?is)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
+    ).unwrap();
+    let add_name = Regex::new(
+        r#"(?is)\baddNameForObject\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
+    ).unwrap();
+    let mut java_paths = Vec::new();
+    for root in roots {
+        if !root.exists() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java")) {
+                java_paths.push(entry.into_path());
+            }
+        }
+    }
+    java_paths.sort();
+    java_paths.dedup();
+    for path in java_paths {
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let source = crate::source::java::strip_java_comments(&String::from_utf8_lossy(&bytes));
+        for capture in add_string.captures_iter(&source) {
+            let key = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+            let value = capture.get(2).map(|value| decode_java_string(value.as_str())).unwrap_or_default();
+            let recognized = [
+                "itemGroup.", "item.", "tile.", "block.", "entity.", "effect.",
+                "potion.", "enchantment.", "container.", "gui.", "description.",
+                "death.attack.", "subtitles.", "advancements.", "tooltip.",
+            ].iter().any(|prefix| key.starts_with(prefix));
+            if !recognized || value.trim().is_empty() { continue; }
+            if let Some(modern_key) = migrated_language_key(key, source_mod_id, target_mod_id) {
+                output.insert(modern_key, value);
+            }
+        }
+        for capture in add_name.captures_iter(&source) {
+            let field = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+            let value = capture.get(2).map(|value| decode_java_string(value.as_str())).unwrap_or_default();
+            if value.trim().is_empty() { continue; }
+            if let Some(registries) = field_registry_map.get(field) {
+                for registry in registries {
+                    let registry = registry.rsplit(':').next().unwrap_or(registry);
+                    for category in ["item", "block", "entity"] {
+                        output.entry(format!("{category}.{target_mod_id}.{registry}"))
+                            .or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }
+    }
     output
 }
 
@@ -1042,6 +1095,36 @@ mod tests {
             LocalizationCatalog::extract_tooltips("par3List.add(EnumChatFormatting.ITALIC + \"Very sharp\");"),
             vec!["§oVery sharp"]
         );
+    }
+
+    #[test]
+    fn migrates_java_language_registry_calls_for_effects_enchants_and_gui_text() {
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src/main/java/demo")).unwrap();
+        fs::write(temp.path().join("src/main/java/demo/Language.java"), r#"
+            class Language {
+                void register() {
+                    LanguageRegistry.instance().addStringLocalization(
+                        "effect.shocked", "en_US", "Shocked");
+                    LanguageRegistry.instance().addStringLocalization(
+                        "enchantment.ancient_power.name", "en_US", "Ancient Power");
+                    LanguageRegistry.instance().addStringLocalization(
+                        "gui.starforge", "en_US", "The Starforge");
+                    LanguageRegistry.instance().addStringLocalization(
+                        "description.lostinfinity.jei.machine", "en_US", "A machine description");
+                }
+            }
+        "#).unwrap();
+        let lang_path = temp.path().join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang_path.parent().unwrap()).unwrap();
+        fs::write(&lang_path, "").unwrap();
+        let entries = migrate_legacy_language_entries(
+            &[temp.path().to_path_buf()], "lostinfinity", "ported"
+        );
+        assert_eq!(entries["effect.ported.shocked"], "Shocked");
+        assert_eq!(entries["enchantment.ported.ancient_power"], "Ancient Power");
+        assert_eq!(entries["container.ported.starforge"], "The Starforge");
+        assert_eq!(entries["description.ported.jei.machine"], "A machine description");
     }
 
     #[test]
