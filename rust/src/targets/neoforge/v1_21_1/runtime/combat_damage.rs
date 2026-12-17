@@ -12,13 +12,17 @@ pub fn generate_combat_damage_java_with_player_life(
     include_player_life_hooks: bool,
 ) -> String {
     let player_life_pre_damage_hooks = if include_player_life_hooks {
-        r#"{player_life_pre_damage_hooks}
+        r#"        amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
+        float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
+        if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
 "#
     } else {
         ""
     };
     let player_life_post_damage_hooks = if include_player_life_hooks {
-        r#"{player_life_post_damage_hooks}
+        r#"            PlayerLifeEvents.onMaxHealthDamage(target, applied.getDamageDealt());
+            PlayerLifeEvents.chargeLifeVessel(target);
+            PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus);
 "#
     } else {
         ""
@@ -100,9 +104,7 @@ public final class CombatDamage {{
         }}
         amount = EquipmentDamageReduction.apply(target, amount, result);
         if (!result.wasHitValid()) return result;
-        amount = PlayerLifeEvents.applyMaxHealthMitigation(target, amount);
-        float blightcystStoredBonus = PlayerLifeEvents.peekBlightcystStoredDamage(attacker);
-        if (blightcystStoredBonus > 0.0F) amount += blightcystStoredBonus;
+        {player_life_pre_damage_hooks}
         DamagePolicyRegistry.DamageDecision effects =
             DamagePolicyRegistry.evaluateMaxHealthEffects(target, attacker, damageClasses, amount);
         if (effects.reductionAmount() > 0.0F) result.addReduction(effects.reductionAmount());
@@ -132,9 +134,7 @@ public final class CombatDamage {{
         }}
         DamageResult applied = dealTrueDamage(result, attacker, target, amount, damageClasses);
         if (applied.didSuccessfulHit()) {{
-            PlayerLifeEvents.onMaxHealthDamage(target, applied.getDamageDealt());
-            PlayerLifeEvents.chargeLifeVessel(target);
-            PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus);
+            {player_life_post_damage_hooks}
         }}
         return applied;
     }}
