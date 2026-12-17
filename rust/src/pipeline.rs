@@ -192,3 +192,7 @@ pub fn convert_model_source(
         warnings: model.warnings,
     })
 }
+
+
+#[path = "pipeline/model_pipeline.rs"]
+pub mod model_pipeline;

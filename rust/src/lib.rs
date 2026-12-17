@@ -4,6 +4,16 @@
 //!
 //! This is the active native Rust engine. It does not invoke or depend on a Python engine.
 
+// Transitional architecture namespaces. These are re-exports only; the
+// original module declarations below remain available for compatibility.
+pub mod assets;
+pub mod conversion;
+pub mod models;
+pub mod mods;
+pub mod parsing;
+pub mod registries;
+pub mod targets;
+
 pub mod regex_cache;
 pub mod archive;
 pub mod animation;
