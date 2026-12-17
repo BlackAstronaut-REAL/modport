@@ -69,6 +69,10 @@ pub use self::hit_reactions::generate_max_attack_item_hit_reactions_java;
 pub mod damage_routing;
 pub use self::damage_routing::generate_legacy_damage_routing_java;
 
+/// NeoForge 1.21.1 owner-reactive minion, summon, and hotbar target runtime.
+pub mod owner_reactive_minions;
+pub use self::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;
