@@ -54,7 +54,7 @@ A file's **initial destination** below is its primary owner when moved intact. T
 | `regex_cache.rs` | Process-wide regex cache used by scanners and exporters. | None. | None. | `parsing/regex_cache.rs` | `cached_regex`; no local tests. |
 | `source/java.rs` | Java lexical helpers, comment stripping, balanced delimiters, top-level splitting, string and numeric parsing. | Java language, shared. | None. | `parsing/java/lexer.rs` | `JavaParseError` and shared Java helpers; 5 tests. |
 | `source/mod.rs` | Source parser façade and re-exports. | Shared Java source. | None. | `parsing/java/mod.rs` | Re-exports Java/model parsing entry points. |
-| `source_version.rs` | Evidence-based detection of 1.7.10, 1.8.9, 1.12.2, and 1.21.1 source/API families. Imports `metadata`. | Explicitly multi-version. | Target-aware only through API-release selection. | `source/version_detection.rs` | `VersionEvidence`, `SourceVersionDetection`, `detect_source_version`; 6 tests. |
+| `source_version.rs` | Evidence-based detection of 1.7.10, 1.8.9, 1.12.2, and 1.21.1 source/API families. Imports `metadata`. | Explicitly multi-version. | Target-aware only through API-release selection. | `source/version/detection.rs` | `VersionEvidence`, `SourceVersionDetection`, `detect_source_version`; 6 tests. |
 
 ### Shared discovery and registration analysis
 

@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–3 complete; Phase 4 legacy source-handler migration is underway.
+**Status:** Phases 0–2 complete; Phase 3 source-version detection is being placed in its final source namespace. The first Phase 4 handler batches are also committed and gated on CI.
 
 ## Goal
 
@@ -219,6 +219,7 @@ These results establish the path-only migration baseline. They do not replace ma
 - [x] Group filesystem layout scanning, project scans, compiled registration indexing, and the cross-source mod graph under `discovery/`.
 - [x] Keep generic parsers and discovery version-neutral; retain legacy/modern model interpreters on their existing compatibility module paths because they are feature-specific rather than low-level JVM decoding.
 - [x] Preserve old `crate::archive`, `crate::bytecode`, `crate::metadata`, `crate::regex_cache`, `crate::java_scalar`, `crate::source::java`, `crate::discovery`, `crate::scan`, `crate::compiled_registry`, and `crate::mod_graph` paths through compatibility façades.
+- [ ] Move evidence-based source API family detection to `source/version/detection.rs`, retaining `crate::source_version` as a compatibility façade.
 
 **Implementation note:** the original implementations now live in `parsing/{archive,metadata,regex_cache}.rs`, `parsing/java/`, `parsing/bytecode/`, and `discovery/`. The legacy root modules are thin shims. Relative fixture paths in the relocated compiled registry and mod graph tests were adjusted to point to the same checked-in fixtures. No scanner rules, parsed data models, or generated output logic were intentionally changed.
 
@@ -226,7 +227,9 @@ These results establish the path-only migration baseline. They do not replace ma
 
 **Final validation:** [Rust engine checks #2378](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480811) and [Generated NeoForge mod smoke test #1572](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49987480792) both completed successfully on the corrected code commit. Formatting, engine tests, desktop tests, release CLI/desktop builds, generated port assertions, and Gradle smoke compilation passed.
 
-**Exit gate:** satisfied. Phase 3 is complete.
+**Final Phase 3 closure batch (validation pending):** source-version detection is being moved from the root module into `source/version/detection.rs`. Its public API remains exposed by both `crate::source::version` and the original `crate::source_version` path. Detection logic and all six existing tests are preserved without behavior changes.
+
+**Exit gate:** pending formatting, engine/desktop tests, release builds, and generated NeoForge smoke validation for the final version-detection move.
 
 ### Phase 4 — Move legacy source handlers by feature
 
