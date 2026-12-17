@@ -241,7 +241,7 @@ Move one feature family at a time, in this order:
 2. [x] Blocks, block interactions, drops, and rendering properties.
 3. [x] Generic entity handlers, mob interactions, drops, and compiled spawn recognition (OreSpawn-specific stats/spawn tables remain in Phase 6; target renderer patching remains in Phase 7).
 4. [x] Dimensions and travel.
-5. [ ] World generation, biomes, structures, grids, and ore generation.
+5. [x] Shared world generation, biomes, structures, grids, and noise recovery (OreSpawn-specific ore/skylands/builders remain for Phase 6; target emitters are split in Phase 5/7).
 6. [ ] Recipes, enchantment hooks, and loot.
 7. [ ] Projectiles, combat source hooks, and sounds.
 
@@ -257,7 +257,9 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Validation:** [Rust checks #2381](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622203) and [Generated NeoForge smoke test #1576](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50004622259) validate the preceding entity commit. The ownership-correction commit will trigger both workflows again.
 
-**Dimension/travel staging:** the provider scanner, dimension-mirror recognizer, and travel/village-set recovery are grouped under `source/forge/common/dimensions/`. Their legacy root paths remain compatibility façades. The compiled-only terrain module is deliberately held for a follow-up because it still imports `block_id_for_key` from the OreSpawn-heavy `legacy_code_structures`; extract a version-neutral block-id resolver before moving that module. The moved provider/mirror/travel files also contain NeoForge JSON/Java writers, so target emission remains recorded for the later conversion/target split.
+**Dimension/travel batch:** provider recovery, dimension mirroring, travel/village-set recovery, and compiled flat/noise terrain now live under `source/forge/common/dimensions/`; their original `crate::legacy_dimension*` paths remain compatibility façades. The shared 1.7.10 block-field/meta mapping was extracted to `registries/block_ids.rs`; the old `legacy_code_structures::block_id_for_key` entry point remains a re-export. [Generated NeoForge smoke test #1580](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50006381796) passed; Rust engine checks #1580 are still running. Dimension modules currently retain some target writers for the later target split.
+
+**Worldgen batch:** generic legacy biome recovery, biome-decoration recognition, fixed-placement interpretation, source and compiled grid recovery, and octave-noise/cave analysis now live under `source/forge/common/worldgen/`. Their original root crate paths remain compatibility façades; all 31 existing unit tests move with their implementation. LIS references remain regression coverage rather than mod-specific ownership. OreSpawn-only ore generation, floating islands, veggies, and code-structure builder tables remain in the OreSpawn adapter phase. These files still contain some NeoForge emitters; the source-plan/target-output split belongs to the later conversion/target phase.
 
 **Exit gate:** all tests for a feature family pass before the next family starts.
 

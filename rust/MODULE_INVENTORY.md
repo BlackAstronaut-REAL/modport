@@ -343,3 +343,8 @@ The initial map in `migration.md` is refined by this file. The most important co
 5. The model IR, JVM parser, Java lexer, texture index, discovery graph and desktop viewer are shared foundations; they must not be buried under either output target.
 
 **Phase 1 exit gate:** satisfied. This reviewed file-to-destination map records feature ownership, source-version dependency, target dependency, representative public API/test coverage, important imports and known-mod boundaries. No behavior changes.
+
+
+## Phase 4 migration notes
+
+The shared entity and dimension/worldgen source handlers have moved into their planned namespaces; the original root modules are compatibility façades. For worldgen, this includes biome recovery, biome decoration, fixed placements, source/compiled grid recovery, and noise/cave recovery under `source/forge/common/worldgen/`. OreSpawn-specific worldgen remains owned by `mods/orespan` for Phase 6. Several moved handlers still combine recovery with NeoForge writing; preserve that behavior now and split target output in the appropriate later phase.

@@ -1,3 +1,8 @@
-//! Shared source-derived biome, grid, noise, and placement recovery.
+//! Shared biome, structure, grid, and noise source recovery.
 
-pub use crate::{legacy_biome, legacy_biome_decoration, legacy_fixed_placements, legacy_grid_bytecode, legacy_grid_worldgen, legacy_noise_worldgen};
+pub mod biome_decoration;
+pub mod biomes;
+pub mod fixed_placements;
+pub mod grid_bytecode;
+pub mod grid_source;
+pub mod noise;
