@@ -23,6 +23,10 @@ pub use self::equipment_reduction::generate_equipment_damage_reduction_java;
 pub mod name_selection;
 pub use self::name_selection::generate_name_selection_ability_java;
 
+/// NeoForge 1.21.1 forbidden-blade area attack ability runtime.
+pub mod forbidden_blade;
+pub use self::forbidden_blade::generate_forbidden_blade_area_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{

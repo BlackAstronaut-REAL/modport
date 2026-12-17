@@ -319,6 +319,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-fifth target move:** the NeoForge 1.21.1 name-selection item ability emitter now lives in `targets/neoforge/v1_21_1/runtime/name_selection.rs`, consuming the normalized `NativeNameSelectionRule` and shared Java literal helpers. The native combat writer calls the target module directly; `crate::native_combat::generate_name_selection_ability_java` remains available as a compatibility re-export.
 
+**Twenty-sixth target move:** the NeoForge 1.21.1 forbidden-blade area attack Java emitter now lives in `targets/neoforge/v1_21_1/runtime/forbidden_blade.rs`, consuming `NativeForbiddenBladeAreaRule` and shared Java literal helpers. The combat writer calls the target module directly, and the former `crate::native_combat::generate_forbidden_blade_area_java` path remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
