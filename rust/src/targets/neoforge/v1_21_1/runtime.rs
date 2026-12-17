@@ -11,6 +11,10 @@ pub use self::hotbar_charge::generate_hotbar_damage_charge_java;
 pub mod hotbar_death_save;
 pub use self::hotbar_death_save::generate_hotbar_death_save_java;
 
+/// NeoForge 1.21.1 combat damage and result runtime classes.
+pub mod combat_damage;
+pub use self::combat_damage::{generate_combat_damage_java, generate_damage_result_java};
+
 
 /// Damage policy registry and biome bootstrap runtime writers.
 pub mod damage_policy;

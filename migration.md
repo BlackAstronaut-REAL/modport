@@ -311,6 +311,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Twenty-first conversion/target move:** hotbar death-save source recognition now lives in `conversion/combat/hotbar_death_save.rs`, producing the existing normalized `NativeHotbarDeathSaveRule` from source-backed held-item inputs. NeoForge 1.21.1 `HotbarDeathSave.java` generation now lives in `targets/neoforge/v1_21_1/runtime/hotbar_death_save.rs`; its Java string/float literal helpers are owned by the shared target runtime helper module. The port orchestrator calls conversion and target owners directly. The original `crate::native_combat::discover_hotbar_death_save_items` and `generate_hotbar_death_save_java` APIs remain compatibility re-exports. The existing Sabre/Rapier discovery-and-emission regression test remains intact at the compatibility boundary.
 
+**Twenty-second target move:** NeoForge 1.21.1 `CombatDamage.java` and `DamageResult.java` generation now lives in `targets/neoforge/v1_21_1/runtime/combat_damage.rs`. The native combat writer calls the target module directly; the original `crate::native_combat::generate_combat_damage_java` and `generate_damage_result_java` paths remain compatibility re-exports. Existing combat-runtime regression coverage remains in place and exercises those compatibility paths.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
