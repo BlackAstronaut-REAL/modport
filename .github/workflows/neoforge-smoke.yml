@@ -545,6 +545,15 @@ jobs:
           if (!(Test-Path $generatedFluidsFile) -or !(Test-Path $generatedFluidClientFile) -or !(Test-Path $fluidBucketModelFile) -or !(Test-Path $generatedCreativeTabsFile)) {
               throw "Smoke port did not generate its source/flowing fluid, client texture extension, dynamic bucket model and creative tab assignment."
           }
+          $generatedModEntrypointPath = Join-Path $output "src/main/java/com/modport/smoke_mod/NeoForgeMod.java"
+          $generatedModEntrypoint = Get-Content -Raw $generatedModEntrypointPath
+          $generatedCreativeTabs = Get-Content -Raw $generatedCreativeTabsFile
+          if ($generatedModEntrypoint -notmatch 'import com\.modport\.smoke_mod\.registry\.ModCreativeTabs;' -or
+              $generatedModEntrypoint -notmatch 'ModCreativeTabs\.register\(modEventBus\);' -or
+              $generatedCreativeTabs -notmatch 'ModItems\.ITEM_RUBY\.get\(\)' -or
+              $generatedCreativeTabs -notmatch 'ModFluids\.FLUID_BUCKET_ACID\.get\(\)') {
+              throw "Generated creative tabs were emitted but are not registered from the final mod entrypoint or do not contain recovered items."
+          }
           $generatedFluids = Get-Content -Raw $generatedFluidsFile
           $generatedFluidClient = Get-Content -Raw $generatedFluidClientFile
           $fluidBucketModel = Get-Content -Raw $fluidBucketModelFile | ConvertFrom-Json
