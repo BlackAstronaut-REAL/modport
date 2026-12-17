@@ -558,6 +558,165 @@ fn extract_block_body(source: &str, open_brace: usize) -> Option<&str> {
     None
 }
 
+fn compiled_effect_tick_plan(
+    class: &ClassFile,
+    projectile_classes: &BTreeMap<String, String>,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyEffectTickPlan> {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let mut effect_field = None;
+        let mut projectile_class_name = None;
+        let mut projectile_registry_name = None;
+        let mut sound_id = None;
+        let mut sound_category = None;
+        let mut floats = Vec::new();
+        let mut modulo_windows = Vec::<Vec<i32>>::new();
+        let mut maximum_amplifier = None;
+        let mut shoot_values = None;
+
+        for (index, instruction) in instructions.iter().enumerate() {
+            if let Some((owner, field)) = static_field_reference(class, instruction) {
+                if (owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit"))
+                    && effect_fields.contains(&field) {
+                    effect_field = Some(field);
+                } else if owner.ends_with("/SoundInit") || owner.ends_with(".SoundInit") {
+                    sound_id = Some(field.to_ascii_lowercase());
+                } else if owner.ends_with("/SoundCategory") || owner.ends_with(".SoundCategory")
+                    || owner.ends_with("/SoundSource") || owner.ends_with(".SoundSource") {
+                    sound_category = Some(field);
+                }
+            }
+            if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
+                let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some(simple) = class.class_name(cp_index).map(simple_class_name) {
+                    if let Some((name, id)) = projectile_classes.iter().find(|(name, _)| {
+                        simple_class_name(name) == simple
+                    }) {
+                        projectile_class_name = Some(name.clone());
+                        projectile_registry_name = Some(id.clone());
+                    }
+                }
+            }
+            if let Some(value) = float_constant(class, instruction) {
+                floats.push(value);
+            }
+            if instruction.opcode == 0x70 {
+                let begin = index.saturating_sub(10);
+                let constants = instructions[begin..index].iter()
+                    .filter_map(|candidate| int_constant(class, candidate))
+                    .filter(|value| (1..=12000).contains(value))
+                    .collect::<Vec<_>>();
+                if !constants.is_empty() {
+                    modulo_windows.push(constants);
+                }
+            }
+            if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                && instruction.operands.len() >= 2 {
+                let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if let Some((_, called, _)) = class.member_reference(cp_index) {
+                    if called == "min" {
+                        maximum_amplifier = instructions[index.saturating_sub(8)..index].iter()
+                            .rev().find_map(|candidate| int_constant(class, candidate))
+                            .filter(|value| (1..=16).contains(value));
+                    } else if called == "shootNoVel" {
+                        let values = instructions[index.saturating_sub(12)..index].iter()
+                            .filter_map(|candidate| float_constant(class, candidate))
+                            .collect::<Vec<_>>();
+                        if values.len() >= 3 {
+                            shoot_values = Some(values[values.len()-3..].to_vec());
+                        }
+                    }
+                }
+            }
+        }
+
+        let (Some(effect_field), Some(projectile_class_name), Some(projectile_registry_name),
+             Some(sound_id)) = (effect_field, projectile_class_name, projectile_registry_name, sound_id)
+        else { continue; };
+
+        let mut refresh_interval = 0u32;
+        let mut burst_interval_base = 21u32;
+        let mut burst_interval_level_scale = 2u32;
+        for constants in modulo_windows {
+            if constants.len() == 1 {
+                let candidate = constants[0] as u32;
+                if (1..=12000).contains(&candidate) {
+                    refresh_interval = candidate;
+                }
+            } else if constants.len() >= 2 {
+                let first = constants[constants.len()-2].unsigned_abs();
+                let second = constants[constants.len()-1].unsigned_abs();
+                if first > 0 && second > 0 && first <= 12000 && second <= 12000 {
+                    burst_interval_base = first.max(second);
+                    burst_interval_level_scale = first.min(second);
+                }
+            }
+        }
+
+        let mut warnings = Vec::new();
+        if refresh_interval == 0 {
+            warnings.push("Compiled potion tick handler was found, but its periodic effect refresh interval could not be recovered.".to_owned());
+        }
+        if maximum_amplifier.is_none() {
+            warnings.push("Compiled potion tick handler was found, but its maximum amplifier could not be recovered.".to_owned());
+        }
+        if shoot_values.is_none() {
+            warnings.push("Compiled potion tick handler was found, but its projectile trajectory values could not be recovered.".to_owned());
+        }
+        if sound_category.is_none() {
+            warnings.push("Compiled potion tick handler did not expose a recognized sound category; PLAYERS is used.".to_owned());
+        }
+        let Some(shoot_values) = shoot_values else { continue };
+        if refresh_interval == 0 || maximum_amplifier.is_none() {
+            continue;
+        }
+        let volume = floats.first().copied().unwrap_or(0.4);
+        let pitch_base = floats.get(1).copied().unwrap_or(1.0);
+        let pitch_variance = floats.get(2).copied().unwrap_or(0.0);
+        return Some(LegacyEffectTickPlan {
+            effect_field,
+            refresh_interval_ticks: refresh_interval.max(1),
+            maximum_amplifier: maximum_amplifier.unwrap_or(1) as u32,
+            burst_interval_base,
+            burst_interval_level_scale,
+            projectile_registry_name,
+            projectile_class_name,
+            burst_sound_id: sound_id,
+            burst_sound_category: sound_category.unwrap_or_else(|| "PLAYERS".to_owned()),
+            burst_sound_volume: volume,
+            burst_pitch_base: pitch_base,
+            burst_pitch_variance: pitch_variance,
+            burst_speed: shoot_values.get(1).copied().unwrap_or(2.0),
+            burst_inaccuracy: shoot_values.get(2).copied().unwrap_or(0.0),
+            warnings,
+        });
+    }
+    None
+}
+
+/// Source-first Unleashing-style effect runtime recovery. The compiled pass
+/// fills in behavior that cannot be read from Java source in a decompiled JAR.
+pub fn scan_legacy_effect_tick_runtime_with_classes(
+    roots: &[PathBuf],
+    effect_fields: &BTreeSet<String>,
+    projectile_classes: &BTreeMap<String, String>,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<LegacyEffectTickPlan> {
+    let mut plans = scan_legacy_effect_tick_runtime(roots, effect_fields, projectile_classes)
+        .into_iter().map(|plan| (plan.effect_field.clone(), plan))
+        .collect::<BTreeMap<_, _>>();
+    for path in class_files.values() {
+        let Ok(bytes) = fs::read(path) else { continue; };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        if let Some(plan) = compiled_effect_tick_plan(&class, projectile_classes, effect_fields) {
+            plans.entry(plan.effect_field.clone()).or_insert(plan);
+        }
+    }
+    plans.into_values().collect()
+}
+
 pub fn scan_legacy_effect_tick_runtime(
     roots: &[PathBuf],
     effect_fields: &BTreeSet<String>,
@@ -1185,6 +1344,38 @@ mod tests {
             "Cloaking: Inactive".to_owned(),
             "Cloaking device".to_owned(),
         ]), None);
+    }
+
+    #[test]
+    fn source_and_compiled_effect_tick_scanner_share_the_same_contract() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("Events.java"), r#"
+            class Events {
+                void tick(EntityLivingBase entity) {
+                    if (entity.func_70644_a(PotionInit.UNLEASHING)) {
+                        int level = entity.func_70660_b(PotionInit.UNLEASHING).func_76458_c();
+                        if (!entity.field_70170_p.field_72995_K) {
+                            if (entity.field_70173_aa % 60 == 0) {
+                                entity.func_70690_d(new PotionEffect(PotionInit.UNLEASHING, 400, Math.min(level + 1, 9)));
+                            }
+                            if (entity.field_70173_aa % (21 - level * 2) == 0) {
+                                EntityEnergyBurst shot = new EntityEnergyBurst(entity.field_70170_p, entity);
+                                shot.shootNoVel(entity, entity.field_70125_A, entity.field_70177_z, 0.0F, 2.0F, 0.0F);
+                                entity.field_70170_p.func_184133_a((EntityPlayer)null, entity.func_180425_c(), SoundInit.LASER_WEAPON_7, SoundCategory.PLAYERS, 0.4F, 0.8F + entity.field_70170_p.field_73012_v.nextFloat() * 0.4F);
+                            }
+                        }
+                    }
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let projectiles = BTreeMap::from([("EntityEnergyBurst".to_owned(), "energyburst".to_owned())]);
+        let result = scan_legacy_effect_tick_runtime_with_classes(
+            &[temp.path().to_path_buf()], &fields, &projectiles, &BTreeMap::new()
+        );
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].effect_field, "UNLEASHING");
+        assert_eq!(result[0].projectile_registry_name, "energyburst");
     }
 
     #[test]

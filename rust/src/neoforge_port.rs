@@ -2453,8 +2453,8 @@ pub fn port_to_neoforge(
     let available_projectiles: BTreeMap<String, String> = native_projectile_records.iter()
         .map(|projectile| (projectile.class_name.clone(), projectile.id.clone()))
         .collect();
-    let legacy_effect_ticks = crate::legacy_held_items::scan_legacy_effect_tick_runtime(
-        roots, &legacy_effect_fields, &available_projectiles
+    let legacy_effect_ticks = crate::legacy_held_items::scan_legacy_effect_tick_runtime_with_classes(
+        roots, &legacy_effect_fields, &available_projectiles, &graph.class_files
     );
     if !legacy_effect_ticks.is_empty() {
         warnings.push(format!(
