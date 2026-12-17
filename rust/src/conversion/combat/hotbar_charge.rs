@@ -8,6 +8,7 @@ use walkdir::WalkDir;
 
 use crate::conversion::combat::java_source::source_method_bodies;
 use crate::conversion::combat::legacy_patterns::source_max_health_attack_parameters;
+use crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal;
 use crate::conversion::combat::plan::{
     NativeHeldItemReductionInput, NativeHotbarDamageChargeRule,
 };
