@@ -40,6 +40,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
 
 const TEMPLATE: &str = r#"package {package}.combat;
 
+import {package}.entity.ConvertedProjectileLaserBall;
 import {package}.entity.ConvertedProjectileThunderBolt;
 import {package}.registry.ModEntities;
 import net.minecraft.core.BlockPos;
@@ -96,7 +97,7 @@ public final class LegacyItemUses {
         Level level = event.getLevel();
         ItemStack stack = event.getItemStack();
         String id = path(stack);
-        if (!id.equals("orespawn_thunderstaff") && !id.equals("orespawn_squidzooka")) return;
+        if (!id.equals("orespawn_thunderstaff") && !id.equals("orespawn_squidzooka") && !id.equals("orespawn_raygun")) return;
         if (stack.getDamageValue() >= stack.getMaxDamage() - 1) return;
         if (!(level instanceof ServerLevel server)) {
             event.setCancellationResult(InteractionResult.SUCCESS);
@@ -107,6 +108,15 @@ public final class LegacyItemUses {
             ConvertedProjectileThunderBolt bolt = new ConvertedProjectileThunderBolt(ModEntities.PROJECTILE_THUNDER_BOLT.get(), player, level);
             bolt.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 4.5F, 0.5F);
             level.addFreshEntity(bolt);
+        } else if (id.equals("orespawn_raygun")) {
+            level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 3.5F, 0.5F);
+            ConvertedProjectileLaserBall ball = new ConvertedProjectileLaserBall(ModEntities.PROJECTILE_LASERBALL.get(), player, level);
+            ball.setUpgraded();
+            ball.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.0F, 0.0F);
+            level.addFreshEntity(ball);
+            double yaw = Math.toRadians(player.getYRot() + 90.0F);
+            player.push(Math.cos(yaw) * 0.6D, 0.3D, Math.sin(yaw) * 0.6D);
+            player.hurtMarked = true;
         } else {
             level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.5F, 0.5F);
             for (var entry : BuiltInRegistries.ENTITY_TYPE.entrySet()) {
@@ -135,14 +145,23 @@ public final class LegacyItemUses {
         ItemStack stack = event.getItemStack();
         String id = path(stack);
         switch (id) {
-            case "orespawn_stepup", "orespawn_stepdown", "orespawn_stepaccross", "orespawn_instantshelter", "orespawn_minersdream" -> {}
+            case "orespawn_stepup", "orespawn_stepdown", "orespawn_stepaccross", "orespawn_instantshelter", "orespawn_minersdream", "orespawn_instantgarden", "orespawn_elevator" -> {}
             default -> { return; }
         }
         event.setCancellationResult(InteractionResult.SUCCESS);
         event.setCanceled(true);
         if (level.isClientSide || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return;
         BlockPos clicked = event.getPos();
+        if (id.equals("orespawn_elevator")) {
+            Entity elevator = ModEntities.ENTITY_HOVERBOARD.get().create(level);
+            if (elevator == null) return;
+            elevator.moveTo(clicked.getX() + 0.5D, clicked.getY() + 1.2D, clicked.getZ() + 0.5D, level.random.nextFloat() * 360.0F, 0.0F);
+            level.addFreshEntity(elevator);
+            if (!player.getAbilities().instabuild) stack.shrink(1);
+            return;
+        }
         boolean done = switch (id) {
+            case "orespawn_instantgarden" -> garden(level, player, clicked);
             case "orespawn_stepup" -> steps(level, player, clicked, 1);
             case "orespawn_stepdown" -> steps(level, player, clicked, -1);
             case "orespawn_stepaccross" -> steps(level, player, clicked, 0);
@@ -206,6 +225,54 @@ public final class LegacyItemUses {
         level.setBlock(chestPos, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, facing), 3);
         if (level.getBlockEntity(chestPos) instanceof ChestBlockEntity chest) {
 {shelter_chest}        }
+        return true;
+    }
+
+    private static void plant(Level level, int x, int y, int z, String crop, Block fallback) {
+        BlockState farmland = Blocks.FARMLAND.defaultBlockState();
+        level.setBlock(new BlockPos(x, y - 1, z), farmland, 2);
+        level.setBlock(new BlockPos(x, y, z), block("{mod_id}:" + crop, fallback.defaultBlockState()), 2);
+    }
+
+    private static void pond(Level level, int x, int y, int z) {
+        level.setBlock(new BlockPos(x, y - 1, z), Blocks.WATER.defaultBlockState(), 2);
+        level.setBlock(new BlockPos(x, y - 2, z), Blocks.COBBLESTONE.defaultBlockState(), 2);
+    }
+
+    /** Instant Garden: 15-wide, 18-long clearing with grass, then crop/pond rows. */
+    private static boolean garden(Level level, Player player, BlockPos clicked) {
+        int[] dir = horizontalDirection(player, clicked);
+        if (dir == null) return false;
+        int dx = dir[0], dz = dir[1], x = clicked.getX(), y = (int) player.getY(), z = clicked.getZ();
+        int height = 10, width = 7, length = 18;
+        for (int i = 0; i < height; i++) for (int k = 0; k < length; k++) for (int j = -width; j <= width; j++) {
+            level.setBlock(new BlockPos(x + k * dx + j * dz, y + i, z + k * dz + j * dx), Blocks.AIR.defaultBlockState(), 2);
+            if (i == 0) level.setBlock(new BlockPos(x + k * dx + j * dz, y - 1, z + k * dz + j * dx), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        }
+        for (int k = 1; k < length - 1; k++) {
+            int col = 0;
+            for (int j = -width; j <= width; j++, col++) {
+                int px = x + k * dx + j * dz, pz = z + k * dz + j * dx;
+                switch (col) {
+                    case 1 -> plant(level, px, y, pz, "orespawn_radishplant", Blocks.WHEAT);
+                    case 2 -> plant(level, px, y, pz, "orespawn_lettuceplant1", Blocks.WHEAT);
+                    case 3 -> plant(level, px, y, pz, "minecraft:carrots".replace("minecraft:", ""), Blocks.CARROTS);
+                    case 5 -> plant(level, px, y, pz, "minecraft:potatoes".replace("minecraft:", ""), Blocks.POTATOES);
+                    case 6 -> plant(level, px, y, pz, "minecraft:wheat".replace("minecraft:", ""), Blocks.WHEAT);
+                    case 7 -> plant(level, px, y, pz, "orespawn_tomatoplant1", Blocks.WHEAT);
+                    case 9 -> plant(level, px, y, pz, "orespawn_cornplant1", Blocks.WHEAT);
+                    case 10 -> plant(level, px, y, pz, "orespawn_strawberryplant", Blocks.WHEAT);
+                    case 13 -> plant(level, px, y, pz, "minecraft:pumpkin_stem".replace("minecraft:", ""), Blocks.PUMPKIN_STEM);
+                    case 4, 8, 12 -> pond(level, px, y, pz);
+                    case 11 -> {
+                        level.setBlock(new BlockPos(px, y - 2, pz), Blocks.COBBLESTONE.defaultBlockState(), 2);
+                        level.setBlock(new BlockPos(px, y - 1, pz), Blocks.SAND.defaultBlockState(), 2);
+                        level.setBlock(new BlockPos(px, y, pz), Blocks.SUGAR_CANE.defaultBlockState(), 2);
+                    }
+                    default -> {}
+                }
+            }
+        }
         return true;
     }
 
