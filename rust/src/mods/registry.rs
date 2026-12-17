@@ -76,7 +76,7 @@ mod tests {
             .join(package.replace('.', "/"))
             .join("registry/ModItems.java");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "register(\\\"orespawn_minersdream\\\");").unwrap();
+        fs::write(&path, "register(\"orespawn_minersdream\");").unwrap();
         path
     }
 
