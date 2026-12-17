@@ -45,6 +45,9 @@ pub use crate::targets::neoforge::v1_21_1::runtime::damage_routing::generate_leg
 pub use crate::targets::neoforge::v1_21_1::runtime::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::melee_potion_effects::generate_melee_potion_effects_java;
 pub use crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate_mining_bonus_drop_events_java;
+pub use crate::targets::neoforge::v1_21_1::runtime::damage_policy::{
+    generate_damage_policy_bootstrap_java, generate_damage_policy_registry_java,
+};
 pub use crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat;
 pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
