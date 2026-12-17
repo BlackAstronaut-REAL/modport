@@ -4595,6 +4595,9 @@ fn collect_native_armors(
         .map(|source| (compact(&source.class_name), extract_legacy_lore(&source.source_text)))
         .filter(|(_, lore)| !lore.is_empty())
         .collect();
+    let equipment_by_class: BTreeMap<String, &EquipmentSource> = equipment.iter()
+        .map(|source| (compact(&source.class_name), source))
+        .collect();
     let mut seen_materials = BTreeSet::new();
     let mut seen_piece_ids = existing_ids;
     let mut output = Vec::new();
@@ -4779,6 +4782,14 @@ fn collect_native_armors(
                     piece_lore.push(line);
                 }
             }
+            let fallback_durability = ArmorItemTypeDurability::for_part(part, durability_multiplier);
+            // Armor sets can override max durability on each concrete piece instead
+            // of relying on the shared get_armorstats multiplier. Reuse the item
+            // durability recognizer on that exact piece class; keep the standard
+            // material formula when the getter is dynamic or cannot be resolved.
+            let piece_durability = equipment_by_class.get(&compact(class))
+                .and_then(|equipment| recover_static_durability(&equipment.source_text))
+                .unwrap_or(fallback_durability);
             pieces.push(ArmorPieceRecord {
                 id: raw_id,
                 class_name: class.clone(),
@@ -4786,7 +4797,7 @@ fn collect_native_armors(
                 source_path: matching_class_path,
                 model_source_path,
                 generated_model_class,
-                durability: ArmorItemTypeDurability::for_part(part, durability_multiplier),
+                durability: piece_durability,
                 lore: piece_lore,
             });
         }
@@ -17362,6 +17373,85 @@ mod tests {
             output.join("src/main/resources/data/minecraft/tags/item/wolf_food.json")
         ).unwrap()).unwrap();
         assert!(wolf_food["values"].as_array().unwrap().contains(&json!("foodmod:roast")));
+    }
+
+    #[test]
+    fn recovers_explicit_per_piece_armor_durability_before_set_multiplier_fallback() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let armor_textures = resources.join("assets/demo/textures/models/armor");
+        fs::create_dir_all(&armor_textures).unwrap();
+        fs::write(armor_textures.join("ruby_layer_1.png"), b"layer one").unwrap();
+        fs::write(armor_textures.join("ruby_layer_2.png"), b"layer two").unwrap();
+
+        let fields = BTreeMap::from([
+            ("helmet".to_owned(), "RubyHelmetArmor".to_owned()),
+            ("body".to_owned(), "RubyChestplateArmor".to_owned()),
+            ("leggings".to_owned(), "RubyLeggingsArmor".to_owned()),
+            ("boots".to_owned(), "RubyBootsArmor".to_owned()),
+        ]);
+        let registered_piece_ids = BTreeMap::from([
+            ("RubyHelmetArmor::helmet".to_owned(), "ruby_helmet".to_owned()),
+            ("RubyChestplateArmor::body".to_owned(), "ruby_chestplate".to_owned()),
+            ("RubyLeggingsArmor::leggings".to_owned(), "ruby_leggings".to_owned()),
+            ("RubyBootsArmor::boots".to_owned(), "ruby_boots".to_owned()),
+        ]);
+        let armor_source = ArmorSetSource {
+            prefix: "Ruby".to_owned(),
+            registry_name: "ruby_armor".to_owned(),
+            fields,
+            registered_piece_ids,
+            source_paths: Vec::new(),
+            source_text: String::new(),
+        };
+        let make_equipment = |class_name: &str, registry_name: &str, source_text: &str| EquipmentSource {
+            class_name: class_name.to_owned(),
+            superclass: "ItemArmor".to_owned(),
+            registry_name: registry_name.to_owned(),
+            element_type: "armor".to_owned(),
+            tool_type: None,
+            source_path: format!("{class_name}.java"),
+            source_text: source_text.to_owned(),
+        };
+        let equipment = vec![
+            make_equipment("RubyHelmetArmor", "ruby_helmet",
+                "public int getMaxDamage() { return 401; }"),
+            make_equipment("RubyChestplateArmor", "ruby_chestplate",
+                "public int getMaxDamage() { return this.baseDamage * 16; }"),
+            make_equipment("RubyLeggingsArmor", "ruby_leggings",
+                "public RubyLeggingsArmor() { this.maxDamage = 510; }"),
+            make_equipment("RubyBootsArmor", "ruby_boots",
+                "public int getMaxDamage() { return this.dynamicDurability; }"),
+        ];
+
+        let armors = collect_native_armors(
+            &[armor_source],
+            &equipment,
+            &LegacyLanguageLoreIndex::default(),
+            &BTreeMap::new(),
+            &[],
+            resources,
+            "demo",
+        ).unwrap();
+        assert_eq!(armors.len(), 1);
+        let armor = &armors[0];
+        assert_eq!(armor.durability_multiplier, 15);
+
+        let durability_by_part: BTreeMap<&str, u32> = armor.pieces.iter()
+            .map(|piece| (piece.part.as_str(), piece.durability))
+            .collect();
+        assert_eq!(durability_by_part["helmet"], 401);
+        assert_eq!(durability_by_part["body"], 240);
+        assert_eq!(durability_by_part["leggings"], 510);
+        assert_eq!(durability_by_part["boots"], 195);
+
+        let generated = generate_items_java(
+            "com.example", "demo", &[], &[], &[], &armors, &[], &[], &[], &[]
+        );
+        assert!(generated.contains("stacksTo(1).durability(401)"));
+        assert!(generated.contains("stacksTo(1).durability(240)"));
+        assert!(generated.contains("stacksTo(1).durability(510)"));
+        assert!(generated.contains("stacksTo(1).durability(195)"));
     }
 
     #[test]
