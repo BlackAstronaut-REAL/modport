@@ -72,9 +72,3 @@ public final class ItemModeToggle {{
         }
     )
 }
-
-
-
-/// Emit item hit-hook behavior that is discovered from source/bytecode rather than
-/// special-casing a weapon name. This covers percentage-health exchange, potion-scaled
-/// melee damage, conditional hit effects, and source-derived post-hit effects.

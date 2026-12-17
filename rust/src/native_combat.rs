@@ -6221,6 +6221,9 @@ public final class PhantomBladeAbility {{
     )
 }
 
+/// Emit item hit-hook behavior that is discovered from source/bytecode rather than
+/// special-casing a weapon name. This covers percentage-health exchange, potion-scaled
+/// melee damage, conditional hit effects, and source-derived post-hit effects.
 pub fn generate_melee_max_health_ability_java(
     package: &str,
     mod_id: &str,
