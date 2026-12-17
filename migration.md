@@ -201,13 +201,17 @@ These results establish the path-only migration baseline. They do not replace ma
 - [x] Add parent modules and module declarations without moving implementations.
 - [x] Wire the new tree into lib.rs.
 - [x] Preserve old crate::legacy_*, crate::native_*, and other public paths with re-exports or thin compatibility modules.
-- [ ] Verify binary entrypoints, tests, and desktop consumers still compile.
+- [x] Verify binary entrypoints, tests, and desktop consumers still compile.
 
 **Implementation note:** The new `parsing`, `source`, `conversion`, `targets`, `mods`, `registries`, `models`, `assets`, `discovery`, and `pipeline` paths are re-export facades over the existing implementation modules. The original root paths remain public. No parser, converter, writer, test, or fixture was moved or rewritten.
 
+**Validation completed:** Rust formatting, `cargo test --manifest-path rust/Cargo.toml --all-targets`, and `cargo test --manifest-path rust/desktop/Cargo.toml` all passed on the Phase 2 commit. These cover module resolution, the CLI target, engine tests, and desktop compilation/tests.
+
 **CI note:** Push triggers for Rust engine checks and the generated NeoForge smoke test now include `refactor/rust-module-layout`, so each migration batch can be validated directly on this branch.
 
-**Exit gate:** build and tests remain unchanged with only module wiring added. Pending the Rust and desktop checks plus generated NeoForge smoke build for the namespace commit.
+**Remaining CI validation:** release CLI/desktop builds and the generated NeoForge project build are still running in GitHub Actions.
+
+**Exit gate:** core module wiring, formatting, engine tests, and desktop tests pass. Keep Phase 2 open until release builds and generated NeoForge smoke validation finish.
 
 ### Phase 3 — Move shared parsing and discovery infrastructure
 
