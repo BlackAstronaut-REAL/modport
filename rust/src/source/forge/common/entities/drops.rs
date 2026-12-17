@@ -9,7 +9,8 @@ use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 use anyhow::Result;
 use regex::Regex;
 
-use crate::legacy_recipes::{build_resolver, registration_texts, Resolver};
+use crate::legacy_recipes::{build_resolver, registration_texts};
+use crate::source::forge::common::recipes::ItemExpressionResolver;
 
 const ENCHANTMENTS: &[(&str, &str)] = &[
     ("field_77332_c", "protection"), ("field_77329_d", "fire_protection"), ("field_77330_e", "feather_falling"),
@@ -39,7 +40,7 @@ fn split_args(args: &str) -> Vec<String> {
     out
 }
 
-fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) -> Option<String> {
+fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameable: bool, class_source: &str) -> Option<String> {
     let mut text = body.replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()")
         .replace("this.func_70631_g_()", "this.isBaby()");
     if tameable { text = text.replace("this.func_70909_n()", "this.isTame()"); }
@@ -97,7 +98,7 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
         let expr = expr.trim().trim_start_matches('(').trim_end_matches(')').trim();
         if expr == "null" { return Some("null".to_owned()); }
         let resolve_one = |e: &str| -> Option<String> {
-            let (id, _, tag) = resolver.resolve(e.trim().trim_start_matches('(').trim_end_matches(')'))?;
+            let (id, _, tag) = resolver.resolve_item_expression(e.trim().trim_start_matches('(').trim_end_matches(')'))?;
             if tag { None } else { Some(format!("\"{id}\"")) }
         };
         if let Some((cond, rest)) = expr.split_once(" ? ") {
@@ -143,7 +144,7 @@ fn convert(body: &str, resolver: &Resolver, tameable: bool, class_source: &str) 
             let replacement = if item_vars.contains(&args[0]) {
                 format!("LegacyDrops.drop(this, {}, {})", args[0], args[1])
             } else {
-                let Some((id, _, tag)) = resolver.resolve(&args[0]) else {
+                let Some((id, _, tag)) = resolver.resolve_item_expression(&args[0]) else {
                     if std::env::var_os("MODPORT_DROP_DEBUG").is_some() { eprintln!("DROP-WHY unresolved item {}", args[0]); }
                     return None;
                 };

@@ -272,7 +272,7 @@ These are Phase 5/8 extraction candidates, not reasons to block the initial modu
 Resolve these before moving the named owners intact:
 
 1. Resolved in Phase 4: `legacy_bytecode_dimensions.rs` now imports the shared `registries::block_ids` mapping directly; `legacy_code_structures` retains a re-export for compatibility.
-2. `source/forge/common/entities/drops.rs` still imports the `GameRegistry` resolver through the `legacy_recipes` compatibility path. Before moving the recipe module, separate the 1.7.10 item-reference resolver contract from its common mob-drop consumer. The recipe parser is generic across Forge 1.7.10 mods; do not classify it as OreSpawn-only.
+2. `source/forge/common/entities/drops.rs` still builds the version-specific `GameRegistry` resolver through the `legacy_recipes` compatibility path, but its source-body conversion now depends only on the shared `ItemExpressionResolver` contract. Separate resolver construction from the common writer before moving the 1.7.10 recipe parser. The recipe parser is generic across Forge 1.7.10 mods; do not classify it as OreSpawn-only.
 3. `legacy_item_actions.rs` and `legacy_held_items.rs` import source records from MCreator exporters. Replace those type dependencies with shared source item/block records before moving them out of the MCreator area.
 4. `native_machine_recipes.rs` imports `recipe_bridge` and `native_gui`; normalized machine recipe data should depend on shared recipe/GUI plans, not MCreator token serialization or target screen writers.
 5. Preserve the public `mcreator_projectile` wrapper in `lib.rs` while relocating its implementation and visual pass. This is an API compatibility shim, not an independent implementation.

@@ -74,6 +74,12 @@ impl Resolver {
     }
 }
 
+impl crate::source::forge::common::recipes::ItemExpressionResolver for Resolver {
+    fn resolve_item_expression(&self, expression: &str) -> Option<(String, u32, bool)> {
+        self.resolve(expression)
+    }
+}
+
 fn parse_call(text: &str, name: &str) -> Vec<Vec<String>> {
     let needle = format!("GameRegistry.{name}(");
     let mut calls = Vec::new();
