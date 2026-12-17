@@ -12106,7 +12106,7 @@ mod tests {
         class_u4(&mut out, 0xcafebabe);
         class_u2(&mut out, 0);
         class_u2(&mut out, 52);
-        class_u2(&mut out, 34);
+        class_u2(&mut out, 35);
         class_utf8(&mut out, "ItemGuardianToken");              // 1
         class_u1(&mut out, 7); class_u2(&mut out, 1);            // 2 Class
         class_utf8(&mut out, "net/minecraft/world/item/Item");  // 3
