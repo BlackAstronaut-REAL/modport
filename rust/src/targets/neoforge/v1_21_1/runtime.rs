@@ -1,3 +1,5 @@
+//! NeoForge 1.21.1 target runtime adapters.
+
 /// NeoForge 1.21.1 Avaritia compatibility Mixin and refmap resources.
 pub mod avaritia_mixins;
 pub use self::avaritia_mixins::{
@@ -10,7 +12,6 @@ pub mod native_avaritia {
     pub use super::avaritia_mixins::*;
 }
 
-//! NeoForge 1.21.1 target runtime adapters.
 
 pub use crate::{
     native_combat, native_gui, native_nullable, native_recipe_bridge,
