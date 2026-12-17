@@ -15,7 +15,7 @@ pub mod items {
 
 pub mod worldgen {
     pub use crate::{
-        legacy_beaver_chop, legacy_cages, legacy_chaos_dimension, legacy_chest_loot,
+        legacy_beaver_chop, legacy_cages, legacy_chaos_dimension,
         legacy_code_structures, legacy_crystal_dungeon, legacy_ore_gen, legacy_skylands,
         legacy_veggies,
     };

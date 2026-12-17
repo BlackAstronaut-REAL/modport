@@ -76,7 +76,7 @@ use crate::registries::block_ids::block_state_for_key;
 /// features that is far denser and overlaps, so every structure chance is stretched by this factor.
 const STRUCTURE_RARITY: i32 = 4;
 
-static STRUCTURE_LOOT: std::sync::Mutex<BTreeMap<String, crate::legacy_chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
+static STRUCTURE_LOOT: std::sync::Mutex<BTreeMap<String, crate::source::forge::v1_7_10::worldgen::chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
 
 static ENTITY_IDS: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
 
@@ -343,7 +343,7 @@ fn placement_rules(index: &CompiledRegistryIndex) -> BTreeMap<String, Rule> {
 /// Runs every parameterless OreSpawn builder and bakes the ones that complete.
 pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
     let rules = placement_rules(index);
-    let loot = crate::legacy_chest_loot::LootIndex::scan(index, mod_id);
+    let loot = crate::source::forge::v1_7_10::worldgen::chest_loot::LootIndex::scan(index, mod_id);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for class in BUILDER_CLASSES {
@@ -442,7 +442,7 @@ const TREE_VARIANTS: u64 = 6;
 /// Records the chunk providers' tree builders under several seeds, so the generated world mixes
 /// a handful of pre-baked shapes instead of running block-by-block code at generation time.
 pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<CodeStructure> {
-    let loot = crate::legacy_chest_loot::LootIndex::scan(index, mod_id);
+    let loot = crate::source::forge::v1_7_10::worldgen::chest_loot::LootIndex::scan(index, mod_id);
     let mut out: Vec<CodeStructure> = Vec::new();
     for provider in TREE_PROVIDERS {
         let Some(class) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(provider))) else { continue };
@@ -778,7 +778,7 @@ pub fn write_code_structures(
             }
         }
         if let Some(table) = STRUCTURE_LOOT.lock().unwrap().get(&s.name) {
-            files.push((format!("data/{mod_id}/loot_table/chests/{}.json", s.name), serde_json::to_vec_pretty(&crate::legacy_chest_loot::table_json(table))?));
+            files.push((format!("data/{mod_id}/loot_table/chests/{}.json", s.name), serde_json::to_vec_pretty(&crate::source::forge::v1_7_10::worldgen::chest_loot::table_json(table))?));
         }
         for (relative, bytes) in files {
             let path = resources_root.join(&relative);

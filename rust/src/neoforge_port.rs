@@ -2905,8 +2905,8 @@ pub fn port_to_neoforge(
                     Err(error) => warnings.push(format!("Could not rebuild legacy workbench/furnace blocks: {error:#}")),
                 }
                 {
-                    let loot = crate::legacy_chest_loot::LootIndex::scan(&index, &target_mod_id);
-                    match crate::legacy_chest_loot::write_hooks(output_root, &target_package, &loot) {
+                    let loot = crate::source::forge::v1_7_10::worldgen::chest_loot::LootIndex::scan(&index, &target_mod_id);
+                    match crate::source::forge::v1_7_10::worldgen::chest_loot::write_hooks(output_root, &target_package, &loot) {
                         Ok(files) if !files.is_empty() => {
                             generated_java_files.extend(files);
                             warnings.push("Items the legacy mod added to vanilla chest categories are appended to the vanilla loot tables.".to_owned());
