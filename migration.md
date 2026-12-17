@@ -283,6 +283,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Seventh conversion move:** legacy block-backed GUI discovery and normalized `NativeGuiPlan` data now live in `conversion/blocks/gui.rs`. This module is source/bytecode analysis only and has no NeoForge writer, so it remains wholly in conversion. Existing root and `conversion::blocks::native_gui` APIs remain compatible; machine-recipe discovery now imports the normalized GUI plan from its new conversion path.
 
+**Eighth conversion move:** modern NeoForge block-entity registration discovery and its normalized `BlockEntitySourceRecord` now live in `conversion/blocks/block_entity.rs`. This module only analyzes source registrations and ties block-entity types to recovered blocks; it emits no target code. The original root and `conversion::blocks::native_block_entity` paths remain compatible.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
