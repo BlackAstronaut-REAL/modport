@@ -2933,7 +2933,7 @@ pub fn port_to_neoforge(
                     let removed = crate::legacy_recipes::clean_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id);
                     if removed > 0 { warnings.push(format!("Recipe cleanup: removed {removed} duplicate or unresolved recipe files.")); }
                 }
-                match crate::legacy_spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::entities::spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),
                     Err(error) => warnings.push(format!("Could not convert spawn eggs: {error:#}")),
@@ -2996,7 +2996,7 @@ pub fn port_to_neoforge(
                     Ok(_) => warnings.push("Ultimate Bow: now fires instantly at full velocity without ammo (original release-to-fire behaviour), with its built-in Flame/Power.".to_owned()),
                     Err(error) => warnings.push(format!("Could not convert the Ultimate Bow: {error:#}")),
                 }
-                match crate::legacy_spawn_rules::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::entities::spawn_rules::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, missed)) => warnings.push(format!("Natural spawning: {done} addSpawn rule groups became biome spawn modifiers, {missed} skipped (mob or biome not mapped).")),
                     Err(error) => warnings.push(format!("Could not convert spawn rules: {error:#}")),
