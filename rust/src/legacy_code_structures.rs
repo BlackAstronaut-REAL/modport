@@ -798,8 +798,15 @@ mod tests {
     fn names_and_states_map() {
         assert_eq!(structure_name("GenericDungeon", "makeFrogPond"), "frog_pond");
         assert_eq!(structure_name("NightmareDungeon", "makeDungeon"), "nightmare_dungeon");
-        assert_eq!(vanilla_state("field_150406_ce", 14), "minecraft:red_terracotta");
-        assert_eq!(vanilla_state("field_150364_r", 4), "minecraft:oak_log[axis=x]");
+        let index = crate::compiled_registry::CompiledRegistryIndex::default();
+        assert_eq!(
+            crate::registries::block_ids::block_state_for_key(&index, "orespawn", "field_150406_ce", 14),
+            "minecraft:red_terracotta"
+        );
+        assert_eq!(
+            crate::registries::block_ids::block_state_for_key(&index, "orespawn", "field_150364_r", 4),
+            "minecraft:oak_log[axis=x]"
+        );
     }
 
     #[test]
