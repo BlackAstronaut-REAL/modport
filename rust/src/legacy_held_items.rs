@@ -594,8 +594,8 @@ fn compiled_effect_tick_plan(
                     if let Some((name, id)) = projectile_classes.iter().find(|(name, _)| {
                         simple_class_name(name) == simple
                     }) {
-                        projectile_class_name = Some(name.clone());
-                        projectile_registry_name = Some(id.clone());
+                        projectile_class_name = Some((*name).clone());
+                        projectile_registry_name = Some((*id).clone());
                     }
                 }
             }
