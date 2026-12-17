@@ -1,5 +1,7 @@
-//! Shared low-level parsers. Implementations remain at their legacy crate paths
-//! until the later file-move phases.
+//! Shared low-level parsers and version-neutral source inspection primitives.
 
-pub use crate::{archive, bytecode, java_scalar, metadata, regex_cache};
-pub use crate::source::java;
+pub mod archive;
+pub mod bytecode;
+pub mod java;
+pub mod metadata;
+pub mod regex_cache;
