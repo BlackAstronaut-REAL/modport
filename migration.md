@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Planning only. This first commit does not move or modify Rust source files.
+**Status:** Phases 0–1 complete; the branch contains documentation/inventory commits only. No Rust source files have been moved or behavior-modified.
 
 ## Goal
 
