@@ -10386,7 +10386,7 @@ pub fn write_native_combat(
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), generate_combat_damage_java(package, mod_id))?;
-    let avaritia_mixin_java = crate::native_avaritia::write_avaritia_mixins(output_root, resources_root, package)?;
+    let avaritia_mixin_java = crate::native_avaritia::write_avaritia_mixins(output_root, resources_root, package, mod_id)?;
     fs::write(java_root.join("DamageResult.java"), generate_damage_result_java(package))?;
     fs::write(
         java_root.join("DamagePolicyRegistry.java"),
@@ -10598,7 +10598,7 @@ pub fn write_native_combat(
         generated_java.push(format!("src/main/java/{}/combat/DamagePolicyBootstrap.java", package.replace('.', "/")));
     }
 
-    let mut generated_resources = vec!["modport.mixins.json".to_owned()];
+    let mut generated_resources = vec![format!("{mod_id}.mixins.json")];
     if plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle") {
         let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
         fs::create_dir_all(&particle_dir)?;

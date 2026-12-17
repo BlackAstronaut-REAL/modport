@@ -641,16 +641,17 @@ jobs:
           finally {
               Pop-Location
           }
-          $mixinConfigPath = Join-Path $output "src/main/resources/modport.mixins.json"
-          if (!(Test-Path $mixinConfigPath)) { throw "Generated mod is missing its Mixin configuration." }
-          $refmapPath = Join-Path $output "build/generated/mixin/modport.refmap.json"
+          $mixinConfig = Get-ChildItem (Join-Path $output "src/main/resources") -Filter "*.mixins.json" | Select-Object -First 1
+          if ($null -eq $mixinConfig) { throw "Generated mod is missing its Mixin configuration." }
+          $refmapName = $mixinConfig.Name -replace '\.mixins\.json$', '.refmap.json'
+          $refmapPath = Join-Path $output "build/generated/mixin/$refmapName"
           if (!(Test-Path $refmapPath)) {
               throw "Gradle did not package the required Mixin refmap (including the empty-map fallback when no Mixins are configured)."
           }
           $jar = Get-ChildItem (Join-Path $output "build/libs") -Filter "*.jar" | Select-Object -First 1
           if ($null -eq $jar) { throw "Gradle succeeded without producing the converted mod JAR." }
           $jarEntries = & jar tf $jar.FullName
-          if ($LASTEXITCODE -ne 0 -or $jarEntries -notcontains "modport.refmap.json") {
+          if ($LASTEXITCODE -ne 0 -or $jarEntries -notcontains $refmapName) {
               throw "The generated mod JAR does not contain its configured Mixin refmap."
           }
           Write-Host "Generated smoke-test mod: $($jar.FullName)"

@@ -44,7 +44,7 @@ pub fn create_neoforge_project(
     let mut files: Vec<(String, String)> = Vec::new();
 
     files.push(("settings.gradle".to_owned(), settings_gradle().to_owned()));
-    files.push(("build.gradle".to_owned(), build_gradle().to_owned()));
+    files.push(("build.gradle".to_owned(), render(build_gradle(), &[("@MOD_ID@", mod_id)])));
     files.push(("gradlew.bat".to_owned(), gradlew_bat().to_owned()));
     files.push(("gradlew".to_owned(), gradlew_unix().to_owned()));
     files.push(("gradle/wrapper/gradle-wrapper.properties".to_owned(), gradle_wrapper_properties().to_owned()));
@@ -65,15 +65,15 @@ pub fn create_neoforge_project(
             ("@NEO_VERSION@", neoforge_version),
         ],
     )));
-    files.push(("src/main/resources/modport.mixins.json".to_owned(), r#"{
+    files.push((format!("src/main/resources/{mod_id}.mixins.json"), r#"{
   "required": false,
   "minVersion": "0.8",
-  "refmap": "modport.refmap.json",
+  "refmap": "@MOD_ID@.refmap.json",
   "compatibilityLevel": "JAVA_21",
   "mixins": [],
   "injectors": { "defaultRequire": 0 }
 }
-"#.to_owned()));
+"#.replace("@MOD_ID@", mod_id)));
     files.push(("src/main/resources/pack.mcmeta".to_owned(), format!(
         "{{\n  \"pack\": {{\n    \"description\": {},\n    \"pack_format\": 34\n  }}\n}}\n",
         serde_json::to_string(&format!("{mod_name} resources"))?
@@ -513,7 +513,7 @@ tasks.named('compileJava', JavaCompile) {
     dependsOn 'neoFormMergeMappings'
     // Track the annotation processor's generated resource so Gradle cache restores
     // cannot report compileJava FROM-CACHE while omitting the refmap.
-    outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })
+    outputs.file(mixinRefmapDir.map { it.file('@MOD_ID@.refmap.json') })
 
     doFirst {
         def mappingTask = tasks.findByName('neoFormMergeMappings')
@@ -534,11 +534,11 @@ tasks.named('compileJava', JavaCompile) {
             "-AreobfSrgFile=${mappingFile.absolutePath}",
             "-AmappingTypes=tsrg",
             "-AdefaultObfuscationEnv=searge",
-            "-AoutRefMapFile=${mixinRefmapDir.get().file('modport.refmap.json').asFile.absolutePath}"
+            "-AoutRefMapFile=${mixinRefmapDir.get().file('@MOD_ID@.refmap.json').asFile.absolutePath}"
         ]
     }
     doLast {
-        def refmap = mixinRefmapDir.get().file('modport.refmap.json').asFile
+        def refmap = mixinRefmapDir.get().file('@MOD_ID@.refmap.json').asFile
         if (!refmap.exists()) {
             def hasMixinSource = fileTree('src/main/java').matching {
                 include '**/*.java'
@@ -546,7 +546,7 @@ tasks.named('compileJava', JavaCompile) {
                 (javaFile.getText('UTF-8') =~ /@\s*(?:org\.spongepowered\.asm\.mixin\.)?Mixin\b/).find()
             }
             if (hasMixinSource) {
-                throw new GradleException('Mixin classes are present, but annotation processing did not generate modport.refmap.json.')
+                throw new GradleException('Mixin classes are present, but annotation processing did not generate @MOD_ID@.refmap.json.')
             }
             refmap.parentFile.mkdirs()
             refmap.text = '{ }\n'
@@ -590,7 +590,7 @@ loaderVersion="[1,)"
 license="MIT"
 
 [[mixins]]
-config="modport.mixins.json"
+config="@MOD_ID@.mixins.json"
 
 [[mods]]
 modId="@MOD_ID@"
@@ -818,8 +818,8 @@ mod tests {
         assert!(build.contains("mavenCentral()"));
         assert!(build.contains("net.neoforged:neoforge:"));
         assert!(build.contains("tasks.named('compileJava', JavaCompile) {"));
-        assert!(build.contains("outputs.file(mixinRefmapDir.map { it.file('modport.refmap.json') })"));
-        assert!(build.contains("Mixin classes are present, but annotation processing did not generate modport.refmap.json."));
+        assert!(build.contains("outputs.file(mixinRefmapDir.map { it.file('example_mod.refmap.json') })"));
+        assert!(build.contains("Mixin classes are present, but annotation processing did not generate example_mod.refmap.json."));
         assert!(!build.contains("tasks.withType(JavaCompile).configureEach {\n    options.encoding = 'UTF-8'\n    dependsOn 'neoFormMergeMappings'"));
         let entrypoint = fs::read_to_string(output.join("src/main/java/com/example/examplemod/NeoForgeMod.java")).unwrap();
         assert!(entrypoint.contains("@Mod(\"example_mod\")"));

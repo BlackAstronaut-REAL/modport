@@ -223,12 +223,12 @@ public abstract class AvaritiaToolUtilsMixin {{
 "#)
 }
 
-pub fn generate_avaritia_mixin_config(package: &str) -> String {
+pub fn generate_avaritia_mixin_config(package: &str, mod_id: &str) -> String {
     format!(r#"{{
   "required": false,
   "minVersion": "0.8",
   "package": "{package}.combat.compat",
-  "refmap": "modport.refmap.json",
+  "refmap": "{mod_id}.refmap.json",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AvaritiaInfinitySwordMixin",
@@ -241,7 +241,7 @@ pub fn generate_avaritia_mixin_config(package: &str) -> String {
 "#)
 }
 
-pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package: &str) -> Result<Vec<String>> {
+pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package: &str, mod_id: &str) -> Result<Vec<String>> {
     fs::create_dir_all(resources_root)?;
     let mixin_root = output_root.join("src/main/java")
         .join(package.replace('.', "/")).join("combat/compat");
@@ -250,7 +250,7 @@ pub fn write_avaritia_mixins(output_root: &Path, resources_root: &Path, package:
         generate_infinity_sword_mixin_java(package))?;
     fs::write(mixin_root.join("AvaritiaToolUtilsMixin.java"),
         generate_tool_utils_mixin_java(package))?;
-    fs::write(resources_root.join("modport.mixins.json"), generate_avaritia_mixin_config(package))?;
+    fs::write(resources_root.join(format!("{mod_id}.mixins.json")), generate_avaritia_mixin_config(package, mod_id))?;
     let java_root = format!("src/main/java/{}/combat/compat", package.replace('.', "/"));
     Ok(vec![
         format!("{java_root}/AvaritiaInfinitySwordMixin.java"),
@@ -282,7 +282,7 @@ mod tests {
         assert!(aoe.contains("ModDamageTypes"));
         assert!(aoe.contains("source.getEntity()"));
 
-        let config = generate_avaritia_mixin_config("com.example");
+        let config = generate_avaritia_mixin_config("com.example", "example");
         assert!(config.contains("AvaritiaInfinitySwordMixin"));
         assert!(config.contains("AvaritiaToolUtilsMixin"));
         assert!(config.contains("\"required\": false"));
