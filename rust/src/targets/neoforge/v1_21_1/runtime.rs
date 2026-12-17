@@ -1,5 +1,13 @@
 //! NeoForge 1.21.1 target runtime adapters.
 
+/// NeoForge 1.21.1 legacy potion effect classes, registry, and icon resources.
+pub mod potion_effects;
+pub use self::potion_effects::{
+    generate_legacy_mob_effect_java, generate_legacy_potion_effect_registry_java,
+    legacy_effect_java_field_name, write_legacy_potion_effect_icons, write_legacy_potion_effects,
+};
+
+
 /// NeoForge 1.21.1 bootstrap for source-recovered biome damage restrictions.
 pub mod damage_policy;
 pub use self::damage_policy::generate_damage_policy_bootstrap_java;

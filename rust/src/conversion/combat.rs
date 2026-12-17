@@ -7,6 +7,7 @@ pub mod world_splitter;
 pub mod plan;
 pub mod biome_damage;
 pub mod bytecode;
+pub mod potion_effects;
 pub use self::plan::*;
 
 pub use crate::native_combat;

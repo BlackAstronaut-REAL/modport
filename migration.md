@@ -301,6 +301,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Sixteenth conversion/target move:** source and compiled biome damage-class allowlist recovery, custom `DamageSource` identifier recovery, and normalized biome/damage-type plan production now live in `conversion/combat/biome_damage.rs`. The shared compiled-method string reader now lives in `conversion/combat/bytecode.rs`. NeoForge 1.21.1 `DamagePolicyBootstrap` Java generation now lives in `targets/neoforge/v1_21_1/runtime/damage_policy.rs`. Existing `crate::native_combat` discovery and generator paths remain available as re-exports; source-discovery and target-generation tests now live with their owners.
 
+**Seventeenth conversion/target move:** source and compiled legacy potion-effect definition recovery, including constructor stack interpretation and static-field registry mapping, now live in `conversion/combat/potion_effects.rs`. NeoForge 1.21.1 legacy `MobEffect` class generation, `ModEffects` registry emission, entrypoint registration, PNG atlas decoding, and effect-icon resource writing now live in `targets/neoforge/v1_21_1/runtime/potion_effects.rs`. The old `crate::native_combat` discovery and writer APIs remain re-exported; the idempotent entrypoint/icon test moved with the target writer, while compiled discovery regression coverage remains at the compatibility boundary.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
