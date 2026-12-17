@@ -294,7 +294,8 @@ public final class LegacyItemUses {
             int solid = 0;
             for (int j = -width; j <= width; j++) {
                 BlockPos pos = new BlockPos(x + k * dx + j * dz, y + i, z + k * dz + j * dx);
-                if (diggable(level.getBlockState(pos))) level.setBlock(pos, air, 2);
+                BlockState here = level.getBlockState(pos);
+                if (!here.isAir() && {package}.modspecific.MinersDreamConfig.shouldDestroy(level, here, diggable(here))) level.setBlock(pos, air, 2);
                 if (i == height - 1) {
                     BlockPos above = pos.above();
                     BlockState up = level.getBlockState(above);

@@ -2928,6 +2928,11 @@ pub fn port_to_neoforge(
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
                 }
+                match crate::mod_specific::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn /minersdream command to choose which blocks Miner's Dream destroys.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add mod-specific extras: {error:#}")),
+                }
                 match crate::legacy_item_uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Item uses: Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream now work.".to_owned()),
