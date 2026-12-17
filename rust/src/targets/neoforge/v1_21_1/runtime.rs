@@ -51,6 +51,10 @@ pub use self::hyper_knuckle_execute::generate_hyper_knuckle_execute_java;
 pub mod melee_true_damage;
 pub use self::melee_true_damage::generate_melee_true_damage_ability_java;
 
+/// NeoForge 1.21.1 ray attacks with health, mode, and effect conditions.
+pub mod right_click_max_health;
+pub use self::right_click_max_health::generate_right_click_max_health_java;
+
 /// NeoForge 1.21.1 ranged true-damage item ability runtime.
 pub mod right_click_true_damage;
 pub use self::right_click_true_damage::generate_right_click_true_damage_java;

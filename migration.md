@@ -335,6 +335,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-third target move:** NeoForge 1.21.1 melee true-damage, lifesteal, and kill-reward Java generation now lives in `targets/neoforge/v1_21_1/runtime/melee_true_damage.rs`, consuming normalized `NativeMeleeTrueDamageRule` data and shared Java float/string literal helpers. The combat writer calls the target module directly; the original `crate::native_combat::generate_melee_true_damage_ability_java` API remains a compatibility re-export.
 
+**Thirty-fourth target move:** NeoForge 1.21.1 ray-based max-health attacks (including chained targets, health predicates, potion scaling, name-group selection, and multi-life removal) now live in `targets/neoforge/v1_21_1/runtime/right_click_max_health.rs`, consuming `NativeRightClickMaxHealthRule` data and shared Java literal helpers. The combat writer calls the target module directly; `crate::native_combat::generate_right_click_max_health_java` remains a compatibility re-export. Hyper Knuckle's existing function documentation was also moved onto its owning target module.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

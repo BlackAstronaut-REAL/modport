@@ -3,6 +3,9 @@
 use crate::conversion::combat::plan::NativeHyperKnuckleExecuteRule;
 use crate::targets::neoforge::v1_21_1::runtime::java::{java_float_literal, java_string_literal};
 
+/// Generate the offhand-gated low-health execute recovered from the legacy
+/// Hyper Knuckle right-click hook. The generated handler performs the teleport,
+/// true-damage execution, and full heal as one server-side action.
 pub fn generate_hyper_knuckle_execute_java(
     package: &str,
     mod_id: &str,
