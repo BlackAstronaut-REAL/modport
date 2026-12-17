@@ -5,6 +5,8 @@ use crate::conversion::combat::plan::{
 };
 use crate::targets::neoforge::v1_21_1::runtime::java::{java_float_literal, java_string_literal};
 
+/// Generate a normal damage side-effect adapter for effects applied by legacy
+/// item hit hooks, without requiring IMaxAttack or a special weapon identifier.
 pub fn generate_max_attack_item_hit_reactions_java(
     package: &str,
     mod_id: &str,

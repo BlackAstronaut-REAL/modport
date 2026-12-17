@@ -341,6 +341,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-sixth target move:** the `LegacyMaxAttackCallbacks` NeoForge runtime for paired-item projectile wards and hotbar cooldown acceleration now lives in `targets/neoforge/v1_21_1/runtime/hit_reactions.rs`, consuming normalized `NativeProjectileWardHitReactionRule` and `NativeCooldownAccelerationHitReactionRule` data. The writer calls the target implementation directly and the old generator path remains a compatibility re-export.
 
+The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning hit-reaction function; it is no longer stranded at the end of the Head Hunter module.
+
 **Thirty-seventh target move:** NeoForge 1.21.1 relay-entity and mount damage-routing Java generation now lives in `targets/neoforge/v1_21_1/runtime/damage_routing.rs`, consuming normalized `NativeDamageRedirectRule` data. The combat writer calls the target module directly while the original `crate::native_combat::generate_legacy_damage_routing_java` API remains a compatibility re-export.
 
 **Thirty-eighth target move:** the NeoForge `LegacyMinionHooks` runtime for owner-reactive minions, minion summoning, and hotbar target reactions now lives in `targets/neoforge/v1_21_1/runtime/owner_reactive_minions.rs`. It consumes `NativeOwnerReactiveMinionRule`, `NativeMinionSummonRule`, and `NativeHotbarMinionTargetRule`; the combat writer calls the target module directly and the original generator path remains a compatibility re-export.

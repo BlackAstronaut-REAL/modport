@@ -220,8 +220,3 @@ public final class HeadHunterTrackerClient {{
         items=if items.is_empty() { "        // No tracked items.".to_owned() } else { items }
     )
 }
-
-
-
-/// Generate a normal damage side-effect adapter for effects applied by legacy
-/// item hit hooks, without requiring IMaxAttack or a special weapon identifier.
