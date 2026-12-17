@@ -4301,9 +4301,9 @@ fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[Str
         if visible_lore_text(source_line) == *source_line {
             let visible = visible_lore_text(source_line);
             if let Some(compiled) = compiled_lore.iter().find(|candidate| {
-                candidate != &source_line
-                    && visible_lore_text(candidate) == visible
-                    && visible_lore_text(candidate) != **candidate
+                candidate.as_str() != source_line.as_str()
+                    && visible_lore_text(candidate.as_str()) == visible
+                    && visible_lore_text(candidate.as_str()) != candidate.as_str()
             }) {
                 *source_line = compiled.clone();
             }
