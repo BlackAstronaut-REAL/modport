@@ -186,13 +186,15 @@ These results establish the path-only migration baseline. They do not replace ma
 
 ### Phase 1 — Complete the module inventory
 
-- [ ] Enumerate modules declared by lib.rs and main.rs.
-- [ ] For each file, record primary responsibility, source-version dependency, target dependency, feature area, public structs/functions, tests, and important imports.
-- [ ] Mark mixed modules (especially neoforge_port.rs, native_combat.rs, legacy_mob_interactions.rs, and mod_graph.rs) for later extraction.
-- [ ] Identify generated/reference data separately from hand-maintained logic.
-- [ ] Confirm where LIS and OreSpawn-specific behavior lives.
+- [x] Enumerate the 106 module paths declared by `lib.rs`, the CLI entry point, nested modules, and direct desktop crate consumers.
+- [x] Record each module's primary responsibility, source-version/API dependency, target dependency, feature area, initial destination, representative public API and per-file test coverage.
+- [x] Record important internal imports and mark mixed modules for later extraction.
+- [x] Separate generated/reference data from hand-maintained implementation logic.
+- [x] Confirm OreSpawn-only and LIS-specific implementation boundaries; distinguish fixture coverage from actual hardcoded mod dependencies.
 
-**Deliverable:** a reviewed file-to-destination map. No behavior changes.
+**Deliverable:** [`rust/MODULE_INVENTORY.md`](rust/MODULE_INVENTORY.md), a reviewed file-to-destination map. No behavior changes.
+
+**Exit gate:** Phase 1 is complete. No Rust source files, module declarations, tests, or fixtures were moved or behavior-modified.
 
 ### Phase 2 — Create the module skeleton and compatibility layer
 
