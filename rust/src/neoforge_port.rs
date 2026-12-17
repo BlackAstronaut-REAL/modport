@@ -10445,12 +10445,12 @@ fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
                         return Some("minecraft:poppy".to_owned());
                     }
                     if arg.starts_with("Items.") || arg.starts_with("Blocks.") {
-                        return crate::legacy_recipes::vanilla_item_for_field(arg);
+                        return crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(arg);
                     }
                     let start = arg.find("field_")?;
                     let field: String = arg[start..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     if field == "field_150328_O" { return Some("minecraft:poppy".to_owned()); }
-                    crate::legacy_recipes::vanilla_item_for_field(&field)
+                    crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(&field)
                 });
                 item.map(|item| format!(
                     "new {g}.TemptGoal(this, {:?}D, net.minecraft.world.item.crafting.Ingredient.of(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse({item:?}))), {})",
@@ -11321,7 +11321,7 @@ fn generate_entity_java_with_mutation(
     let taming_interaction = if behavior.tameable && !behavior.taming.is_empty() && deviant_interaction.is_empty() {
         let mut checks = String::new();
         for (token, chance) in &behavior.taming {
-            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(token) {
+            if let Some(id) = crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(token) {
                 checks.push_str(&format!(
                     "        if (!this.isTame() && stack.is(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(\"{id}\")))) {{\n            return this.legacyTameAttempt(player, stack, {chance});\n        }}\n"
                 ));

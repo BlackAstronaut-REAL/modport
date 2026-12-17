@@ -271,7 +271,7 @@ fn compiled_drop_rewards(
             .map(|(owner, field)| (owner, field))
             .unwrap_or(("", item_field.as_str()));
         let item_id = if matches!(owner.rsplit('/').next().unwrap_or(owner), "Items" | "Blocks") {
-            crate::legacy_recipes::vanilla_item_for_field(&format!("{}.{}", owner.rsplit('/').next().unwrap_or(owner), field))
+            crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(&format!("{}.{}", owner.rsplit('/').next().unwrap_or(owner), field))
         } else {
             field_registry.get(&item_field)
                 .map(|registry| format!("{mod_id}:{registry}"))

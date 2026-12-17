@@ -14,7 +14,7 @@ fn shelter_chest(source: &str) -> String {
         let id = if let Some(rest) = c[2].strip_prefix("OreSpawnMain.") {
             match rest { "MyOreSaltBlock" => Some("orespawn:orespawn_oresaltblock".to_owned()), _ => None }
         } else {
-            crate::legacy_recipes::vanilla_item_for_field(&c[2])
+            crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(&c[2])
         };
         let Some(id) = id else { continue };
         let count = c.get(3).map_or(1, |m| m.as_str().parse::<i32>().unwrap_or(1));

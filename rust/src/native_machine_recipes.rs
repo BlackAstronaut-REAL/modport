@@ -513,7 +513,7 @@ fn compiled_recipe_item_field(
         if compiled_simple_name(owner) == "Items" && field.eq_ignore_ascii_case("AIR") {
             return Some(None);
         }
-        return crate::legacy_recipes::vanilla_item_for_field(field).map(Some);
+        return crate::source::forge::v1_7_10::mappings::vanilla_item_for_field(field).map(Some);
     }
     None
 }
