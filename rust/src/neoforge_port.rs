@@ -2938,7 +2938,7 @@ pub fn port_to_neoforge(
                     Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),
                     Err(error) => warnings.push(format!("Could not convert spawn eggs: {error:#}")),
                 }
-                match crate::legacy_projectile_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::projectiles::hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                     Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),

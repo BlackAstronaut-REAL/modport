@@ -8,5 +8,6 @@ pub mod entities;
 pub mod items;
 
 pub mod worldgen;
+pub mod projectiles;
 
 pub mod miners_dream;
