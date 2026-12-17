@@ -129,12 +129,60 @@ The large dictionaries (legacy_api_dictionary.rs, item_method_dictionary.rs, and
 
 ### Phase 0 — Establish a reliable baseline
 
-- [ ] Record the branch base commit and current CI state.
-- [ ] Run the existing Rust formatting and test commands on the untouched branch.
-- [ ] Record which parity fixtures and generated NeoForge smoke checks are green.
-- [ ] Note unrelated pre-existing failures so they are not blamed on path-only changes.
+- [x] Record the branch base commit and current CI state.
+- [x] Run the existing Rust formatting and test commands against the unchanged Rust tree at the branch base commit.
+- [x] Record which parity fixtures and generated NeoForge smoke checks are green.
+- [x] Record existing skipped checks so they are not mistaken for regressions.
 
 **Exit gate:** baseline results are recorded and the branch is based on current main.
+
+#### Baseline record — 2026-12-16
+
+**Branch and source snapshot**
+
+- Branch: `refactor/rust-module-layout`
+- Branch HEAD before this baseline-record commit: `20d2b99e452555e29ff3974f8cf72229b1450f92`
+- Base/current `main`: `12c7394f8252b54761b49072e0b0e1ab0bfb4ecb`
+- Comparison: 1 commit ahead, 0 behind. The only branch difference from `main` was this `migration.md` file; the complete `rust/` tree was identical to the base commit.
+
+**CI trigger note**
+
+No workflow run was created for the refactor branch commit. The current Rust workflow's push filter names only `main` and `rust-rewrite`; the standalone NeoForge smoke workflow's push filter names only `main`. Both still support pull-request runs and manual dispatch. Therefore, the baseline below uses the current main/base commit, whose Rust source tree is byte-for-byte the same as the branch's Rust source tree at this phase.
+
+**Rust engine checks**
+
+- [Rust engine checks #2375](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49969342150) — **success** on base commit `12c7394`.
+- Formatting commands completed successfully:
+  - `cargo fmt --manifest-path rust/Cargo.toml --all`
+  - `cargo fmt --manifest-path rust/desktop/Cargo.toml --all`
+  - Note: CI currently runs formatting rather than `cargo fmt --check`.
+- Engine tests: **805 passed, 0 failed, 3 ignored** across the engine test targets.
+- Desktop tests: **73 passed, 0 failed**.
+- Release CLI build: **success**.
+- Release desktop executable build: **success**.
+- The Rust workflow's generated NeoForge project conversion and Gradle build: **success**.
+
+**Generated NeoForge smoke checks**
+
+- [Generated NeoForge mod smoke test #1569](https://github.com/BlackAstronaut-REAL/modport/actions/runs/49969342123) — **success**.
+- Generated sample legacy mod and compiled the resulting NeoForge project successfully.
+- The smoke fixture set included the Lost Infinity Shadow Sea compiled/decompiled sources and the LIS fixed-worldgen fixture (including its structure resources).
+- The smoke script completed its generated-project assertions and Gradle build successfully.
+
+**Representative parity coverage confirmed green by the engine test log**
+
+- Lost Infinity 1.12.2 compiled scan/conversion smoke fixture.
+- Lost Infinity Shadow Sea compiled chunk-generator recovery.
+- All three Cartographer worldgen layers from LIS source/class fixtures.
+- Compiled Lost Infinity armor/model recovery, mob max-health attack recovery, combat item recovery, formatted lore recovery, projectile impact/launcher recovery, and native styled-lore emission.
+
+**Existing skips / baseline limitations**
+
+- `compiled_block_properties::debug_probe::probe_real_mod` is ignored.
+- `legacy_code_structures::tests::orespawn_builders_bake` and `legacy_code_structures::tree_debug::tall_crystal_tree_runs` are ignored because the compiled OreSpawn JAR tree is not present in the fixture environment.
+- No failing checks were reported by either successful workflow run. The OreSpawn-specific skips remain explicit baseline gaps; they are not regressions from this migration.
+
+These results establish the path-only migration baseline. They do not replace manual in-game parity verification.
 
 ### Phase 1 — Complete the module inventory
 
