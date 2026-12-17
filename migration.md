@@ -273,6 +273,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Second conversion-plan move:** compiled world-splitter recovery and `NativeWorldSplitterRule` now live in `conversion/combat/world_splitter.rs`; NeoForge 1.21.1 Java generation and file writing live in `targets/neoforge/v1_21_1/runtime/world_splitter.rs`. The original `crate::native_world_splitter` API and the historical target-runtime namespace remain compatibility facades. The scanner continues to consume `NativeHeldItemReductionInput` until the large combat plan inputs are extracted.
 
+**Third conversion/target move:** source and compiled health-overlay detection plus `NativeHealthOverlayPlan` now live in `conversion/combat/health_overlay.rs`; NeoForge 1.21.1 GUI-layer generation and atlas resource copying live in `targets/neoforge/v1_21_1/runtime/health_overlay.rs`. Both `crate::native_health` and the prior target-runtime namespace remain compatibility facades. Discovery tests stay with conversion, while generated Java and resource-copy tests stay with the target.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

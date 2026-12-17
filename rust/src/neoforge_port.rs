@@ -37,7 +37,7 @@ use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, Na
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
-use crate::native_health::NativeHealthOverlayPlan;
+use crate::conversion::combat::health_overlay::NativeHealthOverlayPlan;
 use crate::native_combat::NativeCombatPlan;
 use crate::native_multilife::NativeMultiLifePlan;
 use crate::native_machine_recipes::{discover_compiled_native_machine_recipes, discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
@@ -1792,15 +1792,15 @@ pub fn port_to_neoforge(
     let native_armor_models = collect_native_armor_models(
         &native_armors, &target_mod_id, &target_package, &mut warnings
     );
-    let mut native_health_overlay = crate::native_health::discover_health_overlay(roots)
-        .or_else(|| crate::native_health::discover_compiled_health_overlay(&graph.class_files, roots))
+    let mut native_health_overlay = crate::conversion::combat::health_overlay::discover_health_overlay(roots)
+        .or_else(|| crate::conversion::combat::health_overlay::discover_compiled_health_overlay(&graph.class_files, roots))
         .map(|mut plan| {
             plan.source_path = prepared.display_source_path(&plan.source_path);
             plan
         });
     let mut health_overlay_texture = None;
     if let Some(overlay) = native_health_overlay.as_mut() {
-        match crate::native_health::copy_health_overlay_texture(roots, &resources_root, &target_mod_id, overlay) {
+        match crate::targets::neoforge::v1_21_1::runtime::health_overlay::copy_health_overlay_texture(roots, &resources_root, &target_mod_id, overlay) {
             Ok(Some(path)) => health_overlay_texture = Some(path),
             Ok(None) => {
                 overlay.texture_path = None;
@@ -5747,7 +5747,7 @@ fn write_native_registries(
         fs::create_dir_all(&client_root)?;
         fs::write(
             client_root.join("HealthValueOverlay.java"),
-            crate::native_health::generate_health_overlay_java(package, mod_id, overlay),
+            crate::targets::neoforge::v1_21_1::runtime::health_overlay::generate_health_overlay_java(package, mod_id, overlay),
         )?;
         generated.push(format!("src/main/java/{}/client/HealthValueOverlay.java", package.replace('.', "/")));
     }
