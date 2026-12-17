@@ -43,6 +43,10 @@ pub use self::max_health_melee::generate_melee_max_health_ability_java;
 pub mod phantom_blade;
 pub use self::phantom_blade::generate_phantom_blade_ability_java;
 
+/// NeoForge 1.21.1 ranged true-damage item ability runtime.
+pub mod right_click_true_damage;
+pub use self::right_click_true_damage::generate_right_click_true_damage_java;
+
 /// NeoForge 1.21.1 legacy particle and projectile-trail runtime classes.
 pub mod particles;
 pub use self::particles::{
