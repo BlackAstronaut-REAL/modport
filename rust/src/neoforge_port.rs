@@ -2976,7 +2976,7 @@ pub fn port_to_neoforge(
                     Ok(count) => warnings.push(format!("Translucent mobs: {count} mob textures with semi-transparent pixels now use the translucent render layer.")),
                     Err(error) => warnings.push(format!("Could not apply mob texture transparency: {error:#}")),
                 }
-                match crate::legacy_sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::items::sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok(0) => {}
                     Ok(count) => warnings.push(format!("Sword hits: {count} swords now apply their original on-hit effects.")),
                     Err(error) => warnings.push(format!("Could not convert sword hit effects: {error:#}")),
@@ -2991,7 +2991,7 @@ pub fn port_to_neoforge(
                     Ok(_) => warnings.push("Beaver: now walks to nearby wood, fells the connected tree, heals and plays the chainsaw sound.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add the Beaver chopping goal: {error:#}")),
                 }
-                match crate::legacy_ultimate_bow::write(output_root, &target_package, &graph.java_files) {
+                match crate::mods::orespan::items::ultimate_bow::write(output_root, &target_package, &graph.java_files) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Ultimate Bow: now fires instantly at full velocity without ammo (original release-to-fire behaviour), with its built-in Flame/Power.".to_owned()),
                     Err(error) => warnings.push(format!("Could not convert the Ultimate Bow: {error:#}")),
