@@ -341,6 +341,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Thirty-sixth target move:** the `LegacyMaxAttackCallbacks` NeoForge runtime for paired-item projectile wards and hotbar cooldown acceleration now lives in `targets/neoforge/v1_21_1/runtime/hit_reactions.rs`, consuming normalized `NativeProjectileWardHitReactionRule` and `NativeCooldownAccelerationHitReactionRule` data. The writer calls the target implementation directly and the old generator path remains a compatibility re-export.
 
+**Thirty-seventh target move:** NeoForge 1.21.1 relay-entity and mount damage-routing Java generation now lives in `targets/neoforge/v1_21_1/runtime/damage_routing.rs`, consuming normalized `NativeDamageRedirectRule` data. The combat writer calls the target module directly while the original `crate::native_combat::generate_legacy_damage_routing_java` API remains a compatibility re-export.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
