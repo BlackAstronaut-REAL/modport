@@ -17,7 +17,14 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
     let dir = output_root.join("src/main/java").join(&package_path).join("modspecific");
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("MinersDreamConfig.java"), MINERS_DREAM.replace("{package}", package).replace("{mod_id}", mod_id))?;
-    Ok(1)
+    let entities = output_root.join("src/main/java").join(&package_path).join("registry/ModEntities.java");
+    let has_ants = fs::read_to_string(entities).is_ok_and(|text| text.contains("register(\"red_ant\"") && text.contains("register(\"unstable_ant\""));
+    let mut written = 1;
+    if has_ants {
+        fs::write(dir.join("AntPortals.java"), ANT_PORTALS.replace("{package}", package).replace("{mod_id}", mod_id))?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 const MINERS_DREAM: &str = r#"package {package}.modspecific;
@@ -125,6 +132,86 @@ public final class MinersDreamConfig extends SavedData {
                 c.getSource().sendSuccess(() -> Component.literal("Extra destroyed: " + config.forceDestroy + " | Kept: " + config.forceKeep), false);
                 return 1;
             })));
+    }
+}
+"#;
+
+const ANT_PORTALS: &str = r#"package {package}.modspecific;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+
+/**
+ * OreSpawn-only: right-clicking an ant with an empty hand sends you to its dimension, and back to the
+ * overworld when you are already there (Ant: Utopia, Red Ant: Mining, Rainbow Ant: Village Mania, Unstable Ant: Islands).
+ */
+@EventBusSubscriber(modid = "{mod_id}")
+public final class AntPortals {
+    private AntPortals() {}
+
+    private static String dimensionFor(Entity entity) {
+        ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        if (!key.getNamespace().equals("{mod_id}")) return null;
+        return switch (key.getPath()) {
+            case "ant" -> "utopia";
+            case "red_ant" -> "extreme";
+            case "rainbow_ant" -> "village_mania";
+            case "unstable_ant" -> "islands";
+            default -> null;
+        };
+    }
+
+    private static boolean ground(BlockState state) {
+        return !state.isAir() && state.getFluidState().isEmpty() && state.blocksMotion();
+    }
+
+    @SubscribeEvent
+    public static void onInteract(PlayerInteractEvent.EntityInteract event) {
+        if (event.getHand() != InteractionHand.MAIN_HAND || !event.getItemStack().isEmpty()) return;
+        String dim = dimensionFor(event.getTarget());
+        if (dim == null) return;
+        event.setCancellationResult(InteractionResult.SUCCESS);
+        event.setCanceled(true);
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ResourceKey<Level> wanted = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("{mod_id}", dim));
+        ResourceKey<Level> target = player.level().dimension().equals(wanted) ? Level.OVERWORLD : wanted;
+        ServerLevel level = player.server.getLevel(target);
+        if (level == null) return;
+        BlockPos spot = findSpot(level, player.getBlockX(), player.getBlockZ());
+        player.teleportTo(level, spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, player.getYRot(), player.getXRot());
+    }
+
+    /** Same column first; if there is no standing room, wander outwards like the original teleporter. */
+    private static BlockPos findSpot(ServerLevel level, int x0, int z0) {
+        var random = level.random;
+        int x = x0, z = z0;
+        int top = Math.min(level.getMaxBuildHeight() - 2, 180);
+        for (int attempt = 0; attempt < 400; attempt++) {
+            for (int y = top; y > level.getMinBuildHeight() + 1; y--) {
+                BlockPos below = new BlockPos(x, y - 1, z);
+                if (ground(level.getBlockState(below)) && level.getBlockState(below.above()).isAir() && level.getBlockState(below.above(2)).isAir()) {
+                    return below.above();
+                }
+            }
+            x = x0 + random.nextInt(65) - 32;
+            z = z0 + random.nextInt(65) - 32;
+        }
+        BlockPos pad = new BlockPos(x0, 100, z0);
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) level.setBlockAndUpdate(pad.offset(dx, -1, dz), net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState());
+        return pad;
     }
 }
 "#;
