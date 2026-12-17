@@ -13042,7 +13042,7 @@ mod tests {
         assert!(java.contains("modport_legacy_minion_owner"));
         assert!(java.contains("result.markMissed()"));
         assert!(java.contains("Math.max(0, currentLives - 1)"));
-        assert!(java.contains("ModEntities.ENTITY_AURA_OF_ALLEGIANCE.get()"));
+        assert!(java.contains(r#"new SummonRule(ResourceLocation.fromNamespaceAndPath("ported", "aura_of_allegiance"), ResourceLocation.fromNamespaceAndPath("ported", "aura_of_allegiance"),"#));
         assert!(java.contains("itemData.putLong(\"lastUse\", now)"));
     }
 
