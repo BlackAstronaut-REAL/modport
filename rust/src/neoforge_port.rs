@@ -16306,6 +16306,18 @@ mod tests {
         assert!(generated.contains("ITEM_RUBY_GEM.get()"));
         assert!(generated.find("CREATIVE_TABS.register(\"ruby_gems\"").unwrap()
             < generated.find("addConvertedItems(BuildCreativeModeTabContentsEvent").unwrap());
+
+        // The final @Mod entrypoint, not an earlier intermediate write, must
+        // attach both the custom tab DeferredRegister and the vanilla-tab listener.
+        let entrypoint = generate_mod_entrypoint(
+            "com.example", "example",
+            false, false, false, false, false, false,
+            false, false, false, false, true,
+        );
+        assert!(entrypoint.contains("import com.example.registry.ModCreativeTabs;"));
+        assert!(entrypoint.contains("ModCreativeTabs.register(modEventBus);"));
+        assert!(entrypoint.find("ModItems.register(modEventBus);").unwrap()
+            < entrypoint.find("ModCreativeTabs.register(modEventBus);").unwrap());
     }
 
     #[test]
