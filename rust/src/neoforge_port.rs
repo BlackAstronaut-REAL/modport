@@ -2849,13 +2849,13 @@ pub fn port_to_neoforge(
                     }
                 }
 
-                crate::legacy_code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
-                let mut code_structures = crate::legacy_code_structures::recover_code_structures(&index, &target_mod_id);
-                let provider_trees = crate::legacy_code_structures::recover_provider_trees(&index, &target_mod_id);
+                crate::mods::orespan::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
+                let mut code_structures = crate::mods::orespan::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
+                let provider_trees = crate::mods::orespan::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id);
                 code_structures.extend(provider_trees.iter().cloned());
-                code_structures.extend(crate::legacy_code_structures::recover_huge_trees(&index, &target_mod_id));
+                code_structures.extend(crate::mods::orespan::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
                 {
-                    let veggie_biomes: Vec<String> = crate::legacy_code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
+                    let veggie_biomes: Vec<String> = crate::mods::orespan::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
                         dimensions.iter().filter(|d| !d.void_terrain).find(|d| d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class).trim_start_matches("WorldProviderOreSpawn") == suffix.as_str()).map(|d| {
                             d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
                                 .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug))
@@ -2863,13 +2863,13 @@ pub fn port_to_neoforge(
                     }).collect();
                     let has_duplicator = output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java").exists()
                         && fs::read_to_string(output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java")).is_ok_and(|t| t.contains("\"orespawn_duplicatorlog\""));
-                    match crate::legacy_veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
+                    match crate::mods::orespan::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
                         Ok(files) => generated_resource_files.extend(files),
                         Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
                     }
                 }
                 if !code_structures.is_empty() {
-                    match crate::legacy_code_structures::write_code_structures(
+                    match crate::mods::orespan::worldgen::code_structures::write_code_structures(
                         output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
                         &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
                             let suffix = d.provider_class.rsplit('/').next().unwrap_or(&d.provider_class)
@@ -3047,10 +3047,10 @@ pub fn port_to_neoforge(
                     }
                     Err(error) => warnings.push(format!("Could not emit craft-time enchantments: {error:#}")),
                 }
-                if crate::legacy_skylands::has_island_generator(&index) {
+                if crate::mods::orespan::worldgen::skylands::has_island_generator(&index) {
                     if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
                         let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
-                        match crate::legacy_skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
+                        match crate::mods::orespan::worldgen::skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
                             Ok(files) => {
                                 for file in files {
                                     if file.ends_with(".java") { generated_java_files.push(file); } else { generated_resource_files.push(file); }
@@ -3107,7 +3107,7 @@ pub fn port_to_neoforge(
                     Ok(_) => warnings.push("Chaos dimension: terrain now uses a port of the original Nether-style noise generator.".to_owned()),
                     Err(error) => warnings.push(format!("Could not port the Chaos terrain: {error:#}")),
                 }
-                match crate::legacy_ore_gen::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::mods::orespan::worldgen::ore_generation::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((written, _)) => warnings.push(format!("Ore generation: {written} OreSpawn ore veins rebuilt as overworld, nether and custom-dimension features.")),
                     Err(error) => warnings.push(format!("Could not convert ore generation: {error:#}")),
