@@ -8,6 +8,8 @@ pub mod plan;
 pub mod biome_damage;
 pub mod bytecode;
 pub mod potion_effects;
+pub mod java_source;
+pub mod potion_damage;
 pub use self::plan::*;
 
 pub use crate::native_combat;

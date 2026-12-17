@@ -305,6 +305,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Eighteenth target move:** the NeoForge `DamagePolicyRegistry` Java emitter is now owned by `targets/neoforge/v1_21_1/runtime/damage_policy.rs`, alongside the biome policy bootstrap writer. Its normalized `NativePotionDamageRule` inputs remain in conversion. The common Java float literal formatter now lives in `runtime/java.rs` and is shared by remaining combat runtime emitters. `crate::native_combat::generate_damage_policy_registry_java` remains available as a compatibility re-export.
 
+**Nineteenth conversion move:** the reusable Java source method-body extractor now lives in `conversion/combat/java_source.rs`, shared by combat source recognizers. Source recovery of potion-based damage modifiers, damage-channel classification, lethal guards, effect consumption, and random policy rules now lives in `conversion/combat/potion_damage.rs` and produces normalized `NativePotionDamageRule` data. The original `crate::native_combat::discover_potion_damage_rules` path remains a compatibility re-export; existing integration tests still exercise it.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.
