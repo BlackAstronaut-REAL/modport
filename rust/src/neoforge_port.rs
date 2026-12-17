@@ -3008,12 +3008,12 @@ pub fn port_to_neoforge(
                     Ok((done, missed)) => warnings.push(format!("Mob stats: health/attack/armor patched on {done} mob entities from OreSpawnMain stats, {missed} not matched.")),
                     Err(error) => warnings.push(format!("Could not apply mob stats: {error:#}")),
                 }
-                match crate::legacy_mob_drops::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                match crate::source::forge::v1_7_10::entities::drops::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                     Ok((0, 0)) => {}
                     Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
                     Err(error) => warnings.push(format!("Could not convert mob drops: {error:#}")),
                 }
-                match crate::legacy_mob_drops::write_compiled(
+                match crate::source::forge::common::entities::drops::write_compiled(
                     output_root, &target_package, &target_mod_id, &graph.class_files, &graph.field_registry
                 ) {
                     Ok((0, 0)) => {}

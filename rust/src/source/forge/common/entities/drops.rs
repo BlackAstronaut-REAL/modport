@@ -9,7 +9,6 @@ use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 use anyhow::Result;
 use regex::Regex;
 
-use crate::legacy_recipes::{build_resolver, registration_texts};
 use crate::source::forge::common::recipes::ItemExpressionResolver;
 
 const ENCHANTMENTS: &[(&str, &str)] = &[
@@ -341,9 +340,13 @@ pub fn write_compiled(
     Ok((written, skipped))
 }
 
-pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
-    let texts = registration_texts(java_files);
-    let resolver = build_resolver(&texts, output_root, mod_id)?;
+pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
+    output_root: &Path,
+    package: &str,
+    mod_id: &str,
+    java_files: &BTreeMap<String, PathBuf>,
+    resolver: &R,
+) -> Result<(usize, usize)> {
     let debug = std::env::var_os("MODPORT_DROP_DEBUG").is_some();
     let package_path = package.replace('.', "/");
     let entity_dir = output_root.join("src/main/java").join(&package_path).join("entity");
@@ -356,7 +359,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
         if java.contains("dropCustomDeathLoot") { continue; }
         let start = m.get(0).unwrap().end() - 1;
         let Some(end) = matching_close(&source, start, '{', '}') else { continue };
-        let Some(body) = convert(&source[start + 1..end], &resolver, java.contains("extends TamableAnimal"), &source) else {
+        let Some(body) = convert(&source[start + 1..end], resolver, java.contains("extends TamableAnimal"), &source) else {
             if debug { eprintln!("DROP-SKIP {class}"); }
             skipped += 1;
             continue;

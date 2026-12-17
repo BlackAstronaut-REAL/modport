@@ -5,4 +5,5 @@ pub trait ItemExpressionResolver {
     fn resolve_item_expression(&self, expression: &str) -> Option<(String, u32, bool)>;
 }
 
-pub use crate::{legacy_recipes, recipe_bridge};
+pub use crate::recipe_bridge;
+pub use crate::source::forge::v1_7_10::recipes as forge_v1_7_10;
