@@ -289,6 +289,8 @@ For each handler, decide whether it belongs in shared Forge code or a specific s
 
 **Tenth conversion/target move:** player-life item/entity discovery and normalized `NativePlayerLifePlan` recovery now live in `conversion/entities/player_life.rs`. NeoForge 1.21.1 `PlayerLifeEvents` Java generation and file writing now live in `targets/neoforge/v1_21_1/runtime/player_life.rs`. Root and historical nested namespaces remain compatible; the port orchestrator now imports both sides from their owning modules. Discovery and event-generation tests were separated and retained.
 
+**Eleventh target move:** NeoForge 1.21.1 datapack recipe JSON migration, brewing recipe reporting, and recipe-book unlock advancement emission now live in `targets/neoforge/v1_21_1/resources/recipes.rs`. The source-side recipe helper scanners remain in `recipe_bridge` and `legacy_recipes`; the materializer owns target-specific schema conversion and resource writing. The root and conversion recipe-bridge paths remain compatibility re-exports, while the port orchestrator calls the target resource module directly. All four materialization tests move with the target implementation.
+
 - [ ] Identify structs that represent recovered behavior independently of NeoForge.
 - [ ] Move normalized plans and conversion decisions into conversion/<feature>/.
 - [ ] Keep NeoForge Java writers, registry calls, event wiring, and runtime support classes in the NeoForge target.

@@ -33,7 +33,7 @@ use crate::legacy_mob_interactions::{
 };
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
 use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
-use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
+use crate::targets::neoforge::v1_21_1::resources::recipes::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
 use crate::native_gui::{discover_block_guis, NativeGuiPlan};
@@ -3260,7 +3260,7 @@ pub fn port_to_neoforge(
         armor.pieces.iter().map(|piece| piece.id.clone()).collect::<Vec<_>>()
     )).collect::<Vec<_>>();
     let life_entity_ids = native_entities.iter().map(|entity| entity.registry_name.clone()).collect::<Vec<_>>();
-    let player_life_plan = crate::conversion::entities::player_life::discover_player_life_plan(
+    let player_life_plan = crate::native_life::discover_player_life_plan(
         &life_item_ids, &armor_life_sets, &life_entity_ids
     );
     // The Life Vessel invokes max-health combat even when the source mod has no
@@ -3276,7 +3276,7 @@ pub fn port_to_neoforge(
         generated_java_files.extend(java_files);
         generated_resource_files.extend(resource_files);
     }
-    let life_files = crate::targets::neoforge::v1_21_1::runtime::player_life::write_player_life_events_java(
+    let life_files = crate::native_life::write_player_life_events_java(
         output_root, &target_package, &target_mod_id, &player_life_plan
     )?;
     generated_java_files.extend(life_files);
