@@ -1951,10 +1951,16 @@ pub fn port_to_neoforge(
         entity.class_name.rsplit(|ch| ch == '/' || ch == '.').next().unwrap_or(&entity.class_name).to_owned(),
         entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name).to_owned(),
     )).collect::<std::collections::BTreeMap<_, _>>();
-    let pickle_man_buff_items =
-        crate::conversion::entities::pickle_man_buff::discover_compiled_pickle_man_buffs(
+    let lost_infinity_adapter_active = crate::mods::registry::is_adapter_active(
+        "lost_infinity", &target_mod_id, &target_package,
+    );
+    let pickle_man_buff_items = if lost_infinity_adapter_active {
+        crate::mods::lost_infinity::pickle_buff::discover_compiled_pickle_man_buffs(
             &held_item_reduction_inputs, &graph.class_files, &pickle_entity_registry_names
-        );
+        )
+    } else {
+        Vec::new()
+    };
     let world_splitter_items =
         crate::conversion::combat::world_splitter::discover_compiled_world_splitters(
             &held_item_reduction_inputs,
@@ -3251,62 +3257,65 @@ pub fn port_to_neoforge(
         ));
     }
 
-    let mut life_item_ids = item_records.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
-    life_item_ids.extend(tool_records.iter().map(|tool| tool.id.clone()));
-    let armor_life_sets = native_armors.iter().map(|armor| (
-        armor.source_prefix.clone(),
-        armor.pieces.iter().map(|piece| piece.id.clone()).collect::<Vec<_>>()
-    )).collect::<Vec<_>>();
-    let life_entity_ids = native_entities.iter().map(|entity| entity.registry_name.clone()).collect::<Vec<_>>();
-    let player_life_plan = crate::conversion::entities::player_life::discover_player_life_plan(
-        &life_item_ids, &armor_life_sets, &life_entity_ids
-    );
-    // The Life Vessel invokes max-health combat even when the source mod has no
-    // separately discoverable damage utility. Emit the shared runtime dependency
-    // in that case rather than generating a dangling CombatDamage reference.
-    if player_life_plan.life_vessel_item.is_some() && native_combat.is_none() {
-        let mut baseline_combat = NativeCombatPlan::default();
-        baseline_combat.source_class = "LifeVesselCombatAdapter".to_owned();
-        baseline_combat.source_path = "generated/life-vessel".to_owned();
-        let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
-            output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
+    if lost_infinity_adapter_active {
+        let mut life_item_ids = item_records.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+        life_item_ids.extend(tool_records.iter().map(|tool| tool.id.clone()));
+        let armor_life_sets = native_armors.iter().map(|armor| (
+            armor.source_prefix.clone(),
+            armor.pieces.iter().map(|piece| piece.id.clone()).collect::<Vec<_>>()
+        )).collect::<Vec<_>>();
+        let life_entity_ids = native_entities.iter().map(|entity| entity.registry_name.clone()).collect::<Vec<_>>();
+        let player_life_plan = crate::mods::lost_infinity::player_life::discover_player_life_plan(
+            &life_item_ids, &armor_life_sets, &life_entity_ids
+        );
+        // The Life Vessel invokes max-health combat even when the source mod has no
+        // separately discoverable damage utility. Emit the shared runtime dependency
+        // in that case rather than generating a dangling CombatDamage reference.
+        if player_life_plan.life_vessel_item.is_some() && native_combat.is_none() {
+            let mut baseline_combat = NativeCombatPlan::default();
+            baseline_combat.source_class = "LifeVesselCombatAdapter".to_owned();
+            baseline_combat.source_path = "generated/life-vessel".to_owned();
+            let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::combat::write_native_combat(
+                output_root, &resources_root, &target_package, &target_mod_id, &baseline_combat
+            )?;
+            generated_java_files.extend(java_files);
+            generated_resource_files.extend(resource_files);
+        }
+        let life_files = crate::targets::neoforge::v1_21_1::runtime::player_life::write_player_life_events_java(
+            output_root, &target_package, &target_mod_id, &player_life_plan
         )?;
-        generated_java_files.extend(java_files);
-        generated_resource_files.extend(resource_files);
-    }
-    let life_files = crate::targets::neoforge::v1_21_1::runtime::player_life::write_player_life_events_java(
-        output_root, &target_package, &target_mod_id, &player_life_plan
-    )?;
-    generated_java_files.extend(life_files);
-    warnings.push(
-        "Generated persistent player extra-life handling and the shared Life Vessel / armor-set event runtime.".to_owned()
-    );
-    if player_life_plan.life_vessel_item.is_some() {
+        generated_java_files.extend(life_files);
         warnings.push(
-            "Recovered Life Vessel registration; generated 20%-per-max-health-hit charging, full-charge healing/knockback/70%-max-health burst, and soul-bound damage redirection.".to_owned()
+            "Generated persistent player extra-life handling and the shared Life Vessel / armor-set event runtime.".to_owned()
         );
-    }
-    if !player_life_plan.blightcyst_piece_ids.is_empty() {
-        warnings.push(
-            "Recovered Blightcyst armor pieces; generated non-max-health hit immunity, per-piece/full-set max-health reduction, 25% damage storage, and stored-damage retaliation.".to_owned()
-        );
-    }
-    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() {
-        warnings.push(
-            "Recovered Bionic Veggitron armor pieces; generated normal-hit immunity, max-health mitigation, and Pickle Man sacrifice handling for true damage.".to_owned()
-        );
-    }
-    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_man_entity.is_none() {
-        warnings.push(
-            "Bionic Veggitron armor was recovered, but no registered Pickle Man entity ID was found; minion summoning/sacrifice cannot be wired for this input.".to_owned()
-        );
+        if player_life_plan.life_vessel_item.is_some() {
+            warnings.push(
+                "Recovered Life Vessel registration; generated 20%-per-max-health-hit charging, full-charge healing/knockback/70%-max-health burst, and soul-bound damage redirection.".to_owned()
+            );
+        }
+        if !player_life_plan.blightcyst_piece_ids.is_empty() {
+            warnings.push(
+                "Recovered Blightcyst armor pieces; generated non-max-health hit immunity, per-piece/full-set max-health reduction, 25% damage storage, and stored-damage retaliation.".to_owned()
+            );
+        }
+        if !player_life_plan.bionic_veggitron_piece_ids.is_empty() {
+            warnings.push(
+                "Recovered Bionic Veggitron armor pieces; generated normal-hit immunity, max-health mitigation, and Pickle Man sacrifice handling for true damage.".to_owned()
+            );
+        }
+        if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_man_entity.is_none() {
+            warnings.push(
+                "Bionic Veggitron armor was recovered, but no registered Pickle Man entity ID was found; minion summoning/sacrifice cannot be wired for this input.".to_owned()
+            );
+        }
+    
+        if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_item.is_none() {
+            warnings.push(
+                "Bionic Veggitron armor was recovered, but no registered Space Pickle item ID was found; Pickle Man minions will not be summoned.".to_owned()
+            );
+        }
     }
 
-    if !player_life_plan.bionic_veggitron_piece_ids.is_empty() && player_life_plan.pickle_item.is_none() {
-        warnings.push(
-            "Bionic Veggitron armor was recovered, but no registered Space Pickle item ID was found; Pickle Man minions will not be summoned.".to_owned()
-        );
-    }
 
 if !legacy_potion_effects.is_empty() {
         let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
