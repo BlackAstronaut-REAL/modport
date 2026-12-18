@@ -1710,7 +1710,7 @@ mod tests{
             BTreeSet::from(["ruby_gem".to_owned()]),
         )]);
         let template: Value = serde_json::from_str(include_str!(
-            "../assets/mcreator_templates/BlockSchema.mod.json"
+            "../../../assets/mcreator_templates/BlockSchema.mod.json"
         )).unwrap();
         let (element, warnings) = build_block_element(
             &template,
