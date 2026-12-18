@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–6 complete; Phase 7 target implementation moves are in progress.
+**Status:** Phases 0–7 complete; Phase 8 mixed-module decomposition is next.
 
 ## Goal
 
@@ -393,12 +393,12 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 ### Phase 7 — Move target implementations
 
-- [ ] Move NeoForge project setup, 1.21.1 registry generation, resource emission, and runtime helpers under targets/neoforge/v1_21_1.
+- [x] Move NeoForge project setup, 1.21.1 registry generation, resource emission, and runtime helpers under targets/neoforge/v1_21_1.
 - [ ] Move MCreator exporters and workspace-specific code under targets/mcreator.
 - [ ] Keep target version in the path when generated APIs differ; do not create version directories without a real implementation boundary.
 - [ ] Keep current CLI and desktop-facing entrypoints stable.
 
-**Exit gate:** generated NeoForge 1.21.1 projects compile, MCreator export tests pass, and public entrypoints still work.
+**Exit gate:** satisfied. Generated NeoForge 1.21.1 projects compile, MCreator export tests pass, and the CLI/desktop-facing public entrypoints remain available.
 
 **Phase 7 first NeoForge target batch — 2026-12-18:** the 1.21.1 Gradle/project scaffold implementation now lives in `targets/neoforge/v1_21_1/project.rs`; the vendored documentation search/index lives in `targets/neoforge/v1_21_1/docs.rs`; and the Minecraft 1.21 data-pack path/recipe-shape normalizer now lives in `targets/neoforge/v1_21_1/registry/data_layout.rs`, exposed through the target registry namespace. The previous root `neoforge_project`, `neoforge_docs`, and `data_layout_121` module paths remain compatibility re-exports. No conversion logic, generated templates, documentation corpus, or behavior was changed.
 
@@ -426,6 +426,17 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 
 **Phase 7 NeoForge sound-resource writer move — 2026-12-18:** the missing sound-event alias resolver/writer now lives in `targets/neoforge/v1_21_1/resources/sound_aliases.rs`. The historical `crate::sound_aliases` entrypoint remains a direct module alias; output naming and sound-resolution behavior are unchanged.
+
+
+**Phase 7 completion record — 2026-12-18:** target implementation ownership is now established for NeoForge 1.21.1 and MCreator.
+
+- NeoForge project scaffold, pinned docs index, target API catalogue, registry/data-layout helpers, resource writers, sound aliases, resource bridge, runtime helpers, and the main 1.21.1 port entrypoint are under `targets/neoforge/v1_21_1/`.
+- MCreator element exporters, model/projectile exporters, block-model bridge, workspace source bridge, workspace export pipeline, validation, recipe/resource adapters, and compile integration are under `targets/mcreator/`.
+- Target-specific code remains versioned where its generated API/data layout is version-dependent. Shared parsing, conversion discovery, and normalized plans remain in their existing shared/conversion owners.
+- Historical crate-root entrypoints are preserved as compatibility re-exports. The few root `native_*` facades that remain expose shared conversion discovery or delegate to target-owned implementations; they are not duplicate implementations. Phase 9 owns removal of transition aliases.
+- Mixed responsibilities intentionally left intact for Phase 8 include the NeoForge port orchestrator, MCreator model exporter, MCreator recipe bridge, and resource normalization paths. These are recorded as mixed rather than incorrectly classified as pure target code.
+
+**Final validation:** the Phase 7 branch head passed the engine and desktop test stages, formatting, and CLI build; the standalone generated NeoForge smoke workflow completed successfully, including Gradle compilation of the generated project. The final gate is recorded green. See [Rust engine checks #50382550800](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50382550800) and [Generated NeoForge mod smoke test #50382550707](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50382550707). The follow-up compatibility aliases preserve the existing CLI/library entrypoints; no feature behavior or generated schema was intentionally changed in this phase.
 
 
 ### Phase 8 — Split the large mixed modules
