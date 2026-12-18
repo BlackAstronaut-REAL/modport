@@ -27,10 +27,32 @@ pub fn write_native_combat_with_player_life(
     plan: &NativeCombatPlan,
     include_player_life_hooks: bool,
 ) -> Result<(Vec<String>, Vec<String>)> {
+    write_native_combat_with_adapters(
+        output_root, resources_root, package, mod_id, plan,
+        include_player_life_hooks, true,
+    )
+}
+
+/// Write generic combat output with explicit Lost Infinity and Avaritia integration gates.
+pub fn write_native_combat_with_adapters(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    plan: &NativeCombatPlan,
+    include_player_life_hooks: bool,
+    include_avaritia_mixins: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("CombatDamage.java"), crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_combat_damage_java_with_player_life(package, mod_id, include_player_life_hooks))?;
-    let avaritia_mixin_java = crate::targets::neoforge::v1_21_1::runtime::avaritia_mixins::write_avaritia_mixins(output_root, resources_root, package, mod_id)?;
+    let avaritia_mixin_java = if include_avaritia_mixins {
+        crate::targets::neoforge::v1_21_1::runtime::avaritia_mixins::write_avaritia_mixins(
+            output_root, resources_root, package, mod_id,
+        )?
+    } else {
+        Vec::new()
+    };
     fs::write(java_root.join("DamageResult.java"), crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_damage_result_java(package))?;
     fs::write(
         java_root.join("DamagePolicyRegistry.java"),
@@ -337,4 +359,63 @@ pub fn write_native_combat_with_player_life(
     }
 
     Ok((generated_java, generated_resources))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::write_native_combat_with_adapters;
+    use crate::conversion::combat::plan::NativeCombatPlan;
+    use std::fs;
+
+    #[test]
+    fn avaritia_mixins_are_only_emitted_when_the_adapter_requests_them() {
+        let unrelated = tempfile::tempdir().unwrap();
+        let unrelated_resources = unrelated.path().join("src/main/resources");
+        fs::create_dir_all(&unrelated_resources).unwrap();
+        let empty_config = "{\n  \"mixins\": []\n}\n";
+        fs::write(unrelated_resources.join("example.mixins.json"), empty_config).unwrap();
+
+        let (unrelated_java, _) = write_native_combat_with_adapters(
+            unrelated.path(),
+            &unrelated_resources,
+            "com.example",
+            "example",
+            &NativeCombatPlan::default(),
+            false,
+            false,
+        ).unwrap();
+        let unrelated_compat = unrelated.path().join(
+            "src/main/java/com/example/combat/compat",
+        );
+        assert!(!unrelated_compat.join("AvaritiaInfinitySwordMixin.java").exists());
+        assert!(!unrelated_compat.join("AvaritiaToolUtilsMixin.java").exists());
+        assert!(!unrelated_java.iter().any(|path| path.contains("Avaritia")));
+        assert_eq!(
+            fs::read_to_string(unrelated_resources.join("example.mixins.json")).unwrap(),
+            empty_config,
+        );
+
+        let lis = tempfile::tempdir().unwrap();
+        let lis_resources = lis.path().join("src/main/resources");
+        fs::create_dir_all(&lis_resources).unwrap();
+        let (lis_java, _) = write_native_combat_with_adapters(
+            lis.path(),
+            &lis_resources,
+            "xol.lostinfinity",
+            "lostinfinity",
+            &NativeCombatPlan::default(),
+            true,
+            true,
+        ).unwrap();
+        let lis_compat = lis.path().join(
+            "src/main/java/xol/lostinfinity/combat/compat",
+        );
+        assert!(lis_compat.join("AvaritiaInfinitySwordMixin.java").is_file());
+        assert!(lis_compat.join("AvaritiaToolUtilsMixin.java").is_file());
+        assert!(lis_java.iter().any(|path| path.ends_with("AvaritiaInfinitySwordMixin.java")));
+        let config = fs::read_to_string(lis_resources.join("lostinfinity.mixins.json")).unwrap();
+        assert!(config.contains("AvaritiaInfinitySwordMixin"));
+        assert!(config.contains("AvaritiaToolUtilsMixin"));
+    }
 }

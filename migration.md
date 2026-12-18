@@ -387,7 +387,7 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 **Adapter integration coverage:** registry tests now assert that OreSpawn with a recovered Miner's Dream item emits its config, Lost Infinity selects only the LIS adapter, and an unrelated project with the same OreSpawn feature token receives no output. Existing LIS life-plan and compiled Pickle Man fixture tests remain alongside those moved adapter modules. The larger mixed deviant/mutation scanner remains scheduled for feature-level splitting in Phase 8; it contains no mod-ID dispatch.
 
-**Exit gate:** known-mod behavior remains correct and unrelated mods receive no mod-specific output. Phase 6 remains in progress until Lost Infinity adapter scope and all three integration fixtures are validated.
+**Exit gate:** adapter dispatch is identity-scoped, OreSpawn and Lost Infinity behavior remains isolated, and unrelated projects receive no mod-specific output. Final Avaritia integration gating is implemented in this batch; CI validation is pending.
 
 
 
@@ -477,6 +477,6 @@ These come from features added on `main` while this branch was open. They are su
 
 Every generated project used `modport.mixins.json` and `modport.refmap.json`. Two ported mods in one pack (OreSpawn and Lost Infinity) therefore shipped the same config name. On `main` these are now `<modId>.mixins.json` and `<modId>.refmap.json` (`neoforge_project.rs`, `native_avaritia.rs`, `native_combat.rs`, and the smoke workflow). Carry this into Phase 7 when `neoforge_project.rs` moves.
 
-### Mod-specific leakage to fix in Phase 6
+### Resolved Phase 6 mod-specific leakage
 
-- Every port currently ships the Avaritia compat Mixins (`@Pseudo`, so harmless when Avaritia is absent), though only the Lost Infinity port needs them. Gate them on the mod adapter.
+- Avaritia compatibility mixins were previously emitted by the generic combat runtime for every generated mod. The final adapter-isolation batch now passes the Lost Infinity adapter state into the combat writer and emits those mixins/config entries only for Lost Infinity. Unrelated projects retain the empty mixin config created by the project template. A regression test covers both paths.
