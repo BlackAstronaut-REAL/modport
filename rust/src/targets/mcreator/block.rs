@@ -421,7 +421,7 @@ fn definition_template(root: &Path) -> Result<Value> {
             }
         }
     }
-    serde_json::from_str(include_str!("../assets/mcreator_templates/BlockSchema.mod.json"))
+    serde_json::from_str(include_str!("../../../assets/mcreator_templates/BlockSchema.mod.json"))
         .context("Parsing embedded MCreator block schema")
 }
 
@@ -1387,7 +1387,7 @@ mod tests{
             source_text: "setLightLevel(0.8F); setBlockUnbreakable();".to_owned(),
         };
         let template: Value = serde_json::from_str(
-            include_str!("../assets/mcreator_templates/BlockSchema.mod.json")
+            include_str!("../../../assets/mcreator_templates/BlockSchema.mod.json")
         ).unwrap();
         let (element, _) = build_block_element(
             &template,
@@ -1605,7 +1605,7 @@ mod tests{
             source_path:"DemoBlock.java".to_owned(),
             source_text:"new BlockBehaviour.Properties().strength(2.5F, 6.0F).lightLevel(() -> 12).requiresCorrectToolForDrops();".to_owned()
         };
-        let template:Value=serde_json::from_str(include_str!("../assets/mcreator_templates/BlockSchema.mod.json")).unwrap();
+        let template:Value=serde_json::from_str(include_str!("../../../assets/mcreator_templates/BlockSchema.mod.json")).unwrap();
         let info=json!({"renderType":11,"customModelName":"Single texture","texture":"demo_block","modelPath":"block.json"});
         let textures=BTreeMap::from([("texture".to_owned(),"demo_block".to_owned())]);
         let (element,warnings)=build_block_element(&template,&source,&info,&textures,89,&BTreeMap::new());

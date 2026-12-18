@@ -96,7 +96,7 @@ pub mod native_lore;
 pub mod legacy_model_motion;
 pub mod localization;
 pub mod mcreator_model;
-pub mod mcreator_entity;
+pub use crate::targets::mcreator::elements::entity as mcreator_entity;
 pub mod mod_graph;
 pub mod model;
 pub mod pipeline;
@@ -115,15 +115,15 @@ pub mod workspace_validation;
 pub mod worldgen_bridge;
 pub mod mcreator_workspace;
 
-pub mod mcreator_equipment;
+pub use crate::targets::mcreator::elements::equipment as mcreator_equipment;
 
-pub mod mcreator_armor;
+pub use crate::targets::mcreator::elements::armor as mcreator_armor;
 
-pub mod mcreator_block;
+pub use crate::targets::mcreator::elements::block as mcreator_block;
 
-pub mod mcreator_plant;
+pub use crate::targets::mcreator::elements::plant as mcreator_plant;
 
-pub mod mcreator_worldgen;
+pub use crate::targets::mcreator::elements::worldgen as mcreator_worldgen;
 
 #[path = "mcreator_projectile.rs"]
 pub(crate) mod mcreator_projectile_base;

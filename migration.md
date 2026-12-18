@@ -404,6 +404,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 **Validation:** structural move only. The Phase 6 head was green on Rust engine checks #2476 and Generated NeoForge mod smoke test #1670. Phase 7's final validation remains pending until the NeoForge and MCreator target moves are complete.
 
+**Phase 7 MCreator element-exporter batch — 2026-12-18:** armor, block, living-entity, equipment/item/tool, plant, and biome/dimension exporters now live under `targets/mcreator/` and are grouped by element kind in `targets/mcreator/elements.rs`. The historical `crate::mcreator_*` entrypoints remain root-level module re-exports from `lib.rs`. Embedded MCreator schema paths were updated for the new source location; schema contents and exporter behavior are unchanged. The mixed model parser/export implementation remains for a later ownership split.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

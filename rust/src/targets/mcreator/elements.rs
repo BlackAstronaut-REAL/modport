@@ -1,6 +1,25 @@
-//! MCreator element serializers and exporters.
+//! MCreator element exporters, grouped by generated element kind.
 
-pub use crate::{
-    mcreator_armor, mcreator_block, mcreator_entity, mcreator_equipment, mcreator_plant,
-    mcreator_projectile, mcreator_projectile_visuals, mcreator_worldgen,
-};
+#[path = "armor.rs"]
+pub mod armor;
+pub use self::armor as mcreator_armor;
+
+#[path = "block.rs"]
+pub mod block;
+pub use self::block as mcreator_block;
+
+#[path = "entity.rs"]
+pub mod entity;
+pub use self::entity as mcreator_entity;
+
+#[path = "equipment.rs"]
+pub mod equipment;
+pub use self::equipment as mcreator_equipment;
+
+#[path = "plant.rs"]
+pub mod plant;
+pub use self::plant as mcreator_plant;
+
+#[path = "worldgen.rs"]
+pub mod worldgen;
+pub use self::worldgen as mcreator_worldgen;
