@@ -16,7 +16,7 @@ pub(super) struct PortContentStage {
     pub(super) native_armors: Vec<ArmorSetRecord>,
     pub(super) native_armor_models: Vec<NativeArmorModelSource>,
     pub(super) native_health_overlay: Option<NativeHealthOverlayPlan>,
-    pub(super) health_overlay_texture: Option<PathBuf>,
+    pub(super) health_overlay_texture: Option<String>,
     pub(super) native_fluids: Vec<NativeFluidSource>,
     pub(super) resource_files_copied: usize,
 }
@@ -52,7 +52,7 @@ pub(super) fn discover_target_content(
         let mut item_records = collect_items(
             &equipment, &armor_sources, &language_lore, &mut warnings, &source_version.api_release
         );
-        let mut all_block_sources = block_sources.clone();
+        let mut all_block_sources = block_sources.to_vec();
         let registered_block_ids: BTreeSet<String> = all_block_sources.iter()
             .map(|source| normalized_block_id(&source.registry_name))
             .collect();

@@ -10,6 +10,7 @@ pub(super) struct PortResourceStage {
     pub(super) resource_files_copied: usize,
     pub(super) resource_fallbacks: Vec<BlockSource>,
     pub(super) native_fluids: Vec<NativeFluidSource>,
+    pub(super) fluid_texture_files: Vec<String>,
     pub(super) native_recipes: NativeRecipeReport,
 }
 
@@ -57,7 +58,7 @@ pub(super) fn prepare_target_resources(
     let fluid_candidates: Vec<BlockSource> = block_sources.iter().chain(resource_fallbacks.iter()).cloned().collect();
     let (mut native_fluids, fluid_discovery_warnings) = discover_native_fluids(roots, &fluid_candidates)?;
     warnings.extend(fluid_discovery_warnings);
-    let (_fluid_texture_files, fluid_texture_warnings) =
+    let (fluid_texture_files, fluid_texture_warnings) =
         normalize_fluid_textures(&resources_root, target_mod_id, &mut native_fluids)?;
     warnings.extend(fluid_texture_warnings);
     for fluid in &mut native_fluids {
@@ -77,5 +78,5 @@ pub(super) fn prepare_target_resources(
         warnings.push(format!("{} native datapack recipe(s) were materialized.", native_recipes.generated.len()));
     }
 
-    Ok(PortResourceStage { resources_root, resource_files_copied, resource_fallbacks, native_fluids, native_recipes })
+    Ok(PortResourceStage { resources_root, resource_files_copied, resource_fallbacks, native_fluids, fluid_texture_files, native_recipes })
 }

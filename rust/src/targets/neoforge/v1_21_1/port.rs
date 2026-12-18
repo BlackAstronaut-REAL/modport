@@ -454,6 +454,7 @@ pub fn port_to_neoforge(
         resource_files_copied,
         resource_fallbacks,
         mut native_fluids,
+        fluid_texture_files,
         native_recipes,
     } = resource_stage;
 
