@@ -456,6 +456,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [x] Extract the central NeoForge 1.21.1 registry/registration writer into `targets/neoforge/v1_21_1/port/registry_emit.rs`.
   - [x] Extract NeoForge resource-tree writers, item model overrides, armor display-name updates, block loot tables, and block datapack data into `targets/neoforge/v1_21_1/port/resource_emit.rs`.
+  - [x] Move generic legacy food, potion-effect, durability, rarity, fire-resistance, container-remainder recovery into `conversion/items/recovery.rs`; keep generated `FoodProperties` and `Item.Properties` Java expressions in `port/item_emit.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -576,3 +577,6 @@ The twelfth Phase 8 slice moves reusable source/compiled projectile contract rec
 
 
 The thirteenth Phase 8 slice completes the projectile recovery ownership move. `conversion/projectiles.rs` now owns normalized projectile profiles, source/compiled parsers, bytecode class indexing, projectile-to-launcher association, and the final `ProjectileRecord` construction. It consumes target-neutral `ProjectileSourceInput` and `ProjectileLauncherInput` records. The NeoForge port retains only a small adapter from existing MCreator discovery records, so the conversion module has no MCreator or NeoForge dependency. Existing integrated projectile regression tests remain in the port test module and exercise the conversion-owned API.
+
+
+The fourteenth Phase 8 slice separates reusable legacy item property and food-effect interpretation into `conversion/items/recovery.rs`. The matching NeoForge `FoodProperties` and `Item.Properties` expression builders now live in the item target emitter. The original end-to-end item, potion, and durability regression tests remain in the port test module.

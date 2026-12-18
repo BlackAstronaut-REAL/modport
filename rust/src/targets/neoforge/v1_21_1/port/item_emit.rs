@@ -851,3 +851,44 @@ public final class ModItems {
 "#);
     body
 }
+
+pub(super) fn food_properties_java(food: &FoodRecord) -> String {
+    let mut builder = format!(
+        "new FoodProperties.Builder().nutrition({}).saturationModifier({}F)",
+        food.nutrition, food.saturation
+    );
+    if food.always_edible { builder.push_str(".alwaysEdible()"); }
+    if food.fast { builder.push_str(".fast()"); }
+    for effect in &food.effects {
+        builder.push_str(&format!(
+            ".effect(() -> new MobEffectInstance(MobEffects.{}, {}, {}), {}F)",
+            effect.effect, effect.duration_ticks, effect.amplifier, effect.probability
+        ));
+    }
+    builder.push_str(".build()");
+    builder
+}
+
+pub(super) fn item_properties_java(item: &ItemRecord) -> String {
+    let mut properties = if let Some(durability) = item.durability {
+        format!("new Item.Properties().durability({durability})")
+    } else {
+        format!("new Item.Properties().stacksTo({})", item.stack_size)
+    };
+    if let Some(food) = &item.food {
+        properties.push_str(&format!(".food({})", food_properties_java(food)));
+    }
+    if let Some(rarity) = &item.rarity {
+        properties.push_str(&format!(".rarity(Rarity.{rarity})"));
+    }
+    if item.fire_resistant {
+        properties.push_str(".fireResistant()");
+    }
+    if let Some(remainder) = &item.craft_remainder {
+        properties.push_str(&format!(".craftRemainder(Items.{remainder})"));
+    }
+    if item.no_repair {
+        properties.push_str(".setNoRepair()");
+    }
+    properties
+}

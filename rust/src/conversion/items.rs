@@ -1,6 +1,7 @@
 //! Item behavior plans, lore extraction, and compatibility exports.
 
 pub mod lore;
+pub mod recovery;
 pub use self::lore as native_lore;
 
 pub mod tool_charges;
