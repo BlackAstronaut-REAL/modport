@@ -3068,6 +3068,30 @@ fn food_properties_java(food: &FoodRecord) -> String {
     builder
 }
 
+fn visible_lore_text(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut visible = String::with_capacity(line.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        if matches!(chars[index], '\u{00a7}' | '&') && index + 1 < chars.len() {
+            let code = chars[index + 1].to_ascii_lowercase();
+            if matches!(code, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r') {
+                index += 2;
+                continue;
+            }
+        }
+        visible.push(chars[index]);
+        index += 1;
+    }
+    visible
+}
+
+fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[String]) {
+    // Source switches identify the correct item variant, while bytecode can
+    // retain a formatting constant that the source parser could not resolve.
+    // Reuse compiled styling only when the visible text matches that selected
+    // source line exactly; never append the other variants from the class.
+    for source_line in selected_lore {
         let visible = visible_lore_text(source_line);
         if visible != source_line.as_str() {
             continue;
@@ -3086,6 +3110,7 @@ fn food_properties_java(food: &FoodRecord) -> String {
         }
     }
 }
+
 
 fn collect_source_lore(
     source_path: &str,
