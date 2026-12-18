@@ -3068,77 +3068,6 @@ fn food_properties_java(food: &FoodRecord) -> String {
     builder
 }
 
-fn visible_lore_text(line: &str) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let mut visible = String::with_capacity(line.len());
-    let mut index = 0usize;
-    while index < chars.len() {
-        if matches!(chars[index], '\u{00a7}' | '&') && index + 1 < chars.len() {
-            let code = chars[index + 1].to_ascii_lowercase();
-            if matches!(code, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r') {
-                index += 2;
-                continue;
-            }
-        }
-        visible.push(chars[index]);
-        index += 1;
-    }
-    visible
-}
-
-fn merge_compiled_lore_styles(selected_lore: &mut [String], compiled_lore: &[String]) {
-    // Source switches identify the correct item variant, while bytecode can
-    // retain a formatting constant that the source parser could not resolve.
-    // Reuse compiled styling only when the visible text matches that selected
-    // source line exactly; never append the other variants from the class.
-    for source_line in selected_lore {
-        let visible = visible_lore_text(source_line);
-        if visible != source_line.as_str() {
-            continue;
-        }
-        let matching_styles: Vec<&String> = compiled_lore.iter().filter(|candidate| {
-            candidate.as_str() != source_line.as_str()
-                && visible_lore_text(candidate.as_str()) == visible
-                && visible_lore_text(candidate.as_str()) != candidate.as_str()
-        }).collect();
-        // A repeated sentence can occur in two item variants with different
-        // colors. Only restore a compiled style when every match agrees.
-        if let Some(first) = matching_styles.first() {
-            if matching_styles.iter().all(|candidate| candidate.as_str() == first.as_str()) {
-                *source_line = first.as_str().to_owned();
-            }
-        }
-    }
-}
-
-
-fn collect_source_lore(
-    source_path: &str,
-    source_text: &str,
-    language_lore: &LegacyLanguageLoreIndex,
-    registry: &str,
-) -> Vec<String> {
-    let (mut lore, has_registry_variant) =
-        crate::conversion::items::lore::extract_legacy_lore_for_registry(source_text, registry);
-    let compiled_lore =
-        crate::conversion::items::lore::extract_compiled_legacy_lore(Path::new(source_path));
-    if has_registry_variant {
-        merge_compiled_lore_styles(&mut lore, &compiled_lore);
-    } else {
-        for line in compiled_lore {
-            if !lore.contains(&line) {
-                lore.push(line);
-            }
-        }
-    }
-    for line in language_lore.for_registry(registry) {
-        if !lore.contains(&line) {
-            lore.push(line);
-        }
-    }
-    lore
-}
-
 fn compact_armor_registry_alias(value: &str) -> String {
     let basename = value.rsplit(':').next().unwrap_or(value).rsplit('/').next().unwrap_or(value);
     let basename = basename.strip_suffix(".png").or_else(|| basename.strip_suffix(".PNG")).unwrap_or(basename);
@@ -3157,6 +3086,7 @@ fn is_armor_group_registry_alias(registry_name: &str, armor_sources: &[ArmorSetS
     })
 }
 
+
 fn collect_items(
     equipment: &[EquipmentSource],
     armor_sources: &[ArmorSetSource],
@@ -3164,73 +3094,35 @@ fn collect_items(
     warnings: &mut Vec<String>,
     source_release: &str,
 ) -> Vec<ItemRecord> {
-    let armor_classes: BTreeSet<String> = armor_sources.iter()
-        .flat_map(|armor| armor.fields.values())
-        .map(|class| compact(class))
-        .collect();
-    let stack_regex = crate::regex_cache::cached_regex(r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)").expect("static regex");
-    let mut items = Vec::new();
-    for source in equipment {
-        // Armor is handled by the dedicated ArmorMaterial/ArmorItem path below;
-        // do not accidentally register the same piece as a plain Item too.
-        if armor_classes.contains(&compact(&source.class_name))
-            || is_armor_group_registry_alias(&source.registry_name, armor_sources)
-            || source.tool_type.as_deref().is_some_and(is_native_tool_kind) {
-            continue;
-        }
-        let stack_size = stack_regex.captures(&source.source_text).and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .or_else(|| recover_constant_getter(&source.source_text, "getItemStackLimit")
-                .filter(|value| value.is_finite() && *value > 0.0)
-                .map(|value| value.round().clamp(1.0, 64.0) as u32))
-            .unwrap_or(64).clamp(1, 64);
-        let mut record_warnings = Vec::new();
-        if source.element_type == "tool" || source.tool_type.is_some() {
-            record_warnings.push("Tool/weapon registry recovered, but its legacy combat stats, mining rules, durability and use behavior are not yet transferred.".to_owned());
-        }
-        let lore = collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name);
-        let mut food = recover_food_properties(source, source_release);
-        let (food_effects, food_effect_warnings) = recover_food_effects(&source.source_text);
-        if let Some(food) = food.as_mut() {
-            food.effects = food_effects;
-        }
-        let item_properties = recover_item_properties(source);
-        if lore.is_empty() && food.is_none() && item_properties.durability.is_none()
-            && item_properties.rarity.is_none() && !item_properties.fire_resistant
-            && item_properties.craft_remainder.is_none() {
-            record_warnings.push("Non-tooltip custom item methods are not copied; this entry is emitted as a basic native Item.".to_owned());
-        } else if !lore.is_empty() {
-            record_warnings.push("Legacy formatted tooltip lore was reconstructed; other custom item methods remain unported.".to_owned());
-        }
-        record_warnings.extend(food_effect_warnings);
-        if source.source_text.contains("addEffect") {
-            record_warnings.push("Custom on-food effect callbacks were detected; only static ItemFood#setPotionEffect properties are converted. Callback timing, multiple conditional effects, and custom effect logic remain manual.".to_owned());
-        }
-        items.push(ItemRecord {
-            id: normalized_id(&source.registry_name),
-            class_name: source.class_name.clone(),
-            source_path: source.source_path.clone(),
-            source_text: source.source_text.clone(),
-            stack_size,
-            kind: source.tool_type.clone().unwrap_or_else(|| source.element_type.clone()),
-            lore,
+    let exclusions = ItemRecoveryExclusions {
+        armor_class_names: armor_sources.iter()
+            .flat_map(|armor| armor.fields.values())
+            .map(|class| compact(class))
+            .collect(),
+        armor_registry_aliases: armor_sources.iter()
+            .map(|armor| compact_armor_registry_alias(&armor.registry_name))
+            .collect(),
+    };
+    recover_item_records(equipment, &exclusions, language_lore, warnings, source_release)
+        .into_iter()
+        .map(|item| ItemRecord {
+            id: item.id,
+            class_name: item.class_name,
+            source_path: item.source_path,
+            source_text: item.source_text,
+            stack_size: item.stack_size,
+            kind: item.kind,
+            lore: item.lore,
             projectile_entity: None,
-            food,
-            durability: item_properties.durability,
-            rarity: item_properties.rarity,
-            fire_resistant: item_properties.fire_resistant,
-            craft_remainder: item_properties.craft_remainder,
-            no_repair: item_properties.no_repair,
-            warnings: record_warnings,
-        });
-    }
-    for item in &items {
-        if item.id.is_empty() {
-            warnings.push(format!("Skipped {} because its registry ID was empty.", item.class_name));
-        }
-    }
-    items.retain(|item| !item.id.is_empty());
-    items
+            food: item.food,
+            durability: item.durability,
+            rarity: item.rarity,
+            fire_resistant: item.fire_resistant,
+            craft_remainder: item.craft_remainder,
+            no_repair: item.no_repair,
+            warnings: item.warnings,
+        })
+        .collect()
 }
 
 fn find_compiled_armor_texture_file(
@@ -3707,10 +3599,6 @@ fn find_armor_layer(namespace_root: &Path, bases: &[String], layer: usize) -> Op
     loose.into_iter().next()
 }
 
-
-fn is_native_tool_kind(kind: &str) -> bool {
-    matches!(kind, "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe" | "Bow" | "Fishing Rod" | "Shears")
-}
 
 fn native_tool_generated_kind(kind: &str) -> &'static str {
     match kind {
