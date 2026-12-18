@@ -98,18 +98,9 @@ public final class ModEntities {{
 
 
 
-/// Normalize a legacy sound string ("orespawn:alo_hurt", "mob.cow.say") into a
-/// lowercase 1.21 resource path. Vanilla `mob.*` names are not mod sounds.
+/// Shared legacy sound normalization, also used by conversion-side projectile recovery.
 pub(super) fn entity_sound_id(raw: &str) -> Option<String> {
-    if crate::legacy_sounds::vanilla_sound_constant(raw).is_some() { return None; }
-    let name = raw.rsplit_once(':').map(|(_, n)| n).unwrap_or(raw).trim();
-    if name.is_empty() || name.starts_with("mob.") || name.starts_with("random.") || name.starts_with("step.") {
-        return None;
-    }
-    let cleaned: String = name.to_ascii_lowercase().chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/') { c } else { '_' })
-        .collect();
-    Some(cleaned)
+    crate::conversion::sounds::normalize_legacy_sound_id(raw)
 }
 
 pub(super) fn entity_sound_field(sound: &str) -> String {

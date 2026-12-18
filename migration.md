@@ -446,6 +446,8 @@ Do this only after the inventory and initial moves make ownership clear.
 - [ ] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
   - [x] Extract projectile class naming, launcher Java, and projectile entity Java emitters into `targets/neoforge/v1_21_1/port/projectile_emit.rs`.
   - [ ] Extract source/compiled projectile recovery and normalized projectile plans from the orchestrator.
+    - [x] Move projectile impact/return/split/launch/trail profile types and source/bytecode recognizers into `conversion/projectiles.rs`; the target port now consumes conversion-owned profiles.
+    - [ ] Move projectile-to-item association and class-file source indexing out of `port.rs` after its MCreator input records are decoupled from target ownership.
   - [x] Extract GUI, menu, brewing-recipe, recovery-command, and screen Java emitters into `targets/neoforge/v1_21_1/port/gui_emit.rs`.
   - [x] Extract entity registration, class, AI mapping, raw-cube, attribute, and spawn-placement Java emitters into `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract block registration, specialized block implementation, and block-entity Java emitters into `targets/neoforge/v1_21_1/port/block_emit.rs`.
@@ -570,3 +572,6 @@ The tenth Phase 8 slice moves the central NeoForge registry/registration writer 
 
 
 The eleventh Phase 8 slice moves target resource writing into `port/resource_emit.rs`: item and armor model resources, generated fallback textures, resource copies/updates, block loot tables, block tags, and block datapack state are now separated from source discovery and orchestration.
+
+
+The twelfth Phase 8 slice moves reusable source/compiled projectile contract recovery and the normalized projectile record into `conversion/projectiles.rs`. Legacy sound identifier normalization is shared through `conversion/sounds.rs`, rather than making conversion depend on the NeoForge entity emitter. Item association and input-record traversal remain in the orchestration layer for a follow-up ownership pass because the current scanner inputs are still MCreator-owned record types.

@@ -5,6 +5,8 @@ pub mod blocks;
 pub mod combat;
 pub mod dimensions;
 pub mod entities;
+pub mod projectiles;
+pub mod sounds;
 pub mod items;
 pub mod localization;
 pub mod mappings;
