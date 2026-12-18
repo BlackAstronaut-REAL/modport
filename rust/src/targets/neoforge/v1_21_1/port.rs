@@ -57,6 +57,9 @@ use crate::scan::scan_project;
 mod discovery_stage;
 use discovery_stage::*;
 
+mod resource_stage;
+use resource_stage::*;
+
 mod projectile_emit;
 use projectile_emit::*;
 
@@ -434,60 +437,22 @@ pub fn port_to_neoforge(
 
     warnings.extend(target_project.warnings.iter().cloned());
 
-    let resources_root = output_root.join("src/main/resources");
-    let mut resource_files_copied = 0usize;
-    for root in roots {
-        if !root.is_dir() { continue; }
-        let metadata = infer_mod_metadata(root);
-        let source_namespace = if !metadata.modid.trim().is_empty() {
-            metadata.modid.trim().to_owned()
-        } else {
-            source_mod_id.clone()
-        };
-        match copy_source_resources(
-            root, &resources_root,
-            (!source_namespace.is_empty()).then_some(source_namespace.as_str()),
-            Some(&target_mod_id),
-        ) {
-            Ok(count) => resource_files_copied += count,
-            Err(error) => warnings.push(format!("Resource import from {} failed: {error:#}", root.display())),
-        }
-    }
-
-    match crate::resource_bridge::normalize_model_texture_references(
-        &resources_root, &source_mod_id, &target_mod_id
-    ) {
-        Ok(count) if count > 0 => warnings.push(format!(
-            "Normalized {} copied model JSON texture reference(s) against the actual target texture files.",
-            count
-        )),
-        Ok(_) => {}
-        Err(error) => warnings.push(format!("Could not normalize copied model texture references: {error:#}")),
-    }
-
-    let resource_fallbacks = discover_blockstate_fallbacks(roots, &source_mod_id, &mut warnings);
-    let fluid_candidates: Vec<BlockSource> = block_sources.iter().chain(resource_fallbacks.iter()).cloned().collect();
-    let (mut native_fluids, fluid_discovery_warnings) = discover_native_fluids(roots, &fluid_candidates)?;
-    warnings.extend(fluid_discovery_warnings);
-    let (fluid_texture_files, fluid_texture_warnings) =
-        normalize_fluid_textures(&resources_root, &target_mod_id, &mut native_fluids)?;
-    warnings.extend(fluid_texture_warnings);
-    for fluid in &mut native_fluids {
-        fluid.source_path = prepared.display_source_path(&fluid.source_path);
-    }
-    warnings.extend(native_fluids.iter().flat_map(|fluid| fluid.warnings.iter().cloned()));
-    if !native_fluids.is_empty() {
-        warnings.push(format!(
-            "Reconstructed {} legacy fluid(s) as native NeoForge source/flowing fluids, liquid blocks, buckets and client texture extensions.",
-            native_fluids.len()
-        ));
-    }
-
-    let native_recipes = export_native_recipes(roots, &resources_root, &source_mod_id, &target_mod_id)?;
-    warnings.extend(native_recipes.warnings.iter().cloned());
-    if !native_recipes.generated.is_empty() {
-        warnings.push(format!("{} native datapack recipe(s) were materialized.", native_recipes.generated.len()));
-    }
+    let resource_stage = prepare_target_resources(
+        roots,
+        &prepared,
+        &block_sources,
+        output_root,
+        &source_mod_id,
+        &target_mod_id,
+        &mut warnings,
+    )?;
+    let PortResourceStage {
+        resources_root,
+        resource_files_copied,
+        resource_fallbacks,
+        mut native_fluids,
+        native_recipes,
+    } = resource_stage;
 
     let language_lore = LegacyLanguageLoreIndex::load(roots, &source_mod_id);
     let mut tool_materials = compiled_tool_materials(roots)?;

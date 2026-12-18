@@ -459,6 +459,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move generic legacy food, potion-effect, durability, rarity, fire-resistance, container-remainder recovery into `conversion/items/recovery.rs`; keep generated `FoodProperties` and `Item.Properties` Java expressions in `port/item_emit.rs`.
   - [x] Move generic registered-item filtering, stack-size/lore/property recovery, and neutral item records into `conversion/items/recovery.rs`; NeoForge retains only the armor/tool exclusion adapter and maps recovered records into target `ItemRecord` values.
   - [x] Move legacy tool/weapon stat recovery into `conversion/items/tool_recovery.rs`; the target port only adapts the material stats record and attaches generated tier-field names.
+  - [x] Extract the target resource-ingestion stage (asset copy/normalization, blockstate fallback, fluid and legacy recipe discovery/export) into `targets/neoforge/v1_21_1/port/resource_stage.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
@@ -598,3 +599,6 @@ The discovery-stage boundary now also owns `PreparedSources`, JAR/ZIP extraction
 
 
 The discovery stage now also owns feature-domain detection. Its results feed the same docs-guide lookup and report field as before; the detector's shared file/index inputs remain read-only and no target files are written during discovery.
+
+
+The eighteenth Phase 8 slice moves the pre-generation target resource stage into `port/resource_stage.rs`. This stage preserves asset-copy order, source namespaces, model texture normalization, fallback block collection, fluid texture normalization/path mapping, and native recipe materialization. Its result bundle supplies the resource root, fallback records, fluid plans, recipe report, and copied-resource count to the remaining orchestrator stages.
