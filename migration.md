@@ -419,6 +419,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 MCreator source bridge move — 2026-12-18:** model/animation source copying, Java package synthesis, texture-animation metadata copying, and workspace file-manifest updates now live in `targets/mcreator/workspace/source_bridge.rs`. The historical `crate::source_bridge` path remains a direct module re-export, and MCreator workspace code uses the target-owned implementation. The bridge has no source-file-relative asset paths; shared parsing/model discovery remains outside the target.
 
 
+**Phase 7 MCreator block-model bridge move — 2026-12-18:** blockstate/model selection, multipart/variant resolution, texture materialization, and MCreator block-model metadata now live in `targets/mcreator/blocks/model_bridge.rs`. The historical `crate::block_model_bridge` module remains a direct compatibility alias. Source resource interpretation is still mixed into the bridge and is recorded for a later conversion/target split.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

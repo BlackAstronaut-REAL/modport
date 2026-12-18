@@ -18,7 +18,7 @@ pub mod regex_cache;
 pub mod archive;
 pub mod animation;
 pub mod blockbench;
-pub mod block_model_bridge;
+pub use crate::targets::mcreator::blocks::model_bridge as block_model_bridge;
 pub mod bytecode;
 pub mod compiled_registry;
 pub mod compiled_block_properties;

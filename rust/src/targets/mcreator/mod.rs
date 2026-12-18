@@ -1,5 +1,6 @@
 //! MCreator workspace and element exporters.
 
+pub mod blocks;
 pub mod build;
 pub mod compile;
 pub mod elements;
