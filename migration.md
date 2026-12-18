@@ -448,6 +448,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [ ] Extract source/compiled projectile recovery and normalized projectile plans from the orchestrator.
   - [x] Extract GUI, menu, brewing-recipe, recovery-command, and screen Java emitters into `targets/neoforge/v1_21_1/port/gui_emit.rs`.
   - [x] Extract entity registration, class, AI mapping, raw-cube, attribute, and spawn-placement Java emitters into `targets/neoforge/v1_21_1/port/entity_emit.rs`.
+  - [x] Extract block registration, specialized block implementation, and block-entity Java emitters into `targets/neoforge/v1_21_1/port/block_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
@@ -536,3 +537,6 @@ The second Phase 8 slice moves the target-side GUI/menu/screen Java generators i
 
 
 The third Phase 8 slice moves NeoForge entity type/behavior Java generation, entity sound mapping, raw-cube adapters, attributes, and spawn-placement emitters into `targets/neoforge/v1_21_1/port/entity_emit.rs`. Shared entity discovery and normalized metadata remain outside the target emitter.
+
+
+The fourth Phase 8 slice moves NeoForge block and block-entity Java generation into `targets/neoforge/v1_21_1/port/block_emit.rs`, including specialized facing/integer-property block helpers and block-entity class generation. Block source discovery and normalized records remain in the parent conversion pipeline.
