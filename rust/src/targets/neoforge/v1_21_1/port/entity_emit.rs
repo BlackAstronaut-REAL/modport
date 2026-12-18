@@ -1293,3 +1293,312 @@ public final class ModEntityAttributes {{
     body.push_str("    }\n}\n");
     body
 }
+
+pub(super) fn generate_entity_renderers_java(
+    package: &str,
+    mod_id: &str,
+    resources_root: &Path,
+    entities: &[EntityMetadata],
+    projectiles: &[ProjectileRecord],
+    models: &[NativeEntityModelSource],
+    projectile_models: &[NativeProjectileModelSource],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    renderer_registrations: &[crate::mod_graph::RendererRegistration],
+) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.entity.*;
+import {package}.registry.ModEntities;
+"#);
+    if !models.is_empty() || !projectile_models.is_empty() {
+        body.push_str(&format!("import {package}.client.model.*;\n"));
+    }
+    body.push_str(r#"import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.geom.ModelLayerLocation;
+import net.minecraft.client.model.geom.builders.CubeDeformation;
+import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.renderer.entity.MobRenderer;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
+import net.minecraft.client.renderer.entity.ArrowRenderer;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModEntityRenderers {
+    private ModEntityRenderers() {}
+
+    // Legacy ModelBiped textures are 64x32; the vanilla player layer expects a 64x64 skin
+    // and would sample empty space for the left limbs. Fallback humanoids bake one
+    // of these layers, picked from the texture's real height.
+    public static final ModelLayerLocation LEGACY_BIPED_64X32 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x32"), "main");
+    public static final ModelLayerLocation LEGACY_BIPED_64X64 = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "legacy_biped_64x64"), "main");
+
+    @SubscribeEvent
+    public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
+        event.registerLayerDefinition(LEGACY_BIPED_64X32, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 32));
+        event.registerLayerDefinition(LEGACY_BIPED_64X64, () -> LayerDefinition.create(HumanoidModel.createMesh(CubeDeformation.NONE, 0.0F), 64, 64));
+"#);
+    for model in models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
+            class_name = model.plan.generated_class
+        ));
+    }
+    for model in projectile_models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({class_name}.LAYER_LOCATION, {class_name}::createBodyLayer);\n",
+            class_name = model.generated_class
+        ));
+    }
+    body.push_str("    }\n\n    @SubscribeEvent\n    public static void register(EntityRenderersEvent.RegisterRenderers event) {\n");
+    for entity in entities {
+        let field = java_field_name(&entity.registry_name, "ENTITY");
+        let class_name = generated_entity_class(entity);
+        let raw_pickup = raw_cube_pickups.iter()
+            .find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
+        let texture_path = entity_texture_from_hint(resources_root, mod_id, entity)
+            .or_else(|| find_entity_texture(resources_root, mod_id, entity));
+        // Never borrow the zombie/player skin for an unrelated custom entity.
+        // A dedicated checker texture makes missing source skins obvious.
+        let texture = texture_path.as_ref()
+            .map(|path| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\")"))
+            .unwrap_or_else(|| format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"textures/entity/missing.png\")"));
+        // `getTexture()` skins: resolve every candidate and pick one per entity (stable by UUID).
+        let variant_paths: Vec<String> = if texture_path.is_none() {
+            let root = resources_root.join("assets").join(mod_id);
+            entity.behavior.texture_variants.iter().filter_map(|raw| {
+                let raw = raw.replace('\\', "/");
+                let name = raw.rsplit('/').next().unwrap_or(&raw).to_owned();
+                let source = find_case_insensitive_file(&root, &name)
+                    .or_else(|| find_case_insensitive_file(&root.join("textures/entity"), &name))?;
+                stage_loose_entity_texture(&root, &source)
+            }).collect::<BTreeSet<_>>().into_iter().collect()
+        } else { Vec::new() };
+        let texture = if let (None, Some(first)) = (texture_path.as_ref(), variant_paths.first()) {
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{first}\")")
+        } else { texture };
+        let texture_return = if raw_pickup.is_none() && variant_paths.len() > 1 {
+            let list = variant_paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+            format!("ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", new String[]{{{list}}}[Math.floorMod(entity.getUUID().hashCode(), {})])", variant_paths.len())
+        } else if let Some(pickup) = raw_pickup {
+            let default_path = pickup.texture_paths.values().next()
+                .cloned().unwrap_or_else(|| "textures/stone/cube_duality.png".to_owned());
+            let mut arms = String::new();
+            for item_id in &pickup.item_ids {
+                let path = pickup.texture_paths.get(item_id).unwrap_or(&default_path);
+                arms.push_str(&format!(
+                    "                    case \"{item_id}\" -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                ));
+            }
+            format!(
+                "switch (entity.getRawCubeItemId()) {{\n{arms}                    default -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{default_path}\");\n                }}"
+            )
+        } else {
+            texture.clone()
+        };
+        let render_scale = raw_pickup.map(|pickup| pickup.visual_scale)
+            .or(entity.behavior.render_scale)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0)
+            .clamp(0.01, 8.0);
+        let scale_override = if (render_scale - 1.0).abs() > 1e-6 {
+            format!(
+                r#"
+            @Override
+            protected void scale({class_name} entity, PoseStack poseStack, float partialTickTime) {{
+                poseStack.scale({render_scale}F, {render_scale}F, {render_scale}F);
+            }}
+"#)
+        } else {
+            String::new()
+        };
+        let biped_layer = match texture_path.as_ref() {
+            None => "LEGACY_BIPED_64X64",
+            Some(path) => match png_dimensions(&resources_root.join("assets").join(mod_id).join(path)) {
+                Some((width, height)) if height >= width => "LEGACY_BIPED_64X64",
+                _ => "LEGACY_BIPED_64X32",
+            },
+        };
+        let mutation_texture_refs = models.iter()
+            .find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name))
+            .map(|model| &model.mutation_texture_refs)
+            .filter(|references| !references.is_empty())
+            .or_else(|| renderer_registrations.iter()
+                .find(|registration| {
+                    compact(&registration.entity_class) == compact(&entity.class_name)
+                        && !registration.mutation_texture_refs.is_empty()
+                })
+                .map(|registration| &registration.mutation_texture_refs));
+        let texture_return = if let Some(references) = mutation_texture_refs {
+            let mut cases = String::new();
+            for (stage, raw_path) in references {
+                let raw_path = raw_path.split_once(':').map(|(_, path)| path).unwrap_or(raw_path);
+                let raw_path = raw_path.trim_start_matches('/');
+                let path = if raw_path.starts_with("textures/") {
+                    raw_path.to_owned()
+                } else {
+                    format!("textures/entity/{raw_path}")
+                };
+                cases.push_str(&format!(
+                    "                    case {stage} -> ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{path}\");\n"
+                ));
+            }
+            format!("switch (entity.getLegacyMutation()) {{\n{cases}                    default -> {texture_return};\n                }}")
+        } else {
+            texture_return
+        };
+        if compact(&entity.class_name).contains("multiverseghost") {
+            body.push_str(&format!(r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> {{
+            net.minecraft.client.model.PlayerModel<{class_name}> ghostModel =
+                new net.minecraft.client.model.PlayerModel<>(context.bakeLayer(net.minecraft.client.model.geom.ModelLayers.PLAYER), false) {{
+                    @Override
+                    public void renderToBuffer(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                            com.mojang.blaze3d.vertex.VertexConsumer buffer, int packedLight,
+                            int packedOverlay, int color) {{
+                        super.renderToBuffer(poseStack, buffer, packedLight, packedOverlay, 0x80FFFFFF);
+                    }}
+                    @Override
+                    public void setupAnim({class_name} entity, float limbSwing, float limbSwingAmount,
+                            float ageInTicks, float netHeadYaw, float headPitch) {{
+                        super.setupAnim(entity, limbSwing, 0.0F, ageInTicks, netHeadYaw, headPitch);
+                        switch (entity.getMultiversalPose()) {{
+                            case 0 -> {{ this.rightArm.xRot = -1.1F; this.leftArm.xRot = -1.1F; }}
+                            case 1 -> {{ this.rightArm.xRot = -2.3F; this.leftArm.xRot = -2.3F; }}
+                            default -> {{ this.rightArm.xRot = -1.8F; this.leftArm.xRot = 0.35F; this.body.xRot = 0.12F; }}
+                        }}
+                    }}
+                }};
+            return new net.minecraft.client.renderer.entity.MobRenderer<{class_name}, net.minecraft.client.model.PlayerModel<{class_name}>>(context, ghostModel, 0.5F) {{
+                {{
+                    this.addLayer(new net.minecraft.client.renderer.entity.layers.ItemInHandLayer<>(
+                        this, context.getItemInHandRenderer()
+                    ));
+                }}
+                @Override
+                public ResourceLocation getTextureLocation({class_name} entity) {{
+                    try {{
+                        java.util.UUID ownerId = java.util.UUID.fromString(entity.getMultiversalOwner());
+                        var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+                        var playerInfo = connection == null ? null : connection.getPlayerInfo(ownerId);
+                        if (playerInfo != null) return playerInfo.getSkin().texture();
+                        return net.minecraft.client.resources.DefaultPlayerSkin.get(ownerId).texture();
+                    }} catch (IllegalArgumentException ignored) {{
+                        return net.minecraft.client.resources.DefaultPlayerSkin.get(entity.getUUID()).texture();
+                    }}
+                }}
+                @Override
+                protected net.minecraft.client.renderer.RenderType getRenderType({class_name} entity,
+                        boolean bodyVisible, boolean translucent, boolean glowing) {{
+                    return net.minecraft.client.renderer.RenderType.entityTranslucent(this.getTextureLocation(entity));
+                }}
+            }};
+        }});
+"#, field = field, class_name = class_name));
+            continue;
+        }
+        if let Some(model) = models.iter().find(|model| model.plan.entity_registry_name == normalized_id(&entity.registry_name)) {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, {model_class}<{class_name}>>(context, new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION)), {shadow}F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#,
+                model_class = model.plan.generated_class,
+                shadow = model.shadow_size.clamp(0.0, 8.0),
+                texture_return = texture_return,
+            ));
+        } else if let Some((vanilla_class, layer)) = match entity.behavior.vanilla_model.as_deref() {
+            Some("ModelCow") => Some(("CowModel", "ModelLayers.COW")),
+            Some("ModelPig") => Some(("PigModel", "ModelLayers.PIG")),
+            Some("ModelChicken") => Some(("ChickenModel", "ModelLayers.CHICKEN")),
+            Some("ModelCreeper") => Some(("CreeperModel", "ModelLayers.CREEPER")),
+            Some("ModelSpider") => Some(("SpiderModel", "ModelLayers.SPIDER")),
+            Some("ModelSlime") => Some(("SlimeModel", "ModelLayers.SLIME")),
+            Some("ModelWitch") => Some(("WitchModel", "ModelLayers.WITCH")),
+            Some("ModelBlaze") => Some(("BlazeModel", "ModelLayers.BLAZE")),
+            Some("ModelGhast") => Some(("GhastModel", "ModelLayers.GHAST")),
+            _ => None,
+        } {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, net.minecraft.client.model.{vanilla_class}<{class_name}>>(context, new net.minecraft.client.model.{vanilla_class}<>(context.bakeLayer(net.minecraft.client.model.geom.{layer})), 0.5F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#
+            ));
+        } else {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new MobRenderer<{class_name}, HumanoidModel<{class_name}>>(context, new HumanoidModel<>(context.bakeLayer({biped_layer})), 0.5F) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return {texture_return};
+            }}
+{scale_override}        }});
+"#
+            ));
+        }
+    }
+    for projectile in projectiles {
+        let field = projectile_entity_field(projectile);
+        let class_name = generated_projectile_class(projectile);
+        if let Some(model) = projectile_models.iter()
+            .find(|model| model.registry_name == projectile.id) {
+            let energy_burst_axis_fix = if compact(&projectile.class_name).contains("energyburst") {
+                "                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));\n"
+            } else {
+                ""
+            };
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new net.minecraft.client.renderer.entity.EntityRenderer<{class_name}>(context) {{
+            private final {model_class}<{class_name}> model = new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION));
+            private final ResourceLocation texture = ResourceLocation.fromNamespaceAndPath("{mod_id}", "{texture_path}");
+
+            @Override
+            public void render({class_name} entity, float entityYaw, float partialTicks, PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource, int packedLight) {{
+                poseStack.pushPose();
+                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
+                poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
+{energy_burst_axis_fix}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
+                this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
+                poseStack.popPose();
+                super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
+            }}
+
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return this.texture;
+            }}
+        }});
+"#,
+                model_class = model.generated_class,
+                texture_path = model.texture_path,
+                energy_burst_axis_fix = energy_burst_axis_fix,
+            ));
+        } else if projectile.is_arrow {
+            body.push_str(&format!(
+                r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new ArrowRenderer<{class_name}>(context) {{
+            @Override
+            public ResourceLocation getTextureLocation({class_name} entity) {{
+                return ResourceLocation.withDefaultNamespace("textures/entity/projectiles/arrow.png");
+            }}
+        }});
+"#
+            ));
+        } else {
+            body.push_str(&format!(
+                "        event.registerEntityRenderer(ModEntities.{field}.get(), ThrownItemRenderer<{class_name}>::new);\n"
+            ));
+        }
+    }
+    body.push_str("    }\n}\n");
+    body
+}

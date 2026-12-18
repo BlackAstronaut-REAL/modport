@@ -451,6 +451,8 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract block registration, specialized block implementation, and block-entity Java emitters into `targets/neoforge/v1_21_1/port/block_emit.rs`.
   - [x] Extract item, tool, lore, max-health wrapper, custom-armor, armor-material, and item registration Java emitters into `targets/neoforge/v1_21_1/port/item_emit.rs`.
   - [x] Extract mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`.
+  - [x] Extract creative-tab registration Java generation into `targets/neoforge/v1_21_1/port/creative_emit.rs`.
+  - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
@@ -548,3 +550,6 @@ The fifth Phase 8 slice moves target item/tool/armor generation into `targets/ne
 
 
 The sixth Phase 8 slice moves the generated NeoForge mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`. Fluid discovery and normalization stay in the conversion layer; this is target-only generation.
+
+
+The seventh Phase 8 slice gives creative-tab Java registration its own target emitter module and completes the entity target family by moving entity renderer registration into `entity_emit.rs`. Catalog recovery, entity model discovery, and normalized metadata remain in their existing shared/conversion ownership areas.
