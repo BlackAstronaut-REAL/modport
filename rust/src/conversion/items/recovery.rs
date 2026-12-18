@@ -449,7 +449,7 @@ pub(crate) fn recover_item_records(
     source_release: &str,
 ) -> Vec<RecoveredItemRecord> {
     let stack_regex = crate::regex_cache::cached_regex(
-        r"(?i)(?:setMaxStackSize|stacksTo)\\s*\\(\\s*(\\d+)"
+        r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)"
     ).expect("static regex");
     let mut items = Vec::new();
     for source in equipment {
