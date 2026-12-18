@@ -43,6 +43,7 @@ use crate::native_multilife::NativeMultiLifePlan;
 use crate::native_machine_recipes::{discover_compiled_native_machine_recipes, discover_native_machine_recipes, write_machine_recipe_resources, NativeMachineRecipePlan};
 use crate::conversion::items::lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::conversion::items::recovery::*;
+use crate::conversion::items::tool_recovery::*;
 use crate::conversion::projectiles::*;
 use crate::localization::{CreativeTabCatalog, CustomCreativeTab};
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
@@ -3620,109 +3621,38 @@ fn collect_native_tools(
     language_lore: &LegacyLanguageLoreIndex,
     warnings: &mut Vec<String>,
 ) -> Vec<ToolRecord> {
-    let numeric_field = |source: &str, names: &[&str]| -> Option<f64> {
-        for name in names {
-            let regex = crate::regex_cache::cached_regex(&format!(
-                r"(?is)(?:this\s*\.\s*)?\b{}\s*=\s*(-?\d+(?:\.\d+)?)\s*[fFdD]?",
-                regex::escape(name)
-            )).ok()?;
-            if let Some(value) = regex.captures(source).and_then(|capture| capture.get(1))
-                .and_then(|value| value.as_str().parse::<f64>().ok()) {
-                if value.is_finite() { return Some(value); }
-            }
-        }
-        None
-    };
-    let durability_call = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)").expect("static durability regex");
-    let mut tools = Vec::new();
-    let mut seen = BTreeSet::new();
-
-    for source in equipment {
-        let Some(kind) = source.tool_type.as_deref().filter(|kind| is_native_tool_kind(kind)) else { continue };
-        let id = normalized_id(&source.registry_name);
-        if id.is_empty() || !seen.insert(id.clone()) {
-            if id.is_empty() { warnings.push(format!("Skipped tool {} because its registry ID was empty.", source.class_name)); }
-            continue;
-        }
-
-        let stats = material_stats.get(&compact(&id));
-        let tiered = matches!(kind, "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe");
-        let mut tool_warnings = Vec::new();
-        let source_durability = durability_call.captures(&source.source_text)
-            .and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .filter(|value| *value > 0);
-        let default_durability = match kind {
-            "Bow" => 384,
-            "Fishing Rod" => 64,
-            "Shears" => 238,
-            _ => 250,
-        };
-        let material_uses = stats.and_then(|value| value.uses).filter(|value| *value > 0).map(|value| value as u32);
-        let durability = source_durability.or(material_uses).unwrap_or(default_durability).clamp(1, 100_000);
-
-        if tiered && stats.is_none() {
-            tool_warnings.push("No associated source/compiled tool material was recovered; used conservative iron-like Tier values.".to_owned());
-        }
-        if tiered && stats.and_then(|value| value.harvest_level).is_none() {
-            tool_warnings.push("Tool harvest level was not recovered; assigned the iron-tool mining restriction tag.".to_owned());
-        }
-        if tiered {
-            tool_warnings.push("Custom incorrect-block tags and repair ingredients are not yet reconstructed; the generated tier uses a vanilla mining tag and iron ingot repairs.".to_owned());
-        }
-        if matches!(kind, "Bow" | "Fishing Rod" | "Shears") {
-            tool_warnings.push("The native vanilla item class preserves its core use mechanic, but custom legacy firing, fishing, shearing, durability, and event behavior is not ported.".to_owned());
-        }
-
-        let harvest_level = stats.and_then(|value| value.harvest_level).unwrap_or(2);
-        let tag = if harvest_level >= 3 { "DIAMOND" }
-            else if harvest_level == 2 { "IRON" } else { "STONE" };
-        let uses = source_durability.or(material_uses).unwrap_or(250).clamp(1, 100_000);
-        let efficiency = stats.and_then(|value| value.efficiency).unwrap_or(4.0).clamp(0.0, 100.0) as f32;
-        let damage_bonus = stats.and_then(|value| value.damage).unwrap_or(1.0).clamp(-20.0, 100.0) as f32;
-        let enchantability = stats.and_then(|value| value.enchantability).unwrap_or(10).clamp(0, 100) as u32;
-        let (attribute_damage, attribute_speed) = match kind {
-            "Sword" => (3.0, -2.4),
-            "Axe" => (6.0, -3.1),
-            "Pickaxe" => (1.0, -2.8),
-            "Shovel" => (1.5, -3.0),
-            "Hoe" => (-3.0, 0.0),
-            _ => (0.0, 0.0),
-        };
-        if tiered {
-            if let Some(explicit) = numeric_field(&source.source_text, &["attackDamage", "weaponDamage", "damageVsEntity"]) {
-                if (explicit - damage_bonus as f64).abs() > 0.05 {
-                    tool_warnings.push(format!(
-                        "Recovered explicit attack damage {explicit}, but the precise legacy attribute split is ambiguous; emitted the documented vanilla {} attack attribute baseline.",
-                        kind.to_ascii_lowercase()
-                    ));
-                }
-            }
-        }
-
-        tools.push(ToolRecord {
-            id: id.clone(),
-            class_name: source.class_name.clone(),
-            source_path: source.source_path.clone(),
-            kind: kind.to_owned(),
-            tier_field: java_field_name(&id, "TIER"),
-            harvest_level,
-            tag: tag.to_owned(),
-            uses,
-            efficiency,
-            damage_bonus,
-            enchantability,
-            attribute_damage,
-            attribute_speed,
-            durability,
-            lore: collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name),
-            source_text: source.source_text.clone(),
-            warnings: tool_warnings,
-        });
-    }
-
-    tools.sort_by(|a, b| a.id.cmp(&b.id));
-    tools
+    let normalized_materials = material_stats.iter().map(|(key, stats)| (
+        key.clone(),
+        ToolMaterialProperties {
+            harvest_level: stats.harvest_level,
+            uses: stats.uses,
+            efficiency: stats.efficiency,
+            damage: stats.damage,
+            enchantability: stats.enchantability,
+        },
+    )).collect::<BTreeMap<_, _>>();
+    recover_tools(equipment, &normalized_materials, language_lore, warnings)
+        .into_iter()
+        .map(|tool| ToolRecord {
+            id: tool.id.clone(),
+            class_name: tool.class_name,
+            source_path: tool.source_path,
+            kind: tool.kind,
+            tier_field: java_field_name(&tool.id, "TIER"),
+            harvest_level: tool.harvest_level,
+            tag: tool.tag,
+            uses: tool.uses,
+            efficiency: tool.efficiency,
+            damage_bonus: tool.damage_bonus,
+            enchantability: tool.enchantability,
+            attribute_damage: tool.attribute_damage,
+            attribute_speed: tool.attribute_speed,
+            durability: tool.durability,
+            lore: tool.lore,
+            source_text: tool.source_text,
+            warnings: tool.warnings,
+        })
+        .collect()
 }
 
 fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'static str {

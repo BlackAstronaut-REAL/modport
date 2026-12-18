@@ -434,7 +434,7 @@ fn compact_item_armor_alias(value: &str) -> String {
         .flat_map(char::to_lowercase).collect()
 }
 
-fn normalize_recovered_item_id(value: &str) -> String {
+pub(crate) fn normalize_recovered_item_id(value: &str) -> String {
     let value = value.trim().trim_matches('"').trim_matches('\'');
     value.rsplit(':').next().unwrap_or(value).trim_matches('/').to_ascii_lowercase().chars()
         .map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/') { ch } else { '_' })

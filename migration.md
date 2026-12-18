@@ -458,6 +458,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract NeoForge resource-tree writers, item model overrides, armor display-name updates, block loot tables, and block datapack data into `targets/neoforge/v1_21_1/port/resource_emit.rs`.
   - [x] Move generic legacy food, potion-effect, durability, rarity, fire-resistance, container-remainder recovery into `conversion/items/recovery.rs`; keep generated `FoodProperties` and `Item.Properties` Java expressions in `port/item_emit.rs`.
   - [x] Move generic registered-item filtering, stack-size/lore/property recovery, and neutral item records into `conversion/items/recovery.rs`; NeoForge retains only the armor/tool exclusion adapter and maps recovered records into target `ItemRecord` values.
+  - [x] Move legacy tool/weapon stat recovery into `conversion/items/tool_recovery.rs`; the target port only adapts the material stats record and attaches generated tier-field names.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -584,3 +585,6 @@ The fourteenth Phase 8 slice separates reusable legacy item property and food-ef
 
 
 The fifteenth Phase 8 slice moves the generic registered-item recovery loop and neutral item record into `conversion/items/recovery.rs`. It now owns armor/tool filtering from neutral exclusion sets, stack-size and lore recovery, static food/property interpretation, and empty-ID diagnostics. The NeoForge port supplies a small adapter for the ArmorSet scanner's source-class/group aliases and maps the recovered record to the target item plan (including the target-only projectile association slot).
+
+
+The sixteenth Phase 8 slice moves generic legacy tool/weapon recognition, durability/stat recovery, vanilla mining-tag selection, attribute baselines, lore recovery, and source warnings into `conversion/items/tool_recovery.rs`. It accepts target-neutral `ToolMaterialProperties`; the NeoForge port maps the existing material scan result into that record and adds its generated tier-field identifier afterwards.

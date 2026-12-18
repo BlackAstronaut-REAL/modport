@@ -58,6 +58,7 @@ A file's **initial destination** below is its primary owner when moved intact. T
 
 ### Conversion-owned normalized feature plans
 | `conversion/items/recovery.rs` | Recovers generic registered item records, legacy stack size/lore, food effects, durability, rarity, fire resistance, container remainder, and no-repair semantics from shared `EquipmentSource` inputs; armor and native-tool exclusions are passed as neutral sets. | Forge-era Item/ItemFood patterns across supported legacy releases. | None; outputs `RecoveredItemRecord`, `FoodRecord`, and `RecoveredItemProperties` data. | `conversion/items/recovery.rs`. | `recover_item_records`, `RecoveredItemRecord`, `ItemRecoveryExclusions`, `FoodEffectRecord`, `FoodRecord`, `RecoveredItemProperties`; integrated regression tests remain in the port test module. |
+| `conversion/items/tool_recovery.rs` | Recovers source-driven legacy tool/weapon kinds, material stats, durability, harvest level, attribute baselines, lore, and conversion warnings from shared equipment source records. | Forge-era tool/item source patterns plus a neutral material-stat index. | None; returns `RecoveredToolRecord` and does not create tier Java or generated field names. | `conversion/items/tool_recovery.rs`. | `ToolMaterialProperties`, `RecoveredToolRecord`, `recover_tools`; target-specific tier registration and field naming remain in NeoForge. |
 
 | Current file/module | Responsibility and important imports | Source API dependency | Target dependency | Initial destination | Public surface / tests |
 |---|---|---|---|---|---|

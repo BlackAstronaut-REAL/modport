@@ -2,6 +2,7 @@
 
 pub mod lore;
 pub mod recovery;
+pub mod tool_recovery;
 pub use self::lore as native_lore;
 
 pub mod tool_charges;
