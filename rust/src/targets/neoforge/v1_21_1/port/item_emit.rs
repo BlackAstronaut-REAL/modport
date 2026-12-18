@@ -1,0 +1,853 @@
+//! NeoForge 1.21.1 item, tool, lore, and armor Java emitters.
+//!
+//! Item/armor discovery and normalized records are supplied by the parent
+//! conversion pipeline. This module owns target Java generation and registration.
+
+use super::*;
+
+pub(super) fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSource]) -> String {
+    // Armor model classes live in the sibling client.model package. Import each
+    // generated class explicitly so the registration method can resolve its
+    // layer location and method reference from the client package.
+    let model_imports = models.iter()
+        .map(|model| format!("import {package}.client.model.{};", model.generated_class))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut body = format!(r#"package {package}.client;
+
+{model_imports}
+import {package}.NeoForgeMod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModArmorModels {{
+    private ModArmorModels() {{}}
+
+    @SubscribeEvent
+    public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {{
+"#);
+    for model in models {
+        body.push_str(&format!(
+            "        event.registerLayerDefinition({}.LAYER_LOCATION, {}::createBodyLayer);\n",
+            model.generated_class, model.generated_class
+        ));
+    }
+    body.push_str("    }\n}\n");
+    body
+}
+
+
+pub(super) fn lore_class_name(registry_id: &str) -> String {
+    format!("Lore{}", java_type_identifier(registry_id))
+}
+
+pub(super) fn generate_lore_item_java(
+    package: &str,
+    class_name: &str,
+    parent_class: &str,
+    extra_imports: &[&str],
+    constructor_parameters: &str,
+    super_call: &str,
+    lore: &[String],
+) -> String {
+    let mut source = format!(r#"package {package}.item;
+
+import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+"#);
+    for import in extra_imports {
+        source.push_str(&format!("import {import};\n"));
+    }
+    source.push_str(&format!(r#"
+public class {class_name} extends {parent_class} {{
+    private static final List<Component> LEGACY_LORE = List.of(
+"#));
+    let components: Vec<String> = lore.iter()
+        .flat_map(|line| lore_component_expressions(line))
+        .collect();
+    for (index, component) in components.iter().enumerate() {
+        source.push_str(&format!(
+            "        {component}{}\n",
+            if index + 1 == components.len() { "" } else { "," }
+        ));
+    }
+    source.push_str(&format!(r#"    );
+
+    public {class_name}({constructor_parameters}) {{
+        {super_call}
+    }}
+
+    @Override
+    public void appendHoverText(
+        ItemStack stack,
+        Item.TooltipContext context,
+        List<Component> tooltipComponents,
+        TooltipFlag tooltipFlag
+    ) {{
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(LEGACY_LORE);
+    }}
+}}
+"#));
+    source
+}
+
+pub(super) fn generate_tool_tiers_java(package: &str, tools: &[ToolRecord]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.item.Tier;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.neoforged.neoforge.common.SimpleTier;
+
+public final class ModToolTiers {{
+"#);
+    let mut seen = BTreeSet::new();
+    for tool in tools {
+        if !matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe") {
+            continue;
+        }
+        if !seen.insert(tool.tier_field.clone()) { continue; }
+        let block_tag = format!("INCORRECT_FOR_{}_TOOL", tool.tag);
+        body.push_str(&format!(
+            r#"    public static final Tier {field} = new SimpleTier(
+        BlockTags.{block_tag},
+        {uses},
+        {efficiency}F,
+        {damage_bonus}F,
+        {enchantability},
+        () -> Ingredient.of(Items.IRON_INGOT)
+    );
+"#,
+            field = tool.tier_field,
+            uses = tool.uses,
+            efficiency = tool.efficiency,
+            damage_bonus = tool.damage_bonus,
+            enchantability = tool.enchantability
+        ));
+    }
+    body.push_str(r#"
+    private ModToolTiers() {}
+}
+"#);
+    body
+}
+
+pub(super) fn generated_tool_item_type(tool: &ToolRecord) -> &'static str {
+    match tool.kind.as_str() {
+        "Sword" => "SwordItem",
+        "Axe" => "AxeItem",
+        "Pickaxe" => "PickaxeItem",
+        "Shovel" => "ShovelItem",
+        "Hoe" => "HoeItem",
+        "Bow" if tool.class_name.to_ascii_lowercase().contains("crossbow") => "CrossbowItem",
+        "Bow" => "BowItem",
+        "Fishing Rod" => "FishingRodItem",
+        "Shears" => "ShearsItem",
+        _ => "Item",
+    }
+}
+
+pub(super) fn max_health_attack_item_class_name(registry_id: &str) -> String {
+    format!("MaxHealthAttack{}", java_type_identifier(registry_id))
+}
+
+pub(super) fn generate_max_health_post_hit_effect_java(
+    mod_id: &str,
+    effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+) -> String {
+    effects.iter().enumerate().map(|(index, effect)| {
+        let id = effect.effect_registry_name.replace('"', "").replace('\\', "");
+        let current = if effect.increment_existing {
+            format!("currentEffect{index} == null ? 0 : currentEffect{index}.getAmplifier() + 1")
+        } else {
+            "0".to_owned()
+        };
+        let cap = effect.maximum_amplifier.map(|maximum| {
+            format!("            amplifier{index} = Math.min({maximum}, amplifier{index});\n")
+        }).unwrap_or_default();
+        format!(
+            r#"        var effectHolder{index} = BuiltInRegistries.MOB_EFFECT.getHolder(
+            ResourceLocation.fromNamespaceAndPath("{mod_id}", "{id}")
+        );
+        if (effectHolder{index}.isPresent()) {{
+            var currentEffect{index} = target.getEffect(effectHolder{index}.get());
+            int amplifier{index} = {current};
+{cap}            target.addEffect(new MobEffectInstance(effectHolder{index}.get(), {duration}, amplifier{index}));
+        }}
+"#,
+            duration=effect.duration_ticks
+        )
+    }).collect::<Vec<_>>().join("")
+}
+
+pub(super) fn java_health_fraction(value: f32) -> String {
+    let mut rendered = format!("{value:.6}");
+    while rendered.contains('.') && rendered.ends_with('0') { rendered.pop(); }
+    if rendered.ends_with('.') { rendered.push('0'); }
+    format!("{rendered}F")
+}
+
+pub(super) fn max_health_attack_condition_java(
+    conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+) -> Option<String> {
+    let mut predicates = Vec::new();
+    if let Some(value) = conditions.attacker_health_min_fraction {
+        predicates.push(format!("attacker.getHealth() >= attacker.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.attacker_health_max_fraction {
+        predicates.push(format!("attacker.getHealth() <= attacker.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.target_health_min_fraction {
+        predicates.push(format!("target.getHealth() >= target.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    if let Some(value) = conditions.target_health_max_fraction {
+        predicates.push(format!("target.getHealth() <= target.getMaxHealth() * {}", java_health_fraction(value)));
+    }
+    (!predicates.is_empty()).then(|| predicates.join(" && "))
+}
+
+pub(super) fn hit_return_value_value_for_fallback(value: &str) -> String {
+    match value {
+        "true" | "false" => value.to_owned(),
+        _ => "false".to_owned(),
+    }
+}
+
+pub(super) fn generate_max_health_attack_item_java(
+    package: &str,
+    mod_id: &str,
+    class_name: &str,
+    parent_class: &str,
+    divisor: u32,
+    multiplier: f32,
+    hit_return_value: Option<bool>,
+    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    health_exchange: bool,
+    health_exchange_target_players_only: bool,
+    target_effect_count_multiplier: bool,
+    required_stack_boolean_tag: Option<&str>,
+) -> String {
+    let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let multiplier = if multiplier.fract() == 0.0 {
+        format!("{multiplier:.1}F")
+    } else {
+        format!("{multiplier}F")
+    };
+    let hit_return_value = hit_return_value.map(|value| value.to_string())
+        .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
+    let condition = max_health_attack_condition_java(health_conditions);
+    let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let multiplier_expression = if target_effect_count_multiplier {
+        "effectCount".to_owned()
+    } else {
+        multiplier.clone()
+    };
+    let effect_count_prelude = if target_effect_count_multiplier {
+        format!("        int effectCount = target.getActiveEffects().size();\n        if (effectCount <= 0) return {fallback_return};\n")
+    } else {
+        String::new()
+    };
+    let mode_tag = required_stack_boolean_tag
+        .map(|tag| tag.replace('"', "").replace('\\', ""))
+        .unwrap_or_default();
+    let mode_prelude = if mode_tag.is_empty() {
+        String::new()
+    } else {
+        format!("        CompoundTag stackData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (!stackData.getBoolean(\"{mode_tag}\")) return {fallback_return};\n")
+    };
+    let method_body = if health_exchange {
+        let player_guard = if health_exchange_target_players_only { "target instanceof Player" } else { "true" };
+        format!(
+            "        if ({player_guard} && !attacker.level().isClientSide()) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+        )
+    } else if let Some(condition) = condition {
+        format!(
+            "{mode_prelude}{effect_count_prelude}        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
+        )
+    } else {
+        format!(
+            "{mode_prelude}{effect_count_prelude}        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
+        )
+    };
+    format!(r#"package {package}.item;
+
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
+import {package}.combat.CombatDamage;
+
+public class {class_name} extends {parent_class} {{
+    public {class_name}(Item.Properties properties) {{
+        super(properties);
+    }}
+
+    @Override
+    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
+{method_body}
+    }}
+}}
+"#)
+}
+
+pub(super) fn generate_max_health_attack_tool_java(
+    package: &str,
+    mod_id: &str,
+    class_name: &str,
+    parent_class: &str,
+    parameters: &str,
+    super_call: &str,
+    divisor: u32,
+    multiplier: f32,
+    hit_return_value: Option<bool>,
+    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    health_exchange: bool,
+    health_exchange_target_players_only: bool,
+    target_effect_count_multiplier: bool,
+    required_stack_boolean_tag: Option<&str>,
+) -> String {
+    let effect_code = generate_max_health_post_hit_effect_java(mod_id, post_hit_effects);
+    let multiplier = if multiplier.fract() == 0.0 {
+        format!("{multiplier:.1}F")
+    } else {
+        format!("{multiplier}F")
+    };
+    let hit_return_value = hit_return_value.map(|value| value.to_string())
+        .unwrap_or_else(|| "result.didSuccessfulHit()".to_owned());
+    let condition = max_health_attack_condition_java(health_conditions);
+    let fallback_return = hit_return_value_value_for_fallback(hit_return_value.as_str());
+    let multiplier_expression = if target_effect_count_multiplier {
+        "effectCount".to_owned()
+    } else {
+        multiplier.clone()
+    };
+    let effect_count_prelude = if target_effect_count_multiplier {
+        format!("        int effectCount = target.getActiveEffects().size();\n        if (effectCount <= 0) return {fallback_return};\n")
+    } else {
+        String::new()
+    };
+    let mode_tag = required_stack_boolean_tag
+        .map(|tag| tag.replace('"', "").replace('\\', ""))
+        .unwrap_or_default();
+    let mode_prelude = if mode_tag.is_empty() {
+        String::new()
+    } else {
+        format!("        CompoundTag stackData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        if (!stackData.getBoolean(\"{mode_tag}\")) return {fallback_return};\n")
+    };
+    let method_body = if health_exchange {
+        let player_guard = if health_exchange_target_players_only { "target instanceof Player" } else { "true" };
+        format!(
+            "        if ({player_guard} && !attacker.level().isClientSide()) {{\n            float targetFraction = Math.round(target.getHealth() / target.getMaxHealth() * 100.0F) / 100.0F;\n            float attackerFraction = Math.round(attacker.getHealth() / attacker.getMaxHealth() * 100.0F) / 100.0F;\n            target.setHealth(target.getMaxHealth() * attackerFraction);\n            attacker.setHealth(attacker.getMaxHealth() * targetFraction);\n        }}\n        return {hit_return_value};"
+        )
+    } else if let Some(condition) = condition {
+        format!(
+            "{mode_prelude}{effect_count_prelude}        if ({condition}) {{\n            var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n            if (result.didSuccessfulHit()) {{\n{effect_code}            }}\n            return {hit_return_value};\n        }}\n        return {fallback_return};"
+        )
+    } else {
+        format!(
+            "{mode_prelude}{effect_count_prelude}        var result = CombatDamage.dealMaxHealthDamage(attacker, target, {divisor}, {multiplier_expression});\n        if (result.didSuccessfulHit()) {{\n{effect_code}        }}\n        return {hit_return_value};"
+        )
+    };
+    format!(r#"package {package}.item;
+
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Tier;
+import net.minecraft.world.item.Item;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
+import {package}.combat.CombatDamage;
+
+public class {class_name} extends {parent_class} {{
+    public {class_name}({parameters}) {{
+        {super_call}
+    }}
+
+    @Override
+    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {{
+{method_body}
+    }}
+}}
+"#)
+}
+
+pub(super) fn generate_tool_registration(
+    tool: &ToolRecord,
+    package: &str,
+    item_actions: &[LegacyItemActionPlan],
+    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+) -> String {
+    let field = java_field_name(&tool.id, "ITEM");
+    let has_max_health_attack = max_health_attack_items.iter()
+        .any(|rule| rule.registry_name == tool.id);
+    let item_type = if has_max_health_attack {
+        format!("{package}.item.{}", max_health_attack_item_class_name(&tool.id))
+    } else if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
+        format!("{package}.item.{}", legacy_action_item_class_name(&tool.id))
+    } else if tool.lore.is_empty() {
+        generated_tool_item_type(tool).to_owned()
+    } else {
+        format!("{package}.item.{}", lore_class_name(&tool.id))
+    };
+    match tool.kind.as_str() {
+        "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe" => {
+            let attribute_constructor = match tool.kind.as_str() {
+                "Sword" => "SwordItem.createAttributes",
+                "Axe" => "AxeItem.createAttributes",
+                "Pickaxe" => "PickaxeItem.createAttributes",
+                "Shovel" => "ShovelItem.createAttributes",
+                _ => "HoeItem.createAttributes",
+            };
+            format!(
+                "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(ModToolTiers.{tier}, new Item.Properties().attributes({attribute_constructor}(ModToolTiers.{tier}, {damage}F, {speed}F))));\n",
+                id = tool.id,
+                tier = tool.tier_field,
+                damage = tool.attribute_damage,
+                speed = tool.attribute_speed
+            )
+        }
+        "Bow" => format!(
+            "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(new Item.Properties().stacksTo(1).durability({durability})));\n",
+            id = tool.id, durability = tool.durability
+        ),
+        "Fishing Rod" | "Shears" => format!(
+            "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(new Item.Properties().stacksTo(1).durability({durability})));\n",
+            id = tool.id, durability = tool.durability
+        ),
+        _ if has_max_health_attack => format!(
+            "    public static final DeferredItem<{item_type}> {field} = ITEMS.register(\"{id}\", () -> new {item_type}(new Item.Properties().stacksTo(1)));\n",
+            id = tool.id
+        ),
+        _ => format!(
+            "    public static final DeferredItem<Item> {field} = ITEMS.registerSimpleItem(\"{id}\", new Item.Properties().stacksTo(1));\n",
+            id = tool.id
+        ),
+    }
+}
+
+
+pub(super) fn custom_armor_item_class_name(registry_id: &str) -> String {
+    format!("CustomArmor{}", java_type_identifier(registry_id))
+}
+
+pub(super) fn generate_custom_armor_item_java(
+    package: &str,
+    class_name: &str,
+    model_class: &str,
+    _material_id: &str,
+    _part: &str,
+    _durability: u32,
+    mod_id: &str,
+    armor_texture_path: Option<&str>,
+    lore: &[String],
+) -> String {
+    let components: Vec<String> = lore.iter()
+        .flat_map(|line| lore_component_expressions(line))
+        .collect();
+    let formatting_import = if components.iter().any(|component| component.contains("ChatFormatting.")) {
+        "import net.minecraft.ChatFormatting;\n"
+    } else {
+        ""
+    };
+    let armor_texture_method = armor_texture_path.map(|path| format!(
+        "\n    @Override\n    public ResourceLocation getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel) {{\n        return ResourceLocation.fromNamespaceAndPath({}, {});\n    }}\n",
+        serde_json::to_string(mod_id).unwrap_or_else(|_| "\"\"".to_owned()), serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_owned())
+    )).unwrap_or_default();
+    let mut source = format!(r#"package {package}.item;
+
+import java.util.List;
+import java.util.function.Consumer;
+import net.minecraft.core.Holder;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.Model;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+{formatting_import}import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import {package}.client.model.{model_class};
+import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+
+public final class {class_name} extends ArmorItem {{
+    private static final List<Component> LEGACY_LORE = List.of(
+"#);
+    for (index, component) in components.iter().enumerate() {
+        source.push_str(&format!(
+            "        {component}{}\n",
+            if index + 1 == components.len() { "" } else { "," }
+        ));
+    }
+    source.push_str(&format!(r#"    );
+
+    public {class_name}(Holder<ArmorMaterial> material, ArmorItem.Type type, Item.Properties properties) {{
+        super(material, type, properties);
+    }}
+
+    @Override
+    public void initializeClient(Consumer<IClientItemExtensions> consumer) {{
+        consumer.accept(new IClientItemExtensions() {{
+            private {model_class}<LivingEntity> animationModel;
+            private HumanoidModel<LivingEntity> humanoidModel;
+
+            @Override
+            public HumanoidModel<?> getHumanoidArmorModel(
+                LivingEntity livingEntity,
+                ItemStack itemStack,
+                EquipmentSlot equipmentSlot,
+                HumanoidModel<?> original
+            ) {{
+                if (this.humanoidModel == null) {{
+                    ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer({model_class}.LAYER_LOCATION);
+                    this.animationModel = new {model_class}<>(root);
+                    this.humanoidModel = new HumanoidModel<>(root);
+                }}
+                this.animationModel.setArmorSlot(equipmentSlot);
+                this.applySlotVisibility(equipmentSlot);
+                return this.humanoidModel;
+            }}
+
+            // Legacy armor models attach all of a set's geometry to the biped parts and the
+            // 1.7/1.12 item decided per slot which parts to show. NeoForge's pose copy does not
+            // carry visibility over, so every slot would otherwise draw the whole set.
+            private void applySlotVisibility(EquipmentSlot slot) {{
+                if (this.humanoidModel == null) {{
+                    return;
+                }}
+                this.humanoidModel.head.visible = slot == EquipmentSlot.HEAD;
+                // Legacy custom armor models hid bipedHeadwear (its default box samples
+                // an unrelated region of the custom texture), so keep the hat off.
+                this.humanoidModel.hat.visible = false;
+                this.humanoidModel.body.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.rightArm.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.leftArm.visible = slot == EquipmentSlot.CHEST;
+                this.humanoidModel.rightLeg.visible = slot == EquipmentSlot.LEGS || slot == EquipmentSlot.FEET;
+                this.humanoidModel.leftLeg.visible = slot == EquipmentSlot.LEGS || slot == EquipmentSlot.FEET;
+            }}
+
+            @Override
+            public void setupModelAnimations(
+                LivingEntity livingEntity,
+                ItemStack itemStack,
+                EquipmentSlot equipmentSlot,
+                Model model,
+                float limbSwing,
+                float limbSwingAmount,
+                float partialTick,
+                float ageInTicks,
+                float netHeadYaw,
+                float headPitch
+            ) {{
+                if (this.humanoidModel != null) {{
+                    this.applySlotVisibility(equipmentSlot);
+                    this.humanoidModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+                }}
+                if (this.animationModel != null) {{
+                    this.animationModel.setArmorSlot(equipmentSlot);
+                    this.animationModel.setupAnim(livingEntity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+                }}
+            }}
+        }});
+    }}
+
+    @Override
+    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, TooltipFlag tooltipFlag) {{
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.addAll(LEGACY_LORE);
+    }}
+
+    {armor_texture_method}
+}}
+"#));
+    source
+}
+
+pub(super) fn generate_armor_materials_java(package: &str, armors: &[ArmorSetRecord]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import java.util.Map;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class ModArmorMaterials {{
+    public static final DeferredRegister<ArmorMaterial> ARMOR_MATERIALS =
+        DeferredRegister.create(Registries.ARMOR_MATERIAL, NeoForgeMod.MOD_ID);
+"#);
+    for armor in armors {
+        let field = java_field_name(&armor.material_id, "ARMOR_MATERIAL");
+        let helmet = armor.defense.get("helmet").copied().unwrap_or(2);
+        let chest = armor.defense.get("body").copied().unwrap_or(5);
+        let leggings = armor.defense.get("leggings").copied().unwrap_or(6);
+        let boots = armor.defense.get("boots").copied().unwrap_or(2);
+        body.push_str(&format!(
+            r#"    public static final DeferredHolder<ArmorMaterial, ArmorMaterial> {field} =
+        ARMOR_MATERIALS.register("{id}", () -> new ArmorMaterial(
+            Map.of(
+                ArmorItem.Type.BOOTS, {boots},
+                ArmorItem.Type.LEGGINGS, {leggings},
+                ArmorItem.Type.CHESTPLATE, {chest},
+                ArmorItem.Type.HELMET, {helmet}
+            ),
+            {enchantability},
+            SoundEvents.ARMOR_EQUIP_GENERIC,
+            () -> Ingredient.of(Items.IRON_INGOT),
+            java.util.List.of(new ArmorMaterial.Layer(ResourceLocation.fromNamespaceAndPath(
+                NeoForgeMod.MOD_ID, "{texture_asset}"
+            ))),
+            {toughness}F,
+            {knockback}F
+        ));
+"#,
+            id = armor.material_id,
+            enchantability = armor.enchantability,
+            texture_asset = armor.texture_asset,
+            toughness = armor.toughness,
+            knockback = armor.knockback_resistance
+        ));
+    }
+    body.push_str(r#"
+    private ModArmorMaterials() {}
+
+    public static void register(IEventBus modEventBus) {
+        ARMOR_MATERIALS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+pub(super) fn armor_item_type(part: &str) -> &'static str {
+    match part {
+        "helmet" => "HELMET",
+        "body" => "CHESTPLATE",
+        "leggings" => "LEGGINGS",
+        "boots" => "BOOTS",
+        _ => "HELMET",
+    }
+}
+
+
+
+pub(super) fn generate_items_java(
+    package: &str,
+    _mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    blocks: &[BlockRecord],
+    armors: &[ArmorSetRecord],
+    projectiles: &[ProjectileRecord],
+    item_actions: &[LegacyItemActionPlan],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
+"#);
+    if !raw_cube_pickups.is_empty() {
+        body.push_str(&format!("import {package}.item.RawCubeItem;\n"));
+        body.push_str("import java.util.List;\n");
+        body.push_str("import net.minecraft.ChatFormatting;\n");
+        body.push_str("import net.minecraft.network.chat.Component;\n");
+    }
+    if items.iter().any(|item| item.food.is_some()) {
+        body.push_str("import net.minecraft.world.food.FoodProperties;\n");
+    }
+    if items.iter().any(|item| item.food.as_ref().is_some_and(|food| !food.effects.is_empty())) {
+        body.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+        body.push_str("import net.minecraft.world.effect.MobEffects;\n");
+    }
+    if items.iter().any(|item| item.rarity.is_some()) {
+        body.push_str("import net.minecraft.world.item.Rarity;\n");
+    }
+    if items.iter().any(|item| item.craft_remainder.is_some()) {
+        body.push_str("import net.minecraft.world.item.Items;\n");
+    }
+    if !armors.is_empty() {
+        body.push_str("import net.minecraft.world.item.ArmorItem;\n");
+        body.push_str(&format!("import {package}.registry.ModArmorMaterials;\n"));
+    }
+    let tiered_tools = tools.iter().any(|tool| matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe"));
+    if tiered_tools {
+        body.push_str("import net.minecraft.world.item.SwordItem;\n");
+        body.push_str("import net.minecraft.world.item.AxeItem;\n");
+        body.push_str("import net.minecraft.world.item.PickaxeItem;\n");
+        body.push_str("import net.minecraft.world.item.ShovelItem;\n");
+        body.push_str("import net.minecraft.world.item.HoeItem;\n");
+    }
+    if tools.iter().any(|tool| tool.kind == "Bow") {
+        body.push_str("import net.minecraft.world.item.BowItem;\n");
+        if tools.iter().any(|tool| tool.kind == "Bow" && tool.class_name.to_ascii_lowercase().contains("crossbow")) {
+            body.push_str("import net.minecraft.world.item.CrossbowItem;\n");
+        }
+    }
+    if tools.iter().any(|tool| tool.kind == "Fishing Rod") {
+        body.push_str("import net.minecraft.world.item.FishingRodItem;\n");
+    }
+    if tools.iter().any(|tool| tool.kind == "Shears") {
+        body.push_str("import net.minecraft.world.item.ShearsItem;\n");
+    }
+    if tiered_tools {
+        body.push_str(&format!("import {package}.registry.ModToolTiers;\n"));
+    }
+    body.push_str(r#"
+public final class ModItems {
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(NeoForgeMod.MOD_ID);
+"#);
+    for item in items {
+        let field = java_field_name(&item.id, "ITEM");
+        let properties = item_properties_java(item);
+        if raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id)) {
+            let components: Vec<String> = item.lore.iter()
+                .flat_map(|line| lore_component_expressions(line))
+                .collect();
+            let lore_expression = if components.is_empty() {
+                "List.of()".to_owned()
+            } else {
+                format!("List.of({})", components.join(", "))
+            };
+            body.push_str(&format!(
+                "    public static final DeferredItem<RawCubeItem> {field} = ITEMS.register(\"{id}\", () -> new RawCubeItem({properties}, \"{id}\", {lore_expression}));\n",
+                id = item.id
+            ));
+            continue;
+        }
+        if let Some(rule) = max_health_attack_items.iter().find(|rule| rule.registry_name == item.id) {
+            let class_name = max_health_attack_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id,
+                properties = properties
+            ));
+            continue;
+        }
+        if item.projectile_entity.is_none()
+            && item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty()) {
+            let class_name = legacy_action_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id
+            ));
+            continue;
+        }
+        if let Some(projectile_id) = item.projectile_entity.as_deref() {
+            if projectiles.iter().any(|projectile| projectile.id == projectile_id) {
+                let class_name = projectile_launcher_class(&item.id);
+                body.push_str(&format!(
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                    id = item.id,
+                    properties = properties
+                ));
+                continue;
+            }
+        }
+        if item.lore.is_empty() {
+            body.push_str(&format!(
+                "    public static final DeferredItem<Item> {field} = ITEMS.registerSimpleItem(\"{id}\", {properties});\n",
+                id = item.id,
+                properties = properties
+            ));
+        } else {
+            let class_name = lore_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
+                id = item.id,
+                properties = properties
+            ));
+        }
+    }
+    for tool in tools {
+        body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items));
+    }
+    for block in blocks {
+        let field = java_field_name(&block.id, "BLOCK_ITEM");
+        let block_field = java_field_name(&block.id, "BLOCK");
+        body.push_str(&format!(
+            r#"    public static final DeferredItem<BlockItem> {field} = ITEMS.register("{id}", () -> new BlockItem(ModBlocks.{block_field}.get(), new Item.Properties()));
+"#,
+            id = block.id
+        ));
+    }
+    for armor in armors {
+        let material_field = java_field_name(&armor.material_id, "ARMOR_MATERIAL");
+        for piece in &armor.pieces {
+            let field = java_field_name(&piece.id, "ARMOR");
+            let item_type = armor_item_type(&piece.part);
+            if piece.generated_model_class.is_some() || !piece.lore.is_empty() {
+                let class_name = if piece.generated_model_class.is_some() {
+                    custom_armor_item_class_name(&piece.id)
+                } else {
+                    lore_class_name(&piece.id)
+                };
+                body.push_str(&format!(
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability})));\n",
+                    id = piece.id, durability = piece.durability
+                ));
+            } else {
+                body.push_str(&format!(
+                    r#"    public static final DeferredItem<ArmorItem> {field} = ITEMS.register("{id}", () -> new ArmorItem(
+        ModArmorMaterials.{material_field},
+        ArmorItem.Type.{item_type},
+        new Item.Properties().stacksTo(1).durability({durability})
+    ));
+"#,
+                    id = piece.id,
+                    durability = piece.durability
+                ));
+            }
+        }
+    }
+    body.push_str(r#"
+    private ModItems() {}
+
+    public static void register(IEventBus modEventBus) {
+        ITEMS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
