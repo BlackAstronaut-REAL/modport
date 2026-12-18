@@ -455,7 +455,8 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [x] Extract the central NeoForge 1.21.1 registry/registration writer into `targets/neoforge/v1_21_1/port/registry_emit.rs`.
-  - [ ] Separate remaining feature-specific runtime and resource emitters from orchestration.
+  - [x] Extract NeoForge resource-tree writers, item model overrides, armor display-name updates, block loot tables, and block datapack data into `targets/neoforge/v1_21_1/port/resource_emit.rs`.
+  - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
@@ -566,3 +567,6 @@ The same review confirmed `native_combat.rs` already has the intended ownership 
 
 
 The tenth Phase 8 slice moves the central NeoForge registry/registration writer into `port/registry_emit.rs`. It consumes the recovered item, block, entity, fluid, armor, GUI, projectile, and behavior plans and delegates Java generation to the feature-specific emitter modules.
+
+
+The eleventh Phase 8 slice moves target resource writing into `port/resource_emit.rs`: item and armor model resources, generated fallback textures, resource copies/updates, block loot tables, block tags, and block datapack state are now separated from source discovery and orchestration.
