@@ -416,6 +416,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 NeoForge orchestration/API batch — 2026-12-18:** the NeoForge 1.21.1 port entrypoint now lives under `targets/neoforge/v1_21_1/port.rs`, and the pinned NeoForge target API catalogue now lives in `targets/neoforge/v1_21_1/api.rs`. The crate-root `neoforge_port` and `target_api_dictionary` names remain public compatibility module aliases. The port remains a large mixed orchestration/recovery file by design for Phase 8 decomposition; this move establishes its target ownership without changing its internals.
 
 
+**Phase 7 MCreator source bridge move — 2026-12-18:** model/animation source copying, Java package synthesis, texture-animation metadata copying, and workspace file-manifest updates now live in `targets/mcreator/workspace/source_bridge.rs`. The historical `crate::source_bridge` path remains a direct module re-export, and MCreator workspace code uses the target-owned implementation. The bridge has no source-file-relative asset paths; shared parsing/model discovery remains outside the target.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

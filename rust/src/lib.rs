@@ -102,7 +102,7 @@ pub mod model;
 pub mod pipeline;
 pub use crate::targets::mcreator::recipes as recipe_bridge;
 pub use crate::targets::neoforge::v1_21_1::resources::bridge as resource_bridge;
-pub mod source_bridge;
+pub use crate::targets::mcreator::workspace::source_bridge as source_bridge;
 pub mod scan;
 pub mod source;
 pub mod texture;
