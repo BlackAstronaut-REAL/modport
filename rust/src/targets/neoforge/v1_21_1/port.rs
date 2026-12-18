@@ -54,6 +54,9 @@ use crate::neoforge_project::{create_neoforge_project, NeoForgeProjectReport, DE
 use crate::resource_bridge::copy_source_resources;
 use crate::scan::scan_project;
 
+mod discovery_stage;
+use discovery_stage::*;
+
 mod projectile_emit;
 use projectile_emit::*;
 
@@ -426,91 +429,36 @@ pub fn port_to_neoforge(
     // The docs index does not depend on the mod being ported, so load it on a
     // background thread while the source scans run. It is joined before output
     // is touched, exactly where it used to be loaded.
-    let docs_path = docs_root.map(Path::to_path_buf).unwrap_or_else(default_docs_root);
-    let docs_loader = std::thread::spawn(move || NeoForgeDocsIndex::load(docs_path));
-
-    let prepared = prepare_sources(input_roots)?;
+    let source_stage = discover_port_sources(
+        input_roots,
+        mod_id_override,
+        mod_name_override,
+        package_override,
+        docs_root,
+    )?;
+    let PortSourceStage {
+        prepared,
+        graph,
+        source_version,
+        equipment,
+        block_sources,
+        armor_sources,
+        projectile_sources,
+        source_mod_id,
+        target_mod_id,
+        target_mod_name,
+        target_package,
+        native_registry_fields,
+        docs_guidance,
+        detected_domains,
+        mut warnings,
+    } = source_stage;
     let roots = &prepared.roots;
-    let primary = roots.first().context("No prepared source root")?;
-    // Project scan and mod-graph scan are independent; so are the four content
-    // discoveries. Results are unwrapped in the original order so the first
-    // reported error is unchanged.
-    let (scan_result, graph_result) = rayon::join(
-        || scan_project(roots),
-        || scan_mod_graph(primary, &roots[1..]),
-    );
-    let scan = scan_result?;
-    let source_metadata = scan.metadata.clone();
-    let source_version = detect_source_version(roots, Some(&source_metadata));
-    let graph = graph_result?;
-
-    let ((equipment_result, block_result), (armor_result, projectile_result)) = rayon::join(
-        || rayon::join(|| discover_equipment_sources(roots), || discover_block_sources(roots)),
-        || rayon::join(|| discover_armor_sources(roots), || discover_projectile_sources(roots)),
-    );
-    let equipment = equipment_result?;
-    let block_sources = block_result?;
-    let armor_sources = armor_result?;
-    let projectile_sources = projectile_result?;
-
-    let source_mod_id = if !source_metadata.modid.trim().is_empty() {
-        source_metadata.modid.trim().to_owned()
-    } else {
-        infer_namespace(primary).unwrap_or_default()
-    };
-    let target_mod_id = mod_id_override
-        .map(str::to_owned)
-        .unwrap_or_else(|| normalize_mod_id(if source_mod_id.is_empty() {
-            primary.file_name().and_then(|value| value.to_str()).unwrap_or("converted_mod")
-        } else {
-            &source_mod_id
-        }));
-    let target_mod_name = mod_name_override
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .or_else(|| (!source_metadata.name.trim().is_empty()).then(|| source_metadata.name.trim().to_owned()))
-        .unwrap_or_else(|| display_name_from_id(&target_mod_id));
-    let target_package = package_override
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("com.modport.{}", target_mod_id));
-    let mut native_registry_fields =
-        crate::recipe_bridge::source_field_registered_names(roots, &source_mod_id);
-    // Compiled-only inputs have no Java field declarations to feed the source
-    // registry map. Merge registered static fields from bytecode as well, while
-    // retaining BTreeSet ambiguity checks in every downstream resolver.
-    if let Ok(compiled_index) = crate::compiled_registry::scan_compiled_registrations(roots) {
-        for (owner_field, registry_name) in compiled_index.field_registry {
-            if let Some((_, field_name)) = owner_field.rsplit_once('#') {
-                native_registry_fields
-                    .entry(field_name.to_owned())
-                    .or_default()
-                    .insert(registry_name);
-            }
-        }
-    }
-
-    // Resolve docs and source metadata before touching output. Invalid input
-    // should not leave a half-created target project behind.
-    let docs = docs_loader.join()
-        .map_err(|_| anyhow::anyhow!("NeoForge docs loader thread panicked"))??;
-    let detected_domains = detect_domains(roots, &scan, &graph, &equipment, &block_sources, &armor_sources, &projectile_sources);
-    let mut docs_guidance = BTreeMap::new();
-    for domain in &detected_domains {
-        let guidance = docs.guide(domain, None, 8);
-        if !guidance.is_empty() {
-            docs_guidance.insert(domain.clone(), guidance);
-        }
-    }
-
     let target_project = create_neoforge_project(
         output_root, &target_mod_id, &target_mod_name, &target_package,
         neoforge_version, overwrite
     )?;
 
-    let mut warnings = prepared.warnings.clone();
-    warnings.extend(scan.notes.iter().cloned());
-    warnings.extend(graph.warnings.iter().cloned());
     warnings.extend(target_project.warnings.iter().cloned());
 
     let resources_root = output_root.join("src/main/resources");
