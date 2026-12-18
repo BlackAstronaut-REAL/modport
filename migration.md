@@ -460,7 +460,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move generic registered-item filtering, stack-size/lore/property recovery, and neutral item records into `conversion/items/recovery.rs`; NeoForge retains only the armor/tool exclusion adapter and maps recovered records into target `ItemRecord` values.
   - [x] Move legacy tool/weapon stat recovery into `conversion/items/tool_recovery.rs`; the target port only adapts the material stats record and attaches generated tier-field names.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
-  - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`.
+  - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
@@ -592,3 +592,6 @@ The sixteenth Phase 8 slice moves generic legacy tool/weapon recognition, durabi
 
 
 The seventeenth Phase 8 slice extracts the pre-output source-discovery stage into `port/discovery_stage.rs`. It owns preparation, parallel scans, source release and mod-ID/package recovery, source/compiled registry-field indexing, and offline docs guidance. It returns a value object consumed by the remaining output stages; the parent orchestrator still controls project creation and all later conversion/emission order.
+
+
+The discovery-stage boundary now also owns `PreparedSources`, JAR/ZIP extraction, loose Java/class staging, namespace inference, mod-ID normalization, and the original-path remapping used in diagnostics. The parent retains only the prepared roots handle and the path-display method needed during report assembly.

@@ -305,35 +305,6 @@ pub struct NeoForgePortReport {
     pub warnings: Vec<String>,
 }
 
-struct PreparedSources {
-    roots: Vec<PathBuf>,
-    origins: Vec<PreparedSourceOrigin>,
-    // Keep extracted JARs alive until every source/bytecode pass has completed.
-    _temporary_roots: Vec<TempDir>,
-    warnings: Vec<String>,
-}
-
-struct PreparedSourceOrigin {
-    staged_root: PathBuf,
-    original: PathBuf,
-    is_archive_or_loose_file: bool,
-}
-
-impl PreparedSources {
-    fn display_source_path(&self, source_path: &str) -> String {
-        let path = Path::new(source_path);
-        for origin in &self.origins {
-            let Ok(relative) = path.strip_prefix(&origin.staged_root) else { continue };
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            if origin.is_archive_or_loose_file {
-                return format!("{}!/{relative}", origin.original.display());
-            }
-            return origin.original.join(relative).to_string_lossy().replace('\\', "/");
-        }
-        source_path.to_owned()
-    }
-}
-
 struct ItemRecord {
     id: String,
     class_name: String,
@@ -2810,80 +2781,6 @@ fn detect_legacy_api_methods(roots: &[PathBuf], version: Option<&str>) -> Vec<Le
         }
     }
     methods.into_values().collect()
-}
-
-fn prepare_sources(inputs: &[PathBuf]) -> Result<PreparedSources> {
-    let mut roots = Vec::new();
-    let mut origins = Vec::new();
-    let mut temporary_roots = Vec::new();
-    let mut warnings = Vec::new();
-    for (index, input) in inputs.iter().enumerate() {
-        if input.is_dir() {
-            let root = fs::canonicalize(input).unwrap_or_else(|_| input.clone());
-            roots.push(root.clone());
-            origins.push(PreparedSourceOrigin {
-                staged_root: root,
-                original: input.clone(),
-                is_archive_or_loose_file: false,
-            });
-            continue;
-        }
-        if !input.is_file() { bail!("Source input does not exist: {}", input.display()); }
-        let extension = input.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        let temp = tempfile::tempdir().context("creating temporary source staging directory")?;
-        let root = temp.path().join(format!("source_{index}"));
-        match extension.as_str() {
-            "jar" | "zip" => {
-                extract_archive(input, &root).with_context(|| format!("extracting {}", input.display()))?;
-            }
-            "java" | "class" => {
-                fs::create_dir_all(&root)?;
-                fs::copy(input, root.join(input.file_name().context("source file has no filename")?))?;
-                warnings.push(format!("Only the loose file {} was supplied; companion sources/resources may be missing.", input.display()));
-            }
-            _ => bail!("Unsupported source input {}; expected a directory, JAR, ZIP, Java or class file", input.display()),
-        }
-        roots.push(root.clone());
-        origins.push(PreparedSourceOrigin {
-            staged_root: root,
-            original: input.clone(),
-            is_archive_or_loose_file: true,
-        });
-        temporary_roots.push(temp);
-    }
-    Ok(PreparedSources { roots, origins, _temporary_roots: temporary_roots, warnings })
-}
-
-fn infer_namespace(root: &Path) -> Option<String> {
-    let assets = WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok())
-        .find(|entry| entry.file_type().is_dir() && entry.file_name().to_string_lossy().eq_ignore_ascii_case("assets"))?;
-    let mut namespaces: Vec<String> = fs::read_dir(assets.path()).ok()?.flatten()
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| name != "minecraft" && name != "forge" && !name.is_empty())
-        .collect();
-    namespaces.sort();
-    namespaces.into_iter().next()
-}
-
-fn normalize_mod_id(value: &str) -> String {
-    let mut result = String::new();
-    let mut separator = false;
-    for ch in value.chars() {
-        if ch.is_ascii_alphanumeric() {
-            result.push(ch.to_ascii_lowercase());
-            separator = false;
-        } else if !result.is_empty() && !separator {
-            result.push('_');
-            separator = true;
-        }
-        if result.len() >= 64 { break; }
-    }
-    while result.ends_with('_') { result.pop(); }
-    if result.is_empty() { result = "converted_mod".to_owned(); }
-    if !result.as_bytes()[0].is_ascii_lowercase() { result.insert_str(0, "mod_"); }
-    if result.len() == 1 { result.push_str("_mod"); }
-    result
 }
 
 fn normalized_id(value: &str) -> String {
