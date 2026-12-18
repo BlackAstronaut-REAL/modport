@@ -407,6 +407,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 MCreator element-exporter batch — 2026-12-18:** armor, block, living-entity, equipment/item/tool, plant, and biome/dimension exporters now live under `targets/mcreator/` and are grouped by element kind in `targets/mcreator/elements.rs`. The historical `crate::mcreator_*` entrypoints remain root-level module re-exports from `lib.rs`. Embedded MCreator schema paths were updated for the new source location; schema contents and exporter behavior are unchanged. The mixed model parser/export implementation remains for a later ownership split.
 
 
+**Phase 7 MCreator workspace/build batch — 2026-12-18:** workspace entity export, the export-all pipeline, Gradle build integration, workspace validation, projectile export, and projectile visual passes now live under `targets/mcreator/`. The crate-root `mcreator_workspace`, `mcreator_pipeline`, `gradle_bridge`, `workspace_validation`, and `mcreator_projectile_visuals` APIs remain module re-exports; the public projectile wrapper keeps its historical API while its private implementation now resides in the target. The target's `workspace` and `build` modules preserve their previous nested compatibility aliases.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

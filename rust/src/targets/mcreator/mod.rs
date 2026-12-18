@@ -1,6 +1,12 @@
 //! MCreator workspace and element exporters.
 
 pub mod build;
+pub mod compile;
 pub mod elements;
 pub mod models;
+pub mod pipeline;
+pub(crate) mod projectile;
+pub mod projectile_visuals;
+pub mod validation;
 pub mod workspace;
+pub mod workspace_export;

@@ -111,9 +111,9 @@ pub mod viewer;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const LEGACY_REFERENCE_VERSION: &str = "3.4.0-beta12";
 
-pub mod workspace_validation;
+pub use crate::targets::mcreator::validation as workspace_validation;
 pub mod worldgen_bridge;
-pub mod mcreator_workspace;
+pub use crate::targets::mcreator::workspace_export as mcreator_workspace;
 
 pub use crate::targets::mcreator::elements::equipment as mcreator_equipment;
 
@@ -125,9 +125,8 @@ pub use crate::targets::mcreator::elements::plant as mcreator_plant;
 
 pub use crate::targets::mcreator::elements::worldgen as mcreator_worldgen;
 
-#[path = "mcreator_projectile.rs"]
-pub(crate) mod mcreator_projectile_base;
-pub mod mcreator_projectile_visuals;
+pub(crate) use crate::targets::mcreator::projectile as mcreator_projectile_base;
+pub use crate::targets::mcreator::projectile_visuals as mcreator_projectile_visuals;
 
 /// Public projectile exporter with the shared renderer/model visual pass applied.
 pub mod mcreator_projectile {
@@ -161,5 +160,5 @@ pub mod mcreator_projectile {
         Ok(report)
     }
 }
-pub mod mcreator_pipeline;
-pub mod gradle_bridge;
+pub use crate::targets::mcreator::pipeline as mcreator_pipeline;
+pub use crate::targets::mcreator::compile as gradle_bridge;

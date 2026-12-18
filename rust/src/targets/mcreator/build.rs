@@ -1,3 +1,3 @@
-//! Current MCreator workspace build bridge.
+//! MCreator build and compilation support.
 
-pub use crate::gradle_bridge;
+pub use super::compile as gradle_bridge;
