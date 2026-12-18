@@ -413,6 +413,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 target resources and render helpers — 2026-12-18:** NeoForge resource copying/namespace migration now lives in `targets/neoforge/v1_21_1/resources/bridge.rs`; the legacy translucent-mob render-layer pass and compiled legacy model-motion translator now live in the NeoForge 1.21.1 runtime. MCreator recipe-element conversion and resource-derived biome/dimension workspace conversion now live under `targets/mcreator/`. Historical root module names remain re-export aliases, and the target resource/runtime namespaces expose the relocated implementations.
 
 
+**Phase 7 NeoForge orchestration/API batch — 2026-12-18:** the NeoForge 1.21.1 port entrypoint now lives under `targets/neoforge/v1_21_1/port.rs`, and the pinned NeoForge target API catalogue now lives in `targets/neoforge/v1_21_1/api.rs`. The crate-root `neoforge_port` and `target_api_dictionary` names remain public compatibility module aliases. The port remains a large mixed orchestration/recovery file by design for Phase 8 decomposition; this move establishes its target ownership without changing its internals.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.
