@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–7 complete; Phase 8 mixed-module decomposition is next.
+**Status:** Phases 0–7 complete; Phase 8 mixed-module decomposition is in progress.
 
 ## Goal
 
@@ -444,10 +444,14 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 Do this only after the inventory and initial moves make ownership clear.
 
 - [ ] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
+  - [x] Extract projectile class naming, launcher Java, and projectile entity Java emitters into `targets/neoforge/v1_21_1/port/projectile_emit.rs`.
+  - [ ] Extract source/compiled projectile recovery and normalized projectile plans from the orchestrator.
+  - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
+  - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
 - [ ] Split legacy_mob_interactions.rs by scanner family only where it materially improves ownership.
 - [ ] Split mod_graph.rs into discovery stages only where dependencies and tests are clear.
-- [ ] Keep each extraction small, with tests moved alongside the extracted code.
+- [x] Keep this extraction structural: preserve existing projectile regression tests in the port test module, now exercising the extracted emitter module through its unchanged parent-level names.
 
 **Exit gate:** no behavior regression, duplicate implementation, or unclear module ownership is introduced.
 
@@ -519,3 +523,8 @@ Every generated project used `modport.mixins.json` and `modport.refmap.json`. Tw
 ### Resolved Phase 6 mod-specific leakage
 
 - Avaritia compatibility mixins were previously emitted by the generic combat runtime for every generated mod. The final adapter-isolation batch now passes the Lost Infinity adapter state into the combat writer and emits those mixins/config entries only for Lost Infinity. Unrelated projects retain the empty mixin config created by the project template. A regression test covers both paths.
+
+
+#### Phase 8 progress record — projectile target emitters
+
+The first decomposition slice extracts the NeoForge projectile class-name helpers, launcher Java generators, and projectile entity Java generators into `targets/neoforge/v1_21_1/port/projectile_emit.rs`. The parent `port` module imports the same helper names, so orchestrator call sites and existing regression tests retain their interfaces. This is a structural extraction only; source/compiled projectile recovery remains in `port.rs` for a separate conversion-ownership pass. Phase 8 is still in progress and no phase-level CI exit gate is claimed by this slice alone.
