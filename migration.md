@@ -446,6 +446,7 @@ Do this only after the inventory and initial moves make ownership clear.
 - [ ] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
   - [x] Extract projectile class naming, launcher Java, and projectile entity Java emitters into `targets/neoforge/v1_21_1/port/projectile_emit.rs`.
   - [ ] Extract source/compiled projectile recovery and normalized projectile plans from the orchestrator.
+  - [x] Extract GUI, menu, brewing-recipe, recovery-command, and screen Java emitters into `targets/neoforge/v1_21_1/port/gui_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
@@ -528,3 +529,6 @@ Every generated project used `modport.mixins.json` and `modport.refmap.json`. Tw
 #### Phase 8 progress record — projectile target emitters
 
 The first decomposition slice extracts the NeoForge projectile class-name helpers, launcher Java generators, and projectile entity Java generators into `targets/neoforge/v1_21_1/port/projectile_emit.rs`. The parent `port` module imports the same helper names, so orchestrator call sites and existing regression tests retain their interfaces. This is a structural extraction only; source/compiled projectile recovery remains in `port.rs` for a separate conversion-ownership pass. Phase 8 is still in progress and no phase-level CI exit gate is claimed by this slice alone.
+
+
+The second Phase 8 slice moves the target-side GUI/menu/screen Java generators into `targets/neoforge/v1_21_1/port/gui_emit.rs`. GUI plan recovery remains in its existing conversion/discovery module; the extraction does not change the plan or output contract.
