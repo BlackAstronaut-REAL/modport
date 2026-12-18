@@ -6,7 +6,7 @@
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProjectileHealthConditions {
@@ -1042,7 +1042,7 @@ pub(crate) fn compiled_instruction_member(
     class.member_reference(index)
 }
 
-fn compiled_class_path<'a>(
+pub(crate) fn compiled_class_path<'a>(
     class_files: &'a BTreeMap<String, PathBuf>,
     class_name: &str,
 ) -> Option<&'a PathBuf> {
