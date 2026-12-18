@@ -394,9 +394,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 ### Phase 7 — Move target implementations
 
 - [x] Move NeoForge project setup, 1.21.1 registry generation, resource emission, and runtime helpers under targets/neoforge/v1_21_1.
-- [ ] Move MCreator exporters and workspace-specific code under targets/mcreator.
-- [ ] Keep target version in the path when generated APIs differ; do not create version directories without a real implementation boundary.
-- [ ] Keep current CLI and desktop-facing entrypoints stable.
+- [x] Move MCreator exporters and workspace-specific code under targets/mcreator.
+- [x] Keep target version in the path when generated APIs differ; do not create version directories without a real implementation boundary.
+- [x] Keep current CLI and desktop-facing entrypoints stable.
 
 **Exit gate:** satisfied. Generated NeoForge 1.21.1 projects compile, MCreator export tests pass, and the CLI/desktop-facing public entrypoints remain available.
 

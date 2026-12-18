@@ -223,7 +223,7 @@ The MCreator-owned exporter/workspace implementations now live under `targets/mc
 | `resource_bridge.rs` | Copies/remaps source assets/data, canonicalizes resources and migrates selected Forge resource schemas. | Multiple source resource/data layouts. | NeoForge and MCreator resource assumptions are both present. | `targets/neoforge/v1_21_1/resources/bridge.rs`; shared source-resource normalization and MCreator coupling remain mixed and are candidates for a later split. | Resource normalization/copy APIs; 13 tests. **Mixed**. |
 | `worldgen_bridge.rs` | Reads resource biome/dimension/type definitions and computes normalized updates/registry keys. | Resource-based source definitions. | Current consumers include target worldgen writers. | `targets/mcreator/worldgen_resources.rs` | `ResourceWorldgenDefinitions`, definition/update/namespace helpers; 3 tests. |
 | `legacy_sounds.rs` | Compatibility façade for the versioned sound mapper. | None; re-export only. | None. | `source/forge/v1_12_2/audio/sound_events.rs`. | Preserves the historical `crate::legacy_sounds` API. |
-| `sound_aliases.rs` | See native feature table. | Shared. | NeoForge sound resource writer. | Conversion audio plus target adapter. | Listed above. |
+| `sound_aliases.rs` (compatibility re-export) | See native feature table. | No source-version dependency. | NeoForge 1.21.1 sound resource writer. | `targets/neoforge/v1_21_1/resources/sound_aliases.rs` | Listed above. |
 | `native_avaritia.rs` | See compatibility table. | External mod compatibility. | NeoForge mixin runtime. | `mods/compat/avaritia/neoforge.rs` | Listed above. |
 
 ### Dictionaries and reference data
@@ -268,7 +268,8 @@ The following are intentionally not assigned to a version folder solely from the
 - `mcreator_model.rs`: common model parsing, MCreator model output and NeoForge model Java generation share the same implementation.
 - `resource_bridge.rs`: common file copy/namespace rewrite and target-specific resource migrations share the same module.
 - `localization.rs` / `native_lore.rs`: source language/lore extraction and target formatting/migration are mixed.
-- `native_machine_recipes.rs`, `native_gui.rs`, `native_fluid.rs`, and `native_block_entity.rs`: discovery plans and NeoForge runtime/registration writers are combined.
+- `native_machine_recipes.rs` and `native_gui.rs` still combine source discovery with NeoForge runtime writers and remain Phase 8 split candidates.
+- `native_fluid.rs` is now a compatibility façade over conversion-owned fluid discovery and the NeoForge target fluid-texture writer; `native_block_entity.rs` exposes conversion-owned discovery while block-entity registry emission is handled by the NeoForge port.
 
 These are Phase 5/8 extraction candidates, not reasons to block the initial module moves. Keep each intact during the first ownership move and preserve compatibility paths.
 
