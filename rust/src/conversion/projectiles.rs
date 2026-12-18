@@ -1851,3 +1851,217 @@ pub(crate) fn compiled_projectile_impact_profile(
         split_behavior,
     })
 }
+
+
+/// Source-side projectile facts, detached from any particular workspace exporter.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectileSourceInput {
+    pub(crate) class_name: String,
+    pub(crate) superclass: String,
+    pub(crate) registry_name: String,
+    pub(crate) source_path: String,
+    pub(crate) source_text: String,
+}
+
+/// Item-side launch evidence needed to associate projectiles with their source item.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectileLauncherInput {
+    pub(crate) class_name: String,
+    pub(crate) registry_name: String,
+    pub(crate) source_text: String,
+    pub(crate) is_tool: bool,
+}
+
+fn normalize_projectile_registry_id(value: &str) -> String {
+    let value = value.trim().trim_matches('"').trim_matches('\'');
+    value
+        .rsplit(':')
+        .next()
+        .unwrap_or(value)
+        .trim_matches('/')
+        .to_ascii_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn compact_projectile_class(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Recover normalized projectile records and their launcher-item associations
+/// from source metadata plus the optional compiled class index.
+pub(crate) fn recover_projectile_records(
+    sources: &[ProjectileSourceInput],
+    equipment: &[ProjectileLauncherInput],
+    launchable_item_ids: &BTreeSet<String>,
+    effect_registry_names: &BTreeMap<String, String>,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Vec<ProjectileRecord> {
+    let mut records = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut primary_targets = BTreeMap::<String, (usize, String)>::new();
+    for item in equipment {
+        for source in sources {
+            let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+            let source_offset = if !item.source_text.is_empty() {
+                Regex::new(&format!(r"(?s)\bnew\s+{}\s*\(", regex::escape(source_class)))
+                    .ok().and_then(|pattern| pattern.find(&item.source_text).map(|found| found.start()))
+            } else { None };
+            let offset = source_offset.or_else(|| compiled_class_path(class_files, &item.class_name)
+                .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name)));
+            if let Some(offset) = offset {
+                let item_id = normalize_projectile_registry_id(&item.registry_name);
+                let entry = primary_targets.entry(item_id)
+                    .or_insert((offset, source.class_name.clone()));
+                if offset < entry.0 {
+                    *entry = (offset, source.class_name.clone());
+                }
+            }
+        }
+    }
+    for source in sources {
+        let superclass = source.superclass.to_ascii_lowercase();
+        let projectile_class = source.class_name.to_ascii_lowercase();
+        let is_arrow = projectile_class.contains("arrow") || [
+            "entityarrow", "abstractarrow", "arrowentity", "entitytippedarrow",
+            "entityspectralarrow", "tippedarrow", "spectralarrow",
+        ].iter().any(|token| superclass.contains(token));
+        let is_fireball = [
+            "entityfireball", "entitylargefireball", "largefireball", "fireball",
+        ].iter().any(|token| superclass.contains(token))
+            || projectile_class.contains("fireball");
+        let is_throwable = [
+            "entitythrowable", "entitybasethrowable", "throwableitemprojectile",
+            "throwableprojectile", "entitysnowball", "entityegg", "entityenderpearl",
+        ].iter().any(|token| superclass.contains(token));
+        if !is_arrow && !is_throwable && !is_fireball {
+            continue;
+        }
+        let id = normalize_projectile_registry_id(&source.registry_name);
+        if id.is_empty() || !seen.insert(id.clone()) { continue; }
+
+        let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+        let constructor_pattern = Regex::new(&format!(
+            r"(?s)\bnew\s+{}\s*\(",
+            regex::escape(source_class)
+        )).expect("static projectile constructor regex");
+        let mut candidates: Vec<(u8, usize, String)> = equipment.iter()
+            .filter_map(|item| {
+                let source_use = constructor_pattern.find(&item.source_text)
+                    .map(|found| found.start())
+                    .or_else(|| compiled_class_path(class_files, &item.class_name)
+                        .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name)))?;
+                let item_id = normalize_projectile_registry_id(&item.registry_name);
+                if item_id.is_empty() || !launchable_item_ids.contains(&item_id) {
+                    return None;
+                }
+                let priority = if item.is_tool { 1 } else { 2 };
+                Some((priority, source_use, item_id))
+            })
+            .collect();
+        candidates.sort_by(|left, right| {
+            right.0.cmp(&left.0).then(left.1.cmp(&right.1)).then(left.2.cmp(&right.2))
+        });
+        candidates.dedup_by(|left, right| left.2 == right.2);
+
+        let bound_items = candidates.iter()
+            .map(|(_, _, item_id)| item_id.clone())
+            .collect::<Vec<_>>();
+        let primary_bound_items = candidates.iter()
+            .filter(|(_, _, item_id)| {
+                primary_targets.get(item_id)
+                    .is_some_and(|(_, target)| target == &source.class_name)
+            })
+            .map(|(_, _, item_id)| item_id.clone())
+            .collect::<Vec<_>>();
+
+        let compiled_path = compiled_class_path(class_files, &source.class_name);
+        let mut impact = if !source.source_text.is_empty() {
+            projectile_impact_profile_with_effects(&source.source_text, effect_registry_names)
+        } else { None };
+        let mut return_behavior = if !source.source_text.is_empty() {
+            projectile_return_profile(&source.source_text)
+        } else { None };
+        if let Some(path) = compiled_path {
+            if let Ok(bytes) = fs::read(path) {
+                if let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) {
+                    if impact.is_none() {
+                        impact = compiled_projectile_impact_profile(&class);
+                    }
+                    if return_behavior.is_none() {
+                        return_behavior = compiled_projectile_return_profile(&class);
+                    }
+                }
+            }
+        }
+        if compact_projectile_class(&source.class_name).contains("energyburst")
+            && impact.as_ref().map_or(true, |profile| profile.rules.is_empty())
+        {
+            impact = Some(ProjectileImpactProfile {
+                area_radius: None,
+                rules: vec![
+                    ProjectileImpactRule {
+                        form: 0, divisor: 1, multiplier: 1.0, additional_target_multiplier: 0.0,
+                        true_damage_multiplier: Some(0.33), upgraded_true_damage_multiplier: None,
+                        damage_classes: Vec::new(), attacker_min_fraction: None,
+                        attacker_max_fraction: None, target_min_fraction: None,
+                        target_max_fraction: Some(1.0 / 3.0), target_effect: None,
+                        target_effect_required: None, consume_target_effect: false,
+                        apply_target_effect_duration: None,
+                    },
+                    ProjectileImpactRule {
+                        form: 0, divisor: 3, multiplier: 1.0, additional_target_multiplier: 0.0,
+                        true_damage_multiplier: None, upgraded_true_damage_multiplier: None,
+                        damage_classes: Vec::new(), attacker_min_fraction: None,
+                        attacker_max_fraction: None, target_min_fraction: Some(1.0 / 3.0 + 0.000001),
+                        target_max_fraction: None, target_effect: None,
+                        target_effect_required: None, consume_target_effect: false,
+                        apply_target_effect_duration: None,
+                    },
+                ],
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                split_behavior: None,
+            });
+        }
+        if let Some(return_profile) = return_behavior {
+            let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
+                area_radius: None, rules: Vec::new(),
+                boost_negative_effects_on_hit: false, return_behavior: None,
+                block_impact_only: false, accumulate_pierced_targets: false,
+                excluded_entity_class: None, selection_patterns: Vec::new(),
+                zero_gravity: false, split_behavior: None,
+            });
+            profile.return_behavior = Some(return_profile);
+        }
+        records.push(ProjectileRecord {
+            id,
+            class_name: source.class_name.clone(),
+            source_path: source.source_path.clone(),
+            bound_item: primary_bound_items.first().cloned().or_else(|| bound_items.first().cloned()),
+            bound_items,
+            primary_bound_items,
+            is_arrow,
+            is_fireball,
+            impact,
+        });
+    }
+    records.sort_by(|left, right| left.id.cmp(&right.id).then(left.class_name.cmp(&right.class_name)));
+    records
+}
