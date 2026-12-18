@@ -456,9 +456,9 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
-- [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
-- [ ] Split legacy_mob_interactions.rs by scanner family only where it materially improves ownership.
-- [ ] Split mod_graph.rs into discovery stages only where dependencies and tests are clear.
+- [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
+- [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
+- [x] Review `mod_graph.rs` stage boundaries; retain the cohesive source/compiled entity-registration graph because stages share indexes, inherited metadata, renderer/model links, and cross-stage regression fixtures.
 - [x] Keep this extraction structural: preserve existing projectile regression tests in the port test module, now exercising the extracted emitter module through its unchanged parent-level names.
 
 **Exit gate:** no behavior regression, duplicate implementation, or unclear module ownership is introduced.
@@ -557,3 +557,8 @@ The seventh Phase 8 slice gives creative-tab Java registration its own target em
 
 
 The eighth Phase 8 slice isolates NeoForge runtime Java generation for recovered legacy item actions, dimension routes, mob interactions, and item/block-use events in `legacy_behavior_emit.rs`. The scanners and normalized behavior plans remain in their conversion/source ownership modules.
+
+
+The ninth Phase 8 slice decomposes the legacy interaction recovery module by scanner family. Special mob/mutation behavior and generic block/harvest/projectile-drop recovery now live in separate child modules. The parent retains shared Java/registry indexing, report assembly, public compatibility entrypoints, and cross-family regression tests; no test coverage was removed or relaxed.
+
+The same review confirmed `native_combat.rs` already has the intended ownership split from Phase 5: production code is a compatibility façade over conversion-owned recovery/plans and NeoForge target runtime writers. `discovery/mod_graph.rs` remains a single discovery stage because its source and compiled indexes are jointly consumed by entity registration, renderer/model linking, and inherited behavior resolution; no materially independent stage boundary was found.
