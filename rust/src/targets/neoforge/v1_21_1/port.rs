@@ -438,6 +438,8 @@ pub fn port_to_neoforge(
     )?;
     let PortSourceStage {
         prepared,
+        scan,
+        source_metadata,
         graph,
         source_version,
         equipment,

@@ -8,6 +8,8 @@ use super::*;
 
 pub(super) struct PortSourceStage {
     pub(super) prepared: PreparedSources,
+    pub(super) scan: crate::discovery::project_scan::ProjectScan,
+    pub(super) source_metadata: ModMetadata,
     pub(super) graph: crate::mod_graph::ModGraph,
     pub(super) source_version: SourceVersionDetection,
     pub(super) equipment: Vec<EquipmentSource>,
@@ -113,6 +115,8 @@ pub(super) fn discover_port_sources(
 
     Ok(PortSourceStage {
         prepared,
+        scan,
+        source_metadata,
         graph,
         source_version,
         equipment,
