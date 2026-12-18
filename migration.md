@@ -460,6 +460,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move generic registered-item filtering, stack-size/lore/property recovery, and neutral item records into `conversion/items/recovery.rs`; NeoForge retains only the armor/tool exclusion adapter and maps recovered records into target `ItemRecord` values.
   - [x] Move legacy tool/weapon stat recovery into `conversion/items/tool_recovery.rs`; the target port only adapts the material stats record and attaches generated tier-field names.
   - [x] Extract the target resource-ingestion stage (asset copy/normalization, blockstate fallback, fluid and legacy recipe discovery/export) into `targets/neoforge/v1_21_1/port/resource_stage.rs`.
+  - [x] Extract registered item/tool/block/armor recovery and related GUI/block-entity/machine-recipe/health-overlay discovery into `targets/neoforge/v1_21_1/port/content_stage.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
@@ -602,3 +603,6 @@ The discovery stage now also owns feature-domain detection. Its results feed the
 
 
 The eighteenth Phase 8 slice moves the pre-generation target resource stage into `port/resource_stage.rs`. This stage preserves asset-copy order, source namespaces, model texture normalization, fallback block collection, fluid texture normalization/path mapping, and native recipe materialization. Its result bundle supplies the resource root, fallback records, fluid plans, recipe report, and copied-resource count to the remaining orchestrator stages.
+
+
+The nineteenth Phase 8 slice extracts the first major content-discovery stage into `port/content_stage.rs`. It returns the recovered target-facing content records and associated GUI, block-entity, machine-recipe, armor-model, health-overlay, fluid-bucket, and resource-count updates. The remaining combat and behavior plans are still sequenced separately by the orchestrator.
