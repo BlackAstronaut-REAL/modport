@@ -454,7 +454,8 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract creative-tab registration Java generation into `targets/neoforge/v1_21_1/port/creative_emit.rs`.
   - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
-  - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
+  - [x] Extract the central NeoForge 1.21.1 registry/registration writer into `targets/neoforge/v1_21_1/port/registry_emit.rs`.
+  - [ ] Separate remaining feature-specific runtime and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
@@ -562,3 +563,6 @@ The eighth Phase 8 slice isolates NeoForge runtime Java generation for recovered
 The ninth Phase 8 slice decomposes the legacy interaction recovery module by scanner family. Special mob/mutation behavior and generic block/harvest/projectile-drop recovery now live in separate child modules. The parent retains shared Java/registry indexing, report assembly, public compatibility entrypoints, and cross-family regression tests; no test coverage was removed or relaxed.
 
 The same review confirmed `native_combat.rs` already has the intended ownership split from Phase 5: production code is a compatibility façade over conversion-owned recovery/plans and NeoForge target runtime writers. `discovery/mod_graph.rs` remains a single discovery stage because its source and compiled indexes are jointly consumed by entity registration, renderer/model linking, and inherited behavior resolution; no materially independent stage boundary was found.
+
+
+The tenth Phase 8 slice moves the central NeoForge registry/registration writer into `port/registry_emit.rs`. It consumes the recovered item, block, entity, fluid, armor, GUI, projectile, and behavior plans and delegates Java generation to the feature-specific emitter modules.
