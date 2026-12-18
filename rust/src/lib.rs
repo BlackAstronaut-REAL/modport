@@ -95,7 +95,7 @@ pub mod native_machine_recipes;
 pub mod native_lore;
 pub use crate::targets::neoforge::v1_21_1::runtime::model_motion as legacy_model_motion;
 pub mod localization;
-pub mod mcreator_model;
+pub use crate::targets::mcreator::models as mcreator_model;
 pub use crate::targets::mcreator::elements::entity as mcreator_entity;
 pub mod mod_graph;
 pub mod model;
