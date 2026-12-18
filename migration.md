@@ -450,6 +450,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract entity registration, class, AI mapping, raw-cube, attribute, and spawn-placement Java emitters into `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract block registration, specialized block implementation, and block-entity Java emitters into `targets/neoforge/v1_21_1/port/block_emit.rs`.
   - [x] Extract item, tool, lore, max-health wrapper, custom-armor, armor-material, and item registration Java emitters into `targets/neoforge/v1_21_1/port/item_emit.rs`.
+  - [x] Extract mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
@@ -544,3 +545,6 @@ The fourth Phase 8 slice moves NeoForge block and block-entity Java generation i
 
 
 The fifth Phase 8 slice moves target item/tool/armor generation into `targets/neoforge/v1_21_1/port/item_emit.rs`, including item registration, tool tiers, max-health wrappers, styled lore item classes, custom armor items/materials, and armor model registration. Source item/armor recovery remains outside the target emitter.
+
+
+The sixth Phase 8 slice moves the generated NeoForge mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`. Fluid discovery and normalization stay in the conversion layer; this is target-only generation.
