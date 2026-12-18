@@ -425,6 +425,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 MCreator model exporter move — 2026-12-18:** the combined MCreator model/animation exporter now physically lives in `targets/mcreator/models.rs`. Common model IR, Java model parsing, and bytecode dependencies remain shared; NeoForge-specific Java emitters still coexist in the moved implementation and are explicitly reserved for the later Phase 8 split. The historical `crate::mcreator_model` path is preserved as a direct module alias, and block-model workspace helpers remain accessible from the MCreator models namespace.
 
 
+**Phase 7 NeoForge sound-resource writer move — 2026-12-18:** the missing sound-event alias resolver/writer now lives in `targets/neoforge/v1_21_1/resources/sound_aliases.rs`. The historical `crate::sound_aliases` entrypoint remains a direct module alias; output naming and sound-resolution behavior are unchanged.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

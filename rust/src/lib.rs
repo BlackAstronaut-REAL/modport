@@ -53,7 +53,7 @@ pub mod legacy_ore_gen;
 pub mod legacy_mob_stats;
 pub mod legacy_spawn_eggs;
 pub mod legacy_projectile_hits;
-pub mod sound_aliases;
+pub use crate::targets::neoforge::v1_21_1::resources::sound_aliases as sound_aliases;
 pub mod legacy_cages;
 pub mod legacy_crystal_dungeon;
 pub mod legacy_recipes;
