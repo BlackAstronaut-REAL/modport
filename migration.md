@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–5 complete; Phase 6 mod-specific adapter isolation is in progress.
+**Status:** Phases 0–6 complete; Phase 7 target implementation moves are in progress.
 
 ## Goal
 
@@ -399,6 +399,10 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 - [ ] Keep current CLI and desktop-facing entrypoints stable.
 
 **Exit gate:** generated NeoForge 1.21.1 projects compile, MCreator export tests pass, and public entrypoints still work.
+
+**Phase 7 first NeoForge target batch — 2026-12-18:** the 1.21.1 Gradle/project scaffold implementation now lives in `targets/neoforge/v1_21_1/project.rs`; the vendored documentation search/index lives in `targets/neoforge/v1_21_1/docs.rs`; and the Minecraft 1.21 data-pack path/recipe-shape normalizer now lives in `targets/neoforge/v1_21_1/registry/data_layout.rs`, exposed through the target registry namespace. The previous root `neoforge_project`, `neoforge_docs`, and `data_layout_121` module paths remain compatibility re-exports. No conversion logic, generated templates, documentation corpus, or behavior was changed.
+
+**Validation:** structural move only. The Phase 6 head was green on Rust engine checks #2476 and Generated NeoForge mod smoke test #1670. Phase 7's final validation remains pending until the NeoForge and MCreator target moves are complete.
 
 ### Phase 8 — Split the large mixed modules
 
