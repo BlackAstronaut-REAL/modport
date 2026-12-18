@@ -410,6 +410,9 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 **Phase 7 MCreator workspace/build batch — 2026-12-18:** workspace entity export, the export-all pipeline, Gradle build integration, workspace validation, projectile export, and projectile visual passes now live under `targets/mcreator/`. The crate-root `mcreator_workspace`, `mcreator_pipeline`, `gradle_bridge`, `workspace_validation`, and `mcreator_projectile_visuals` APIs remain module re-exports; the public projectile wrapper keeps its historical API while its private implementation now resides in the target. The target's `workspace` and `build` modules preserve their previous nested compatibility aliases.
 
 
+**Phase 7 target resources and render helpers — 2026-12-18:** NeoForge resource copying/namespace migration now lives in `targets/neoforge/v1_21_1/resources/bridge.rs`; the legacy translucent-mob render-layer pass and compiled legacy model-motion translator now live in the NeoForge 1.21.1 runtime. MCreator recipe-element conversion and resource-derived biome/dimension workspace conversion now live under `targets/mcreator/`. Historical root module names remain re-export aliases, and the target resource/runtime namespaces expose the relocated implementations.
+
+
 ### Phase 8 — Split the large mixed modules
 
 Do this only after the inventory and initial moves make ownership clear.

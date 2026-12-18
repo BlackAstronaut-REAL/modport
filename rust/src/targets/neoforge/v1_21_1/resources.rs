@@ -6,4 +6,9 @@ pub use self::fluid_textures::normalize_fluid_textures;
 pub mod recipes;
 pub use self::recipes::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
 
-pub use crate::{resource_bridge, worldgen_bridge};
+#[path = "resources/bridge.rs"]
+pub mod bridge;
+pub use self::bridge as resource_bridge;
+
+// Resource-derived MCreator worldgen conversion remains available on the historical path.
+pub use crate::worldgen_bridge;

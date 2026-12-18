@@ -214,3 +214,9 @@ pub mod native_multilife {
     pub use crate::conversion::entities::multilife::*;
     pub use super::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
 }
+
+/// Legacy ModelBase motion translator emitted as NeoForge 1.21.1 setupAnim code.
+pub mod model_motion;
+
+/// NeoForge entity render-layer helper for textures with partial alpha.
+pub mod translucent_mobs;
