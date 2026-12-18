@@ -453,6 +453,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`.
   - [x] Extract creative-tab registration Java generation into `targets/neoforge/v1_21_1/port/creative_emit.rs`.
   - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
+  - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [ ] Separate remaining feature-specific registry, runtime, and resource emitters from orchestration.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [ ] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission.
@@ -553,3 +554,6 @@ The sixth Phase 8 slice moves the generated NeoForge mod entrypoint and fluid re
 
 
 The seventh Phase 8 slice gives creative-tab Java registration its own target emitter module and completes the entity target family by moving entity renderer registration into `entity_emit.rs`. Catalog recovery, entity model discovery, and normalized metadata remain in their existing shared/conversion ownership areas.
+
+
+The eighth Phase 8 slice isolates NeoForge runtime Java generation for recovered legacy item actions, dimension routes, mob interactions, and item/block-use events in `legacy_behavior_emit.rs`. The scanners and normalized behavior plans remain in their conversion/source ownership modules.
