@@ -595,3 +595,6 @@ The seventeenth Phase 8 slice extracts the pre-output source-discovery stage int
 
 
 The discovery-stage boundary now also owns `PreparedSources`, JAR/ZIP extraction, loose Java/class staging, namespace inference, mod-ID normalization, and the original-path remapping used in diagnostics. The parent retains only the prepared roots handle and the path-display method needed during report assembly.
+
+
+The discovery stage now also owns feature-domain detection. Its results feed the same docs-guide lookup and report field as before; the detector's shared file/index inputs remain read-only and no target files are written during discovery.

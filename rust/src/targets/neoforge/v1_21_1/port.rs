@@ -5458,45 +5458,6 @@ fn relative_to(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
-fn detect_domains(
-    roots: &[PathBuf],
-    scan: &crate::scan::ProjectScan,
-    graph: &crate::mod_graph::ModGraph,
-    items: &[EquipmentSource],
-    blocks: &[BlockSource],
-    armor: &[ArmorSetSource],
-    projectiles: &[ProjectileSource],
-) -> Vec<String> {
-    let mut domains = BTreeSet::from(["project_setup".to_owned(), "registries".to_owned()]);
-    if !items.is_empty() { domains.insert("items".to_owned()); }
-    if !blocks.is_empty() { domains.insert("blocks".to_owned()); }
-    if !armor.is_empty() { domains.insert("items".to_owned()); domains.insert("enchantments".to_owned()); }
-    if !graph.entities.is_empty() || !projectiles.is_empty() { domains.insert("entities".to_owned()); }
-    if !graph.registrations.is_empty() || !scan.merged_model_roots.is_empty() {
-        domains.insert("models".to_owned());
-        domains.insert("rendering".to_owned());
-    }
-    if !scan.merged_resource_roots.is_empty() { domains.insert("resources".to_owned()); }
-    for root in roots {
-        if !root.is_dir() { continue; }
-        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
-            if !entry.file_type().is_file() { continue; }
-            let path = entry.path().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if path.contains("/recipes/") { domains.insert("recipes".to_owned()); }
-            if path.contains("/loot_tables/") || path.contains("/loottables/") { domains.insert("loot_tables".to_owned()); }
-            if path.contains("/worldgen/") || path.contains("/biomes/") || path.contains("/dimensions/") {
-                domains.insert("worldgen".to_owned());
-            }
-            if path.contains("/network/") || path.contains("/packets/") || path.contains("/payloads/") {
-                domains.insert("networking".to_owned());
-            }
-            if path.contains("/blockentities/") || path.contains("/block_entities/") {
-                domains.insert("blockentities".to_owned());
-            }
-        }
-    }
-    domains.into_iter().collect()
-}
 
 fn normalized_id_field(id: &str) -> String {
     java_field_name(id, "FIELD")
