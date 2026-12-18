@@ -130,7 +130,7 @@ pub(super) struct PortSourceStage {
     pub(super) target_package: String,
     pub(super) native_registry_fields: BTreeMap<String, BTreeSet<String>>,
     pub(super) docs_guidance: BTreeMap<String, Vec<DocSearchResult>>,
-    pub(super) detected_domains: BTreeSet<String>,
+    pub(super) detected_domains: Vec<String>,
     pub(super) warnings: Vec<String>,
 }
 
