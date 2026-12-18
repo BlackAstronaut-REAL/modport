@@ -469,6 +469,7 @@ pub fn port_to_neoforge(
         &target_mod_id,
         &target_package,
         &source_version,
+        output_root,
         &resources_root,
         resource_fallbacks,
         native_fluids,

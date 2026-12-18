@@ -33,6 +33,7 @@ pub(super) fn discover_target_content(
     target_mod_id: &str,
     target_package: &str,
     source_version: &SourceVersionDetection,
+    output_root: &Path,
     resources_root: &Path,
     resource_fallbacks: Vec<BlockSource>,
     mut native_fluids: Vec<NativeFluidSource>,
