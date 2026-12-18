@@ -3952,6 +3952,34 @@ fn recover_constant_getter(source_text: &str, method_name: &str) -> Option<f64> 
     returned.captures(body)?.get(1)?.as_str().parse::<f64>().ok()
 }
 
+/// Recover a fixed item maximum-damage value from legacy setters, modern
+/// Item.Properties builders, or source/bytecode getter stubs. Per-stack or
+/// branch-dependent durability is deliberately left unresolved.
+fn recover_static_durability(source_text: &str) -> Option<u32> {
+    let call_value = crate::regex_cache::cached_regex(
+        r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)"
+    ).expect("static durability-call regex")
+        .captures(source_text)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok());
+
+    let getter_value = recover_constant_getter(source_text, "getMaxDamage")
+        .or_else(|| recover_constant_getter(source_text, "func_77612_l"))
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| value.round().clamp(1.0, 100_000.0) as u32);
+
+    let field_value = crate::regex_cache::cached_regex(
+        r"(?i)(?:this\s*\.\s*)?\b(?:maxDamage|MAX_DAMAGE)\s*=\s*(\d+)"
+    ).expect("static durability-field regex")
+        .captures(source_text)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok());
+
+    call_value.or(getter_value).or(field_value)
+        .filter(|value| *value > 0)
+        .map(|value| value.min(100_000))
+}
+
 fn legacy_food_effect_name(expression: &str) -> Option<&'static str> {
     let numeric_id = crate::regex_cache::cached_regex(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
         .expect("static potion ID lookup regex")
@@ -4214,16 +4242,7 @@ struct RecoveredItemProperties {
 
 fn recover_item_properties(source: &EquipmentSource) -> RecoveredItemProperties {
     let text = &source.source_text;
-    let durability = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)")
-        .expect("static item durability regex")
-        .captures(text)
-        .and_then(|capture| capture.get(1))
-        .and_then(|value| value.as_str().parse::<u32>().ok())
-        .filter(|value| *value > 0)
-        .map(|value| value.min(100_000))
-        .or_else(|| recover_constant_getter(text, "getMaxDamage")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value.round().clamp(1.0, 100_000.0) as u32));
+    let durability = recover_static_durability(text);
 
     let rarity = crate::regex_cache::cached_regex(
         r"(?i)(?:setRarity|\.rarity)\s*\(\s*(?:(?:EnumRarity|Rarity)\s*\.\s*)?([A-Z_]+)"
@@ -4619,6 +4638,9 @@ fn collect_native_armors(
         .map(|source| (compact(&source.class_name), extract_legacy_lore(&source.source_text)))
         .filter(|(_, lore)| !lore.is_empty())
         .collect();
+    let equipment_by_class: BTreeMap<String, &EquipmentSource> = equipment.iter()
+        .map(|source| (compact(&source.class_name), source))
+        .collect();
     let mut seen_materials = BTreeSet::new();
     let mut seen_piece_ids = existing_ids;
     let mut output = Vec::new();
@@ -4803,6 +4825,14 @@ fn collect_native_armors(
                     piece_lore.push(line);
                 }
             }
+            let fallback_durability = ArmorItemTypeDurability::for_part(part, durability_multiplier);
+            // Armor sets can override max durability on each concrete piece instead
+            // of relying on the shared get_armorstats multiplier. Reuse the item
+            // durability recognizer on that exact piece class; keep the standard
+            // material formula when the getter is dynamic or cannot be resolved.
+            let piece_durability = equipment_by_class.get(&compact(class))
+                .and_then(|equipment| recover_static_durability(&equipment.source_text))
+                .unwrap_or(fallback_durability);
             pieces.push(ArmorPieceRecord {
                 id: raw_id,
                 class_name: class.clone(),
@@ -4810,7 +4840,7 @@ fn collect_native_armors(
                 source_path: matching_class_path,
                 model_source_path,
                 generated_model_class,
-                durability: ArmorItemTypeDurability::for_part(part, durability_multiplier),
+                durability: piece_durability,
                 lore: piece_lore,
             });
         }
@@ -4950,7 +4980,7 @@ fn collect_native_tools(
         }
         None
     };
-    let durability_call = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)").expect("static durability regex");
+
     let mut tools = Vec::new();
     let mut seen = BTreeSet::new();
 
@@ -4965,10 +4995,7 @@ fn collect_native_tools(
         let stats = material_stats.get(&compact(&id));
         let tiered = matches!(kind, "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe");
         let mut tool_warnings = Vec::new();
-        let source_durability = durability_call.captures(&source.source_text)
-            .and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .filter(|value| *value > 0);
+        let source_durability = recover_static_durability(&source.source_text);
         let default_durability = match kind {
             "Bow" => 384,
             "Fishing Rod" => 64,
@@ -17223,6 +17250,60 @@ mod tests {
     }
 
     #[test]
+    fn ports_constant_max_damage_getters_for_items_bows_and_tiered_tools() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("getter_durability_mod");
+        let output = temp.path().join("getter_durability_out");
+        fs::create_dir_all(source.join("src/main/java/demo")).unwrap();
+        fs::write(source.join("mcmod.info"), r#"{"modid":"getterdurability","name":"Getter Durability"}"#).unwrap();
+        fs::write(source.join("src/main/java/demo/ModItems.java"), r#"
+            public class ModItems {
+                public static final DurableItem DURABLE_ITEM = new DurableItem();
+                public static final DurableBow DURABLE_BOW = new DurableBow();
+                public static final DurableSword DURABLE_SWORD = new DurableSword();
+                public static void register() {
+                    GameRegistry.registerItem(DURABLE_ITEM, "durable_item");
+                    GameRegistry.registerItem(DURABLE_BOW, "durable_bow");
+                    GameRegistry.registerItem(DURABLE_SWORD, "durable_sword");
+                }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/DurableItem.java"), r#"
+            public class DurableItem extends Item {
+                public int getMaxDamage() { return 181; }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/DurableBow.java"), r#"
+            public class DurableBow extends ItemBow {
+                public int getMaxDamage() { return 700; }
+            }
+        "#).unwrap();
+        fs::write(source.join("src/main/java/demo/DurableSword.java"), r#"
+            public class DurableSword extends ItemSword {
+                public int getMaxDamage() { return 999; }
+            }
+        "#).unwrap();
+
+        let report = port_to_neoforge(
+            &[source], &output, None, None, None, DEFAULT_NEOFORGE_VERSION, None, false
+        ).unwrap();
+
+        let item = report.items.iter().find(|item| item.registry_name == "durable_item").unwrap();
+        assert_eq!(item.durability, Some(181));
+
+        let generated_items = fs::read_to_string(
+            output.join("src/main/java/com/modport/getterdurability/registry/ModItems.java")
+        ).unwrap();
+        assert!(generated_items.contains("durability(181)"));
+        assert!(generated_items.contains("durability(700)"));
+
+        let generated_tiers = fs::read_to_string(
+            output.join("src/main/java/com/modport/getterdurability/registry/ModToolTiers.java")
+        ).unwrap();
+        assert!(generated_tiers.contains("        999,"));
+    }
+
+    #[test]
     fn ports_registered_block_entities_with_entity_block_owners() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("machine_mod");
@@ -17394,6 +17475,85 @@ mod tests {
             output.join("src/main/resources/data/minecraft/tags/item/wolf_food.json")
         ).unwrap()).unwrap();
         assert!(wolf_food["values"].as_array().unwrap().contains(&json!("foodmod:roast")));
+    }
+
+    #[test]
+    fn recovers_explicit_per_piece_armor_durability_before_set_multiplier_fallback() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let armor_textures = resources.join("assets/demo/textures/models/armor");
+        fs::create_dir_all(&armor_textures).unwrap();
+        fs::write(armor_textures.join("ruby_layer_1.png"), b"layer one").unwrap();
+        fs::write(armor_textures.join("ruby_layer_2.png"), b"layer two").unwrap();
+
+        let fields = BTreeMap::from([
+            ("helmet".to_owned(), "RubyHelmetArmor".to_owned()),
+            ("body".to_owned(), "RubyChestplateArmor".to_owned()),
+            ("leggings".to_owned(), "RubyLeggingsArmor".to_owned()),
+            ("boots".to_owned(), "RubyBootsArmor".to_owned()),
+        ]);
+        let registered_piece_ids = BTreeMap::from([
+            ("RubyHelmetArmor::helmet".to_owned(), "ruby_helmet".to_owned()),
+            ("RubyChestplateArmor::body".to_owned(), "ruby_chestplate".to_owned()),
+            ("RubyLeggingsArmor::leggings".to_owned(), "ruby_leggings".to_owned()),
+            ("RubyBootsArmor::boots".to_owned(), "ruby_boots".to_owned()),
+        ]);
+        let armor_source = ArmorSetSource {
+            prefix: "Ruby".to_owned(),
+            registry_name: "ruby_armor".to_owned(),
+            fields,
+            registered_piece_ids,
+            source_paths: Vec::new(),
+            source_text: String::new(),
+        };
+        let make_equipment = |class_name: &str, registry_name: &str, source_text: &str| EquipmentSource {
+            class_name: class_name.to_owned(),
+            superclass: "ItemArmor".to_owned(),
+            registry_name: registry_name.to_owned(),
+            element_type: "armor".to_owned(),
+            tool_type: None,
+            source_path: format!("{class_name}.java"),
+            source_text: source_text.to_owned(),
+        };
+        let equipment = vec![
+            make_equipment("RubyHelmetArmor", "ruby_helmet",
+                "public int getMaxDamage() { return 401; }"),
+            make_equipment("RubyChestplateArmor", "ruby_chestplate",
+                "public int getMaxDamage() { return this.baseDamage * 16; }"),
+            make_equipment("RubyLeggingsArmor", "ruby_leggings",
+                "public RubyLeggingsArmor() { this.maxDamage = 510; }"),
+            make_equipment("RubyBootsArmor", "ruby_boots",
+                "public int getMaxDamage() { return this.dynamicDurability; }"),
+        ];
+
+        let armors = collect_native_armors(
+            &[armor_source],
+            &equipment,
+            &LegacyLanguageLoreIndex::default(),
+            &BTreeMap::new(),
+            &[],
+            resources,
+            "demo",
+        ).unwrap();
+        assert_eq!(armors.len(), 1);
+        let armor = &armors[0];
+        assert_eq!(armor.durability_multiplier, 15);
+
+        let durability_by_part: BTreeMap<&str, u32> = armor.pieces.iter()
+            .map(|piece| (piece.part.as_str(), piece.durability))
+            .collect();
+        assert_eq!(durability_by_part["helmet"], 401);
+        assert_eq!(durability_by_part["body"], 240);
+        assert_eq!(durability_by_part["leggings"], 510);
+        assert_eq!(durability_by_part["boots"], 195);
+
+        let generated = generate_items_java(
+            "com.example", "demo", &[], &[], &[], &armors, &[], &[], &[], &[]
+        );
+        assert!(generated.contains("stacksTo(1).durability(401)"));
+        assert!(generated.contains("stacksTo(1).durability(240)"));
+        assert!(generated.contains("stacksTo(1).durability(510)"));
+        assert!(generated.contains("stacksTo(1).durability(195)"));
     }
 
     #[test]
