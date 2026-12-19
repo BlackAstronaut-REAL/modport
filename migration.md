@@ -2,7 +2,7 @@
 
 **Branch:** refactor/rust-module-layout  
 **Scope:** rust/src (active Rust engine)  
-**Status:** Phases 0–7 complete; Phase 8 mixed-module decomposition is in progress.
+**Status:** Phases 0–9 complete; structural migration is closed.
 
 ## Goal
 
@@ -519,6 +519,10 @@ Use the exact commands already configured by repository CI after each migration 
 A green Rust test suite alone is not sufficient when a move touches generated Java or target resources.
 
 **Phase 8 validation complete — 2026-12-18:** all checklist gates above passed on `refactor/rust-module-layout` at `3dbd9d90a48ff06d568e1a57ed9de083d64ad06e`. Rust engine checks: [run 50441221268](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221268). Generated NeoForge 1.21.1 smoke test: [run 50441221237](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221237). Both workflows completed successfully, including formatting, engine and desktop tests, CLI/desktop builds, sample conversion, and generated-mod compilation.
+
+**Phase 9 verification and closure — 2026-12-18:** the Phase 9 checklist was checked against the branch history and final source layout. The architecture/ownership contributor guidance was added in commit `c28580d314`; the final structural review and deliberate compatibility-facade decisions were recorded in `3542d95360`. The reviewed tree keeps the historical root paths as thin re-export façades where required (for example, `legacy_item_actions.rs`, `legacy_biome.rs`, `archive.rs`, and `mod_graph.rs`); `native_combat.rs` preserves its public compatibility surface while implementation ownership is in conversion and NeoForge target modules. The remaining `pipeline.rs` is orchestration/model-pipeline code, not an unrelocated source- or target-feature handler. The `mcreator_model` and `recipe_bridge` aliases remain intentionally because active callers still use them.
+
+Final Rust engine checks passed in [run 50441221268](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221268), and the generated NeoForge 1.21.1 smoke build passed in [run 50441221237](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221237), both on validated code commit `3dbd9d90a48ff06d568e1a57ed9de083d64ad06e`. The later branch HEAD before this closure update, `c6430b58d3afe40bfea0939b24b93847b5b1120c`, changed only `migration.md`, so the tested Rust tree is unchanged. No separate commit titled Phase 9 was necessary: its documentation and structural-review work is present in the commits above, and all Phase 9 checklist items are satisfied.
 
 ## Completion criteria
 
