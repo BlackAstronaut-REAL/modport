@@ -525,9 +525,6 @@ pub fn port_to_neoforge(
 // Source texture and icon recovery is implemented in asset_recovery.rs.
 
 
-fn write_dummy_keep() {}
-
-fn display_name(_metadata: &ModMetadata) -> String { String::new() }
 
 #[cfg(test)]
 mod tests {
