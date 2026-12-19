@@ -414,4 +414,3 @@ pub use crate::conversion::recipes::java_recovery::{
 pub use crate::conversion::recipes::source_files::recipe_source_files;
 pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
 
-pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
