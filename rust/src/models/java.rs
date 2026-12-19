@@ -4,9 +4,21 @@
 //! by model emitters across target namespaces.
 
 use anyhow::{bail, Result};
+use serde::Serialize;
 use std::collections::HashSet;
 
 use crate::model::Part;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McreatorAnimationRecord {
+    pub field: String,
+    pub source_name: String,
+    pub length: f64,
+    pub channel_count: usize,
+    pub helper_count: usize,
+    pub walking: bool,
+    pub looping: bool,
+}
 
 pub(crate) fn java_identifier(value: &str, fallback: &str) -> String {
     const KEYWORDS: &[&str] = &[
