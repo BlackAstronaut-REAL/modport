@@ -92,20 +92,20 @@ pub struct NativeEntityModelPlan {
 
 #[derive(Debug, Clone)]
 pub(super) struct NativeEntityModelSource {
-    plan: NativeEntityModelPlan,
-    shadow_size: f64,
-    model_java: String,
-    animation_java: Option<String>,
-    mutation_texture_refs: BTreeMap<u32, String>,
+    pub(super) plan: NativeEntityModelPlan,
+    pub(super) shadow_size: f64,
+    pub(super) model_java: String,
+    pub(super) animation_java: Option<String>,
+    pub(super) mutation_texture_refs: BTreeMap<u32, String>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct NativeProjectileModelSource {
-    registry_name: String,
-    generated_class: String,
-    texture_path: String,
-    model_java: String,
-    animation_java: Option<String>,
+    pub(super) registry_name: String,
+    pub(super) generated_class: String,
+    pub(super) texture_path: String,
+    pub(super) model_java: String,
+    pub(super) animation_java: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,10 +121,10 @@ pub struct NativeRawCubePickupPlan {
 
 #[derive(Debug, Clone)]
 pub(super) struct NativeArmorModelSource {
-    source_path: String,
-    generated_class: String,
-    model_java: String,
-    animation_java: Option<String>,
+    pub(super) source_path: String,
+    pub(super) generated_class: String,
+    pub(super) model_java: String,
+    pub(super) animation_java: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
