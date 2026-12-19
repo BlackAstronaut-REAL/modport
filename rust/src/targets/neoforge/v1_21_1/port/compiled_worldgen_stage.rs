@@ -214,33 +214,33 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
             }
 
             let provider_trees = if orespawn_adapter_active {
-                crate::mods::orespan::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id)
+                crate::mods::orespawn::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id)
             } else {
                 Vec::new()
             };
             if orespawn_adapter_active {
-                crate::mods::orespan::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
-                let mut code_structures = crate::mods::orespan::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
+                crate::mods::orespawn::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
+                let mut code_structures = crate::mods::orespawn::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
             code_structures.extend(provider_trees.iter().cloned());
-            code_structures.extend(crate::mods::orespan::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
+            code_structures.extend(crate::mods::orespawn::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
             {
-                let veggie_biomes: Vec<String> = crate::mods::orespan::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
-                    dimensions.iter().filter(|d| !d.void_terrain).find(|d| crate::mods::orespan::worldgen::code_structures::provider_suffix(&d.provider_class) == suffix.as_str()).map(|d| {
+                let veggie_biomes: Vec<String> = crate::mods::orespawn::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
+                    dimensions.iter().filter(|d| !d.void_terrain).find(|d| crate::mods::orespawn::worldgen::code_structures::provider_suffix(&d.provider_class) == suffix.as_str()).map(|d| {
                         d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
                             .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug))
                     })
                 }).collect();
-                let has_duplicator = crate::mods::orespan::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
-                match crate::mods::orespan::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
+                let has_duplicator = crate::mods::orespawn::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
+                match crate::mods::orespawn::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
                 }
             }
             if !code_structures.is_empty() {
-                match crate::mods::orespan::worldgen::code_structures::write_code_structures(
+                match crate::mods::orespawn::worldgen::code_structures::write_code_structures(
                     output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
                     &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
-                        let suffix = crate::mods::orespan::worldgen::code_structures::provider_suffix(&d.provider_class).to_owned();
+                        let suffix = crate::mods::orespawn::worldgen::code_structures::provider_suffix(&d.provider_class).to_owned();
                         let biome = d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
                             .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug));
                         (suffix, biome)
@@ -263,7 +263,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
 
 
             if orespawn_adapter_active {
-match crate::mods::orespan::blocks::vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
+match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
                 Ok(files) => {
                     if !files.is_empty() {
                         for file in files {
@@ -305,14 +305,14 @@ match crate::mods::orespan::blocks::vanilla_machines::write_vanilla_machines(out
                 if removed > 0 { warnings.push(format!("Recipe cleanup: removed {removed} duplicate or unresolved recipe files.")); }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::entities::spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::entities::spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),
                 Err(error) => warnings.push(format!("Could not convert spawn eggs: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::projectiles::hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::projectiles::hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, skipped)) => warnings.push(format!("Thrown projectiles: {done} got damage/effects from their original impact code, {skipped} left without impact logic (no recoverable damage).")),
                 Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
@@ -332,14 +332,14 @@ match crate::mods::orespan::projectiles::hits::write(output_root, &target_packag
                 output_root, &target_package, &target_mod_id,
             ));
             if orespawn_adapter_active {
-match crate::mods::orespan::items::uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::items::uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Item uses: Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream now work.".to_owned()),
                 Err(error) => warnings.push(format!("Could not add item uses: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::blocks::tints::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::blocks::tints::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Block tints: {count} blocks (leaves, ant blocks, crystal leaves) now get their original render-time colour.")),
                 Err(error) => warnings.push(format!("Could not add block tints: {error:#}")),
@@ -356,42 +356,42 @@ match crate::mods::orespan::blocks::tints::write(output_root, &target_package, &
                 Err(error) => warnings.push(format!("Could not apply mob texture transparency: {error:#}")),
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::items::sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::items::sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Sword hits: {count} swords now apply their original on-hit effects.")),
                 Err(error) => warnings.push(format!("Could not convert sword hit effects: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::items::food_effects::write(output_root, &target_package, &graph.java_files) {
+match crate::mods::orespawn::items::food_effects::write(output_root, &target_package, &graph.java_files) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Food effects: {count} foods now apply their original potion effects when eaten.")),
                 Err(error) => warnings.push(format!("Could not convert food effects: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::entities::beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
+match crate::mods::orespawn::entities::beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Beaver: now walks to nearby wood, fells the connected tree, heals and plays the chainsaw sound.".to_owned()),
                 Err(error) => warnings.push(format!("Could not add the Beaver chopping goal: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::items::ultimate_bow::write(output_root, &target_package, &graph.java_files) {
+match crate::mods::orespawn::items::ultimate_bow::write(output_root, &target_package, &graph.java_files) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Ultimate Bow: now fires instantly at full velocity without ammo (original release-to-fire behaviour), with its built-in Flame/Power.".to_owned()),
                 Err(error) => warnings.push(format!("Could not convert the Ultimate Bow: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::entities::spawn_rules::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::entities::spawn_rules::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, missed)) => warnings.push(format!("Natural spawning: {done} addSpawn rule groups became biome spawn modifiers, {missed} skipped (mob or biome not mapped).")),
                 Err(error) => warnings.push(format!("Could not convert spawn rules: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::entities::stats::write(output_root, &target_package, &graph.java_files) {
+match crate::mods::orespawn::entities::stats::write(output_root, &target_package, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, missed)) => warnings.push(format!("Mob stats: health/attack/armor patched on {done} mob entities from OreSpawnMain stats, {missed} not matched.")),
                 Err(error) => warnings.push(format!("Could not apply mob stats: {error:#}")),
@@ -412,7 +412,7 @@ match crate::mods::orespan::entities::stats::write(output_root, &target_package,
                 Err(error) => warnings.push(format!("Could not recover compiled mob drops: {error:#}")),
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::worldgen::crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::worldgen::crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
                 Ok(Some(files)) => {
                     generated_java_files.extend(files);
                     warnings.push("Crystal dimension underground: the 4x4 bedrock maze at y=25 and its scattered chests and spawners are regenerated for every new Crystal chunk.".to_owned());
@@ -422,8 +422,8 @@ match crate::mods::orespan::worldgen::crystal_dungeon::write(output_root, &outpu
             }
             }
             if orespawn_adapter_active {
-if let Some(tables) = crate::mods::orespan::entities::cages::scan(&graph.java_files, &target_mod_id) {
-                match crate::mods::orespan::entities::cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
+if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_files, &target_mod_id) {
+                match crate::mods::orespawn::entities::cages::write_cages(output_root, &target_package, &target_mod_id, &tables,
                     &native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))).collect::<Vec<_>>()) {
                     Ok(files) => {
                         generated_java_files.extend(files);
@@ -443,10 +443,10 @@ if let Some(tables) = crate::mods::orespan::entities::cages::scan(&graph.java_fi
                 Err(error) => warnings.push(format!("Could not emit craft-time enchantments: {error:#}")),
             }
             if orespawn_adapter_active {
-if crate::mods::orespan::worldgen::skylands::has_island_generator(&index) {
+if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
                 if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
                     let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
-                    match crate::mods::orespan::worldgen::skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
+                    match crate::mods::orespawn::worldgen::skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
                         Ok(files) => {
                             for file in files {
                                 if file.ends_with(".java") { generated_java_files.push(file); } else { generated_resource_files.push(file); }
@@ -500,14 +500,14 @@ if crate::mods::orespan::worldgen::skylands::has_island_generator(&index) {
                 }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::worldgen::chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::worldgen::chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Chaos dimension: terrain now uses a port of the original Nether-style noise generator.".to_owned()),
                 Err(error) => warnings.push(format!("Could not port the Chaos terrain: {error:#}")),
             }
             }
             if orespawn_adapter_active {
-match crate::mods::orespan::worldgen::ore_generation::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+match crate::mods::orespawn::worldgen::ore_generation::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((written, _)) => warnings.push(format!("Ore generation: {written} OreSpawn ore veins rebuilt as overworld, nether and custom-dimension features.")),
                 Err(error) => warnings.push(format!("Could not convert ore generation: {error:#}")),

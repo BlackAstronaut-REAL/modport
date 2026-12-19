@@ -30,7 +30,7 @@ fn is_lost_infinity(mod_id: &str, package: &str) -> bool {
 const ADAPTERS: &[ModAdapter] = &[ModAdapter {
     id: "orespawn",
     matches: is_orespawn,
-    write: Some(crate::mods::orespan::miners_dream::write),
+    write: Some(crate::mods::orespawn::miners_dream::write),
     success_message: "Mod-specific: OreSpawn /minersdream command to choose which blocks Miner's Dream destroys.",
     error_message: "Could not add mod-specific extras",
 }, ModAdapter {

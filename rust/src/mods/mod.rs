@@ -4,4 +4,4 @@
 pub mod compat;
 pub mod registry;
 pub mod lost_infinity;
-pub mod orespan;
+pub mod orespawn;
