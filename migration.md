@@ -467,6 +467,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract armor model selection, entity/projectile recovery, and source model/texture association into `targets/neoforge/v1_21_1/port/model_recovery.rs`; preserve parent-level helper access for orchestration and regression tests.
   - [x] Extract source texture indexing, compiled/source texture reference recovery, blockstate texture resolution, and item/armor icon lookup into `targets/neoforge/v1_21_1/port/asset_recovery.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
+  - [x] Extract compiled biome/dimension recovery and its ordered legacy worldgen/compatibility post-passes into `targets/neoforge/v1_21_1/port/compiled_worldgen_stage.rs`, using an explicit stage context while preserving existing guards and write order.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -626,3 +627,6 @@ The twenty-second Phase 8 slice moves the NeoForge target-side armor model, enti
 
 
 The twenty-third Phase 8 slice moves source texture indexing and lookup into `port/asset_recovery.rs`. The target retains a single indexed asset view for item/block/armor icon matching; the existing helper names and `TextureIndex::build` entrypoint remain available to the parent pipeline and regression tests.
+
+
+The twenty-fourth Phase 8 slice extracts the compiled-registry biome/dimension scan and its existing ordered legacy post-passes into `port/compiled_worldgen_stage.rs`. An explicit context carries the source roots, graph, entity/combat state, target paths, generated-file accumulators, and warnings. The parent now sequences this stage without changing the compiled-registry scan guard or the order of the existing generation passes.
