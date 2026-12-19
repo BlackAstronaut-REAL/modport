@@ -38,7 +38,7 @@ pub(super) fn discover_target_content(
     resource_fallbacks: Vec<BlockSource>,
     mut native_fluids: Vec<NativeFluidSource>,
     mut resource_files_copied: usize,
-    warnings: &mut Vec<String>,
+    mut warnings: &mut Vec<String>,
 ) -> Result<PortContentStage> {
         let language_lore = LegacyLanguageLoreIndex::load(roots, source_mod_id);
         let mut tool_materials = compiled_tool_materials(roots)?;
