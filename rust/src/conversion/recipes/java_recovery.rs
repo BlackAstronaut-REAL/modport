@@ -804,6 +804,7 @@ mod java_recipe_tests {
     }
 }
 
+
 #[cfg(test)]
 mod legacy_item_field_tests {
     use super::*;
