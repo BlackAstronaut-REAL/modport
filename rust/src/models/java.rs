@@ -68,3 +68,6 @@ pub(crate) fn part_identifiers(parts: &[Part]) -> Vec<String> {
             candidate = format!("{base}_{suffix}");
             suffix += 1;
         }
+        candidate
+    }).collect()
+}
