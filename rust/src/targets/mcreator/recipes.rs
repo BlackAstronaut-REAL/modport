@@ -21,7 +21,6 @@ const VANILLA_BLOCK_SUFFIXES: &[&str] = &[
     "_roots", "_flower",
 ];
 
-
 pub fn looks_like_vanilla_block_path(path: &str) -> bool {
     let path = path.to_ascii_lowercase().replace('-', "_");
     VANILLA_BLOCK_NAMES.contains(&path.as_str())
@@ -231,31 +230,6 @@ pub fn recipe_mcreator_definition(
     )])
 }
 
-/// Locate JSON recipe resources under standard assets/data trees.
-pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for root in source_roots {
-        if !root.exists() { continue; }
-        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
-            if !entry.file_type().is_file() || !entry.path().extension().and_then(|v| v.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
-                continue;
-            }
-            let path = entry.path();
-            let lower = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            let recipe_directory = lower.contains("/recipes/") || lower.contains("/recipe/");
-            if !recipe_directory || !(lower.contains("/assets/") || lower.contains("/data/")) {
-                continue;
-            }
-            let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_lowercase();
-            if seen.insert(key) { candidates.push(path.to_path_buf()); }
-        }
-    }
-    candidates.sort_by_key(|path| (path.components().count(), path.to_string_lossy().to_ascii_lowercase()));
-    candidates
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,7 +240,6 @@ mod tests {
             ("sword".to_owned(), "IronSword".to_owned()),
         ])
     }
-
 
     #[test]
     fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
@@ -293,290 +266,6 @@ mod tests {
             class ArmorInit {
                 static ArmorSet vampyreonPrimeSet;
                 static ArmorSet spectrosPrimeSet;
-                static {
-                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
-                    spectrosPrimeSet = new ArmorSet("Spectros_prime", ItemSpectrosPrimeArmor.class);
-                }
-            }
-        "#).unwrap();
-        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
-        assert_eq!(
-            java_recipe_item_ref("ArmorInit.vampyreonPrimeSet.helmet", &fields, &BTreeMap::new(), "lostinfinity"),
-            "CUSTOM:vampyreon_prime_helmet"
-        );
-        assert_eq!(
-            java_recipe_item_ref("ArmorInit.spectrosPrimeSet.chestplate", &fields, &BTreeMap::new(), "lostinfinity"),
-            "CUSTOM:spectros_prime_chestplate"
-        );
-    }
-
-    #[test]
-    fn maps_legacy_iteminit_fields_from_item_constructor_registry_names() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path()).unwrap();
-        std::fs::write(temp.path().join("ItemInit.java"), r#"
-            public class ItemInit {
-                public static final Item smolderingGhastTear =
-                    new ItemBasicDescription("smoldering_ghasttear", TabsInit.TAB_SUPERMUTATED, "Use a Water Bucket.");
-                public static Item modulePower;
-                static {
-                    modulePower = new ItemBasicDescription("module_power", TabsInit.TAB_MODULES, "A powered module.");
-                }
-            }
-        "#).unwrap();
-        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
-        assert!(fields["smolderingGhastTear"].contains("smoldering_ghasttear"));
-        assert!(fields["ItemInit.smolderingGhastTear"].contains("smoldering_ghasttear"));
-        assert!(fields["modulePower"].contains("module_power"));
-        assert!(fields["ItemInit.modulePower"].contains("module_power"));
-        assert_eq!(
-            java_recipe_item_ref("ItemInit.smolderingGhastTear", &fields, &BTreeMap::new(), "lostinfinity"),
-            "CUSTOM:smoldering_ghasttear"
-        );
-    }
-
-    #[test]
-    fn maps_custom_and_vanilla_item_block_references() {
-        let map = item_map();
-        assert_eq!(recipe_ref(&json!("demo:iron_ingot"), &map, "demo", "converted"), "CUSTOM:IronIngot");
-        assert_eq!(recipe_ref(&json!("minecraft:stick"), &map, "demo", "converted"), "Items.STICK");
-        assert_eq!(recipe_ref(&json!("minecraft:stone"), &map, "demo", "converted"), "Blocks.STONE");
-        assert_eq!(recipe_ref(&json!("other:some_item"), &map, "demo", "converted"), "other:some_item");
-        assert_eq!(recipe_ref(&json!("demo:missing"), &map, "demo", "converted"), "");
-        assert_eq!(recipe_ref(&json!("#minecraft:planks"), &map, "demo", "converted"), "#minecraft:planks");
-    }
-
-    #[test]
-    fn maps_shaped_recipe_grid_and_output_count() {
-        let payload = json!({
-            "type":"minecraft:crafting_shaped",
-            "group":"tools",
-            "pattern":[" I "," I "," S "],
-            "key":{"I":{"item":"demo:iron_ingot"},"S":{"item":"minecraft:stick"}},
-            "result":{"item":"demo:sword","count":2}
-        });
-        let (definition,warnings) = recipe_mcreator_definition(&payload, "IronSwordRecipe", &item_map(), "demo");
-        let definition = definition.unwrap();
-        assert!(warnings.is_empty());
-        assert_eq!(definition["recipeReturnStack"], "CUSTOM:IronSword");
-        assert_eq!(definition["recipeRetstackSize"], 2);
-        assert_eq!(definition["group"], "tools");
-        assert_eq!(definition["recipeSlots"][1], "CUSTOM:IronIngot");
-        assert_eq!(definition["recipeSlots"][4], "CUSTOM:IronIngot");
-        assert_eq!(definition["recipeSlots"][7], "Items.STICK");
-        assert_eq!(definition["recipeSlots"][0], "");
-    }
-
-    #[test]
-    fn maps_shapeless_and_cooking_recipe_kinds() {
-        let shapeless = json!({
-            "type":"minecraft:crafting_shapeless","ingredients":[{"tag":"forge:ingots/iron"},"demo:iron_ingot"],
-            "result":{"item":"demo:sword"}
-        });
-        let (definition,_) = recipe_mcreator_definition(&shapeless,"MixedRecipe",&item_map(),"demo");
-        let definition = definition.unwrap();
-        assert_eq!(definition["recipeShapeless"], true);
-        assert_eq!(definition["recipeSlots"][0], "#forge:ingots/iron");
-        assert_eq!(definition["recipeSlots"][1], "CUSTOM:IronIngot");
-
-        let cooking = json!({
-            "type":"minecraft:smelting","ingredient":{"item":"demo:iron_ingot"},
-            "result":{"item":"demo:sword","count":1}
-        });
-        let (definition,_) = recipe_mcreator_definition(&cooking,"SmeltRecipe",&item_map(),"demo");
-        let definition = definition.unwrap();
-        assert_eq!(definition["recipeType"], "Smelting");
-        assert_eq!(definition["smeltingInputStack"], "CUSTOM:IronIngot");
-        assert_eq!(definition["smeltingReturnStack"], "CUSTOM:IronSword");
-    }
-
-    #[test]
-    fn rejects_oversized_patterns_and_unrepresentable_recipe_types() {
-        let oversized = json!({
-            "pattern":["XXXX","XXXX","XXXX","XXXX"],
-            "key":{"X":{"item":"minecraft:stick"}},
-            "result":{"item":"demo:sword"}
-        });
-        let (definition,warnings) = recipe_mcreator_definition(&oversized,"TooLarge",&item_map(),"demo");
-        assert!(definition.is_none());
-        assert!(warnings[0].contains("larger than 3x3"));
-
-        let unsupported = json!({
-            "type":"minecraft:smithing_transform_plus",
-            "result":{"item":"demo:sword"}
-        });
-        let (definition,warnings) = recipe_mcreator_definition(&unsupported,"Unsupported",&item_map(),"demo");
-        assert!(definition.is_none());
-        assert!(warnings[0].contains("not representable"));
-    }
-
-    #[test]
-    fn discovers_recipe_resources_across_assets_and_data_roots() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let data = root.join("data/demo/recipes/tools/sword.json");
-        let assets = root.join("assets/demo/recipes/legacy.json");
-        fs::create_dir_all(data.parent().unwrap()).unwrap();
-        fs::create_dir_all(assets.parent().unwrap()).unwrap();
-        fs::write(&data,b"{}").unwrap();
-        fs::write(&assets,b"{}").unwrap();
-        let paths = recipe_source_files(&[root.to_path_buf()]);
-        assert_eq!(paths.len(),2);
-        assert!(paths.iter().any(|path| path.ends_with("tools/sword.json")));
-        assert!(paths.iter().any(|path| path.ends_with("legacy.json")));
-    }
-}
-
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct RecipeElementExport {
-    pub element_name: String,
-    pub registry_name: String,
-    pub source_path: String,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct RecipeExportReport {
-    pub exported: Vec<RecipeElementExport>,
-    pub warnings: Vec<String>,
-    pub copied_recipe_resources: Vec<String>,
-}
-
-        if ch.is_ascii_alphanumeric() {
-            result.push(ch.to_ascii_lowercase());
-        } else if !result.is_empty() && !result.ends_with('_') {
-            result.push('_');
-        }
-    }
-    let result = result.trim_matches('_').to_owned();
-    if result.is_empty() { "converted_content".to_owned() } else { result }
-}
-
-fn pascal_name(value: &str) -> String {
-    let chars: Vec<char> = value.chars().collect();
-    let mut words = Vec::<String>::new();
-    let mut current = String::new();
-    for (index, ch) in chars.iter().copied().enumerate() {
-        if !ch.is_ascii_alphanumeric() {
-            if !current.is_empty() { words.push(std::mem::take(&mut current)); }
-            continue;
-        }
-        if ch.is_ascii_uppercase() && !current.is_empty() {
-            let previous = chars[index - 1];
-            let next_lower = chars.get(index + 1).is_some_and(|next| next.is_ascii_lowercase());
-            if previous.is_ascii_lowercase() || previous.is_ascii_digit()
-                || (previous.is_ascii_uppercase() && next_lower) {
-                words.push(std::mem::take(&mut current));
-            }
-        }
-        current.push(ch);
-    }
-    if !current.is_empty() { words.push(current); }
-    let mut result = String::new();
-    for word in words {
-        let mut chars = word.chars();
-        if let Some(first) = chars.next() {
-            result.push(first.to_ascii_uppercase());
-            result.extend(chars);
-        }
-    }
-    if result.is_empty() { result = "ConvertedContent".to_owned(); }
-    if result.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
-        result.insert_str(0, "Content");
-    }
-    result
-}
-
-fn unique_element_name(base: &str, used: &mut std::collections::BTreeSet<String>) -> String {
-    let candidate = if base.is_empty() { "ConvertedContent" } else { base };
-    let mut name = candidate.to_owned();
-    let mut suffix = 2usize;
-    while !used.insert(name.to_ascii_lowercase()) {
-        name = format!("{candidate}{suffix}");
-        suffix += 1;
-    }
-    name
-}
-
-fn import_root_name(modid: &str) -> String {
-    let name = modid.trim().replace('-', "_");
-    if name.eq_ignore_ascii_case("lostinfinity") || name.eq_ignore_ascii_case("lost_infinity") {
-        "LostInfinity".to_owned()
-    } else if name.is_empty() {
-        "converted_mod".to_owned()
-    } else {
-        name
-    }
-}
-
-fn recipe_import_path(modid: &str) -> String {
-    format!("~/{}/Recipes", import_root_name(modid))
-}
-
-fn recipe_relative_path(path: &Path) -> Option<PathBuf> {
-    let components: Vec<_> = path.components().collect();
-    let index = components.iter().position(|part| {
-        part.as_os_str().to_string_lossy().eq_ignore_ascii_case("recipes")
-    })?;
-    let relative: PathBuf = components.iter().skip(index + 1).collect();
-    if relative.as_os_str().is_empty() { None } else { Some(relative) }
-}
-
-fn read_recipe_object(path: &Path) -> Option<Value> {
-    let bytes = fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-    value.as_object()?;
-    Some(value)
-}
-
-/// Emit supported recipe JSON resources as native MCreator recipe elements and
-/// append generated descriptors to the loaded workspace definition.
-pub fn emit_recipe_elements(
-    source_roots: &[PathBuf],
-    output_elements: &Path,
-    workspace: &mut Value,
-    source_modid: &str,
-    registry_to_element: &BTreeMap<String, String>,
-    imported_fv: i64,
-) -> anyhow::Result<RecipeExportReport> {
-    let mut report = RecipeExportReport {
-        exported: Vec::new(),
-        warnings: Vec::new(),
-        copied_recipe_resources: Vec::new(),
-    };
-    let mut used_names = std::collections::BTreeSet::<String>::new();
-    let mut existing = workspace.get("mod_elements").and_then(Value::as_array)
-        .cloned().unwrap_or_default();
-    for item in &existing {
-        if let Some(name) = item.get("name").and_then(Value::as_str) {
-            used_names.insert(name.to_ascii_lowercase());
-        }
-    }
-    let mut descriptors = Vec::new();
-    let mut emitted_registries = std::collections::BTreeSet::<String>::new();
-    fs::create_dir_all(output_elements)?;
-
-    for source in recipe_source_files(source_roots) {
-        let Some(payload) = read_recipe_object(&source) else { continue };
-        let Some(relative) = recipe_relative_path(&source) else { continue };
-        let Some(stem) = relative.file_stem().and_then(|value| value.to_str()) else { continue };
-        let registry_name = snake_name(stem);
-        let element_name = unique_element_name(&format!("{}Recipe", pascal_name(stem)), &mut used_names);
-        let (definition, warnings) = recipe_mcreator_definition(
-            &payload, &registry_name, registry_to_element, source_modid
-        );
-        let Some(definition) = definition else {
-            report.warnings.extend(warnings);
-            continue;
-        };
-
-        let version = imported_fv.clamp(0, 89);
-        let element = json!({"_fv":version,"_type":"recipe","definition":definition});
-        let output = output_elements.join(format!("{element_name}.mod.json"));
-        fs::write(&output, format!("{}\n", serde_json::to_string_pretty(&element)?))?;
-        descriptors.push(json!({
             "name":element_name,
             "type":"recipe",
             "compiles":true,
@@ -673,7 +362,6 @@ pub fn copy_recipe_resources(
     Ok(outputs)
 }
 
-
 #[cfg(test)]
 mod export_tests {
     use super::*;
@@ -758,7 +446,6 @@ mod export_tests {
     }
 }
 
-
 /// Load a workspace, emit recipe elements, copy recipe data and persist its descriptor.
 pub fn export_recipes_to_workspace(
     source_roots: &[PathBuf],
@@ -806,7 +493,6 @@ pub fn export_recipes_to_workspace(
     Ok(report)
 }
 
-
 #[cfg(test)]
 mod workspace_export_tests {
     use super::*;
@@ -850,4 +536,8 @@ pub use crate::conversion::recipes::java_recovery::{
     java_brewing_recipe_payloads, java_recipe_item_ref, java_recipe_payloads,
     source_field_registered_names, JavaBrewingRecipePayload, JavaRecipePayload,
 };
+pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
+
+// Shared Java recovery and recipe-resource discovery retain their historical MCreator API paths.
+pub use crate::conversion::recipes::source_files::recipe_source_files;
 pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
