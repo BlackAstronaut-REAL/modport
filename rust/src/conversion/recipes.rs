@@ -2,6 +2,7 @@
 
 pub mod machine_recipes;
 pub mod java_recovery;
+pub mod source_files;
 pub use crate::{legacy_recipes, native_recipe_bridge, recipe_bridge};
 
 /// Historical conversion namespace retained with its original public API.
