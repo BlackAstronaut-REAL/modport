@@ -38,7 +38,7 @@ if native_combat.is_none() && native_multi_life.is_some() {
     let mut baseline_combat = NativeCombatPlan::default();
     baseline_combat.source_class = "MultiLifeExternalCombatAdapter".to_owned();
     baseline_combat.source_path = "generated/multi-life-external-damage".to_owned();
-    native_combat = Some(baseline_combat);
+    *native_combat = Some(baseline_combat);
     warnings.push(
         "Generated the shared external-damage bridge so optional combat integrations respect multi-life and equipment defenses.".to_owned()
     );
