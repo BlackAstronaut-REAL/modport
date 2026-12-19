@@ -2605,29 +2605,7 @@ fn food_properties_java(food: &FoodRecord) -> String {
 // Source recovery helpers are grouped in content_recovery.rs.
 // Creative-tab membership recovery is implemented in creative_stage.rs.
 
-fn deduplicate_items(items: &mut Vec<ItemRecord>, warnings: &mut Vec<String>) {
-    items.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
-    let mut seen = BTreeSet::new();
-    items.retain(|item| {
-        if seen.insert(item.id.clone()) { true }
-        else {
-            warnings.push(format!("Duplicate item registry ID '{}' was found; retained the first sorted source class.", item.id));
-            false
-        }
-    });
-}
-
-fn deduplicate_blocks(blocks: &mut Vec<BlockRecord>, warnings: &mut Vec<String>) {
-    blocks.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
-    let mut seen = BTreeSet::new();
-    blocks.retain(|block| {
-        if seen.insert(block.id.clone()) { true }
-        else {
-            warnings.push(format!("Duplicate block registry ID '{}' was found; retained the first sorted source class.", block.id));
-            false
-        }
-    });
-}
+// Content-record deduplication lives in content_recovery.rs.
 
 fn armor_model_fallback_piece(slots: &BTreeSet<String>) -> Option<&str> {
     if slots.len() == 1 {
