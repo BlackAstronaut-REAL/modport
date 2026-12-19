@@ -4942,6 +4942,32 @@ fn class_is_derived_from(
     let child = simple_java_class_name(class_name);
     if child == target { return true; }
 
+    let parents = class_parent_map(roots, class_files);
+
+    let mut current = child.to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(current.clone()) { break; }
+        let Some(parent) = parents.get(&current) else { break; };
+        if parent == target { return true; }
+        current = parent.clone();
+    }
+    false
+}
+
+fn class_parent_map(
+    roots: &[PathBuf],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> std::sync::Arc<BTreeMap<String, String>> {
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, Arc<BTreeMap<String, String>>>>> = OnceLock::new();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    roots.hash(&mut hasher);
+    for (name, path) in class_files { name.hash(&mut hasher); path.hash(&mut hasher); }
+    let key = hasher.finish();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().unwrap().get(&key) { return found.clone(); }
     let declaration = Regex::new(
         r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+extends\s+([A-Za-z0-9_$.]+))?"
     ).unwrap();
@@ -4974,15 +5000,9 @@ fn class_is_derived_from(
         );
     }
 
-    let mut current = child.to_owned();
-    let mut visited = BTreeSet::new();
-    for _ in 0..32 {
-        if !visited.insert(current.clone()) { break; }
-        let Some(parent) = parents.get(&current) else { break; };
-        if parent == target { return true; }
-        current = parent.clone();
-    }
-    false
+    let parents = Arc::new(parents);
+    cache.lock().unwrap().insert(key, parents.clone());
+    parents
 }
 
 fn compiled_equipment_reduction_candidate(

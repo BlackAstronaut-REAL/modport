@@ -203,6 +203,21 @@ pub fn source_field_registered_names(
     source_roots: &[PathBuf],
     source_modid: &str,
 ) -> BTreeMap<String, std::collections::BTreeSet<String>> {
+    use std::sync::{Mutex, OnceLock};
+    type Key = (Vec<PathBuf>, String);
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<Key, BTreeMap<String, std::collections::BTreeSet<String>>>>> = OnceLock::new();
+    let key = (source_roots.to_vec(), source_modid.to_owned());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().unwrap().get(&key) { return found.clone(); }
+    let result = source_field_registered_names_uncached(source_roots, source_modid);
+    cache.lock().unwrap().insert(key, result.clone());
+    result
+}
+
+fn source_field_registered_names_uncached(
+    source_roots: &[PathBuf],
+    source_modid: &str,
+) -> BTreeMap<String, std::collections::BTreeSet<String>> {
     let mut java_files = Vec::new();
     for root in source_roots {
         if !root.exists() {

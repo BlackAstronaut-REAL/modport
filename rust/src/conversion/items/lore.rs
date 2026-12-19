@@ -211,6 +211,21 @@ fn legacy_registry_case_matches(case_value: &str, registry_name: &str) -> bool {
 /// and switch on that field for variant stats and tooltip text. Return Some
 /// only when at least one matching branch was safely selected.
 pub fn filter_legacy_registry_variant(source_text: &str, registry_name: &str) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, Option<String>>>> = OnceLock::new();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source_text.hash(&mut hasher);
+    registry_name.hash(&mut hasher);
+    let key = hasher.finish() ^ (source_text.len() as u64).rotate_left(32);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().unwrap().get(&key) { return found.clone(); }
+    let result = filter_legacy_registry_variant_uncached(source_text, registry_name);
+    cache.lock().unwrap().insert(key, result.clone());
+    result
+}
+
+fn filter_legacy_registry_variant_uncached(source_text: &str, registry_name: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source_text);
     let field = java_registry_selector_field(&source)?;
     let registry = registry_name.rsplit(':').next().unwrap_or(registry_name).trim();
