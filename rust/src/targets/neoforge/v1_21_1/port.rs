@@ -676,11 +676,9 @@ pub fn port_to_neoforge(
         &legacy_held_items,
         &legacy_effect_ticks,
     )?;
-    if let Some(life) = native_multi_life.as_ref() {
-        generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
-            output_root, &target_package, life
-        )?);
-    }
+    emit_registry_dependent_multi_life_runtime(
+        output_root, &target_package, native_multi_life.as_ref(), &mut generated_java_files
+    )?;
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
