@@ -467,7 +467,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move recovered item/block record deduplication into `port/content_recovery.rs` alongside the recovery helpers that produce those records.
   - [x] Extract armor model selection, entity/projectile recovery, and source model/texture association into `targets/neoforge/v1_21_1/port/model_recovery.rs`; preserve parent-level helper access for orchestration and regression tests.
   - [x] Extract source texture indexing, compiled/source texture reference recovery, blockstate texture resolution, and item/armor icon lookup into `targets/neoforge/v1_21_1/port/asset_recovery.rs`.
-  - [ ] Separate remaining feature-specific runtime emitters from orchestration.
+  - [x] Separate remaining feature-specific runtime emitters from orchestration; registry, multi-life, combat, localization/resource, final postprocess, and report output now enter through target-owned stages.
   - [x] Extract compiled biome/dimension recovery and its ordered legacy worldgen/compatibility post-passes into `targets/neoforge/v1_21_1/port/compiled_worldgen_stage.rs`, using an explicit stage context while preserving existing guards and write order.
   - [x] Extract NeoForge combat, multi-life, Lost Infinity player-life, tool-charge, and custom potion-effect runtime output into `targets/neoforge/v1_21_1/port/runtime_behavior_emit_stage.rs`; the stage consumes already-recovered plans and returns generated files through the existing accumulators.
   - [x] Move the registry-adjacent multi-life runtime writer behind `runtime_behavior_emit_stage.rs` while preserving its existing position before resource generation.
@@ -478,7 +478,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract report-facing item, block, entity, armor, and projectile plans, projectile warning summaries, and API-recognition mappings into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
   - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
-  - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
+  - [x] Reduce `port_to_neoforge` to stage sequencing and report assembly; content recovery, behavior discovery, plan conversion, target emission, resource completion, and report writing are delegated to named stages.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
 - [x] Review `mod_graph.rs` stage boundaries; retain the cohesive source/compiled entity-registration graph because stages share indexes, inherited metadata, renderer/model links, and cross-stage regression fixtures.
@@ -672,3 +672,6 @@ The resource postprocess stage now also owns the armor display-name update pass,
 
 
 The plan assembly stage now also constructs the public native-projectile report plans and their per-projectile pending-behavior warnings; the parent no longer maps those records inline.
+
+
+The thirty-fifth Phase 8 slice completes the planned decomposition of `port_to_neoforge`: remaining direct runtime/resource/report writers now use target-owned stage entrypoints, report-facing normalized plan construction is isolated, and the orchestrator sequences the discovery, conversion, emission, postprocess, and report stages. Phase 8's full CI exit gate is still pending; this checklist records the structural work, not a green validation claim.
