@@ -151,9 +151,6 @@ fn part_order(parts: &[Part]) -> Result<Vec<usize>> {
     Ok(result)
 }
 
-        candidate
-    }).collect()
-}
 
 /// Generate the Mojmap 1.21.x EntityModel source consumed by the MCreator
 /// source bridge. The generated file is a class fragment; package/import headers
