@@ -690,7 +690,7 @@ pub fn port_to_neoforge(
         native_combat: &native_combat,
         item_records: &item_records,
         tool_records: &tool_records,
-        health_overlay_texture: &health_overlay_texture,
+        health_overlay_texture,
         generated_resource_files: &mut generated_resource_files,
     })?;
 
