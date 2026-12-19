@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use crate::model::{ParsedModel, Part};
 use crate::models::java::{java_float, java_string, part_identifiers};
+use super::entity::{generate_neoforge_entity_model_sources, NeoForgeEntityModelExport};
 
 fn armor_name_tokens(value: &str) -> Vec<String> {
     let mut tokens = Vec::new();
