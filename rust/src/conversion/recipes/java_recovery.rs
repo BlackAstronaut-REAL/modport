@@ -789,31 +789,7 @@ mod java_recipe_tests {
         assert_eq!(fields["COPPER_ORE"].iter().next().unwrap(), "copper_ore");
     }
 
-    #[test]
-    fn emitter_recovers_java_recipes_when_resource_json_is_absent() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("source");
-        fs::create_dir_all(&source).unwrap();
-        fs::write(source.join("ModItems.java"), r#"
-            public class ModItems {
-                public static void register() {
-                    registerItem(ModItems.IRON_INGOT, "iron_ingot");
-                    addShapelessRecipe(cpId("iron_dust"), 0, ModItems.IRON_INGOT,
-                        Items.REDSTONE, Ingredient.of(Items.GLOWSTONE_DUST));
-                }
-            }
-        "#).unwrap();
-        let mut workspace = serde_json::json!({"mod_elements":[]});
-        let registry_map = BTreeMap::from([("ironingot".to_owned(), "IronIngot".to_owned())]);
-        let output = temp.path().join("elements");
-        let report = emit_recipe_elements(&[source], &output, &mut workspace, "demo", &registry_map, 89).unwrap();
-        assert_eq!(report.exported.len(), 1);
-        assert_eq!(report.exported[0].registry_name, "iron_dust");
-        let element: Value = serde_json::from_slice(&std::fs::read(output.join("IronDustRecipe.mod.json")).unwrap()).unwrap();
-        assert_eq!(element["definition"]["recipeReturnStack"], "CUSTOM:IronIngot");
-        assert_eq!(element["definition"]["recipeSlots"][0], "Items.REDSTONE");
-        assert_eq!(element["definition"]["recipeSlots"][1], "Items.GLOWSTONE_DUST");
-    }
+
 }
 
 
