@@ -479,7 +479,7 @@ pub fn port_to_neoforge(
     )?;
     let PortContentStage {
         tool_records,
-        item_records,
+        mut item_records,
         block_records,
         native_guis,
         native_block_entities,
