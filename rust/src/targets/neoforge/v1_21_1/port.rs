@@ -796,28 +796,6 @@ pub fn port_to_neoforge(
     Ok(report)
 }
 
-fn detect_legacy_api_methods(roots: &[PathBuf], version: Option<&str>) -> Vec<LegacyApiMethodMapping> {
-    let mut methods = BTreeMap::<(String, String), LegacyApiMethodMapping>::new();
-    for root in roots {
-        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
-            if !entry.file_type().is_file()
-                || !entry.path().extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("java"))
-            {
-                continue;
-            }
-            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
-            let mappings = map_legacy_api_methods(&source, version)
-                .into_iter()
-                .chain(map_legacy_api_usages(&source, version));
-            for mapping in mappings {
-                methods.entry((mapping.source_owner.clone(), mapping.source_method.clone()))
-                    .or_insert(mapping);
-            }
-        }
-    }
-    methods.into_values().collect()
-}
-
 // Source recovery helpers are grouped in content_recovery.rs.
 // Creative-tab membership recovery is implemented in creative_stage.rs.
 
