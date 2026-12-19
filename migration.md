@@ -485,6 +485,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move internal item, tool, block, armor-piece, and armor-set working records into `targets/neoforge/v1_21_1/port/records.rs`; keep their visibility parent-scoped for existing recovery, emitter, and test consumers.
   - [x] Move the existing NeoForge port regression-test modules into `targets/neoforge/v1_21_1/port/tests.rs` without removing or changing test bodies or fixture assertions.
   - [x] Separate NeoForge armor/entity/Mojmap Java model generation into `targets/neoforge/v1_21_1/models.rs`; retain historical MCreator model entrypoints as compatibility re-exports while model parsing and Java identifier/literal helpers live in the shared `models` namespace.
+  - [x] Split NeoForge target model implementations into `models/animation.rs`, `models/armor.rs`, and `models/entity.rs`; keep `models.rs` as the stable public target facade.
   - [x] Separate legacy Java recipe and registration recovery plus its regression tests into `conversion/recipes/java_recovery.rs`; move shared assets/data recipe JSON discovery into `conversion/recipes/source_files.rs`, retain the MCreator recipe bridge API through re-exports, and point NeoForge datapack generation directly at conversion-owned scanners.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
@@ -706,3 +707,6 @@ The resource bridge's language-key migration, model texture normalization, and s
 
 
 The resource bridge now has focused language, model-texture, JSON-rewrite, and copy-worker child modules. `copy_source_resources` remains the public resource-copy entrypoint and sequences the extracted workers; no resources or transform rules were dropped.
+
+
+The forty-third Phase 8 slice separates the NeoForge model implementation by generated output family while preserving the public model facade used by the porter and MCreator compatibility exports.
