@@ -671,7 +671,7 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
-    apply_source_armor_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
+    apply_recovered_armor_display_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
     complete_content_localization(ContentLocalizationContext {
         roots,
         source_mod_id: &source_mod_id,
