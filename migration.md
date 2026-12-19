@@ -476,7 +476,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract post-content localization migration, recovered tab/GUI/effect language keys, mode-specific item model variants, and entity fallback texture completion into `targets/neoforge/v1_21_1/port/content_localization_stage.rs`.
   - [x] Move `port-analysis.json` and `port-status.json` serialization into `targets/neoforge/v1_21_1/port/report_emit.rs`; the parent retains report assembly and delegates final file emission.
   - [x] Extract report-facing item, block, entity, armor, projectile, and API-recognition plan assembly plus its diagnostics into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
-  - [x] Extract machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
+  - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -666,3 +666,6 @@ The thirty-third Phase 8 slice moves the pre-resource multi-life event writer be
 
 
 The thirty-fourth Phase 8 slice centralizes creative-tab catalog loading, item membership mapping, and assignment diagnostics in `creative_stage.rs`. The parent now receives the catalog and final tab assignments as a stage result.
+
+
+The resource postprocess stage now also owns the armor display-name update pass, keeping all post-registration resource mutation behind the same target-owned stage surface.
