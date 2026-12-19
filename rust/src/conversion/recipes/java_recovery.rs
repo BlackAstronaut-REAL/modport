@@ -18,10 +18,22 @@ pub(crate) fn snake_name(value: &str) -> String {
     let chars: Vec<char> = value.chars().collect();
     let mut result = String::new();
     for (index, ch) in chars.iter().copied().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !result.is_empty() && !result.ends_with('_') { result.push('_'); }
+            continue;
+        }
         if ch.is_ascii_uppercase() && index > 0 {
             let previous = chars[index - 1];
-            if previous.is_ascii_lowercase() || previous.is_ascii_digit() { result.push('_'); }
+            let next = chars.get(index + 1).copied();
+            if previous.is_ascii_lowercase() || previous.is_ascii_digit()
+                || (previous.is_ascii_uppercase() && next.is_some_and(|value| value.is_ascii_lowercase())) {
+                result.push('_');
+            }
         }
+        result.push(ch.to_ascii_lowercase());
+    }
+    result.trim_matches('_').to_owned()
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct JavaRecipePayload {
