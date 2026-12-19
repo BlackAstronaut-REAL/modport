@@ -121,22 +121,7 @@ pub(super) fn java_field_name(value: &str, prefix: &str) -> String {
     format!("{prefix}_{name}")
 }
 
-pub(super) fn food_properties_java(food: &FoodRecord) -> String {
-    let mut builder = format!(
-        "new FoodProperties.Builder().nutrition({}).saturationModifier({}F)",
-        food.nutrition, food.saturation
-    );
-    if food.always_edible { builder.push_str(".alwaysEdible()"); }
-    if food.fast { builder.push_str(".fast()"); }
-    for effect in &food.effects {
-        builder.push_str(&format!(
-            ".effect(() -> new MobEffectInstance(MobEffects.{}, {}, {}), {}F)",
-            effect.effect, effect.duration_ticks, effect.amplifier, effect.probability
-        ));
-    }
-    builder.push_str(".build()");
-    builder
-}
+
 
 
 pub(super) fn relative_to(root: &Path, path: &Path) -> String {
