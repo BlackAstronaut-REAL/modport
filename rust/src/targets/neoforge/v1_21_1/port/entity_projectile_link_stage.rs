@@ -105,7 +105,7 @@ let native_projectile_models = collect_native_projectile_models(
     &graph, &native_projectile_records, roots, &resources_root,
     &source_mod_id, &target_mod_id, &target_package, &mut warnings
 );
-for item in &mut item_records {
+for item in item_records.iter_mut() {
     item.projectile_entity = native_projectile_records.iter()
         .find(|projectile| projectile.primary_bound_items.iter().any(|item_id| item_id == &item.id))
         .or_else(|| native_projectile_records.iter()
