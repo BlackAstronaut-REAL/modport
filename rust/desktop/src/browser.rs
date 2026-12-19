@@ -1,12 +1,12 @@
 use anyhow::{bail, Context, Result};
-use mojmodelbridge::metadata::infer_mod_metadata;
-use mojmodelbridge::mod_graph::{scan_mod_graph, EntityMetadata};
+use mojmodelbridge::parsing::metadata::infer_mod_metadata;
+use mojmodelbridge::discovery::mod_graph::{scan_mod_graph, EntityMetadata};
 use mojmodelbridge::mcreator_armor::{compiled_armor_stats, discover_armor_sources};
 use mojmodelbridge::mcreator_block::{discover_block_sources, is_plant_source};
 use mojmodelbridge::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, ToolMaterialStats};
-use mojmodelbridge::compiled_registry::scan_compiled_registrations;
-use mojmodelbridge::legacy_biome::scan_legacy_biomes;
-use mojmodelbridge::legacy_dimension::scan_legacy_dimensions;
+use mojmodelbridge::discovery::compiled_registry::scan_compiled_registrations;
+use mojmodelbridge::source::forge::common::worldgen::biomes::scan_legacy_biomes;
+use mojmodelbridge::source::forge::common::dimensions::providers::scan_legacy_dimensions;
 use mojmodelbridge::conversion::blocks::fluid::discover_native_fluids;
 use mojmodelbridge::conversion::blocks::gui::{discover_block_guis, discover_compiled_block_guis};
 use mojmodelbridge::source::java::{extract_balanced, split_top_level};
