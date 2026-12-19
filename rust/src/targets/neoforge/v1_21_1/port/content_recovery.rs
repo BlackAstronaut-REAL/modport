@@ -812,3 +812,28 @@ pub(super) fn discover_blockstate_fallbacks(
     output
 }
 
+// Keep content-record deduplication next to the source recovery that produces these records.
+pub(super) fn deduplicate_items(items: &mut Vec<ItemRecord>, warnings: &mut Vec<String>) {
+    items.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
+    let mut seen = BTreeSet::new();
+    items.retain(|item| {
+        if seen.insert(item.id.clone()) { true }
+        else {
+            warnings.push(format!("Duplicate item registry ID '{}' was found; retained the first sorted source class.", item.id));
+            false
+        }
+    });
+}
+
+pub(super) fn deduplicate_blocks(blocks: &mut Vec<BlockRecord>, warnings: &mut Vec<String>) {
+    blocks.sort_by(|a, b| a.id.cmp(&b.id).then(a.class_name.cmp(&b.class_name)));
+    let mut seen = BTreeSet::new();
+    blocks.retain(|block| {
+        if seen.insert(block.id.clone()) { true }
+        else {
+            warnings.push(format!("Duplicate block registry ID '{}' was found; retained the first sorted source class.", block.id));
+            false
+        }
+    });
+}
+
