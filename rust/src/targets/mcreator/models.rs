@@ -23,7 +23,6 @@ pub(crate) use crate::targets::neoforge::v1_21_1::models::{
 use crate::bytecode::parse_any_model_class;
 use crate::model::{expand_render_instances, ParsedModel, Part};
 use crate::models::java::{java_float, java_identifier, java_string, part_identifiers};
-use crate::targets::neoforge::v1_21_1::models::generate_animation_definition_java;
 use crate::source::parse_java_model;
 
 pub use crate::models::java::McreatorAnimationRecord;
