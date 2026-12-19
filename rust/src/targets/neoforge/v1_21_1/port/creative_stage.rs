@@ -148,4 +148,31 @@ pub(super) fn native_creative_tab_assignments(
     assignments.retain(|_, fields| !fields.is_empty());
     assignments
 }
+pub(super) struct CreativeTabRecoveryStage {
+    pub(super) catalog: CreativeTabCatalog,
+    pub(super) assignments: BTreeMap<String, BTreeSet<String>>,
+}
 
+pub(super) fn discover_creative_tabs(
+    roots: &[PathBuf],
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    blocks: &[BlockRecord],
+    armors: &[ArmorSetRecord],
+    equipment: &[EquipmentSource],
+    block_sources: &[BlockSource],
+    source_registry_fields: &BTreeMap<String, BTreeSet<String>>,
+    warnings: &mut Vec<String>,
+) -> CreativeTabRecoveryStage {
+    let catalog = CreativeTabCatalog::load(roots);
+    let assignments = native_creative_tab_assignments(
+        &catalog, items, tools, blocks, armors, equipment, block_sources, source_registry_fields
+    );
+    if !assignments.is_empty() {
+        warnings.push(format!(
+            "Assigned {} generated item(s) to recovered legacy/modern vanilla and custom creative tabs.",
+            assignments.values().map(BTreeSet::len).sum::<usize>()
+        ));
+    }
+    CreativeTabRecoveryStage { catalog, assignments }
+}
