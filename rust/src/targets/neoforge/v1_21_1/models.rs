@@ -3,11 +3,6 @@
 //! Public target-facing entrypoints are re-exported here for compatibility;
 //! implementation details are grouped by Mojmap/animation, armor, and entity output.
 
-use anyhow::{bail, Result};
-use serde_json::Value;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use crate::model::{ParsedModel, Part};
-use crate::models::java::{java_float, java_identifier, java_string, part_identifiers, McreatorAnimationRecord};
 
 mod animation;
 mod armor;
