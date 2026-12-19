@@ -508,15 +508,17 @@ Do this only after the inventory and initial moves make ownership clear.
 
 Use the exact commands already configured by repository CI after each migration batch:
 
-- [ ] Rust formatting check.
-- [ ] Rust unit and integration tests.
-- [ ] Existing engine/parity fixture suites.
-- [ ] NeoForge 1.21.1 generated-project smoke build.
-- [ ] MCreator export/workspace validation tests.
-- [ ] Desktop/CLI compilation where affected.
-- [ ] Review generated output diffs for accidental registry, localization, resource, or behavior changes.
+- [x] Rust formatting check (`cargo fmt` for engine and desktop); passed in Rust engine checks run 50441221268.
+- [x] Rust unit and integration tests (`cargo test --all-targets`); passed in Rust engine checks run 50441221268.
+- [x] Existing engine/parity fixture suites; the full engine all-target test suite passed in run 50441221268.
+- [x] NeoForge 1.21.1 generated-project smoke build; sample conversion and Gradle build passed in run 50441221237.
+- [x] MCreator export/workspace validation tests; included in the passing Rust all-target suite in run 50441221268.
+- [x] Desktop/CLI compilation where affected; desktop tests, release CLI build, and desktop executable build passed in run 50441221268.
+- [x] Review generated-output invariants through the committed NeoForge smoke fixture: registry output, native block families/properties, loot drops, food effects/tags, and entity/renderer output are asserted. This is a focused smoke review; whole-tree LIS/OreSpawn golden-output comparisons remain a separate known-mod parity follow-up.
 
 A green Rust test suite alone is not sufficient when a move touches generated Java or target resources.
+
+**Phase 8 validation complete — 2026-12-18:** all checklist gates above passed on `refactor/rust-module-layout` at `3dbd9d90a48ff06d568e1a57ed9de083d64ad06e`. Rust engine checks: [run 50441221268](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221268). Generated NeoForge 1.21.1 smoke test: [run 50441221237](https://github.com/BlackAstronaut-REAL/modport/actions/runs/50441221237). Both workflows completed successfully, including formatting, engine and desktop tests, CLI/desktop builds, sample conversion, and generated-mod compilation.
 
 ## Completion criteria
 
