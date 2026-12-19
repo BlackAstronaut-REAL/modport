@@ -2,7 +2,7 @@ name: Rust engine checks
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main, rust-rewrite, refactor/rust-module-layout]
     paths:
       - "rust/**"
       - ".github/workflows/rust-check.yml"
@@ -20,15 +20,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Install Java 21 for NeoForge project verification
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install Gradle for generated mod smoke test
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.2.1"
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
@@ -40,16 +31,21 @@ jobs:
       - name: Test engine
         run: cargo test --manifest-path rust/Cargo.toml --all-targets
       - name: Test desktop
-        if: always()
         run: cargo test --manifest-path rust/desktop/Cargo.toml
       - name: Build CLI
-        if: always()
         run: cargo build --release --manifest-path rust/Cargo.toml
       - name: Build desktop executable
-        if: always()
         run: cargo build --release --manifest-path rust/desktop/Cargo.toml
+      - name: Install Java 21 for NeoForge project verification
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install Gradle for generated mod smoke test
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.2.1"
       - name: Generate and compile a real NeoForge port
-        if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -246,7 +242,6 @@ jobs:
           if ($null -eq $jar) { throw "Gradle succeeded without producing the converted mod JAR." }
           Write-Host "Generated smoke-test mod: $($jar.FullName)"
       - name: Upload Rust executables and compiled NeoForge smoke mod
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: MojModelBridge-Rust-Windows-x64
