@@ -479,6 +479,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, NeoForge docs guidance, and version-aware legacy API method recognition into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module owns archive/loose-file staging and original-source path remapping.
   - [x] Reduce `port_to_neoforge` to stage sequencing and report assembly; content recovery, behavior discovery, plan conversion, target emission, resource completion, and report writing are delegated to named stages.
+  - [x] Move public NeoForge report DTOs and target-facing plan types into `targets/neoforge/v1_21_1/port/report_types.rs`; preserve the previous `port::Native*` and `port::NeoForgePortReport` public paths through explicit re-exports.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
 - [x] Review `mod_graph.rs` stage boundaries; retain the cohesive source/compiled entity-registration graph because stages share indexes, inherited metadata, renderer/model links, and cross-stage regression fixtures.
@@ -678,3 +679,6 @@ The thirty-fifth Phase 8 slice completes the planned decomposition of `port_to_n
 
 
 The thirty-seventh Phase 8 slice moves the Java-source legacy API method/usage scanner into `discovery_stage.rs`. The report-facing mapping vector is unchanged and is still consumed by `plan_assembly_stage.rs`.
+
+
+The thirty-eighth Phase 8 slice moves report DTOs and report-facing plan types to `port/report_types.rs`. Public plan/report symbols are explicitly re-exported from the existing `port` module, while private intermediate model-source structs remain visible to the sibling target stages through parent-scoped imports.
