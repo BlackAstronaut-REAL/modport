@@ -26,6 +26,7 @@ pub(super) struct PortPlanAssembly {
     pub(super) entities: Vec<NativeEntityPlan>,
     pub(super) armor_sets: Vec<NativeArmorPlan>,
     pub(super) projectiles: Vec<String>,
+    pub(super) native_projectiles: Vec<NativeProjectilePlan>,
     pub(super) detected_item_methods: Vec<ItemMethodMapping>,
     pub(super) detected_legacy_api_methods: Vec<LegacyApiMethodMapping>,
 }
@@ -284,12 +285,40 @@ if block_records.iter().any(|block| block.properties.contains_key("custom_drop")
     warnings.push("Custom block drop expressions were detected, but loot-table or getDrops adapters are not yet generated.".to_owned());
 }
 
+    let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
+        let mut warnings = Vec::new();
+        if projectile.impact.is_none() {
+            warnings.push("The source projectile is emitted as a generic ThrowableItemProjectile. Original impact effects, damage, explosions, pickup rules, custom gravity, and specialized physics are not ported.".to_owned());
+        }
+        if projectile.bound_item.is_none() {
+            warnings.push("No registered source item was linked; the generated entity displays a snowball by default and can be summoned, but no launcher item is generated.".to_owned());
+        }
+        NativeProjectilePlan {
+            registry_name: projectile.id.clone(),
+            source_class: projectile.class_name.clone(),
+            bound_item: projectile.bound_item.clone(),
+            bound_items: projectile.bound_items.clone(),
+            impact_effects_recovered: projectile.impact.is_some(),
+            impact_behavior: projectile.impact.as_ref().map(|profile| {
+                if profile.area_radius.is_some() { "form-gated max-health area impact".to_owned() }
+                else { "form-gated max-health entity impact".to_owned() }
+            }).unwrap_or_else(|| "generic throwable impact".to_owned()),
+            generated_as: if projectile.impact.is_some() {
+                "native throwable with source-recovered form-specific impact damage".to_owned()
+            } else {
+                "native ThrowableItemProjectile with ThrownItemRenderer and source-configured launchers for linked registered items".to_owned()
+            },
+            warnings,
+        }
+    }).collect();
+
     PortPlanAssembly {
         items,
         blocks,
         entities,
         armor_sets,
         projectiles,
+        native_projectiles,
         detected_item_methods,
         detected_legacy_api_methods,
     }
