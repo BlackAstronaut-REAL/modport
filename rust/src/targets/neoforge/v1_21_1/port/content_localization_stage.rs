@@ -20,7 +20,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) generated_resource_files: &'a mut Vec<String>,
 }
 
-pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<BTreeMap<String, usize>> {
+pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
         native_guis, legacy_potion_effects, native_combat, item_records, tool_records,
@@ -80,5 +80,5 @@ if let Some(path) = health_overlay_texture {
     }
 }
 
-    Ok(mode_model_variants)
+    Ok(())
 }
