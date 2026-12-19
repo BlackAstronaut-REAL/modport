@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use walkdir::WalkDir;
 
 const VANILLA_BLOCK_NAMES: &[&str] = &[
     "air", "stone", "granite", "diorite", "andesite", "deepslate", "cobbled_deepslate",
