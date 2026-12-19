@@ -65,7 +65,7 @@ public final class {class_name} extends BlockEntity {{
     };
     let menu_class = generated_gui_menu_class(gui);
     let slot_count = generated_gui_slot_count(gui);
-    let sequence_enabled = crate::native_gui::has_selection_sequence_buttons(gui);
+    let sequence_enabled = crate::conversion::blocks::gui::has_selection_sequence_buttons(gui);
     let sequence_implements = if sequence_enabled { ", ModSequenceMenuTarget" } else { "" };
     let sequence_fields = if sequence_enabled {
         r#"    private final int[] guiSequence = new int[9];

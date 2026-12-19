@@ -21,8 +21,8 @@ pub(super) struct CombatRecoveryStageContext<'a> {
 }
 
 pub(super) struct CombatRecoveryStage {
-    pub(super) native_combat: Option<crate::native_combat::NativeCombatPlan>,
-    pub(super) native_tool_charge_systems: Vec<crate::native_tool_charges::NativeToolChargePlan>,
+    pub(super) native_combat: Option<crate::conversion::combat::plan::NativeCombatPlan>,
+    pub(super) native_tool_charge_systems: Vec<crate::conversion::items::tool_charges::NativeToolChargePlan>,
     pub(super) orespawn_adapter_active: bool,
     pub(super) lost_infinity_adapter_active: bool,
     pub(super) pickle_man_buff_items: Vec<crate::mods::lost_infinity::pickle_buff::NativePickleManBuffRule>,
@@ -36,14 +36,14 @@ pub(super) fn recover_combat_stage(context: CombatRecoveryStageContext<'_>) -> C
         source_mod_id, target_mod_id, target_package, mut warnings,
     } = context;
 
-let mut native_combat = crate::native_combat::discover_combat_system(roots)
-    .or_else(|| crate::native_combat::discover_compiled_combat_system(&graph.class_files))
+let mut native_combat = crate::conversion::combat::recovery::discover_combat_system(roots)
+    .or_else(|| crate::conversion::combat::recovery::discover_compiled_combat_system(&graph.class_files))
     .map(|mut plan| {
         plan.source_path = prepared.display_source_path(&plan.source_path);
         plan
     });
 let armor_reduction_inputs = native_armors.iter().map(|armor| {
-    crate::native_combat::NativeArmorSetReductionInput {
+    crate::conversion::combat::plan::NativeArmorSetReductionInput {
         registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
         piece_classes: armor.pieces.iter().map(|piece| piece.class_name.clone()).collect(),
     }
@@ -57,19 +57,19 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
         .collect::<Vec<_>>();
     source_texts.sort();
     source_texts.dedup();
-    crate::native_combat::NativeArmorSetAuraInput {
+    crate::conversion::combat::plan::NativeArmorSetAuraInput {
         registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
         source_texts,
     }
 }).collect::<Vec<_>>();
 let held_item_reduction_inputs = item_records.iter().map(|item| {
-    crate::native_combat::NativeHeldItemReductionInput {
+    crate::conversion::combat::plan::NativeHeldItemReductionInput {
         registry_name: item.id.clone(),
         class_name: item.class_name.clone(),
         source_text: item.source_text.clone(),
     }
 }).chain(tool_records.iter().map(|item| {
-    crate::native_combat::NativeHeldItemReductionInput {
+    crate::conversion::combat::plan::NativeHeldItemReductionInput {
         registry_name: item.id.clone(),
         class_name: item.class_name.clone(),
         source_text: item.source_text.clone(),
@@ -84,7 +84,7 @@ let owner_reactive_entity_inputs = graph.entities.values().map(|entity| {
     });
     let source_text = source_path.and_then(|path| std::fs::read_to_string(path).ok())
         .unwrap_or_default();
-    crate::native_combat::NativeHeldItemReductionInput {
+    crate::conversion::combat::plan::NativeHeldItemReductionInput {
         registry_name: entity.registry_name.clone(),
         class_name: entity.class_name.clone(),
         source_text,
@@ -129,26 +129,26 @@ if !native_tool_charge_systems.is_empty() {
 }
 
 let mut projectile_effect_registry_names =
-    crate::native_combat::discover_potion_field_registry_names(roots, &graph.class_files);
+    crate::conversion::combat::potion_effects::discover_potion_field_registry_names(roots, &graph.class_files);
 for registry_name in projectile_effect_registry_names.values_mut() {
     if !registry_name.contains(':') {
         *registry_name = format!("{target_mod_id}:{registry_name}");
     }
 }
 let melee_potion_effect_items =
-    crate::native_combat::discover_melee_potion_effect_items(
+    crate::conversion::combat::recovery::discover_melee_potion_effect_items(
         &held_item_reduction_inputs, &projectile_effect_registry_names
     );
 let (projectile_ward_hit_reactions, cooldown_acceleration_hit_reactions, hit_reaction_warnings) =
-    crate::native_combat::discover_max_attack_item_hit_reactions(&held_item_reduction_inputs);
+    crate::conversion::combat::recovery::discover_max_attack_item_hit_reactions(&held_item_reduction_inputs);
 let (owner_reactive_minions, minion_summon_rules, owner_reactive_warnings) =
-    crate::native_combat::discover_owner_reactive_minions_with_classes(
+    crate::conversion::combat::recovery::discover_owner_reactive_minions_with_classes(
         roots, &owner_reactive_entity_inputs, &held_item_reduction_inputs, &graph.class_files
     );
 let (damage_redirect_rules, damage_redirect_warnings) =
-    crate::native_combat::discover_damage_redirect_rules(&owner_reactive_entity_inputs);
+    crate::conversion::combat::recovery::discover_damage_redirect_rules(&owner_reactive_entity_inputs);
 let (hotbar_minion_target_reactions, hotbar_minion_target_warnings) =
-    crate::native_combat::discover_hotbar_minion_target_reactions(
+    crate::conversion::combat::recovery::discover_hotbar_minion_target_reactions(
         &held_item_reduction_inputs, &owner_reactive_minions
     );
 let hotbar_death_save_items =
@@ -186,9 +186,9 @@ if !world_splitter_items.is_empty() {
     ));
 }
 let forbidden_blade_area_items =
-    crate::native_combat::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
+    crate::conversion::combat::recovery::discover_forbidden_blade_area_items(&held_item_reduction_inputs);
 let name_selection_items =
-    crate::native_combat::discover_name_selection_items_with_classes(
+    crate::conversion::combat::recovery::discover_name_selection_items_with_classes(
         &held_item_reduction_inputs, &graph.class_files
     );
 if native_combat.is_none()
@@ -204,17 +204,17 @@ if native_combat.is_none()
         || !hotbar_minion_target_reactions.is_empty()
         || !damage_redirect_rules.is_empty())
 {
-    native_combat = Some(crate::native_combat::NativeCombatPlan {
+    native_combat = Some(crate::conversion::combat::plan::NativeCombatPlan {
         source_class: "ItemCombatAbilityAdapter".to_owned(),
         ..Default::default()
     });
 }
 let hyper_knuckle_execute_items =
-    crate::native_combat::discover_hyper_knuckle_execute_items_with_classes(
+    crate::conversion::combat::recovery::discover_hyper_knuckle_execute_items_with_classes(
         &held_item_reduction_inputs, &graph.class_files
     );
 if native_combat.is_none() && !hyper_knuckle_execute_items.is_empty() {
-    native_combat = Some(crate::native_combat::NativeCombatPlan {
+    native_combat = Some(crate::conversion::combat::plan::NativeCombatPlan {
         source_class: "CompiledWeaponAbilityAdapter".to_owned(),
         ..Default::default()
     });
@@ -291,7 +291,7 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.hotbar_damage_charge_items =
-        crate::native_combat::discover_hotbar_damage_charge_items(&held_item_reduction_inputs, roots);
+        crate::conversion::combat::hotbar_charge::discover_hotbar_damage_charge_items(&held_item_reduction_inputs, roots);
     if !combat.hotbar_damage_charge_items.is_empty() {
         warnings.push(format!(
             "Recovered {} generic hotbar max-health damage charge hook(s).",
@@ -299,7 +299,7 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.max_health_attack_items =
-        crate::native_combat::discover_max_health_attack_items(&held_item_reduction_inputs, &graph.class_files, roots);
+        crate::conversion::combat::recovery::discover_max_health_attack_items(&held_item_reduction_inputs, &graph.class_files, roots);
     if !combat.max_health_attack_items.is_empty() {
         warnings.push(format!(
             "Recovered {} item hit hook(s) that delegate to max-health damage.",
@@ -307,15 +307,15 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.melee_true_damage_items =
-        crate::native_combat::discover_melee_true_damage_items(&held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_melee_true_damage_items(&held_item_reduction_inputs);
     if !combat.melee_true_damage_items.is_empty() {
         warnings.push(format!(
             "Recovered {} source-driven max-health true-damage melee weapon(s) with lifesteal and/or kill rewards.",
             combat.melee_true_damage_items.len()
         ));
     }
-    combat.effect_damage_rules = crate::native_combat::discover_potion_damage_rules(roots, &graph.class_files);
-    let right_click_attacks = crate::native_combat::discover_right_click_true_damage_items_with_classes(
+    combat.effect_damage_rules = crate::conversion::combat::potion_damage::discover_potion_damage_rules(roots, &graph.class_files);
+    let right_click_attacks = crate::conversion::combat::recovery::discover_right_click_true_damage_items_with_classes(
         &held_item_reduction_inputs, &graph.class_files
     );
     if !right_click_attacks.is_empty() {
@@ -332,11 +332,11 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.hyper_knuckle_execute_items = hyper_knuckle_execute_items;
-    let mut right_click_max_health = crate::native_combat::discover_right_click_max_health_items_with_effects(
+    let mut right_click_max_health = crate::conversion::combat::recovery::discover_right_click_max_health_items_with_effects(
         &held_item_reduction_inputs, &projectile_effect_registry_names
     );
     right_click_max_health.extend(
-        crate::native_combat::discover_compiled_sniper_selection_items_with_classes(
+        crate::conversion::combat::recovery::discover_compiled_sniper_selection_items_with_classes(
             &held_item_reduction_inputs, &graph.class_files
         )
     );
@@ -349,7 +349,7 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.right_click_max_health_items = right_click_max_health;
-    let mode_switch_melee = crate::native_combat::discover_mode_switch_melee_items(
+    let mode_switch_melee = crate::conversion::combat::recovery::discover_mode_switch_melee_items(
         &held_item_reduction_inputs
     );
     if !mode_switch_melee.is_empty() {
@@ -359,7 +359,7 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.mode_switch_melee_items = mode_switch_melee;
-    let name_selection = crate::native_combat::discover_name_selection_items(
+    let name_selection = crate::conversion::combat::recovery::discover_name_selection_items(
         &held_item_reduction_inputs
     );
     if !name_selection.is_empty() {
@@ -369,7 +369,7 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.name_selection_items = name_selection;
-    let phantom_blade_items = crate::native_combat::discover_phantom_blade_items(
+    let phantom_blade_items = crate::conversion::combat::recovery::discover_phantom_blade_items(
         &held_item_reduction_inputs
     );
     if !phantom_blade_items.is_empty() {
@@ -381,7 +381,7 @@ if !pickle_man_buff_items.is_empty() {
     combat.phantom_blade_items = phantom_blade_items;
 
     combat.mining_bonus_drops =
-        crate::native_combat::discover_mining_bonus_drops(roots, &held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_mining_bonus_drops(roots, &held_item_reduction_inputs);
     if !combat.mining_bonus_drops.is_empty() {
         warnings.push(format!(
             "Recovered {} generic tool-specific block-harvest bonus drop rule(s).",
@@ -394,11 +394,11 @@ if !pickle_man_buff_items.is_empty() {
             combat.effect_damage_rules.len()
         ));
     }
-    let armor_reduction = crate::native_combat::discover_equipment_damage_reduction(
+    let armor_reduction = crate::conversion::combat::recovery::discover_equipment_damage_reduction(
         roots, &graph.class_files, &armor_reduction_inputs
     );
     let held_item_reductions =
-        crate::native_combat::discover_held_item_reductions(&held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_held_item_reductions(&held_item_reduction_inputs);
     let true_damage_reductions = held_item_reductions.iter()
         .filter(|rule| rule.true_damage_reduction.is_some())
         .collect::<Vec<_>>();
@@ -408,18 +408,18 @@ if !pickle_man_buff_items.is_empty() {
             true_damage_reductions.len()
         ));
     }
-    combat.equipment_reduction = crate::native_combat::merge_held_item_reductions(
+    combat.equipment_reduction = crate::conversion::combat::recovery::merge_held_item_reductions(
         armor_reduction, held_item_reductions
     );
     let held_item_reactions =
-        crate::native_combat::discover_held_item_reactions(&held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_held_item_reactions(&held_item_reduction_inputs);
     if !held_item_reactions.is_empty() {
         warnings.push(format!(
             "Recovered {} held-item damage reaction hook(s).",
             held_item_reactions.len()
         ));
     }
-    combat.equipment_reduction = crate::native_combat::merge_held_item_reactions(
+    combat.equipment_reduction = crate::conversion::combat::recovery::merge_held_item_reactions(
         combat.equipment_reduction.take(), held_item_reactions
     );
     let entity_class_to_registry_name = graph.entities.values().map(|entity| {
@@ -443,24 +443,24 @@ if !pickle_man_buff_items.is_empty() {
         combat.equipment_reduction.take(), nullable_projectile_reactions
     );
     let bound_target_restrictions =
-        crate::native_combat::discover_bound_target_damage_restrictions(&held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_bound_target_damage_restrictions(&held_item_reduction_inputs);
     if !bound_target_restrictions.is_empty() {
         warnings.push(format!(
             "Recovered {} expiring entity-binding damage restriction rule(s) from held items.",
             bound_target_restrictions.len()
         ));
     }
-    combat.equipment_reduction = crate::native_combat::merge_bound_target_damage_restrictions(
+    combat.equipment_reduction = crate::conversion::combat::recovery::merge_bound_target_damage_restrictions(
         combat.equipment_reduction.take(), bound_target_restrictions
     );
-    let armor_auras = crate::native_combat::discover_armor_set_auras(&armor_aura_inputs);
+    let armor_auras = crate::conversion::combat::recovery::discover_armor_set_auras(&armor_aura_inputs);
     if !armor_auras.is_empty() {
         warnings.push(format!(
             "Recovered {} generic full-set armor tick aura(s), including health-scaled life-drain behavior.",
             armor_auras.len()
         ));
     }
-    combat.equipment_reduction = crate::native_combat::merge_armor_set_auras(
+    combat.equipment_reduction = crate::conversion::combat::recovery::merge_armor_set_auras(
         combat.equipment_reduction.take(), armor_auras
     );
     if let Some(reduction) = combat.equipment_reduction.as_ref() {

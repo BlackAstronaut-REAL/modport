@@ -1085,7 +1085,7 @@ fn collect_source_instance_lore(texts: &[String]) -> BTreeMap<(String, String), 
             let Some(registry) = registry_from_constructor_args(&raw_arguments) else { continue };
             let arguments = split_top_level(&raw_arguments, ',');
             if arguments.len() < 2 { continue; }
-            let lore = crate::native_lore::extract_legacy_constructor_lore(&class, &arguments[1..]);
+            let lore = crate::conversion::items::lore::extract_legacy_constructor_lore(&class, &arguments[1..]);
             let entry = result.entry((class, registry)).or_default();
             for line in lore {
                 if !entry.contains(&line) { entry.push(line); }
@@ -1654,7 +1654,7 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
     // Static ItemInit holders often initialize several instances of a shared
     // ItemBasicDescription class. Recover per-field registry IDs and lore from
     // their constructors, then feed those records into ordinary item discovery.
-    for instance in crate::native_lore::extract_compiled_item_instances(&compiled) {
+    for instance in crate::conversion::items::lore::extract_compiled_item_instances(&compiled) {
         let class = simple_java_name(&instance.class_name);
         let registry = normalize_registry(&instance.registry_name);
         if !valid_registry(&registry) { continue; }
@@ -3078,7 +3078,7 @@ mod tests {
         let item = discovered.iter().find(|item| item.registry_name == "smoldering_ghasttear")
             .expect("shared description instances should become registered items");
         assert_eq!(item.class_name, "ItemBasicDescription");
-        assert!(crate::native_lore::extract_legacy_lore(&item.source_text)
+        assert!(crate::conversion::items::lore::extract_legacy_lore(&item.source_text)
             .iter().any(|line| line == "&cUse a Water Bucket on a fully enraged Ghast"));
     }
 

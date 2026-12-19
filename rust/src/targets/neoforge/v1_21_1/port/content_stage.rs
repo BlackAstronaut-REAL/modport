@@ -193,7 +193,7 @@ pub(super) fn discover_target_content(
             }
         }
         if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
-            let compiled_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
+            let compiled_guis = crate::conversion::blocks::gui::discover_compiled_block_guis(&index, &block_entity_bindings);
             for gui in compiled_guis {
                 if !native_guis.iter().any(|existing| existing.key == gui.key) {
                     native_guis.push(gui);

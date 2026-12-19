@@ -1,10 +1,8 @@
 use regex::Regex;
 use std::collections::BTreeMap;
-
-use super::native_combat::{
-    NativeEquipmentReductionPlan, NativeHeldItemReductionInput,
-    NativeNullableProjectileReactionRule,
-};
+use crate::conversion::combat::plan::NativeEquipmentReductionPlan;
+use crate::conversion::combat::plan::NativeHeldItemReductionInput;
+use crate::conversion::combat::plan::NativeNullableProjectileReactionRule;
 
 fn method_body(source: &str, method_name: &str) -> Option<String> {
     let pattern = Regex::new(&format!(
@@ -46,7 +44,7 @@ pub fn discover_nullable_projectile_reactions(
     let mut warnings = Vec::new();
 
     for item in items {
-        let filtered = crate::native_lore::filter_legacy_registry_variant(
+        let filtered = crate::conversion::items::lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&filtered);
@@ -194,7 +192,7 @@ pub fn merge_nullable_projectile_reactions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_combat::NativeHeldItemReductionInput;
+    use crate::conversion::combat::plan::NativeHeldItemReductionInput;
 
     #[test]
     fn recovers_arc_style_nullable_radial_projectile_and_cooldown() {

@@ -18,13 +18,13 @@ pub(super) struct EntityProjectileLinkContext<'a> {
     pub(super) target_mod_id: &'a str,
     pub(super) target_package: &'a str,
     pub(super) resources_root: &'a Path,
-    pub(super) native_combat: &'a mut Option<crate::native_combat::NativeCombatPlan>,
+    pub(super) native_combat: &'a mut Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) warnings: &'a mut Vec<String>,
 }
 
 pub(super) struct EntityProjectileLinkStage {
     pub(super) native_entities: Vec<EntityMetadata>,
-    pub(super) native_multi_life: Option<crate::native_multilife::NativeMultiLifePlan>,
+    pub(super) native_multi_life: Option<crate::conversion::entities::multilife::NativeMultiLifePlan>,
     pub(super) native_raw_cube_pickups: Vec<NativeRawCubePickupPlan>,
     pub(super) native_entity_model_sources: Vec<NativeEntityModelSource>,
     pub(super) native_entity_models: Vec<NativeEntityModelPlan>,
@@ -62,7 +62,7 @@ if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrati
         if aquatic_mobs.contains(simple) { entity.water_mob = true; }
     }
 }
-let native_multi_life = crate::native_multilife::discover_multi_life_entities(&graph, &native_entities);
+let native_multi_life = crate::conversion::entities::multilife::discover_multi_life_entities(&graph, &native_entities);
 if let Some(life) = native_multi_life.as_ref() {
     warnings.push(format!(
         "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
@@ -125,7 +125,7 @@ let projectile_trails = native_projectile_records.iter()
             let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
             compiled_projectile_trail_profile(&class)
         })?;
-        Some(crate::native_combat::NativeProjectileTrailRule {
+        Some(crate::conversion::combat::plan::NativeProjectileTrailRule {
             projectile_registry_name: projectile.id.clone(),
             particle_registry_name: profile.0,
             particles_per_tick: profile.1,
@@ -134,7 +134,7 @@ let projectile_trails = native_projectile_records.iter()
     .collect::<Vec<_>>();
 if !projectile_trails.is_empty() {
     if native_combat.is_none() {
-        *native_combat = Some(crate::native_combat::NativeCombatPlan {
+        *native_combat = Some(crate::conversion::combat::plan::NativeCombatPlan {
             source_class: "ProjectileVisualAdapter".to_owned(),
             ..Default::default()
         });

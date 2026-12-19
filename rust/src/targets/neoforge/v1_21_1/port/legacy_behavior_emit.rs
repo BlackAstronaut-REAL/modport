@@ -739,7 +739,7 @@ public final class LegacyItemEvents {{
     for (index, action) in block_actions.iter().enumerate() {
         let Some(gate) = action.security_gate.as_ref() else { continue; };
         let block_field = java_field_name(&action.registry_name, "BLOCK");
-        let effect_field = crate::native_combat::legacy_effect_java_field_name(
+        let effect_field = crate::targets::neoforge::v1_21_1::runtime::potion_effects::legacy_effect_java_field_name(
             &gate.effect_field_name, &gate.effect_registry_name
         );
         let pass_conditions = gate.qualifying_pass_items.iter()

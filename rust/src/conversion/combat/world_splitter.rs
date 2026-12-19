@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
-use crate::native_combat::NativeHeldItemReductionInput;
+use crate::conversion::combat::plan::NativeHeldItemReductionInput;
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct NativeWorldSplitterRule {

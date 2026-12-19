@@ -1255,7 +1255,7 @@ pub fn scan_legacy_block_actions(
     }
     let sources = java_sources(roots);
     let dimensions = dimension_registrations(&sources, source_mod_id, target_mod_id);
-    let potion_fields = crate::native_combat::discover_potion_field_registry_names(
+    let potion_fields = crate::conversion::combat::potion_effects::discover_potion_field_registry_names(
         roots, &BTreeMap::new()
     );
     let mut actions = Vec::new();

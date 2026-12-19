@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn external_damage_api_keeps_defense_policy_before_vanilla_hurt() {
-        let java = crate::native_combat::generate_combat_damage_java("com.example", "example");
+        let java = crate::targets::neoforge::v1_21_1::runtime::combat_damage::generate_combat_damage_java("com.example", "example");
         let start = java.find("dealExternalDamage(").unwrap();
         let end = java[start..].find("dealDamageWithType(").unwrap() + start;
         let adapter = &java[start..end];

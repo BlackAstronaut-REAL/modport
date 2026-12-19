@@ -16,7 +16,7 @@ pub(super) struct LegacyBehaviorRecoveryContext<'a> {
     pub(super) native_projectile_records: &'a [crate::conversion::projectiles::ProjectileRecord],
     pub(super) source_mod_id: &'a str,
     pub(super) target_mod_id: &'a str,
-    pub(super) native_combat: &'a mut Option<crate::native_combat::NativeCombatPlan>,
+    pub(super) native_combat: &'a mut Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) warnings: &'a mut Vec<String>,
 }
 
@@ -45,7 +45,7 @@ if native_combat.is_none()
     && legacy_mob_interactions.supermutation_ai.iter()
         .any(|behavior| behavior.ranged_projectile_damage_divisor.is_some())
 {
-    *native_combat = Some(crate::native_combat::NativeCombatPlan {
+    *native_combat = Some(crate::conversion::combat::plan::NativeCombatPlan {
         source_class: "LegacyRangedProjectileDamageAdapter".to_owned(),
         ..Default::default()
     });
@@ -85,7 +85,7 @@ if !legacy_mob_interactions.is_empty() {
         ));
     }
 }
-let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
+let legacy_potion_effects = crate::conversion::combat::potion_effects::discover_legacy_potion_effects(roots, &graph.class_files);
 let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
     .filter(|effect| !effect.field_name.trim().is_empty())
     .map(|effect| effect.field_name.clone())

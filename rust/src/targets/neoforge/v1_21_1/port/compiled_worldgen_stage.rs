@@ -10,7 +10,7 @@ pub(super) struct CompiledWorldgenStageContext<'a> {
     pub(super) roots: &'a [PathBuf],
     pub(super) graph: &'a crate::discovery::mod_graph::ModGraph,
     pub(super) native_entities: &'a [EntityMetadata],
-    pub(super) native_combat: &'a mut Option<crate::native_combat::NativeCombatPlan>,
+    pub(super) native_combat: &'a mut Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) source_mod_id: &'a str,
     pub(super) target_mod_id: &'a str,
     pub(super) target_package: &'a str,
@@ -34,9 +34,9 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
         let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
         if let Some(combat) = native_combat.as_mut() {
             let mut biome_damage_classes =
-                crate::native_combat::discover_biome_damage_classes(roots, &biomes);
+                crate::conversion::combat::biome_damage::discover_biome_damage_classes(roots, &biomes);
             let compiled_biome_damage_classes =
-                crate::native_combat::discover_compiled_biome_damage_classes(&graph.class_files, &biomes);
+                crate::conversion::combat::biome_damage::discover_compiled_biome_damage_classes(&graph.class_files, &biomes);
             for recovered in compiled_biome_damage_classes {
                 if !biome_damage_classes.iter().any(|existing| existing.biome_slug == recovered.biome_slug) {
                     biome_damage_classes.push(recovered);

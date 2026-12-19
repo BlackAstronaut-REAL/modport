@@ -123,52 +123,23 @@ pub use self::avaritia_mixins::{
     generate_tool_utils_mixin_java, write_avaritia_mixins,
 };
 
-/// Historical Avaritia runtime namespace retained for downstream callers.
-pub mod native_avaritia {
-    pub use super::avaritia_mixins::*;
-}
 
 
-pub use crate::{
-    native_combat, native_gui, native_nullable, native_recipe_bridge,
-};
 
 /// NeoForge 1.21.1 target implementation for world-splitter runtime behavior.
 pub mod world_splitter;
 pub use self::world_splitter::{generate_world_splitter_java, write_world_splitter_java};
 
-/// Historical runtime namespace retained for downstream callers.
-pub mod native_world_splitter {
-    pub use crate::conversion::combat::world_splitter::{
-        discover_compiled_world_splitters, NativeWorldSplitterRule,
-    };
-    pub use super::world_splitter::{generate_world_splitter_java, write_world_splitter_java};
-}
 
 /// NeoForge 1.21.1 target implementation for custom health overlay resources and GUI code.
 pub mod health_overlay;
 pub use self::health_overlay::{copy_health_overlay_texture, generate_health_overlay_java};
 
-/// Historical runtime namespace retained for downstream callers.
-pub mod native_health {
-    pub use crate::conversion::combat::health_overlay::{
-        discover_compiled_health_overlay, discover_health_overlay, NativeHealthOverlayPlan,
-    };
-    pub use super::health_overlay::{copy_health_overlay_texture, generate_health_overlay_java};
-}
 
 /// NeoForge 1.21.1 target implementation for crystal-charge tool event handling.
 pub mod tool_charges;
 pub use self::tool_charges::write_native_tool_charge_events_java;
 
-/// Historical runtime namespace retained for downstream callers.
-pub mod native_tool_charges {
-    pub use crate::conversion::items::tool_charges::{
-        discover_native_tool_charge_systems, NativeToolChargeBlockInput, NativeToolChargeItemInput,
-        NativeToolChargeMaterial, NativeToolChargePlan,
-    };
-    pub use super::tool_charges::write_native_tool_charge_events_java;
-}
 
 
 /// NeoForge 1.21.1 machine recipe resource and inventory runtime writer.
@@ -177,43 +148,21 @@ pub use self::machine_recipes::{
     generate_machine_recipe_runtime_java, write_machine_recipe_resources,
 };
 
-/// Historical runtime namespace retained for downstream callers.
-pub mod native_machine_recipes {
-    pub use crate::conversion::recipes::machine_recipes::*;
-    pub use super::machine_recipes::{
-        generate_machine_recipe_runtime_java, write_machine_recipe_resources,
-    };
-}
 
 /// NeoForge 1.21.1 player-life and armor passive runtime events.
 pub mod player_life;
 pub use self::player_life::{generate_player_life_events_java, write_player_life_events_java};
 
-/// Historical player-life namespace retained for downstream callers.
-pub mod native_life {
-    pub use crate::conversion::entities::player_life::*;
-    pub use super::player_life::{generate_player_life_events_java, write_player_life_events_java};
-}
 
 /// NeoForge 1.21.1 runtime writer for pickle-man stack buff behavior.
 pub mod pickle_man_buff;
 pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
 
-/// Historical pickle-buff namespace retained for downstream callers.
-pub mod native_pickle_buff {
-    pub use crate::conversion::entities::pickle_man_buff::*;
-    pub use super::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
-}
 
 /// NeoForge 1.21.1 target implementation for multi-life death-event behavior.
 pub mod multilife;
 pub use self::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
 
-/// Historical runtime namespace retained for downstream callers.
-pub mod native_multilife {
-    pub use crate::conversion::entities::multilife::*;
-    pub use super::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
-}
 
 /// Legacy ModelBase motion translator emitted as NeoForge 1.21.1 setupAnim code.
 pub mod model_motion;

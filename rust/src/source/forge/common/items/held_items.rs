@@ -1045,13 +1045,13 @@ pub fn generate_held_item_java(
         let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
         let lines = lore.iter().enumerate()
             .filter(|(index, _)| !dynamic_indices.as_ref().is_some_and(|indices| indices.contains(index)))
-            .flat_map(|(_, line)| crate::native_lore::lore_component_expressions(line))
+            .flat_map(|(_, line)| crate::conversion::items::lore::lore_component_expressions(line))
             .map(|value| format!("        tooltip.add({value});\n")).collect::<String>();
         let dynamic_lines = dynamic_lore.as_ref().map(|(tag, active, inactive)| {
-            let active_components = crate::native_lore::lore_component_expressions(&lore[*active])
+            let active_components = crate::conversion::items::lore::lore_component_expressions(&lore[*active])
                 .into_iter().map(|value| format!("            tooltip.add({value});\n"))
                 .collect::<String>();
-            let inactive_components = crate::native_lore::lore_component_expressions(&lore[*inactive])
+            let inactive_components = crate::conversion::items::lore::lore_component_expressions(&lore[*inactive])
                 .into_iter().map(|value| format!("            tooltip.add({value});\n"))
                 .collect::<String>();
             format!(

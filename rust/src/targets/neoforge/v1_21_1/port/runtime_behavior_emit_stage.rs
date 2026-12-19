@@ -11,11 +11,11 @@ pub(super) struct RuntimeBehaviorEmitContext<'a> {
     pub(super) target_package: &'a str,
     pub(super) target_mod_id: &'a str,
     pub(super) lost_infinity_adapter_active: bool,
-    pub(super) native_combat: &'a mut Option<crate::native_combat::NativeCombatPlan>,
-    pub(super) native_multi_life: &'a Option<crate::native_multilife::NativeMultiLifePlan>,
+    pub(super) native_combat: &'a mut Option<crate::conversion::combat::plan::NativeCombatPlan>,
+    pub(super) native_multi_life: &'a Option<crate::conversion::entities::multilife::NativeMultiLifePlan>,
     pub(super) pickle_man_buff_items: &'a [crate::mods::lost_infinity::pickle_buff::NativePickleManBuffRule],
     pub(super) world_splitter_items: &'a [crate::conversion::combat::world_splitter::NativeWorldSplitterRule],
-    pub(super) native_tool_charge_systems: &'a [crate::native_tool_charges::NativeToolChargePlan],
+    pub(super) native_tool_charge_systems: &'a [crate::conversion::items::tool_charges::NativeToolChargePlan],
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
     pub(super) native_armors: &'a [ArmorSetRecord],
@@ -29,11 +29,11 @@ pub(super) struct RuntimeBehaviorEmitContext<'a> {
 pub(super) fn emit_registry_dependent_multi_life_runtime(
     output_root: &Path,
     target_package: &str,
-    native_multi_life: Option<&crate::native_multilife::NativeMultiLifePlan>,
+    native_multi_life: Option<&crate::conversion::entities::multilife::NativeMultiLifePlan>,
     generated_java_files: &mut Vec<String>,
 ) -> Result<()> {
     if let Some(life) = native_multi_life {
-        generated_java_files.extend(crate::native_multilife::write_multi_life_events_java(
+        generated_java_files.extend(crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
             output_root, target_package, life
         )?);
     }
@@ -95,7 +95,7 @@ for charge_plan in native_tool_charge_systems {
 }
 
     if let Some(life) = native_multi_life.as_ref() {
-    let files = crate::native_multilife::write_multi_life_events_java(
+    let files = crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
         output_root, &target_package, life
     )?;
     generated_java_files.extend(files);
@@ -167,7 +167,7 @@ if lost_infinity_adapter_active {
 
 
 if !legacy_potion_effects.is_empty() {
-    let (java_files, resource_files) = crate::native_combat::write_legacy_potion_effects(
+    let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::potion_effects::write_legacy_potion_effects(
         output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
     )?;
     generated_java_files.extend(java_files);

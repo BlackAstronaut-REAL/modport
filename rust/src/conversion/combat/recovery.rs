@@ -573,7 +573,7 @@ pub fn discover_melee_true_damage_items(
     let mut rules = Vec::new();
     for item in items {
         if item.source_text.trim().is_empty() { continue; }
-        let variant = crate::native_lore::filter_legacy_registry_variant(
+        let variant = crate::conversion::items::lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant);
@@ -792,7 +792,7 @@ fn is_legacy_item_use_hook(name: &str) -> bool {
 fn source_right_click_true_damage_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickTrueDamageRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -1073,7 +1073,7 @@ pub fn discover_owner_reactive_minions(
     let mut summon_rules = Vec::new();
     for item in items {
         let source = crate::source::java::strip_java_comments(
-            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+            &crate::conversion::items::lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
                 .unwrap_or_else(|| item.source_text.clone())
         );
         if !summon_interface.is_match(&source) { continue; }
@@ -1627,7 +1627,7 @@ pub fn discover_hotbar_minion_target_reactions(
     let mut warnings = Vec::new();
     for item in items {
         let source = crate::source::java::strip_java_comments(
-            &crate::native_lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
+            &crate::conversion::items::lore::filter_legacy_registry_variant(&item.source_text, &item.registry_name)
                 .unwrap_or_else(|| item.source_text.clone())
         );
         if !hotbar_interface.is_match(&source) { continue; }
@@ -1811,7 +1811,7 @@ pub fn discover_max_attack_item_hit_reactions(
     cooldown_item_rules.dedup_by(|left, right| left.registry_name == right.registry_name);
 
     for item in items {
-        let filtered = crate::native_lore::filter_legacy_registry_variant(
+        let filtered = crate::conversion::items::lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&filtered);
@@ -1945,7 +1945,7 @@ pub fn discover_melee_potion_effect_items(
     let mut rules = Vec::new();
     for item in items {
         if item.source_text.trim().is_empty() { continue; }
-        let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant_source);
@@ -2113,7 +2113,7 @@ pub(crate) fn source_right_click_max_health_rule(
     item: &NativeHeldItemReductionInput,
     effect_registry_names: &BTreeMap<String, String>,
 ) -> Option<NativeRightClickMaxHealthRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -2569,7 +2569,7 @@ pub fn discover_right_click_max_health_items_with_effects(
 fn source_right_click_block_area_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickMaxHealthRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -2668,7 +2668,7 @@ fn source_right_click_block_area_rule(
 fn source_phantom_blade_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativePhantomBladeRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -2753,7 +2753,7 @@ pub fn discover_phantom_blade_items(
 fn source_multiversal_ghost_strike_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeRightClickTrueDamageRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -3686,7 +3686,7 @@ fn source_selection_sound_profile(
 fn source_name_selection_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeNameSelectionRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -3730,7 +3730,7 @@ fn source_name_selection_rule(
     ).ok()?;
     let pattern_map = pattern_fields.captures_iter(&source).filter_map(|capture| {
         let name = capture.get(1)?.as_str().to_owned();
-        let pattern = crate::native_lore::decode_java_string(capture.get(2)?.as_str());
+        let pattern = crate::conversion::items::lore::decode_java_string(capture.get(2)?.as_str());
         Some((name, pattern))
     }).collect::<BTreeMap<_, _>>();
     let group_patterns = referenced_patterns.iter().filter_map(|name| pattern_map.get(name).cloned())
@@ -4131,7 +4131,7 @@ fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
 fn source_forbidden_blade_area_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeForbiddenBladeAreaRule> {
-    let variant_source = crate::native_lore::filter_legacy_registry_variant(
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
@@ -4285,7 +4285,7 @@ pub fn discover_forbidden_blade_area_items(
 fn source_mode_switch_melee_rule(
     item: &NativeHeldItemReductionInput,
 ) -> Option<NativeModeSwitchMeleeRule> {
-    let filtered = crate::native_lore::filter_legacy_registry_variant(
+    let filtered = crate::conversion::items::lore::filter_legacy_registry_variant(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&filtered);
@@ -4400,7 +4400,7 @@ pub fn discover_max_health_attack_items(
         {
             continue;
         }
-        let variant_source = crate::native_lore::filter_legacy_registry_variant(
+        let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant_source);

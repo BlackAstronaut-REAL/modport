@@ -231,7 +231,7 @@ pub fn write_world_splitter_java(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_combat::NativeHeldItemReductionInput;
+    use crate::conversion::combat::plan::NativeHeldItemReductionInput;
     use crate::conversion::combat::world_splitter::discover_compiled_world_splitters;
     use std::collections::BTreeMap;
     use std::path::PathBuf;

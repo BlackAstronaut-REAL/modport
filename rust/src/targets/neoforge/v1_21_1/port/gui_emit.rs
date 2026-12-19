@@ -192,7 +192,7 @@ public final class ModMenus {{
         }
 "#.replace("STILL_VALID_REPLACE", &still_valid);
         body.push_str(&player_inventory_slots);
-        if crate::native_gui::has_selection_sequence_buttons(gui) {
+        if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
             body.push_str(r#"
         @Override
         public boolean clickMenuButton(Player player, int id) {
@@ -332,7 +332,7 @@ public final class ModScreens {{
 "#,
             width = gui.image_width,
             height = gui.image_height,
-            sequence_buttons = if crate::native_gui::has_selection_sequence_buttons(gui) {
+            sequence_buttons = if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
                 let mut controls = String::new();
                 let mut emitted_button_ids = BTreeSet::new();
                 for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
@@ -349,7 +349,7 @@ public final class ModScreens {{
                 }
                 controls
             } else { String::new() },
-            sequence_removed = if crate::native_gui::has_selection_sequence_buttons(gui) {
+            sequence_removed = if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
                 r#"        @Override
         public void removed() {
             if (this.minecraft != null && this.minecraft.gameMode != null) {

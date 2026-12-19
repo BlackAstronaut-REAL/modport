@@ -1,62 +1,58 @@
-//! Compatibility facade for generic combat discovery and historical runtime entrypoints.
-//!
-//! Source/bytecode recovery is owned by `conversion::combat::recovery`, normalized
-//! rules by `conversion::combat::plan`, and NeoForge Java/resource output by the
-//! NeoForge 1.21.1 target runtime.
-#![cfg_attr(test, allow(unused_imports))]
+//! Combat conversion and runtime generator tests (formerly hosted in the root `native_combat` facade).
+#![allow(unused_imports)]
 
-pub use crate::conversion::combat::recovery::*;
-pub(crate) use crate::conversion::combat::recovery::{
+use crate::conversion::combat::recovery::*;
+use crate::conversion::combat::recovery::{
     discover_successful_hit_effects, is_damage_identifier_candidate,
     normalize_compiled_damage_identifier, source_max_health_attack_uses_target_effect_count,
     source_right_click_max_health_rule, source_tooltip_max_health_attack_profile,
 };
-pub use crate::conversion::combat::plan::*;
-pub use crate::conversion::combat::hotbar_charge::discover_hotbar_damage_charge_items;
-pub use crate::conversion::combat::hotbar_death_save::discover_hotbar_death_save_items;
-pub use crate::conversion::combat::potion_damage::discover_potion_damage_rules;
-pub use crate::conversion::combat::biome_damage::{
+use crate::conversion::combat::plan::*;
+use crate::conversion::combat::hotbar_charge::discover_hotbar_damage_charge_items;
+use crate::conversion::combat::hotbar_death_save::discover_hotbar_death_save_items;
+use crate::conversion::combat::potion_damage::discover_potion_damage_rules;
+use crate::conversion::combat::biome_damage::{
     discover_biome_damage_classes, discover_compiled_biome_damage_classes,
 };
-pub use crate::conversion::combat::potion_effects::{
+use crate::conversion::combat::potion_effects::{
     discover_legacy_potion_effects, discover_potion_field_registry_names,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::hotbar_charge::generate_hotbar_damage_charge_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::hotbar_death_save::generate_hotbar_death_save_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::combat_damage::{
+use crate::targets::neoforge::v1_21_1::runtime::hotbar_charge::generate_hotbar_damage_charge_java;
+use crate::targets::neoforge::v1_21_1::runtime::hotbar_death_save::generate_hotbar_death_save_java;
+use crate::targets::neoforge::v1_21_1::runtime::combat_damage::{
     generate_combat_damage_java, generate_damage_result_java,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::equipment_reduction::generate_equipment_damage_reduction_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::name_selection::generate_name_selection_ability_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::forbidden_blade::generate_forbidden_blade_area_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::mode_switch_melee::generate_mode_switch_melee_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::item_mode_toggle::generate_item_mode_toggle_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::max_health_melee::generate_melee_max_health_ability_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::phantom_blade::generate_phantom_blade_ability_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::right_click_true_damage::generate_right_click_true_damage_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::hyper_knuckle_execute::generate_hyper_knuckle_execute_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::melee_true_damage::generate_melee_true_damage_ability_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::right_click_max_health::generate_right_click_max_health_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::headhunter_tracker::{
+use crate::targets::neoforge::v1_21_1::runtime::equipment_reduction::generate_equipment_damage_reduction_java;
+use crate::targets::neoforge::v1_21_1::runtime::name_selection::generate_name_selection_ability_java;
+use crate::targets::neoforge::v1_21_1::runtime::forbidden_blade::generate_forbidden_blade_area_java;
+use crate::targets::neoforge::v1_21_1::runtime::mode_switch_melee::generate_mode_switch_melee_java;
+use crate::targets::neoforge::v1_21_1::runtime::item_mode_toggle::generate_item_mode_toggle_java;
+use crate::targets::neoforge::v1_21_1::runtime::max_health_melee::generate_melee_max_health_ability_java;
+use crate::targets::neoforge::v1_21_1::runtime::phantom_blade::generate_phantom_blade_ability_java;
+use crate::targets::neoforge::v1_21_1::runtime::right_click_true_damage::generate_right_click_true_damage_java;
+use crate::targets::neoforge::v1_21_1::runtime::hyper_knuckle_execute::generate_hyper_knuckle_execute_java;
+use crate::targets::neoforge::v1_21_1::runtime::melee_true_damage::generate_melee_true_damage_ability_java;
+use crate::targets::neoforge::v1_21_1::runtime::right_click_max_health::generate_right_click_max_health_java;
+use crate::targets::neoforge::v1_21_1::runtime::headhunter_tracker::{
     generate_headhunter_tracker_client_java, generate_headhunter_tracker_java,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::hit_reactions::generate_max_attack_item_hit_reactions_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::damage_routing::generate_legacy_damage_routing_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::melee_potion_effects::generate_melee_potion_effects_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate_mining_bonus_drop_events_java;
-pub use crate::targets::neoforge::v1_21_1::runtime::damage_policy::{
+use crate::targets::neoforge::v1_21_1::runtime::hit_reactions::generate_max_attack_item_hit_reactions_java;
+use crate::targets::neoforge::v1_21_1::runtime::damage_routing::generate_legacy_damage_routing_java;
+use crate::targets::neoforge::v1_21_1::runtime::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
+use crate::targets::neoforge::v1_21_1::runtime::melee_potion_effects::generate_melee_potion_effects_java;
+use crate::targets::neoforge::v1_21_1::runtime::mining_bonus_drops::generate_mining_bonus_drop_events_java;
+use crate::targets::neoforge::v1_21_1::runtime::damage_policy::{
     generate_damage_policy_bootstrap_java, generate_damage_policy_registry_java,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::combat::{
+use crate::targets::neoforge::v1_21_1::runtime::combat::{
     write_native_combat, write_native_combat_with_player_life,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::particles::{
+use crate::targets::neoforge::v1_21_1::runtime::particles::{
     generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
     generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,
     generate_legacy_projectile_trails_java, generate_legacy_quantum_mark_particle_java,
 };
-pub use crate::targets::neoforge::v1_21_1::runtime::potion_effects::{
+use crate::targets::neoforge::v1_21_1::runtime::potion_effects::{
     generate_legacy_mob_effect_java, generate_legacy_potion_effect_registry_java,
     legacy_effect_java_field_name, write_legacy_potion_effect_icons, write_legacy_potion_effects,
 };
@@ -3131,7 +3127,7 @@ mod tests {
             ("starfire_wand", 20.0, None, Some(0.2), None, None),
         ];
         for (id, percent, attacker_min, attacker_max, target_min, target_max) in variants {
-            let filtered = crate::native_lore::filter_legacy_registry_variant(source, id).unwrap();
+            let filtered = crate::conversion::items::lore::filter_legacy_registry_variant(source, id).unwrap();
             let (damage, conditions) = source_tooltip_max_health_attack_profile(&filtered).unwrap();
             assert_eq!(damage, percent);
             assert_eq!(conditions.attacker_health_min_fraction, attacker_min);
@@ -3620,7 +3616,7 @@ mod tests {
         let class_path = directory.path().join("ItemHyperKnuckle.class");
         fs::write(
             &class_path,
-            include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemHyperKnuckle.class"),
+            include_bytes!("../../../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemHyperKnuckle.class"),
         ).unwrap();
         let class_files = BTreeMap::from([("ItemHyperKnuckle".to_owned(), class_path)]);
         let items = vec![
@@ -3699,7 +3695,7 @@ mod tests {
         let class_path = directory.path().join("ItemSniperOfSelection.class");
         fs::write(
             &class_path,
-            include_bytes!("../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemSniperOfSelection.class"),
+            include_bytes!("../../../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/item/weapon/ItemSniperOfSelection.class"),
         ).unwrap();
         let class_files = BTreeMap::from([("ItemSniperOfSelection".to_owned(), class_path)]);
         let items = vec![NativeHeldItemReductionInput {

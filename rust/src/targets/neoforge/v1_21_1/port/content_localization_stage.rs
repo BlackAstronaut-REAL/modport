@@ -13,7 +13,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) creative_tab_catalog: &'a CreativeTabCatalog,
     pub(super) native_guis: &'a [NativeGuiPlan],
     pub(super) legacy_potion_effects: &'a [crate::conversion::combat::plan::NativeLegacyPotionEffect],
-    pub(super) native_combat: &'a Option<crate::native_combat::NativeCombatPlan>,
+    pub(super) native_combat: &'a Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
     pub(super) health_overlay_texture: Option<String>,

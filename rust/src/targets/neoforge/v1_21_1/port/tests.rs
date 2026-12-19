@@ -403,13 +403,13 @@ mod tests {
             no_repair: false,
             warnings: Vec::new(),
         };
-        let rules = [crate::native_combat::NativeMaxHealthAttackItemRule {
+        let rules = [crate::conversion::combat::plan::NativeMaxHealthAttackItemRule {
             registry_name: "echo_blade".to_owned(),
             divisor: 4,
             multiplier: 1.0,
             hit_return_value: Some(true),
             post_hit_effects: Vec::new(),
-            health_conditions: crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            health_conditions: crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions::default(),
             health_exchange: false,
             health_exchange_target_players_only: false,
             target_effect_count_multiplier: false,
@@ -431,7 +431,7 @@ mod tests {
         let generated = generate_max_health_attack_item_java(
             "com.example", "example", "MaxHealthAttackEchoBlade",
             "net.minecraft.world.item.Item", 4, 1.0, Some(true), &[],
-            &crate::native_combat::NativeMaxHealthAttackHealthConditions {
+            &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions {
                 target_health_max_fraction: Some(0.5),
                 ..Default::default()
             },
@@ -447,7 +447,7 @@ mod tests {
         let effect_scaled = generate_max_health_attack_item_java(
             "com.example", "example", "EffectScaledVenomBlade",
             "net.minecraft.world.item.Item", 5, 1.0, Some(true), &[],
-            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions::default(),
             false, false, true, Some("bane_mode")
         );
         assert!(effect_scaled.contains("DataComponents.CUSTOM_DATA"));
@@ -459,7 +459,7 @@ mod tests {
         let exchanged = generate_max_health_attack_item_java(
             "com.example", "example", "HealthExchangeBlade",
             "net.minecraft.world.item.Item", 1, 0.0, Some(true), &[],
-            &crate::native_combat::NativeMaxHealthAttackHealthConditions::default(),
+            &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions::default(),
             true, true, false, None
         );
         assert!(exchanged.contains("target instanceof Player"));
@@ -2723,7 +2723,9 @@ mod native_brewing_generator_tests {
 #[cfg(test)]
 mod sequence_gui_tests {
     use super::*;
-    use crate::native_gui::{NativeGuiButton, NativeGuiPlan, NativeGuiSlot};
+use crate::conversion::blocks::gui::NativeGuiButton;
+use crate::conversion::blocks::gui::NativeGuiPlan;
+use crate::conversion::blocks::gui::NativeGuiSlot;
 
     #[test]
     fn sequence_gui_block_entity_and_screen_generate_button_bridge() {
@@ -2751,7 +2753,7 @@ mod sequence_gui_tests {
             associated_blocks: vec!["chemistry_table".into()],
             warnings: Vec::new(),
         };
-        assert!(crate::native_gui::has_selection_sequence_buttons(&gui));
+        assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
         let menu = generate_menu_registry_java("com.example", &[gui.clone()]);
         assert!(menu.contains("target.addSequenceValue(id)"));
         let button_method = menu.find("public boolean clickMenuButton").unwrap();

@@ -108,7 +108,7 @@ pub(super) fn write_native_registries(
         }
         fs::write(
             registry_root.join("ModMachineRecipes.java"),
-            crate::native_machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
+            crate::targets::neoforge::v1_21_1::runtime::machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
         )?;
         generated.push(format!("src/main/java/{}/registry/ModMachineRecipes.java", package.replace('.', "/")));
         fs::write(registry_root.join("ModMenus.java"), generate_menu_registry_java(package, guis))?;

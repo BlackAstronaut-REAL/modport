@@ -163,7 +163,7 @@ pub(super) fn max_health_attack_item_class_name(registry_id: &str) -> String {
 
 pub(super) fn generate_max_health_post_hit_effect_java(
     mod_id: &str,
-    effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
+    effects: &[crate::conversion::combat::plan::NativeMaxHealthAttackPostEffect],
 ) -> String {
     effects.iter().enumerate().map(|(index, effect)| {
         let id = effect.effect_registry_name.replace('"', "").replace('\\', "");
@@ -198,7 +198,7 @@ pub(super) fn java_health_fraction(value: f32) -> String {
 }
 
 pub(super) fn max_health_attack_condition_java(
-    conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    conditions: &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions,
 ) -> Option<String> {
     let mut predicates = Vec::new();
     if let Some(value) = conditions.attacker_health_min_fraction {
@@ -231,8 +231,8 @@ pub(super) fn generate_max_health_attack_item_java(
     divisor: u32,
     multiplier: f32,
     hit_return_value: Option<bool>,
-    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
-    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    post_hit_effects: &[crate::conversion::combat::plan::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
     target_effect_count_multiplier: bool,
@@ -317,8 +317,8 @@ pub(super) fn generate_max_health_attack_tool_java(
     divisor: u32,
     multiplier: f32,
     hit_return_value: Option<bool>,
-    post_hit_effects: &[crate::native_combat::NativeMaxHealthAttackPostEffect],
-    health_conditions: &crate::native_combat::NativeMaxHealthAttackHealthConditions,
+    post_hit_effects: &[crate::conversion::combat::plan::NativeMaxHealthAttackPostEffect],
+    health_conditions: &crate::conversion::combat::plan::NativeMaxHealthAttackHealthConditions,
     health_exchange: bool,
     health_exchange_target_players_only: bool,
     target_effect_count_multiplier: bool,
@@ -398,7 +398,7 @@ pub(super) fn generate_tool_registration(
     tool: &ToolRecord,
     package: &str,
     item_actions: &[LegacyItemActionPlan],
-    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+    max_health_attack_items: &[crate::conversion::combat::plan::NativeMaxHealthAttackItemRule],
 ) -> String {
     let field = java_field_name(&tool.id, "ITEM");
     let has_max_health_attack = max_health_attack_items.iter()
@@ -677,7 +677,7 @@ pub(super) fn generate_items_java(
     projectiles: &[ProjectileRecord],
     item_actions: &[LegacyItemActionPlan],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
-    max_health_attack_items: &[crate::native_combat::NativeMaxHealthAttackItemRule],
+    max_health_attack_items: &[crate::conversion::combat::plan::NativeMaxHealthAttackItemRule],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
