@@ -805,68 +805,8 @@ mod java_recipe_tests {
 }
 
 #[cfg(test)]
-mod additional_legacy_field_tests {
+mod legacy_item_field_tests {
     use super::*;
-
-    #[test]
-    fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("source");
-        let legacy = root.join("assets/legacy/recipes/old.json");
-        let modern = root.join("data/modern/recipe/new.json");
-        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(modern.parent().unwrap()).unwrap();
-        std::fs::write(&legacy, "{}").unwrap();
-        std::fs::write(&modern, "{}").unwrap();
-
-        let files = recipe_source_files(&[root]);
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|path| path.ends_with("old.json")));
-        assert!(files.iter().any(|path| path.ends_with("new.json")));
-    }
-
-    #[test]
-    fn resolves_legacy_armor_set_members_by_qualified_field() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path()).unwrap();
-        std::fs::write(temp.path().join("ArmorInit.java"), r#"
-            class ArmorInit {
-                static ArmorSet vampyreonPrimeSet;
-                static ArmorSet spectrosPrimeSet;
-                static {
-                    vampyreonPrimeSet = new ArmorSet("Vampyreon_prime", ItemVampyreonPrimeArmor.class);
-                    spectrosPrimeSet = new ArmorSet("Spectros_prime", ItemSpectrosPrimeArmor.class);
-                }
-            }
-        "#).unwrap();
-        let fields = source_field_registered_names(&[temp.path().to_path_buf()], "lostinfinity");
-        assert_eq!(
-            java_recipe_item_ref("ArmorInit.vampyreonPrimeSet.helmet", &fields, &BTreeMap::new(), "lostinfinity"),
-            "CUSTOM:vampyreon_prime_helmet"
-        );
-        assert_eq!(
-            java_recipe_item_ref("ArmorInit.spectrosPrimeSet.chestplate", &fields, &BTreeMap::new(), "lostinfinity"),
-            "CUSTOM:spectros_prime_chestplate"
-        );
-    }
-
-
-    #[test]
-    fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("source");
-        let legacy = root.join("assets/legacy/recipes/old.json");
-        let modern = root.join("data/modern/recipe/new.json");
-        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(modern.parent().unwrap()).unwrap();
-        std::fs::write(&legacy, "{}").unwrap();
-        std::fs::write(&modern, "{}").unwrap();
-
-        let files = recipe_source_files(&[root]);
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|path| path.ends_with("old.json")));
-        assert!(files.iter().any(|path| path.ends_with("new.json")));
-    }
 
     #[test]
     fn resolves_legacy_armor_set_members_by_qualified_field() {
@@ -917,5 +857,4 @@ mod additional_legacy_field_tests {
             "CUSTOM:smoldering_ghasttear"
         );
     }
-
 }
