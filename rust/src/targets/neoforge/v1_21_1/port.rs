@@ -577,23 +577,12 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     });
 
-    let creative_tab_catalog = CreativeTabCatalog::load(roots);
-    let creative_tab_assignments = native_creative_tab_assignments(
-        &creative_tab_catalog,
-        &item_records,
-        &tool_records,
-        &block_records,
-        &native_armors,
-        &equipment,
-        &block_sources,
-        &native_registry_fields,
-    );
-    if !creative_tab_assignments.is_empty() {
-        warnings.push(format!(
-            "Assigned {} generated item(s) to recovered legacy/modern vanilla and custom creative tabs.",
-            creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
-        ));
-    }
+    let CreativeTabRecoveryStage { catalog: creative_tab_catalog, assignments: creative_tab_assignments } =
+        discover_creative_tabs(
+            roots, &item_records, &tool_records, &block_records, &native_armors,
+            &equipment, &block_sources, &native_registry_fields, &mut warnings,
+        );
+
     let LegacyBehaviorRecoveryStage {
         legacy_mob_interactions,
         legacy_potion_effects,
