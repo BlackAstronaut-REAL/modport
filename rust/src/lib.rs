@@ -35,6 +35,7 @@ pub use crate::mods::orespan::worldgen::chaos_dimension as legacy_chaos_dimensio
 pub use crate::source::forge::v1_7_10::worldgen::chest_loot as legacy_chest_loot;
 pub use crate::mods::orespan::worldgen::code_structures as legacy_code_structures;
 pub use crate::mods::orespan::worldgen::crystal_dungeon as legacy_crystal_dungeon;
+pub use crate::source::forge::common::dimensions::compiled as legacy_bytecode_dimensions;
 pub use crate::source::forge::common::dimensions::providers as legacy_dimension;
 pub use crate::source::forge::common::dimensions::mirror as legacy_dimension_mirror;
 pub use crate::source::forge::common::dimensions::travel as legacy_dimension_travel;
