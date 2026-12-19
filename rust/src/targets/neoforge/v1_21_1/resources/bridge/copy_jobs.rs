@@ -63,10 +63,10 @@ pub(super) fn run_resource_job(job: &ResourceJob, source_modid: &str, target_mod
 /// and block-entity identifiers remain intact; original asset copies remain
 /// available to legacy readers. The CSV layout is kept separately.
 pub(super) fn migrate_legacy_structure_resources(
-    pub(super) source_root: &Path,
-    pub(super) output_resources: &Path,
-    pub(super) source_modid: &str,
-    pub(super) target_modid: &str,
+    source_root: &Path,
+    output_resources: &Path,
+    source_modid: &str,
+    target_modid: &str,
 ) -> Result<usize> {
     if source_modid.trim().is_empty() || target_modid.trim().is_empty() {
         return Ok(0);
