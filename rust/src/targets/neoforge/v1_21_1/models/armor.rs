@@ -1,6 +1,10 @@
 //! NeoForge humanoid armor model generation and anchor alignment.
 
-use super::*;
+use anyhow::{bail, Result};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use crate::model::{ParsedModel, Part};
+use crate::models::java::{java_float, java_string, part_identifiers};
 
 fn armor_name_tokens(value: &str) -> Vec<String> {
     let mut tokens = Vec::new();
