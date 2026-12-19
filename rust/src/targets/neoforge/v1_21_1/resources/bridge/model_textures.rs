@@ -165,7 +165,7 @@ fn normalize_texture_values(
 /// not registered by the converted mod. The corresponding generated runtime
 /// stores the state in the vanilla CustomModelData component, so translate
 /// source-mod predicate keys to the supported 1.21.1 item-model property.
-pub(super) pub(super) fn normalize_legacy_item_model_predicates(
+pub(super) fn normalize_legacy_item_model_predicates(
     value: &mut Value,
     source_modid: &str,
     target_modid: &str,
