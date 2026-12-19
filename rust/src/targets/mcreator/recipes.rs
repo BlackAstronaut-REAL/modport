@@ -242,133 +242,6 @@ mod tests {
     }
 
     #[test]
-    fn discovers_legacy_plural_and_modern_singular_recipe_directories() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("source");
-        let legacy = root.join("assets/legacy/recipes/old.json");
-        let modern = root.join("data/modern/recipe/new.json");
-        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(modern.parent().unwrap()).unwrap();
-        std::fs::write(&legacy, "{}").unwrap();
-        std::fs::write(&modern, "{}").unwrap();
-
-        let files = recipe_source_files(&[root]);
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|path| path.ends_with("old.json")));
-        assert!(files.iter().any(|path| path.ends_with("new.json")));
-    }
-
-    #[test]
-    fn resolves_legacy_armor_set_members_by_qualified_field() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path()).unwrap();
-        std::fs::write(temp.path().join("ArmorInit.java"), r#"
-            class ArmorInit {
-                static ArmorSet vampyreonPrimeSet;
-                static ArmorSet spectrosPrimeSet;
-            "name":element_name,
-            "type":"recipe",
-            "compiles":true,
-            "locked_code":false,
-            "registry_name":registry_name,
-            "metadata":{"files":[]},
-            "path":recipe_import_path(source_modid),
-            "mojmodelbridge_generated":true,
-            "mojmodelbridge_source_modid":source_modid,
-            "mojmodelbridge_source_registry":registry_name
-        }));
-        emitted_registries.insert(registry_name.to_ascii_lowercase());
-        report.exported.push(RecipeElementExport {
-            element_name,
-            registry_name,
-            source_path:source.to_string_lossy().replace('\\', "/"),
-            warnings,
-        });
-    }
-
-    let field_map = source_field_registered_names(source_roots, source_modid);
-    for recovered in java_recipe_payloads(source_roots, source_modid, &field_map, registry_to_element) {
-        let registry_name = snake_name(&recovered.name);
-        if emitted_registries.contains(&registry_name.to_ascii_lowercase()) {
-            continue;
-        }
-        let (definition, warnings) = recipe_mcreator_definition(
-            &recovered.payload,
-            &registry_name,
-            registry_to_element,
-            source_modid,
-        );
-        let Some(definition) = definition else {
-            report.warnings.extend(warnings);
-            continue;
-        };
-        let element_name = unique_element_name(
-            &format!("{}Recipe", pascal_name(&registry_name)),
-            &mut used_names,
-        );
-        let element = json!({"_fv":imported_fv.clamp(0, 89),"_type":"recipe","definition":definition});
-        let output = output_elements.join(format!("{element_name}.mod.json"));
-        fs::write(&output, format!("{}\n", serde_json::to_string_pretty(&element)?))?;
-        descriptors.push(json!({
-            "name":element_name,
-            "type":"recipe",
-            "compiles":true,
-            "locked_code":false,
-            "registry_name":registry_name,
-            "metadata":{"files":[]},
-            "path":recipe_import_path(source_modid),
-            "mojmodelbridge_generated":true,
-            "mojmodelbridge_source_modid":source_modid,
-            "mojmodelbridge_source_registry":registry_name
-        }));
-        emitted_registries.insert(registry_name.to_ascii_lowercase());
-        report.exported.push(RecipeElementExport {
-            element_name,
-            registry_name,
-            source_path:"<Java recipe registration>".to_owned(),
-            warnings:recovered.warnings,
-        });
-    }
-
-    if !workspace.is_object() {
-        *workspace = Value::Object(serde_json::Map::new());
-    }
-    if !workspace.get("mod_elements").is_some_and(Value::is_array) {
-        workspace["mod_elements"] = Value::Array(std::mem::take(&mut existing));
-    }
-    if let Some(elements) = workspace.get_mut("mod_elements").and_then(Value::as_array_mut) {
-        elements.extend(descriptors);
-    }
-    Ok(report)
-}
-
-/// Copy recipe JSON into the target data pack while retaining its path below recipes.
-pub fn copy_recipe_resources(
-    source_roots: &[PathBuf],
-    workspace_root: &Path,
-    target_modid: &str,
-) -> anyhow::Result<Vec<String>> {
-    let target_root = workspace_root.join("src/main/resources/data")
-        .join(target_modid).join("recipe");
-    let mut outputs = Vec::new();
-    for source in recipe_source_files(source_roots) {
-        let Some(relative) = recipe_relative_path(&source) else { continue };
-        let Some(payload) = read_recipe_object(&source) else { continue };
-        let target = target_root.join(relative);
-        if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
-        fs::write(&target, format!("{}\n", serde_json::to_string_pretty(&payload)?))?;
-        outputs.push(target.to_string_lossy().replace('\\', "/"));
-    }
-    Ok(outputs)
-}
-
-#[cfg(test)]
-mod export_tests {
-    use super::*;
-    use serde_json::json;
-    use tempfile::tempdir;
-
-    #[test]
     fn emits_recipe_element_and_appends_workspace_descriptor() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
@@ -536,8 +409,9 @@ pub use crate::conversion::recipes::java_recovery::{
     java_brewing_recipe_payloads, java_recipe_item_ref, java_recipe_payloads,
     source_field_registered_names, JavaBrewingRecipePayload, JavaRecipePayload,
 };
-pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
 
 // Shared Java recovery and recipe-resource discovery retain their historical MCreator API paths.
 pub use crate::conversion::recipes::source_files::recipe_source_files;
+pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
+
 pub(crate) use crate::conversion::recipes::java_recovery::{compact_registry, snake_name};
