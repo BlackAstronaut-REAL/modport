@@ -468,6 +468,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract source texture indexing, compiled/source texture reference recovery, blockstate texture resolution, and item/armor icon lookup into `targets/neoforge/v1_21_1/port/asset_recovery.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract compiled biome/dimension recovery and its ordered legacy worldgen/compatibility post-passes into `targets/neoforge/v1_21_1/port/compiled_worldgen_stage.rs`, using an explicit stage context while preserving existing guards and write order.
+  - [x] Extract NeoForge combat, multi-life, Lost Infinity player-life, tool-charge, and custom potion-effect runtime output into `targets/neoforge/v1_21_1/port/runtime_behavior_emit_stage.rs`; the stage consumes already-recovered plans and returns generated files through the existing accumulators.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -630,3 +631,6 @@ The twenty-third Phase 8 slice moves source texture indexing and lookup into `po
 
 
 The twenty-fourth Phase 8 slice extracts the compiled-registry biome/dimension scan and its existing ordered legacy post-passes into `port/compiled_worldgen_stage.rs`. An explicit context carries the source roots, graph, entity/combat state, target paths, generated-file accumulators, and warnings. The parent now sequences this stage without changing the compiled-registry scan guard or the order of the existing generation passes.
+
+
+The twenty-fifth Phase 8 slice moves combat and multi-life runtime Java/resource output into `port/runtime_behavior_emit_stage.rs`. The stage consumes recovered combat, multi-life, item, armor, entity, tool-charge, Lost Infinity buff, and potion-effect plans. It preserves the prior emission order, fallback combat-plan creation, generated-file accumulation, and warning text.
