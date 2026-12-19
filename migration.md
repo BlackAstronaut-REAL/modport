@@ -443,7 +443,7 @@ The `LegacyMaxAttackCallbacks` generator documentation is attached to its owning
 
 Do this only after the inventory and initial moves make ownership clear.
 
-- [ ] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
+- [x] Split neoforge_port.rs into orchestration, source recovery, target emitters, and feature-specific generation modules.
   - [x] Extract projectile class naming, launcher Java, and projectile entity Java emitters into `targets/neoforge/v1_21_1/port/projectile_emit.rs`.
   - [x] Extract source/compiled projectile recovery and normalized projectile plans from the orchestrator into `conversion/projectiles.rs`; a thin NeoForge adapter converts MCreator scan records into target-neutral projectile and launcher inputs.
   - [x] Extract GUI, menu, brewing-recipe, recovery-command, and screen Java emitters into `targets/neoforge/v1_21_1/port/gui_emit.rs`.
@@ -496,11 +496,11 @@ Do this only after the inventory and initial moves make ownership clear.
 
 ### Phase 9 — Remove transition shims and finish documentation
 
-- [ ] Update internal imports to the new paths.
-- [ ] Remove compatibility re-exports only after repository-wide search proves they are unused and public API impact is understood.
-- [ ] Update rust/README.md architecture references and contributor guidance.
-- [ ] Add a short ownership rule so new features do not return to the flat root.
-- [ ] Review the final tree against this plan and record deliberate deviations.
+- [x] Update internal imports to the new paths; target emitters now import conversion-owned records directly and cross-target implementation dependencies were removed.
+- [x] Review compatibility re-exports after repository-wide code search. Retain the `mcreator_model` and `recipe_bridge` aliases because active call sites remain (5 and 11 source files respectively) and the historical API remains supported; do not remove these facades as part of this structural migration.
+- [x] Update rust/README.md architecture references and contributor guidance with source/target ownership, module boundaries, and the new feature-placement flow.
+- [x] Add a short ownership rule: source recovery belongs in `conversion/`, target generation belongs in `targets/<target>/<version>/`, shared model utilities belong in `models/`, and crate-root aliases remain compatibility-only.
+- [x] Review the final tree against this plan and record deliberate deviations: `mod_graph` remains cohesive because its shared indexes and cross-stage fixtures make extraction artificial; legacy crate-root and target facades remain as compatibility aliases where active consumers still exist.
 
 **Exit gate:** no stale root-level feature modules remain, all supported commands/tests pass, and the layout is documented.
 
@@ -710,3 +710,5 @@ The resource bridge now has focused language, model-texture, JSON-rewrite, and c
 
 
 The forty-third Phase 8 slice separates the NeoForge model implementation by generated output family while preserving the public model facade used by the porter and MCreator compatibility exports.
+
+**Phase 8 review:** the final tree now separates the main NeoForge port into stage orchestration, conversion/recovery, target emitters, versioned model generators, resource bridge families, report DTOs, and colocated tests. Existing crate-root compatibility aliases are intentionally retained because repository-wide search still finds 5 `mcreator_model` and 11 `recipe_bridge` references. The cohesive `mod_graph` remains a deliberate exception for shared indexes, inherited metadata, renderer/model links, and cross-stage fixtures. See `rust/README.md` for the ownership rule for future work.
