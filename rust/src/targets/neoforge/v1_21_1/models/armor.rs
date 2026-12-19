@@ -1,6 +1,6 @@
 //! NeoForge humanoid armor model generation and anchor alignment.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use crate::model::{ParsedModel, Part};
