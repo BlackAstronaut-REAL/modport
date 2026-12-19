@@ -452,6 +452,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract item, tool, lore, max-health wrapper, custom-armor, armor-material, and item registration Java emitters into `targets/neoforge/v1_21_1/port/item_emit.rs`.
   - [x] Extract mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`.
   - [x] Extract creative-tab registration Java generation into `targets/neoforge/v1_21_1/port/creative_emit.rs`.
+  - [x] Extract legacy/custom creative-tab membership recovery and target-tab mapping into `targets/neoforge/v1_21_1/port/creative_stage.rs`; retain the existing parent-level call surface for orchestration and regression tests.
   - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [x] Extract the central NeoForge 1.21.1 registry/registration writer into `targets/neoforge/v1_21_1/port/registry_emit.rs`.
@@ -610,3 +611,6 @@ The nineteenth Phase 8 slice extracts the first major content-discovery stage in
 
 
 The twentieth Phase 8 slice moves item, armor, tool, and block recovery helpers out of the large NeoForge port module into `port/content_recovery.rs`. The functions remain available to the orchestration layer, discovery stages, and existing regression tests through parent-level imports. The move preserves existing normalized records and recovery logic; it does not change target emission or source recognition behavior.
+
+
+The twenty-first Phase 8 slice separates creative-tab membership recovery from Java registration. `port/creative_stage.rs` now owns translation from legacy/custom tab metadata and recovered item records into NeoForge tab assignments, while `port/creative_emit.rs` remains responsible for generated Java. The existing parent-level function access used by orchestration and regression tests is preserved.
