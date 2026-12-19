@@ -3,7 +3,7 @@
 //! Public target-facing entrypoints are re-exported here for compatibility;
 //! implementation details are grouped by Mojmap/animation, armor, and entity output.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::model::{ParsedModel, Part};
