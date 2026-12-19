@@ -636,7 +636,7 @@ mod tests {
             fire_immune: false, water_mob: false, flying_mob: true,
             ai_classes: Vec::new(), warnings: Vec::new(), behavior: Default::default(),
         };
-        entity.behavior.spawn_rules = crate::mod_graph::SpawnBehavior {
+        entity.behavior.spawn_rules = crate::discovery::mod_graph::SpawnBehavior {
             has_spawn_predicate: false, dimension_id: Some(0), reject_peaceful: true, random_chance_one_in: Some(5),
         };
         let generated = generate_entity_spawn_placements_java("com.example", &[entity]);
@@ -773,7 +773,7 @@ mod tests {
             behavior: Default::default(),
         };
         entity.behavior.vanilla_model = Some("ModelPig".to_owned());
-        let registration = crate::mod_graph::RendererRegistration {
+        let registration = crate::discovery::mod_graph::RendererRegistration {
             entity_class: "EntityDeviantPiglin".to_owned(),
             renderer_class: "RenderDeviantPiglin".to_owned(),
             model_class: "ModelDeviantPiglin".to_owned(),
@@ -1029,7 +1029,7 @@ mod tests {
     fn links_compiled_filtration_mask_texture_and_custom_armor_model() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2");
-        let armor_sources = crate::mcreator_armor::discover_armor_sources(&[fixture.clone()]).unwrap();
+        let armor_sources = crate::targets::mcreator::elements::armor::discover_armor_sources(&[fixture.clone()]).unwrap();
         let resources = tempdir().unwrap();
         let source_texture = fixture.join("assets/lostinfinity/textures/armor/filtration_mask.png");
         let target_texture = resources.path()
@@ -2410,7 +2410,7 @@ mod tests {
 
     #[test]
     fn recovers_inherited_hostile_attack_and_player_target_goals() {
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
         let entity = EntityMetadata {
             class_name: "EntityInheritedDeviant".into(),
             display_name: "Inherited Deviant".into(),
@@ -2430,7 +2430,7 @@ mod tests {
 
     #[test]
     fn initializes_multiversal_ghost_owner_and_pose_in_synched_entity_data() {
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
         let ghost = EntityMetadata {
             class_name: "EntityMultiverseGhost".into(),
             display_name: "Multiverse Ghost".into(),
@@ -3792,12 +3792,12 @@ mod projectile_launcher_profile_tests {
 #[cfg(test)]
 mod legacy_mob_attack_event_regression_tests {
     use super::*;
-    use crate::legacy_mob_interactions::{LegacyDeviatorItemAction, LegacyMobInteractionReport};
+    use crate::conversion::entities::legacy_interactions::{LegacyDeviatorItemAction, LegacyMobInteractionReport};
 
     #[test]
     fn supermutation_writes_persistent_state_particles_and_recovered_ai_speed() {
-        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let interactions = LegacyMobInteractionReport {
             deviant_entity_classes: vec!["EntityDeviantBear".into()],
@@ -3859,8 +3859,8 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn mutation_scaled_true_damage_uses_target_max_health_fraction() {
-        use crate::legacy_mob_interactions::LegacyMutationAttackBehavior;
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::conversion::entities::legacy_interactions::LegacyMutationAttackBehavior;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let entity = EntityMetadata {
             class_name: "EntityDeviantHusk".into(),
@@ -3879,7 +3879,7 @@ mod legacy_mob_attack_event_regression_tests {
             divisor_per_mutation: 0.2,
             deals_true_damage: true,
         };
-        let hooks = crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks {
+        let hooks = crate::conversion::entities::legacy_interactions::LegacyMaxAttackEntityHooks {
             entity_class: "EntityDeviantHusk".into(),
             hit_effect_multiplier: Some(0.65),
             hit_effect_additive: Some(0.2),
@@ -3901,8 +3901,8 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn generated_mutable_ranged_goal_tracks_supermutation_delay_without_vanilla_fixed_interval() {
-        use crate::legacy_mob_interactions::LegacySupermutationAiBehavior;
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let entity = EntityMetadata {
             class_name: "EntityDeviantGhast".into(),
@@ -3977,7 +3977,7 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn special_harvest_runtime_uses_offhand_tool_random_count_and_weighted_replacement() {
-        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecialHarvest};
+        use crate::conversion::entities::legacy_interactions::{LegacyMobInteractionReport, LegacySpecialHarvest};
         let interactions = LegacyMobInteractionReport {
             special_harvests: vec![LegacySpecialHarvest {
                 registry_name: "atomite_ore".into(),
@@ -4011,7 +4011,7 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn specific_block_use_emits_all_item_rewards_before_block_replacement() {
-        use crate::legacy_mob_interactions::{
+        use crate::conversion::entities::legacy_interactions::{
             LegacyBlockInteractionReward, LegacyMobInteractionReport, LegacySpecificBlockInteraction
         };
         let interactions = LegacyMobInteractionReport {
@@ -4046,7 +4046,7 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn specific_block_use_events_preserve_output_stack_size() {
-        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacySpecificBlockInteraction};
+        use crate::conversion::entities::legacy_interactions::{LegacyMobInteractionReport, LegacySpecificBlockInteraction};
         let interactions = LegacyMobInteractionReport {
             block_interactions: vec![LegacySpecificBlockInteraction {
                 registry_name: "present".into(),
@@ -4055,7 +4055,7 @@ mod legacy_mob_attack_event_regression_tests {
                 required_item: None,
                 output_item: Some("dark_gift".into()),
                 output_count: 4,
-                output_items: vec![crate::legacy_mob_interactions::LegacyBlockInteractionReward {
+                output_items: vec![crate::conversion::entities::legacy_interactions::LegacyBlockInteractionReward {
                     item: "dark_gift".into(),
                     count: 4,
                 }],
@@ -4076,7 +4076,7 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn projectile_block_drop_events_support_custom_blocks_multiple_rewards_and_counts() {
-        use crate::legacy_mob_interactions::{LegacyMobInteractionReport, LegacyProjectileBlockDrop};
+        use crate::conversion::entities::legacy_interactions::{LegacyMobInteractionReport, LegacyProjectileBlockDrop};
         let interactions = LegacyMobInteractionReport {
             projectile_block_drops: vec![
                 LegacyProjectileBlockDrop {
@@ -4142,8 +4142,8 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn relocator_captures_and_deploys_stack_stored_deviants_with_player_hit_mutation() {
-        use crate::legacy_mob_interactions::LegacyDeviantRelocatorItem;
-        use crate::mod_graph::{EntityBehavior, EntityMetadata};
+        use crate::conversion::entities::legacy_interactions::LegacyDeviantRelocatorItem;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let interactions = LegacyMobInteractionReport {
             deviant_relocator_items: vec![LegacyDeviantRelocatorItem {

@@ -334,7 +334,7 @@ fn sanitize_item_template(definition: &mut Map<String, Value>, kind: &str) {
 
 fn regex_number(text: &str, patterns: &[&str]) -> Option<f64> {
     for pattern in patterns {
-        let regex = crate::regex_cache::cached_regex(pattern).ok()?;
+        let regex = crate::parsing::regex_cache::cached_regex(pattern).ok()?;
         if let Some(captures) = regex.captures(text) {
             if let Some(value) = captures.get(1).and_then(|matched| matched.as_str().parse::<f64>().ok()) {
                 if value.is_finite() {
@@ -394,7 +394,7 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
     } else if let Some(value) = regex_number(text, &[r"\.nutrition\s*\(\s*(\d+)\s*\)"]) {
         updates.insert("nutritionalValue".to_owned(), json!(value as i64));
     } else if legacy_food {
-        let super_call = crate::regex_cache::cached_regex(r"super\s*\(([^;]*)\)").unwrap();
+        let super_call = crate::parsing::regex_cache::cached_regex(r"super\s*\(([^;]*)\)").unwrap();
         if let Some(captures) = super_call.captures(text) {
             let arguments = crate::source::java::split_top_level(
                 captures.get(1).map(|m| m.as_str()).unwrap_or(""), ','
@@ -434,10 +434,10 @@ fn food_updates(text: &str, superclass: &str) -> Map<String, Value> {
 
 fn source_shoots_during_use_tick(text: &str) -> bool {
     let source = crate::source::java::strip_java_comments(text);
-    let Ok(method) = crate::regex_cache::cached_regex(
+    let Ok(method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:onUsingTick|onUseTick|tickUsing|onItemUsingTick)\s*\([^;{}]*\)\s*\{"
     ) else { return false };
-    let projectile_constructor = crate::regex_cache::cached_regex(
+    let projectile_constructor = crate::parsing::regex_cache::cached_regex(
         r"(?i)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*(?:arrow|projectile|bolt|shot|beam|bullet|rocket|missile|dart|chakram|disc|bomb|orb|pulse|grenade|fireball|shuriken)\b"
     ).ok();
     let spawn_tokens = [
@@ -480,7 +480,7 @@ fn ranged_updates(
         || source.contains("enumaction.crossbow")
         || parent.contains("itemcrossbow")
         || parent.contains("crossbowitem")
-        || crate::regex_cache::cached_regex(
+        || crate::parsing::regex_cache::cached_regex(
             r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*CROSSBOW"
         ).is_ok_and(|regex| regex.is_match(text));
 
@@ -493,7 +493,7 @@ fn ranged_updates(
         || parent.contains("itemchanneling");
     let declares_bow_use_action = source.contains("useanim.bow")
         || source.contains("enumaction.bow")
-        || crate::regex_cache::cached_regex(
+        || crate::parsing::regex_cache::cached_regex(
             r"(?s)(?:getUseAnimation|func_77661_b|getItemUseAction)\s*\([^)]*\)\s*\{[^{}]*BOW"
         ).is_ok_and(|regex| regex.is_match(text));
     let is_bow = !is_crossbow && (inherits_bow_use_action || declares_bow_use_action);
@@ -514,7 +514,7 @@ fn ranged_updates(
     ]) {
         updates.insert("useDuration".to_owned(), json!(duration as i64));
     }
-    if let Ok(regex) = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") {
+    if let Ok(regex) = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") {
         let has_entity_spawn = [
             "spawnentity", "func_72838_d", "addfreshentity", "addentity",
         ].iter().any(|token| source.contains(token));
@@ -727,7 +727,7 @@ pub fn build_tool_element(
     }
 
     let mut attack_speed = 1.0;
-    if let Ok(regex) = crate::regex_cache::cached_regex(r"(?s)super\s*\([^;]*?,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(?:new\s+)?Properties") {
+    if let Ok(regex) = crate::parsing::regex_cache::cached_regex(r"(?s)super\s*\([^;]*?,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(?:new\s+)?Properties") {
         if let Some(captures) = regex.captures(source_text) {
             if let Some(raw) = captures.get(1).and_then(|m| m.as_str().parse::<f64>().ok()) {
                 attack_speed = if raw > 0.0 { (4.0 - raw).max(0.0) } else { (4.0 + raw).max(0.0) };
@@ -905,7 +905,7 @@ fn java_files(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn source_class_headers(text: &str) -> Vec<(String, String, bool)> {
-    let Ok(regex) = crate::regex_cache::cached_regex(
+    let Ok(regex) = crate::parsing::regex_cache::cached_regex(
         r"\b((?:(?:public|protected|private|static|final|abstract)\s+)*)class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ) else { return Vec::new() };
     regex.captures_iter(text).filter_map(|capture| {
@@ -925,7 +925,7 @@ fn source_constructor_assignments(text: &str) -> Vec<(String, String, String)> {
     ];
     let mut found = BTreeMap::<(String, String), (String, String, String)>::new();
     for pattern in patterns {
-        let Ok(regex) = crate::regex_cache::cached_regex(pattern) else { continue };
+        let Ok(regex) = crate::parsing::regex_cache::cached_regex(pattern) else { continue };
         for capture in regex.captures_iter(text) {
             let Some(field) = capture.get(1).map(|value| value.as_str()) else { continue };
             let Some(class) = capture.get(2).map(|value| simple_java_name(value.as_str())) else { continue };
@@ -938,7 +938,7 @@ fn source_constructor_assignments(text: &str) -> Vec<(String, String, String)> {
 }
 
 fn quoted_values(text: &str) -> Vec<String> {
-    let Ok(regex) = crate::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#) else { return Vec::new() };
+    let Ok(regex) = crate::parsing::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#) else { return Vec::new() };
     regex.captures_iter(text).filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())).collect()
 }
 
@@ -1051,11 +1051,11 @@ fn collect_source_registries(texts: &[String]) -> BTreeMap<String, BTreeSet<Stri
         let _ = call;
     }
 
-    let modern = crate::regex_cache::cached_regex(
+    let modern = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b(?:ITEMS|BLOCKS|ITEM_REGISTRY|BLOCK_REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*([^;]{0,1600})"#
     ).unwrap();
-    let class_new = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
-    let class_constructor = crate::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*::\s*new\b").unwrap();
+    let class_new = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
+    let class_constructor = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*::\s*new\b").unwrap();
     for capture in modern.captures_iter(&combined) {
         let registry = normalize_registry(capture.get(1).map(|value| value.as_str()).unwrap_or(""));
         if !valid_registry(&registry) {
@@ -1143,7 +1143,7 @@ fn custom_weapon_tool_type(class: &str, source_text: &str) -> Option<String> {
     // Legacy ranged weapons do not always use ItemBow or put "gun" in the
     // concrete class name. Look for projectile-launch behavior paired with
     // a standard item-use entry point, including SRG-era Minecraft methods.
-    let constructs_entity = crate::regex_cache::cached_regex(
+    let constructs_entity = crate::parsing::regex_cache::cached_regex(
         r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
     ).is_ok_and(|regex| regex.is_match(source_text));
     let world_spawns_entity = [
@@ -1228,7 +1228,7 @@ fn equipment_kind(
 }
 
 fn parse_material_numbers(arguments: &[String]) -> Option<[f64; 5]> {
-    let numeric = crate::regex_cache::cached_regex(r"^\s*(?:\(\s*float\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$").ok()?;
+    let numeric = crate::parsing::regex_cache::cached_regex(r"^\s*(?:\(\s*float\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$").ok()?;
     let mut values = Vec::<f64>::new();
     for argument in arguments {
         if let Some(capture) = numeric.captures(argument) {
@@ -1319,11 +1319,11 @@ fn compiled_next_static_field(
 /// from classfiles. This is the compiled-only counterpart to source_tool_materials.
 fn weapon_stats_method_regex() -> &'static Regex {
     static REGEX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(r"(?i)(?:get|load)_?weaponstats$").unwrap())
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(r"(?i)(?:get|load)_?weaponstats$").unwrap())
 }
 
 pub fn compiled_tool_materials(source_roots: &[PathBuf]) -> Result<BTreeMap<String, ToolMaterialStats>> {
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     let class_infos: Vec<_> = compiled.classes.values().collect();
     let per_class: Vec<BTreeMap<String, ToolMaterialStats>> = class_infos.par_iter().map(|info| {
         let Some(class) = compiled.parsed_class_paths.get(&info.path) else {
@@ -1485,7 +1485,7 @@ pub fn source_tool_materials(
         }))
         .collect();
     let combined = texts.join("\n");
-    let stat_call = crate::regex_cache::cached_regex(
+    let stat_call = crate::parsing::regex_cache::cached_regex(
         r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:get|load)_[A-Za-z0-9_]*stats\s*\((.*?)\)\s*;"
     ).expect("static tool stat expression");
     let mut stat_objects = BTreeMap::<String, ToolMaterialStats>::new();
@@ -1497,7 +1497,7 @@ pub fn source_tool_materials(
         }
     }
 
-    let material_call = crate::regex_cache::cached_regex(
+    let material_call = crate::parsing::regex_cache::cached_regex(
         r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:EnumHelper\s*\.\s*)?addToolMaterial\s*\((.*?)\)\s*;"
     ).expect("addToolMaterial expression");
     let mut material_fields = BTreeMap::<String, ToolMaterialStats>::new();
@@ -1505,7 +1505,7 @@ pub fn source_tool_materials(
         let field = capture.get(1).map(|value| value.as_str()).unwrap_or("");
         let raw = capture.get(2).map(|value| value.as_str()).unwrap_or("");
         let arguments = split_top_level(raw, ',');
-        let referenced = crate::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:harvestLevel|maxUses|efficiency|damage|enchantability)\b")
+        let referenced = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:harvestLevel|maxUses|efficiency|damage|enchantability)\b")
             .expect("tool stat field reference")
             .captures_iter(raw)
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
@@ -1517,11 +1517,11 @@ pub fn source_tool_materials(
         }
     }
 
-    let registered_fields = crate::recipe_bridge::source_field_registered_names(source_roots, source_modid);
+    let registered_fields = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, source_modid);
     let mut results = BTreeMap::<String, ToolMaterialStats>::new();
     let assignments = texts.iter().flat_map(|text| source_constructor_assignments(text)).collect::<Vec<_>>();
     for (field, _class, arguments) in &assignments {
-        let tokens = crate::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")
+        let tokens = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")
             .expect("Java identifier")
             .find_iter(arguments)
             .map(|matched| matched.as_str())
@@ -1538,13 +1538,13 @@ pub fn source_tool_materials(
 
     // Modern deferred-register item factories usually expose the material token
     // directly in their constructor lambda rather than through a static field assignment.
-    let modern = crate::regex_cache::cached_regex(
+    let modern = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b(?:ITEMS|itemRegistry|REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*\(\s*\)\s*->\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(([^)]*)\)"#
     ).expect("modern item registry factory");
     for capture in modern.captures_iter(&combined) {
         let registry = normalize_registry(capture.get(1).map(|value| value.as_str()).unwrap_or(""));
         let arguments = capture.get(2).map(|value| value.as_str()).unwrap_or("");
-        let tokens = crate::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")
+        let tokens = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")
             .expect("Java identifier")
             .find_iter(arguments)
             .map(|matched| matched.as_str())
@@ -1622,7 +1622,7 @@ pub fn discover_equipment_sources(source_roots: &[PathBuf]) -> Result<Vec<Equipm
         texts.push(text);
     }
 
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     let mut compiled_texts = HashMap::<String, String>::new();
     // Build the simple-name fallback map from retained classes in one linear pass.
     for parsed in compiled.parsed_classes.values() {
@@ -1819,7 +1819,7 @@ fn declared_equipment_texture_refs(source_text: &str) -> Vec<String> {
     ];
     let mut refs = Vec::<String>::new();
     for (index, pattern) in patterns.iter().enumerate() {
-        let Ok(regex) = crate::regex_cache::cached_regex(pattern) else { continue };
+        let Ok(regex) = crate::parsing::regex_cache::cached_regex(pattern) else { continue };
         for capture in regex.captures_iter(source_text) {
             let raw = if index == 2 {
                 capture.get(2).or_else(|| capture.get(1)).map(|value| value.as_str())
@@ -2146,7 +2146,7 @@ pub fn export_equipment_to_workspace(
         source_roots.first().and_then(|root| root.file_name()).and_then(|value| value.to_str())
             .unwrap_or("converted_mod").to_owned()
     };
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, &import_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, &import_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let creative_tabs = crate::localization::CreativeTabCatalog::load(source_roots);
 
@@ -2207,7 +2207,7 @@ pub fn export_equipment_to_workspace(
                 target = texture_dir.join(format!("{texture_name}.png"));
             }
             fs::copy(path, &target).with_context(|| format!("Copying item texture {} to {}", path.display(), target.display()))?;
-            crate::source_bridge::copy_animation_metadata(path, &target)?;
+            crate::targets::mcreator::workspace::source_bridge::copy_animation_metadata(path, &target)?;
             target
         } else {
             let target = texture_dir.join(format!("{texture_name}.png"));

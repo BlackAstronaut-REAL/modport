@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LegacyGridPlan {
@@ -45,7 +45,7 @@ pub struct LegacyCartographerPlan {
     pub portal_rooms: Vec<String>,
     pub stairs: Vec<LegacyCartographerRoomPair>,
     pub two_level: Vec<LegacyCartographerRoomPair>,
-    pub fixed_placements: Vec<crate::legacy_fixed_placements::FixedPlacement>,
+    pub fixed_placements: Vec<crate::source::forge::common::worldgen::fixed_placements::FixedPlacement>,
 }
 
 
@@ -510,7 +510,7 @@ pub fn parse_grid_generator_source(
 pub fn scan_legacy_grid_generators(
     roots: &[PathBuf],
     index: &CompiledRegistryIndex,
-    dimensions: &[crate::legacy_dimension::LegacyDimension],
+    dimensions: &[crate::source::forge::common::dimensions::providers::LegacyDimension],
     source_modid: &str,
     target_modid: &str,
 ) -> Vec<LegacyGridPlan> {
@@ -541,7 +541,7 @@ pub fn scan_legacy_grid_generators(
         }
         if !found {
             // Compiled-only mods: interpret the generator's bytecode instead.
-            if let Some(plan) = crate::legacy_grid_bytecode::plan_from_bytecode(index, &class_name, roots, source_modid, target_modid) {
+            if let Some(plan) = crate::source::forge::common::worldgen::grid_bytecode::plan_from_bytecode(index, &class_name, roots, source_modid, target_modid) {
                 plans.push(plan);
             }
         }
@@ -667,7 +667,7 @@ fn cartographer_room_pairs(source: &str, method_name: &str) -> Vec<LegacyCartogr
     output
 }
 
-fn cartographer_fixed_placements(source: &str) -> Vec<crate::legacy_fixed_placements::FixedPlacement> {
+fn cartographer_fixed_placements(source: &str) -> Vec<crate::source::forge::common::worldgen::fixed_placements::FixedPlacement> {
     let Some(body) = cartographer_method_body(source, "func_185931_b")
         .or_else(|| cartographer_method_body(source, "populate")) else { return Vec::new() };
     let condition = Regex::new(
@@ -707,7 +707,7 @@ fn cartographer_fixed_placements(source: &str) -> Vec<crate::legacy_fixed_placem
                 resolve_axis(&placement_capture[3]),
                 resolve_axis(&placement_capture[4]),
             ) else { continue };
-            output.insert(crate::legacy_fixed_placements::FixedPlacement {
+            output.insert(crate::source::forge::common::worldgen::fixed_placements::FixedPlacement {
                 template: placement_capture[1].to_owned(),
                 x, y, z, rotation: 0,
             });
@@ -754,7 +754,7 @@ fn parse_cartographer_generator_source(
 
 pub fn scan_legacy_cartographer_generators(
     roots: &[PathBuf],
-    dimensions: &[crate::legacy_dimension::LegacyDimension],
+    dimensions: &[crate::source::forge::common::dimensions::providers::LegacyDimension],
 ) -> Vec<LegacyCartographerPlan> {
     let mut output = Vec::new();
     let mut classes = BTreeSet::new();
@@ -871,7 +871,7 @@ fn parse_outpost_random_placements(
 
 pub fn scan_legacy_outpost_random_generators(
     roots: &[PathBuf],
-    dimensions: &[crate::legacy_dimension::LegacyDimension],
+    dimensions: &[crate::source::forge::common::dimensions::providers::LegacyDimension],
 ) -> Vec<LegacyRandomTemplatePlan> {
     let mut output = Vec::new();
     let mut classes = BTreeSet::new();
@@ -1730,7 +1730,7 @@ mod tests {
         assert_eq!(plan.stairs[0].top, vec!["labyrinth/top1", "labyrinth/top2"]);
         assert_eq!(plan.stairs[0].bottom, vec!["labyrinth/bottom1", "labyrinth/bottom2"]);
         assert_eq!(plan.fixed_placements, vec![
-            crate::legacy_fixed_placements::FixedPlacement {
+            crate::source::forge::common::worldgen::fixed_placements::FixedPlacement {
                 template: "labyrinth/puzzle".into(),
                 x: -8, y: 30, z: -8, rotation: 0
             }
@@ -1742,11 +1742,11 @@ mod tests {
     fn recovers_all_three_cartographer_layers_from_lis_source_and_class_fixtures() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lis_fixed_worldgen");
-        let index = crate::compiled_registry::scan_compiled_registrations(&[fixture.clone()]).unwrap();
-        let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
-        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[fixture.clone()]).unwrap();
+        let dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
+        let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
         assert_eq!(
-            crate::legacy_biome::biome_for_provider(&index, "BiomeProviderCartographerRealm", &biomes).as_deref(),
+            crate::source::forge::common::worldgen::biomes::biome_for_provider(&index, "BiomeProviderCartographerRealm", &biomes).as_deref(),
             Some("cartographerrealm")
         );
         let plans = scan_legacy_cartographer_generators(&[fixture.join("source")], &dimensions);

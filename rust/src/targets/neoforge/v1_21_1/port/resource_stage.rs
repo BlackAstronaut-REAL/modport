@@ -43,7 +43,7 @@ pub(super) fn prepare_target_resources(
         }
     }
 
-    match crate::resource_bridge::normalize_model_texture_references(
+    match crate::targets::neoforge::v1_21_1::resources::bridge::normalize_model_texture_references(
         &resources_root, source_mod_id, target_mod_id
     ) {
         Ok(count) if count > 0 => warnings.push(format!(

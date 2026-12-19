@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::mod_graph::{EntityMetadata, RendererRegistration};
-use crate::mcreator_model::McreatorAnimationRecord;
+use crate::discovery::mod_graph::{EntityMetadata, RendererRegistration};
+use crate::targets::mcreator::models::McreatorAnimationRecord;
 
 fn default_living_definition() -> Value {
     serde_json::from_str(r#"{

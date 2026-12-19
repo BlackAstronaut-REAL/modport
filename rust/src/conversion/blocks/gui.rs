@@ -75,7 +75,7 @@ fn java_sources(roots: &[PathBuf]) -> Vec<JavaSource> {
     }
     paths.sort();
     paths.dedup();
-    let class_pattern = crate::regex_cache::cached_regex(r"\b(?:class|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+    let class_pattern = crate::parsing::regex_cache::cached_regex(r"\b(?:class|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("static class-name regex");
     let mut output = Vec::new();
     for path in paths {
@@ -117,7 +117,7 @@ fn snake(value: &str) -> String {
 }
 
 fn method_body(source: &str, method_name: &str) -> Option<(String, String)> {
-    let pattern = crate::regex_cache::cached_regex(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?s)\b{}\s*\(\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)[^)]*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
@@ -135,13 +135,13 @@ fn method_body(source: &str, method_name: &str) -> Option<(String, String)> {
 fn gui_ids_from_method(source: &str, method_name: &str) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     let Some((parameter, body)) = method_body(source, method_name) else { return found };
-    let returns = crate::regex_cache::cached_regex(r"\breturn\s+new\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(")
+    let returns = crate::parsing::regex_cache::cached_regex(r"\breturn\s+new\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(")
         .expect("static GUI return regex");
-    let equal_left = crate::regex_cache::cached_regex(&format!(r"\b{}\s*==\s*(-?\d+)", regex::escape(&parameter)))
+    let equal_left = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*==\s*(-?\d+)", regex::escape(&parameter)))
         .expect("static GUI id regex");
-    let equal_right = crate::regex_cache::cached_regex(&format!(r"(-?\d+)\s*==\s*\b{}", regex::escape(&parameter)))
+    let equal_right = crate::parsing::regex_cache::cached_regex(&format!(r"(-?\d+)\s*==\s*\b{}", regex::escape(&parameter)))
         .expect("static GUI id regex");
-    let switch_case = crate::regex_cache::cached_regex(r"\bcase\s+(-?\d+)\s*:")
+    let switch_case = crate::parsing::regex_cache::cached_regex(r"\bcase\s+(-?\d+)\s*:")
         .expect("static GUI case regex");
     for capture in returns.captures_iter(&body) {
         let Some(class_name) = capture.get(1).map(|value| simple_class(value.as_str())) else { continue };
@@ -158,18 +158,18 @@ fn gui_ids_from_method(source: &str, method_name: &str) -> BTreeMap<String, Stri
 fn numeric_gui_id(expression: &str, all_sources: &[JavaSource]) -> Option<String> {
     let expression = expression.trim();
     if expression.parse::<i64>().is_ok() { return Some(expression.to_owned()); }
-    let identifier = crate::regex_cache::cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$.]*$")
+    let identifier = crate::parsing::regex_cache::cached_regex(r"^[A-Za-z_$][A-Za-z0-9_$.]*$")
         .expect("static GUI identifier regex");
     if !identifier.is_match(expression) { return None; }
     let leaf = expression.rsplit('.').next().unwrap_or(expression);
-    let assignment = crate::regex_cache::cached_regex(&format!(r"(?s)\b{}\s*=\s*(-?\d+)\b", regex::escape(leaf)))
+    let assignment = crate::parsing::regex_cache::cached_regex(&format!(r"(?s)\b{}\s*=\s*(-?\d+)\b", regex::escape(leaf)))
         .expect("static GUI constant regex");
     all_sources.iter().find_map(|source| assignment.captures(&source.text)
         .and_then(|capture| capture.get(1).map(|value| value.as_str().to_owned())))
 }
 
 fn gui_call_ids(block_source: &str, all_sources: &[JavaSource]) -> BTreeSet<String> {
-    let open_gui = crate::regex_cache::cached_regex(r"(?s)\bopenGui\s*\(\s*[^,]+,\s*([^,\)]+)")
+    let open_gui = crate::parsing::regex_cache::cached_regex(r"(?s)\bopenGui\s*\(\s*[^,]+,\s*([^,\)]+)")
         .expect("static openGui regex");
     open_gui.captures_iter(block_source).filter_map(|capture| {
         numeric_gui_id(capture.get(1)?.as_str(), all_sources)
@@ -178,10 +178,10 @@ fn gui_call_ids(block_source: &str, all_sources: &[JavaSource]) -> BTreeSet<Stri
 
 fn texture_path(source: &str) -> Option<String> {
     let patterns = [
-        crate::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*\)"#).unwrap(),
-        crate::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"[^"]*:([^"]+)"\s*\)"#).unwrap(),
-        crate::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"(textures/[^"]+)"\s*\)"#).unwrap(),
-        crate::regex_cache::cached_regex(r#"(?s)(?:ResourceLocation\.parse|ResourceLocation\.tryParse)\s*\(\s*"[^"]*:([^"]+)"\s*\)"#).unwrap(),
+        crate::parsing::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*\)"#).unwrap(),
+        crate::parsing::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"[^"]*:([^"]+)"\s*\)"#).unwrap(),
+        crate::parsing::regex_cache::cached_regex(r#"(?s)new\s+ResourceLocation\s*\(\s*"(textures/[^"]+)"\s*\)"#).unwrap(),
+        crate::parsing::regex_cache::cached_regex(r#"(?s)(?:ResourceLocation\.parse|ResourceLocation\.tryParse)\s*\(\s*"[^"]*:([^"]+)"\s*\)"#).unwrap(),
     ];
     for pattern in patterns {
         if let Some(value) = pattern.captures(source).and_then(|capture| capture.get(1)) {
@@ -196,7 +196,7 @@ fn texture_path(source: &str) -> Option<String> {
 
 fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
     for name in names {
-        let pattern = crate::regex_cache::cached_regex(&format!(r"\b{}\s*=\s*(\d+)", regex::escape(name)))
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*=\s*(\d+)", regex::escape(name)))
             .expect("static GUI dimension regex");
         if let Some(value) = pattern.captures(source).and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok()) {
@@ -208,7 +208,7 @@ fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
 
 fn slots(source: &str) -> Vec<NativeGuiSlot> {
     let source = crate::source::java::strip_java_comments(source);
-    let pattern = crate::regex_cache::cached_regex(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"new\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\s*\("
     ).expect("static GUI slot-constructor regex");
     let mut result = Vec::new();
@@ -240,7 +240,7 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
 }
 
 fn gui_coordinate_offset(source: &str, variable: &str, gui_axis: &str) -> Option<i32> {
-    let pattern = crate::regex_cache::cached_regex(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"\b{}\s*=\s*this\.[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*(-?\d+)",
         regex::escape(variable)
     )).ok()?;
@@ -254,10 +254,10 @@ fn gui_coordinate_offset(source: &str, variable: &str, gui_axis: &str) -> Option
 fn gui_buttons(source: &str) -> Vec<NativeGuiButton> {
     if source.is_empty() { return Vec::new(); }
     let source = crate::source::java::strip_java_comments(source);
-    let rect_pattern = crate::regex_cache::cached_regex(
+    let rect_pattern = crate::parsing::regex_cache::cached_regex(
         r"\bisInRect\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
     ).expect("static GUI click-rectangle regex");
-    let packet_pattern = crate::regex_cache::cached_regex(
+    let packet_pattern = crate::parsing::regex_cache::cached_regex(
         r"new\s+(Packet[A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).expect("static GUI packet-constructor regex");
     let mut result = Vec::new();
@@ -421,11 +421,11 @@ fn discover_source_enum_registered_guis(
         sources.iter().map(|source| (source.class_name.clone(), source)).collect();
     let mut containers = BTreeMap::<String, String>::new();
     let mut screens = BTreeMap::<String, String>::new();
-    let case_pattern = crate::regex_cache::cached_regex(r"\bcase\s+([A-Z][A-Z0-9_]*)\s*:")
+    let case_pattern = crate::parsing::regex_cache::cached_regex(r"\bcase\s+([A-Z][A-Z0-9_]*)\s*:")
         .expect("static enum GUI switch-case regex");
-    let container_pattern = crate::regex_cache::cached_regex(r"\bnew\s+(Container[A-Za-z0-9_$]*)\s*\(")
+    let container_pattern = crate::parsing::regex_cache::cached_regex(r"\bnew\s+(Container[A-Za-z0-9_$]*)\s*\(")
         .expect("static enum GUI container regex");
-    let screen_pattern = crate::regex_cache::cached_regex(r"\bnew\s+(Gui[A-Za-z0-9_$]*)\s*\(")
+    let screen_pattern = crate::parsing::regex_cache::cached_regex(r"\bnew\s+(Gui[A-Za-z0-9_$]*)\s*\(")
         .expect("static enum GUI screen regex");
 
     for handler in sources.iter().filter(|source| source.text.contains("RegisteredGuis")
@@ -448,10 +448,10 @@ fn discover_source_enum_registered_guis(
         }
     }
 
-    let enum_pattern = crate::regex_cache::cached_regex(
+    let enum_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?s)enum\s+RegisteredGuis\s*\{(?P<body>.*?)\}"
     ).expect("static RegisteredGuis enum regex");
-    let entry_pattern = crate::regex_cache::cached_regex(
+    let entry_pattern = crate::parsing::regex_cache::cached_regex(
         r"\b([A-Z][A-Z0-9_]*)\s*\(\s*(\d+)\s*,\s*(?:true|false)\s*\)"
     ).expect("static registered GUI enum entry regex");
     let mut entries = BTreeMap::<String, String>::new();
@@ -757,7 +757,7 @@ mod tests {
 // ---------------------------------------------------------------------------
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 fn bc_simple(name: &str) -> String { name.rsplit('/').next().unwrap_or(name).to_owned() }
 

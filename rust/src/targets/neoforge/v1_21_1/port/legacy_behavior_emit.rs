@@ -163,7 +163,7 @@ pub(super) fn legacy_mob_entity_type_expression(
             java_field_name(&entity.registry_name, "ENTITY")
         ));
     }
-    crate::legacy_mob_interactions::vanilla_entity_type_field(class_name)
+    crate::conversion::entities::legacy_interactions::vanilla_entity_type_field(class_name)
         .map(|field| format!("EntityType.{field}"))
 }
 
@@ -525,7 +525,7 @@ pub(super) fn generate_legacy_item_events_java(
     };
     let mut projectile_block_drop_groups = BTreeMap::<
         (String, String),
-        Vec<&crate::legacy_mob_interactions::LegacyProjectileBlockDrop>,
+        Vec<&crate::conversion::entities::legacy_interactions::LegacyProjectileBlockDrop>,
     >::new();
     for rule in &mob_interactions.projectile_block_drops {
         projectile_block_drop_groups.entry((
@@ -873,7 +873,7 @@ public final class LegacyItemEvents {{
 
 
 pub(super) fn legacy_dimensionalizer_puzzle_body(
-    puzzle: &crate::legacy_item_actions::LegacyDimensionalizerPuzzle,
+    puzzle: &crate::source::forge::common::items::actions::LegacyDimensionalizerPuzzle,
 ) -> String {
     let mut body = String::new();
     if puzzle.requires_not_sneaking {
@@ -923,7 +923,7 @@ pub(super) fn legacy_dimensionalizer_puzzle_body(
 }
 
 pub(super) fn legacy_same_dimension_teleport_body(
-    route: &crate::legacy_item_actions::LegacySameDimensionTeleport,
+    route: &crate::source::forge::common::items::actions::LegacySameDimensionTeleport,
 ) -> String {
     format!(
         "        if (sourceDimension.equals({})) {{\n            player.teleportTo(player.serverLevel(), {}.0D, {}.0D, {}.0D, Set.of(), player.getYRot(), player.getXRot());\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n",
@@ -933,7 +933,7 @@ pub(super) fn legacy_same_dimension_teleport_body(
 }
 
 pub(super) fn legacy_random_same_dimension_grid_body(
-    route: &crate::legacy_item_actions::LegacyRandomSameDimensionGrid,
+    route: &crate::source::forge::common::items::actions::LegacyRandomSameDimensionGrid,
 ) -> String {
     format!(
         "        int roomRandX = player.level().getRandom().nextInt({});\n        int roomRandZ = player.level().getRandom().nextInt({});\n        double destinationY = roomRandX == roomRandZ ? {}.0D : {}.0D;\n        player.teleportTo(player.serverLevel(), {}.0D + {}.0D * roomRandX, destinationY, {}.0D + {}.0D * roomRandZ, Set.of(), player.getYRot(), player.getXRot());\n        event.setCancellationResult(InteractionResult.SUCCESS);\n        event.setCanceled(true);\n        return;\n",
@@ -945,7 +945,7 @@ pub(super) fn legacy_random_same_dimension_grid_body(
 }
 
 pub(super) fn legacy_random_dimension_grid_body(
-    route: &crate::legacy_item_actions::LegacyRandomDimensionGrid,
+    route: &crate::source::forge::common::items::actions::LegacyRandomDimensionGrid,
 ) -> String {
     format!(
         "        int roomRandX = player.level().getRandom().nextInt({}) - {} / 2;\n        int roomRandZ = player.level().getRandom().nextInt({}) - {} / 2;\n        double destinationY = roomRandX == roomRandZ ? {}.0D : {}.0D;\n        String destinationId = {} == 0 ? {} : {};\n        ResourceKey<Level> destinationKey = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(destinationId));\n        ServerLevel destination = player.serverLevel().getServer().getLevel(destinationKey);\n        if (destination != null) {{\n            player.teleportTo(destination, {}.0D + {}.0D * roomRandX, destinationY, {}.0D + {}.0D * roomRandZ, Set.of(), player.getYRot(), player.getXRot());\n            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }}\n",

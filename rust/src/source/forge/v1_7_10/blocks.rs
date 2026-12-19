@@ -2,4 +2,3 @@
 
 pub mod drops;
 
-pub use crate::legacy_block_drops;

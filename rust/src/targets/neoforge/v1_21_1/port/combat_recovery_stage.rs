@@ -8,7 +8,7 @@ use super::*;
 pub(super) struct CombatRecoveryStageContext<'a> {
     pub(super) roots: &'a [PathBuf],
     pub(super) prepared: &'a PreparedSources,
-    pub(super) graph: &'a crate::mod_graph::ModGraph,
+    pub(super) graph: &'a crate::discovery::mod_graph::ModGraph,
     pub(super) native_armors: &'a [ArmorSetRecord],
     pub(super) equipment: &'a [EquipmentSource],
     pub(super) item_records: &'a [ItemRecord],

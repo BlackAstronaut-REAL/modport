@@ -24,7 +24,7 @@ pub(super) struct PortContentStage {
 pub(super) fn discover_target_content(
     roots: &[PathBuf],
     prepared: &PreparedSources,
-    graph: &crate::mod_graph::ModGraph,
+    graph: &crate::discovery::mod_graph::ModGraph,
     equipment: &[EquipmentSource],
     block_sources: &[BlockSource],
     armor_sources: &[ArmorSetSource],
@@ -68,7 +68,7 @@ pub(super) fn discover_target_content(
         );
         // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
         // unlocalized name identifies the sprite for blocks and items alike.
-        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
                 .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
             let display: BTreeMap<String, &String> = index.registry_display_names.iter()
@@ -105,7 +105,7 @@ pub(super) fn discover_target_content(
             }
         }
         for block in &mut block_records {
-            if let Some(shape) = crate::block_model_bridge::source_blockstate_native_shape(
+            if let Some(shape) = crate::targets::mcreator::blocks::model_bridge::source_blockstate_native_shape(
                 roots, &source_mod_id, &block.id
             ) {
                 if block.shape != shape {
@@ -116,7 +116,7 @@ pub(super) fn discover_target_content(
                     block.shape = shape.to_owned();
                 }
             } else if let Some((property, minimum, maximum)) =
-                crate::block_model_bridge::source_blockstate_integer_property(
+                crate::targets::mcreator::blocks::model_bridge::source_blockstate_integer_property(
                     roots, &source_mod_id, &block.id
                 )
             {
@@ -142,7 +142,7 @@ pub(super) fn discover_target_content(
             .map(|fluid| fluid.block_registry_name.clone()).collect();
         block_records.retain(|block| !converted_fluid_block_ids.contains(&block.id));
         for block in &mut block_records {
-            if let Some(render_info) = crate::block_model_bridge::source_block_model_render_info(
+            if let Some(render_info) = crate::targets::mcreator::blocks::model_bridge::source_block_model_render_info(
                 roots, &source_mod_id, &block.id
             ) {
                 block.properties.insert("model_render_type".to_owned(), json!(render_info.render_type));
@@ -159,7 +159,7 @@ pub(super) fn discover_target_content(
         // versus TRANSLUCENT for full transparent blocks).
         for block in &mut block_records {
             if let Some(source) = all_block_sources.iter().find(|source| source.class_name == block.class_name) {
-                if let Some((kind, no_occlusion)) = crate::legacy_block_render::source_render_type(&source.source_text) {
+                if let Some((kind, no_occlusion)) = crate::source::forge::common::blocks::render_layer::source_render_type(&source.source_text) {
                     block.properties.insert("model_render_type".to_owned(), json!(kind));
                     block.properties.insert("legacy_render_type".to_owned(), json!(kind));
                     if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
@@ -169,7 +169,7 @@ pub(super) fn discover_target_content(
         // The blockstate selects the model used in-world. Copy each source
         // blockstate and its model/parent chain into the actual NeoForge output.
         for block in &block_records {
-            match crate::block_model_bridge::copy_source_block_model_resources(
+            match crate::targets::mcreator::blocks::model_bridge::copy_source_block_model_resources(
                 roots, &source_mod_id, &target_mod_id, &block.id, output_root
             ) {
                 Ok(copied) => resource_files_copied += copied.len(),
@@ -182,17 +182,17 @@ pub(super) fn discover_target_content(
         let block_entity_bindings: Vec<(String, String)> = block_records.iter()
             .map(|block| (block.id.clone(), block.class_name.clone())).collect();
         let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
-        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             for block in &mut block_records {
                 if block.properties.contains_key("model_render_type") { continue; }
-                if let Some((kind, no_occlusion)) = crate::legacy_block_render::render_type(&index, &block.class_name) {
+                if let Some((kind, no_occlusion)) = crate::source::forge::common::blocks::render_layer::render_type(&index, &block.class_name) {
                     block.properties.insert("model_render_type".to_owned(), json!(kind));
                     block.properties.insert("legacy_render_type".to_owned(), json!(kind));
                     if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
                 }
             }
         }
-        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             let compiled_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
             for gui in compiled_guis {
                 if !native_guis.iter().any(|existing| existing.key == gui.key) {
@@ -256,7 +256,7 @@ pub(super) fn discover_target_content(
         let mut native_machine_recipes = discover_native_machine_recipes(
             roots, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
         )?;
-        match crate::compiled_registry::scan_compiled_registrations(roots) {
+        match crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             Ok(compiled_index) => {
                 let compiled_recipes = discover_compiled_native_machine_recipes(
                     &compiled_index, &target_mod_id, &machine_entity_bindings, &native_guis

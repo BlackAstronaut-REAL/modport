@@ -3,25 +3,25 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use mojmodelbridge::pipeline::convert_model_source;
-use mojmodelbridge::mcreator_model::export_model_sources;
-use mojmodelbridge::mcreator_workspace::scan_and_export_living_entities;
+use mojmodelbridge::targets::mcreator::models::export_model_sources;
+use mojmodelbridge::targets::mcreator::workspace_export::scan_and_export_living_entities;
 use mojmodelbridge::discovery::mod_graph::scan_mod_graph;
 use mojmodelbridge::discovery::project_scan::scan_project;
-use mojmodelbridge::workspace_validation::validate_workspace;
-use mojmodelbridge::resource_bridge::copy_source_resources;
-use mojmodelbridge::source_bridge::copy_model_sources;
-use mojmodelbridge::recipe_bridge::export_recipes_to_workspace;
-use mojmodelbridge::mcreator_equipment::export_equipment_to_workspace;
-use mojmodelbridge::mcreator_armor::export_armor_to_workspace;
-use mojmodelbridge::mcreator_block::export_blocks_to_workspace;
-use mojmodelbridge::mcreator_plant::export_plants_to_workspace;
-use mojmodelbridge::mcreator_worldgen::export_worldgen_to_workspace;
+use mojmodelbridge::targets::mcreator::validation::validate_workspace;
+use mojmodelbridge::targets::neoforge::v1_21_1::resources::bridge::copy_source_resources;
+use mojmodelbridge::targets::mcreator::workspace::source_bridge::copy_model_sources;
+use mojmodelbridge::targets::mcreator::recipes::export_recipes_to_workspace;
+use mojmodelbridge::targets::mcreator::elements::equipment::export_equipment_to_workspace;
+use mojmodelbridge::targets::mcreator::elements::armor::export_armor_to_workspace;
+use mojmodelbridge::targets::mcreator::elements::block::export_blocks_to_workspace;
+use mojmodelbridge::targets::mcreator::elements::plant::export_plants_to_workspace;
+use mojmodelbridge::targets::mcreator::elements::worldgen::export_worldgen_to_workspace;
 use mojmodelbridge::mcreator_projectile::export_projectiles_to_workspace;
-use mojmodelbridge::mcreator_pipeline::export_all_to_workspace;
-use mojmodelbridge::gradle_bridge::compile_workspace;
-use mojmodelbridge::neoforge_docs::{default_docs_root, NeoForgeDocsIndex};
-use mojmodelbridge::neoforge_project::{create_neoforge_project, DEFAULT_NEOFORGE_VERSION};
-use mojmodelbridge::neoforge_port::port_to_neoforge;
+use mojmodelbridge::targets::mcreator::pipeline::export_all_to_workspace;
+use mojmodelbridge::targets::mcreator::compile::compile_workspace;
+use mojmodelbridge::targets::neoforge::v1_21_1::docs::{default_docs_root, NeoForgeDocsIndex};
+use mojmodelbridge::targets::neoforge::v1_21_1::project::{create_neoforge_project, DEFAULT_NEOFORGE_VERSION};
+use mojmodelbridge::targets::neoforge::v1_21_1::port::port_to_neoforge;
 
 #[derive(Debug, Parser)]
 #[command(name = "MojModelBridge", version, about = "Native Rust Minecraft mod migration engine")]
@@ -817,7 +817,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Extract { archive, destination } => {
-            let path = mojmodelbridge::archive::extract_archive(&archive, &destination)?;
+            let path = mojmodelbridge::parsing::archive::extract_archive(&archive, &destination)?;
             println!("Extracted {} to {}", archive.display(), path.display());
         }
     }

@@ -14,11 +14,11 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::bytecode::decode_instructions;
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_biome::LegacyBiome;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::worldgen::biomes::LegacyBiome;
 use crate::registries::block_ids::block_id_for_key;
-use crate::legacy_dimension::LegacyDimension;
-use crate::legacy_noise_worldgen::{LegacyNoiseBand, LegacyNoisePlan};
+use crate::source::forge::common::dimensions::providers::LegacyDimension;
+use crate::source::forge::common::worldgen::noise::{LegacyNoiseBand, LegacyNoisePlan};
 
 fn simple(name: &str) -> &str { name.rsplit('/').next().unwrap_or(name) }
 
@@ -39,7 +39,7 @@ pub fn scan_flat_dimensions(index: &CompiledRegistryIndex, dims: &[LegacyDimensi
         let Some(generator) = dim.chunk_generator.as_deref() else { continue };
         let Some(class) = provider_class(index, generator) else { continue };
         let Some(field) = class.fields.iter().find(|f| f.name == "cachedBlockIDs").map(|f| f.name.clone()) else { continue };
-        let Some(blocks) = crate::legacy_fixed_placements::construct_block_array(index, generator, &field) else { continue };
+        let Some(blocks) = crate::source::forge::common::worldgen::fixed_placements::construct_block_array(index, generator, &field) else { continue };
         let Some(top) = blocks.iter().rposition(|b| b.is_some()) else { continue };
         let layers: Vec<String> = blocks[..=top].iter()
             .map(|b| b.as_deref().map(|k| block_id_for_key(index, mod_id, k)).unwrap_or_else(|| "minecraft:air".into()))
@@ -233,7 +233,7 @@ pub fn write_dimension_content(
     mod_id: &str,
     index: &CompiledRegistryIndex,
     dims: &[LegacyDimension],
-    trees: &[crate::legacy_code_structures::CodeStructure],
+    trees: &[crate::mods::orespawn::worldgen::code_structures::CodeStructure],
     explicit_spawns: &BTreeSet<String>,
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
@@ -324,7 +324,7 @@ pub fn write_dimension_content(
 
 /// `SpawnListEntry(Class, weight, min, max)` lists built in each provider's `getPossibleCreatures`,
 /// grouped by the `EnumCreatureType` branch they sit in. Enable switches read as on.
-pub fn scan_dimension_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension]) -> Vec<crate::legacy_spawn::SpawnRule> {
+pub fn scan_dimension_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension]) -> Vec<crate::source::forge::common::entities::spawn::SpawnRule> {
     let mut rules = Vec::new();
     for dim in dims.iter().filter(|d| !d.void_terrain && d.biome_slug.is_none()) {
         let Some(generator) = dim.chunk_generator.as_deref() else { continue };
@@ -356,7 +356,7 @@ pub fn scan_dimension_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimens
                 let (Some(w), Some(lo), Some(hi)) = (int(&ins[n - 3]), int(&ins[n - 2]), int(&ins[n - 1])) else { continue };
                 let entity = simple(&entity).to_owned();
                 if !seen.insert((entity.clone(), creature_type.clone())) { continue; }
-                rules.push(crate::legacy_spawn::SpawnRule {
+                rules.push(crate::source::forge::common::entities::spawn::SpawnRule {
                     entity_class: entity, weight: w, min_count: lo, max_count: hi, creature_type: creature_type.clone(),
                     biome_types: Vec::new(), biome_fields: vec![format!("DIM.{}", dim.slug)],
                 });
@@ -384,7 +384,7 @@ fn plains_spawners(explicit: bool) -> serde_json::Value {
 /// Spawn entries the shared custom biome class (`BiomeGenUtopianPlains`) registers in its constructor.
 /// Every OreSpawn biome-backed dimension is an instance of it, so they all share this list; the mod's
 /// `*Enable` config switches read as on.
-pub fn scan_biome_class_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension], explicit: &BTreeSet<String>) -> Vec<crate::legacy_spawn::SpawnRule> {
+pub fn scan_biome_class_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimension], explicit: &BTreeSet<String>) -> Vec<crate::source::forge::common::entities::spawn::SpawnRule> {
     let targets: Vec<String> = dims.iter()
         .filter(|d| !d.void_terrain && d.biome_slug.is_none() && !explicit.contains(&d.slug))
         .map(|d| format!("DIM.{}", d.slug)).collect();
@@ -435,7 +435,7 @@ pub fn scan_biome_class_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDime
             };
             if !seen.insert((entity.clone(), creature_type)) { continue; }
             if std::env::var_os("MODPORT_SPAWN_DEBUG").is_some() { eprintln!("biome-class spawn {entity} {w} {lo} {hi} list={list}"); }
-            rules.push(crate::legacy_spawn::SpawnRule {
+            rules.push(crate::source::forge::common::entities::spawn::SpawnRule {
                 entity_class: entity, weight: w, min_count: lo, max_count: hi, creature_type: creature_type.into(),
                 biome_types: Vec::new(), biome_fields: targets.clone(),
             });

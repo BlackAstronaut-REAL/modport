@@ -9,7 +9,7 @@ use super::*;
 pub(super) struct EntityProjectileLinkContext<'a> {
     pub(super) roots: &'a [PathBuf],
     pub(super) prepared: &'a PreparedSources,
-    pub(super) graph: &'a crate::mod_graph::ModGraph,
+    pub(super) graph: &'a crate::discovery::mod_graph::ModGraph,
     pub(super) equipment: &'a [EquipmentSource],
     pub(super) item_records: &'a mut [ItemRecord],
     pub(super) projectile_sources: &'a [ProjectileSource],
@@ -53,9 +53,9 @@ if let Some(combat) = native_combat.as_mut() {
         }
     }
 }
-if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
-    let flyers = crate::legacy_flying::flying_entity_classes(&index);
-    let aquatic_mobs = crate::legacy_flying::water_entity_classes(&index);
+if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+    let flyers = crate::source::forge::common::entities::flying::flying_entity_classes(&index);
+    let aquatic_mobs = crate::source::forge::common::entities::flying::water_entity_classes(&index);
     for entity in &mut native_entities {
         let simple = entity.class_name.rsplit(['.', '/']).next().unwrap_or(&entity.class_name);
         if flyers.contains(simple) { entity.flying_mob = true; }

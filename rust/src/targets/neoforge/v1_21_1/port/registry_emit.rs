@@ -35,7 +35,7 @@ pub(super) fn write_native_registries(
     block_actions: &[LegacyBlockActionPlan],
     mob_interactions: &LegacyMobInteractionReport,
     class_files: &BTreeMap<String, PathBuf>,
-    renderer_registrations: &[crate::mod_graph::RendererRegistration],
+    renderer_registrations: &[crate::discovery::mod_graph::RendererRegistration],
     held_items: &[LegacyHeldItemPlan],
     effect_ticks: &[LegacyEffectTickPlan],
 ) -> Result<Vec<String>> {
@@ -57,7 +57,7 @@ pub(super) fn write_native_registries(
         let Some(previous) = mod_items_java.lines()
             .find(|line| line.contains(&format!(" {field} = ")))
             .map(str::to_owned) else { continue };
-        let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+        let class_name = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
         let replacement = format!(
             "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));",
             id = item.id,
@@ -258,7 +258,7 @@ pub(super) fn write_native_registries(
             registry_root.join("ModEntities.java"),
             generate_entities_java(package, mod_id, entities, projectiles, raw_cube_pickups, &additional_sound_ids)
         )?;
-        fs::write(registry_root.join("LegacySounds.java"), crate::legacy_sounds::legacy_sounds_java(package))?;
+        fs::write(registry_root.join("LegacySounds.java"), crate::source::forge::v1_12_2::audio::sound_events::legacy_sounds_java(package))?;
         generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
         fs::write(
             client_root.join("ModEntityRenderers.java"),
@@ -399,20 +399,20 @@ pub(super) fn write_native_registries(
 
         if !held_items.is_empty() || !effect_ticks.is_empty() {
             if !held_items.is_empty() {
-                fs::write(item_root.join("LegacyHeldItem.java"), crate::legacy_held_items::generate_held_item_interface_java(package))?;
+                fs::write(item_root.join("LegacyHeldItem.java"), crate::source::forge::common::items::held_items::generate_held_item_interface_java(package))?;
                 generated.push(format!("src/main/java/{}/item/LegacyHeldItem.java", package.replace('.', "/")));
             }
             fs::write(
                 item_root.join("LegacyHeldItemEvents.java"),
-                crate::legacy_held_items::generate_held_item_events_java(package, held_items, effect_ticks)
+                crate::source::forge::common::items::held_items::generate_held_item_events_java(package, held_items, effect_ticks)
             )?;
             generated.push(format!("src/main/java/{}/item/LegacyHeldItemEvents.java", package.replace('.', "/")));
             for plan in held_items {
                 let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
-                let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+                let class_name = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
                 fs::write(
                     item_root.join(format!("{class_name}.java")),
-                    crate::legacy_held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
+                    crate::source::forge::common::items::held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
                 )?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
             }

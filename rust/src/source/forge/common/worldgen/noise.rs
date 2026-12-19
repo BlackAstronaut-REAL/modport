@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::bytecode::{decode_instructions, ClassFile};
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_biome::LegacyBiome;
-use crate::legacy_dimension::LegacyDimension;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::worldgen::biomes::LegacyBiome;
+use crate::source::forge::common::dimensions::providers::LegacyDimension;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyNoiseBand {
@@ -1675,11 +1675,11 @@ mod tests {
             .join("tests/fixtures/lost_infinity_shadow_sea");
         let roots = vec![root];
 
-        let index = crate::compiled_registry::scan_compiled_registrations(&roots)
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&roots)
             .expect("scan real Shadow Sea class files");
-        let dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
-        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
-        let biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
+        let dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
+        let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
+        let biome_fields = crate::source::forge::common::worldgen::biomes::biome_static_fields(&index, &biomes);
 
         let shadow_dimension = dimensions.iter()
             .find(|dimension| dimension.provider_class == "WorldProviderShadowSea")

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use walkdir::WalkDir;
 
-use crate::mcreator_block::BlockSource;
+use crate::targets::mcreator::elements::block::BlockSource;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeFluidSource {

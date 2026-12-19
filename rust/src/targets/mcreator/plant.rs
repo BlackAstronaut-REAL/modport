@@ -112,7 +112,7 @@ fn plant_template(root: &Path) -> Result<Value> {
 /// default; referenced block models are still copied for source-state fidelity.
 pub fn build_plant_element(
     template: &Value,
-    source: &crate::mcreator_block::BlockSource,
+    source: &crate::targets::mcreator::elements::block::BlockSource,
     model_info: &Value,
     texture: &str,
     imported_fv: i64,
@@ -178,7 +178,7 @@ fn placeholder_png() -> Vec<u8> {
     ).expect("embedded PNG is valid")
 }
 
-fn plant_texture_candidates(source_roots: &[PathBuf], source: &crate::mcreator_block::BlockSource) -> Vec<PathBuf> {
+fn plant_texture_candidates(source_roots: &[PathBuf], source: &crate::targets::mcreator::elements::block::BlockSource) -> Vec<PathBuf> {
     let mut stems = BTreeSet::<String>::new();
     stems.insert(source.registry_name.to_ascii_lowercase());
     stems.insert(source.class_name.to_ascii_lowercase());
@@ -250,12 +250,12 @@ pub fn export_plants_to_workspace(
     let target_modid = workspace.get("workspaceSettings").and_then(|value| value.get("modid"))
         .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("converted_mod").to_owned();
 
-    let discovered_all = crate::mcreator_block::discover_block_sources(source_roots)?;
+    let discovered_all = crate::targets::mcreator::elements::block::discover_block_sources(source_roots)?;
     let discovered: Vec<_> = discovered_all.into_iter()
-        .filter(crate::mcreator_block::is_plant_source)
+        .filter(crate::targets::mcreator::elements::block::is_plant_source)
         .collect();
     let template = plant_template(&workspace_root)?;
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, source_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, source_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let creative_tabs = crate::localization::CreativeTabCatalog::load(source_roots);
     let mut report = PlantWorkspaceExportReport {
@@ -290,14 +290,14 @@ pub fn export_plants_to_workspace(
             continue;
         }
 
-        let copied = crate::block_model_bridge::copy_source_block_model_resources(
+        let copied = crate::targets::mcreator::blocks::model_bridge::copy_source_block_model_resources(
             source_roots, source_modid, &target_modid, &registry, &workspace_root
         )?;
-        let model_info = crate::block_model_bridge::mcreator_block_model_info(source_roots, source_modid, &registry);
+        let model_info = crate::targets::mcreator::blocks::model_bridge::mcreator_block_model_info(source_roots, source_modid, &registry);
         let raw = model_info.get("texture").and_then(Value::as_str).unwrap_or("");
         let model_path = model_info.get("modelPath").and_then(Value::as_str).map(Path::new);
         let mut texture = if !raw.is_empty() {
-            crate::block_model_bridge::copy_model_ref_texture_to_workspace(
+            crate::targets::mcreator::blocks::model_bridge::copy_model_ref_texture_to_workspace(
                 model_path, raw, &texture_root, "block", &registry
             )?
         } else {
@@ -311,7 +311,7 @@ pub fn export_plants_to_workspace(
                 let target = texture_root.join("block").join(format!("{texture}.png"));
                 if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
                 fs::copy(path, &target).with_context(|| format!("Copying plant texture {} to {}", path.display(), target.display()))?;
-                crate::source_bridge::copy_animation_metadata(path, &target)?;
+                crate::targets::mcreator::workspace::source_bridge::copy_animation_metadata(path, &target)?;
             }
         }
         if texture.is_empty() || texture.starts_with("minecraft:") {
@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn builds_cross_model_plant_schema_with_growth_defaults() {
-        let source = crate::mcreator_block::BlockSource {
+        let source = crate::targets::mcreator::elements::block::BlockSource {
             class_name:"RubyFlower".to_owned(),
             superclass:"BlockFlower".to_owned(),
             registry_name:"ruby_flower".to_owned(),

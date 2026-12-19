@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyDimension {
@@ -31,7 +31,7 @@ pub struct LegacyDimension {
     /// The provider's own chunk generator never writes blocks (void world; structures are placed later).
     pub void_terrain: bool,
     /// Structure templates the provider's generator drops at fixed coordinates.
-    pub fixed_placements: Vec<crate::legacy_fixed_placements::FixedPlacement>,
+    pub fixed_placements: Vec<crate::source::forge::common::worldgen::fixed_placements::FixedPlacement>,
 }
 
 fn simple(name: &str) -> &str {
@@ -191,7 +191,7 @@ pub fn scan_legacy_dimensions(index: &CompiledRegistryIndex) -> Vec<LegacyDimens
     for dim in &mut dims {
         if dim.void_terrain {
             if let Some(generator) = dim.chunk_generator.as_deref() {
-                dim.fixed_placements = crate::legacy_fixed_placements::recover_fixed_placements(index, generator);
+                dim.fixed_placements = crate::source::forge::common::worldgen::fixed_placements::recover_fixed_placements(index, generator);
             }
         }
     }
@@ -294,7 +294,7 @@ pub fn dimension_json(dim: &LegacyDimension, mod_id: &str) -> Value {
 pub fn dimension_json_with_grid_plan(
     dim: &LegacyDimension,
     mod_id: &str,
-    plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
+    plan: Option<&crate::source::forge::common::worldgen::grid_source::LegacyGridPlan>,
 ) -> Value {
     dimension_json_with_generator_plans(dim, mod_id, plan, None)
 }
@@ -303,8 +303,8 @@ pub fn dimension_json_with_grid_plan(
 pub fn dimension_json_with_generator_plans(
     dim: &LegacyDimension,
     mod_id: &str,
-    grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
-    noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
+    grid_plan: Option<&crate::source::forge::common::worldgen::grid_source::LegacyGridPlan>,
+    noise_plan: Option<&crate::source::forge::common::worldgen::noise::LegacyNoisePlan>,
 ) -> Value {
     dimension_json_with_worldgen_plans(dim, mod_id, grid_plan, noise_plan, None, None)
 }
@@ -313,17 +313,17 @@ pub fn dimension_json_with_generator_plans(
 pub fn dimension_json_with_worldgen_plans(
     dim: &LegacyDimension,
     mod_id: &str,
-    grid_plan: Option<&crate::legacy_grid_worldgen::LegacyGridPlan>,
-    noise_plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
-    cartographer_plan: Option<&crate::legacy_grid_worldgen::LegacyCartographerPlan>,
-    random_template_plan: Option<&crate::legacy_grid_worldgen::LegacyRandomTemplatePlan>,
+    grid_plan: Option<&crate::source::forge::common::worldgen::grid_source::LegacyGridPlan>,
+    noise_plan: Option<&crate::source::forge::common::worldgen::noise::LegacyNoisePlan>,
+    cartographer_plan: Option<&crate::source::forge::common::worldgen::grid_source::LegacyCartographerPlan>,
+    random_template_plan: Option<&crate::source::forge::common::worldgen::grid_source::LegacyRandomTemplatePlan>,
 ) -> Value {
     let generator = if let Some(plan) = cartographer_plan {
         let namespace = |value: &str| {
             if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") }
         };
         let values = |items: &[String]| items.iter().map(|item| namespace(item)).collect::<Vec<_>>();
-        let pairs = |items: &[crate::legacy_grid_worldgen::LegacyCartographerRoomPair]| {
+        let pairs = |items: &[crate::source::forge::common::worldgen::grid_source::LegacyCartographerRoomPair]| {
             items.iter().map(|pair| json!({
                 "top": values(&pair.top),
                 "bottom": values(&pair.bottom)
@@ -450,7 +450,7 @@ pub fn dimension_json_with_worldgen_plans(
         let namespace = |value: &str| {
             if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") }
         };
-        let mut maps = std::collections::BTreeMap::<(i32, i32), Vec<&crate::legacy_grid_worldgen::LegacyRandomTemplatePlacement>>::new();
+        let mut maps = std::collections::BTreeMap::<(i32, i32), Vec<&crate::source::forge::common::worldgen::grid_source::LegacyRandomTemplatePlacement>>::new();
         for placement in &plan.placements {
             maps.entry((placement.chunk_x, placement.chunk_z)).or_default().push(placement);
         }
@@ -476,7 +476,7 @@ pub fn dimension_json_with_worldgen_plans(
 
 fn dimension_type_json_with_noise_plan(
     dim: &LegacyDimension,
-    plan: Option<&crate::legacy_noise_worldgen::LegacyNoisePlan>,
+    plan: Option<&crate::source::forge::common::worldgen::noise::LegacyNoisePlan>,
 ) -> Value {
     let mut value = dimension_type_json(dim);
     if let Some(plan) = plan {
@@ -493,7 +493,7 @@ pub fn write_legacy_dimensions_with_grid_plans(
     resources_root: &Path,
     mod_id: &str,
     dims: &[LegacyDimension],
-    plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
+    plans: &[crate::source::forge::common::worldgen::grid_source::LegacyGridPlan],
 ) -> Result<Vec<String>> {
     write_legacy_dimensions_with_generator_plans(resources_root, mod_id, dims, plans, &[])
 }
@@ -503,8 +503,8 @@ pub fn write_legacy_dimensions_with_generator_plans(
     resources_root: &Path,
     mod_id: &str,
     dims: &[LegacyDimension],
-    grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
-    noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
+    grid_plans: &[crate::source::forge::common::worldgen::grid_source::LegacyGridPlan],
+    noise_plans: &[crate::source::forge::common::worldgen::noise::LegacyNoisePlan],
 ) -> Result<Vec<String>> {
     write_legacy_dimensions_with_worldgen_plans(resources_root, mod_id, dims, grid_plans, noise_plans, &[], &[])
 }
@@ -514,10 +514,10 @@ pub fn write_legacy_dimensions_with_worldgen_plans(
     resources_root: &Path,
     mod_id: &str,
     dims: &[LegacyDimension],
-    grid_plans: &[crate::legacy_grid_worldgen::LegacyGridPlan],
-    noise_plans: &[crate::legacy_noise_worldgen::LegacyNoisePlan],
-    cartographer_plans: &[crate::legacy_grid_worldgen::LegacyCartographerPlan],
-    random_template_plans: &[crate::legacy_grid_worldgen::LegacyRandomTemplatePlan],
+    grid_plans: &[crate::source::forge::common::worldgen::grid_source::LegacyGridPlan],
+    noise_plans: &[crate::source::forge::common::worldgen::noise::LegacyNoisePlan],
+    cartographer_plans: &[crate::source::forge::common::worldgen::grid_source::LegacyCartographerPlan],
+    random_template_plans: &[crate::source::forge::common::worldgen::grid_source::LegacyRandomTemplatePlan],
 ) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for dim in dims {
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn emits_seeded_outpost_random_template_maps_with_namespaced_pools() {
-        use crate::legacy_grid_worldgen::{
+        use crate::source::forge::common::worldgen::grid_source::{
             LegacyRandomTemplatePlacement, LegacyRandomTemplatePlan
         };
         let dim = LegacyDimension {
@@ -601,7 +601,7 @@ mod tests {
             biome_provider: Some("BiomeProviderGrandmasterOutpost".into()),
             biome_slug: None,
             void_terrain: true,
-            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+            fixed_placements: vec![crate::source::forge::common::worldgen::fixed_placements::FixedPlacement {
                 template: "contest/contest_welcome_p1".into(),
                 x: -20, y: 30, z: 0, rotation: 0
             }],
@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn emits_dynamic_cartographer_generator_with_source_derived_room_pools() {
-        use crate::legacy_grid_worldgen::{LegacyCartographerPlan, LegacyCartographerRoomPair};
+        use crate::source::forge::common::worldgen::grid_source::{LegacyCartographerPlan, LegacyCartographerRoomPair};
         let dim = LegacyDimension {
             slug: "cartographer_top".into(),
             provider_class: "WorldProviderCartographerTop".into(),
@@ -666,7 +666,7 @@ mod tests {
                 top: vec!["labyrinth/labaspectroom".into()],
                 bottom: vec!["labyrinth/labgameroom1".into(), "labyrinth/labgameroom2".into()],
             }],
-            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+            fixed_placements: vec![crate::source::forge::common::worldgen::fixed_placements::FixedPlacement {
                 template: "labyrinth/puzzle".into(), x: 8, y: 30, z: 8, rotation: 0,
             }],
         };
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn emits_source_derived_void_grid_codec_and_namespaced_templates() {
-        use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
+        use crate::source::forge::common::worldgen::grid_source::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
         let dim = LegacyDimension {
             void_terrain: false,
             fixed_placements: Vec::new(),
@@ -732,7 +732,7 @@ mod tests {
             fixed_placements: Vec::new(),
         };
         let band = |biome: &str, terrain: &str, top: &str, filler: &str| {
-            crate::legacy_noise_worldgen::LegacyNoiseBand {
+            crate::source::forge::common::worldgen::noise::LegacyNoiseBand {
                 biome_slug: biome.into(),
                 biome_id: format!("test:{biome}"),
                 terrain_block: format!("test:{terrain}"),
@@ -740,7 +740,7 @@ mod tests {
                 filler_block: format!("test:{filler}"),
             }
         };
-        let plan = crate::legacy_noise_worldgen::LegacyNoisePlan {
+        let plan = crate::source::forge::common::worldgen::noise::LegacyNoisePlan {
             generator_class: "ChunkGeneratorShadowSea".into(),
             west: band("shadowsea", "seastone", "seasand", "sandy_seastone"),
             east: band("moltensea", "igneous_seastone", "heatsand", "molten_seastone"),
@@ -802,7 +802,7 @@ mod tests {
             has_skylight: true, has_ceiling: false, natural: true, fixed_time: None,
             chunk_generator: Some("ChunkGeneratorArena".into()), biome_provider: None, biome_slug: Some("arena".into()),
             void_terrain: true,
-            fixed_placements: vec![crate::legacy_fixed_placements::FixedPlacement {
+            fixed_placements: vec![crate::source::forge::common::worldgen::fixed_placements::FixedPlacement {
                 template: "arena/hall".into(), x: 16, y: 30, z: -8, rotation: -1,
             }],
         };

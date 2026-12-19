@@ -456,10 +456,10 @@ fn extract_headings(body: &str) -> Vec<String> {
 }
 
 fn extract_api_symbols(body: &str) -> Vec<String> {
-    let qualified_identifier = crate::regex_cache::cached_regex(
+    let qualified_identifier = crate::parsing::regex_cache::cached_regex(
         r"@?[A-Z][A-Za-z0-9_$]*(?:(?:\.|#|::)[A-Za-z_$][A-Za-z0-9_$]*)*"
     ).expect("static qualified identifier regex is valid");
-    let method_reference = crate::regex_cache::cached_regex(r"#[a-z_][A-Za-z0-9_]*")
+    let method_reference = crate::parsing::regex_cache::cached_regex(r"#[a-z_][A-Za-z0-9_]*")
         .expect("static method reference regex is valid");
     let mut symbols = BTreeSet::new();
     let mut in_fenced_code = false;

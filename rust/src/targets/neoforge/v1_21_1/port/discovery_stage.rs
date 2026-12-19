@@ -118,7 +118,7 @@ pub(super) struct PortSourceStage {
     pub(super) prepared: PreparedSources,
     pub(super) scan: crate::discovery::project_scan::ProjectScan,
     pub(super) source_metadata: ModMetadata,
-    pub(super) graph: crate::mod_graph::ModGraph,
+    pub(super) graph: crate::discovery::mod_graph::ModGraph,
     pub(super) source_version: SourceVersionDetection,
     pub(super) equipment: Vec<EquipmentSource>,
     pub(super) block_sources: Vec<BlockSource>,
@@ -189,11 +189,11 @@ pub(super) fn discover_port_sources(
         .map(str::to_owned)
         .unwrap_or_else(|| format!("com.modport.{}", target_mod_id));
 
-    let mut native_registry_fields = crate::recipe_bridge::source_field_registered_names(roots, &source_mod_id);
+    let mut native_registry_fields = crate::targets::mcreator::recipes::source_field_registered_names(roots, &source_mod_id);
     // Compiled-only inputs have no Java field declarations to feed the source
     // registry map. Merge registered static fields from bytecode as well, while
     // retaining the existing ambiguity handling downstream.
-    if let Ok(compiled_index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+    if let Ok(compiled_index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
         for (owner_field, registry_name) in compiled_index.field_registry {
             if let Some((_, field_name)) = owner_field.rsplit_once('#') {
                 native_registry_fields
@@ -244,8 +244,8 @@ pub(super) fn discover_port_sources(
 
 pub(super) fn detect_domains(
     roots: &[PathBuf],
-    scan: &crate::scan::ProjectScan,
-    graph: &crate::mod_graph::ModGraph,
+    scan: &crate::discovery::project_scan::ProjectScan,
+    graph: &crate::discovery::mod_graph::ModGraph,
     items: &[EquipmentSource],
     blocks: &[BlockSource],
     armor: &[ArmorSetSource],

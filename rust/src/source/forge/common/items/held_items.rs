@@ -519,7 +519,7 @@ pub fn scan_legacy_held_items(
     equipment: &[EquipmentSource],
     effect_fields: &BTreeSet<String>,
 ) -> Vec<LegacyHeldItemPlan> {
-    let compiled = crate::compiled_registry::scan_compiled_registrations(roots).ok();
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(roots).ok();
     let classes = compiled.as_ref().map(|index| class_index(&index.parsed_classes)).unwrap_or_default();
     let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
 

@@ -126,7 +126,7 @@ pub fn export_all_to_workspace(
     let mut warnings = Vec::<String>::new();
 
     let equipment_started = Instant::now();
-    let equipment = crate::mcreator_equipment::export_equipment_to_workspace(
+    let equipment = crate::targets::mcreator::elements::equipment::export_equipment_to_workspace(
         source_roots, &workspace_root, &import_modid, imported_fv
     )?;
     warnings.extend(equipment.warnings.iter().cloned());
@@ -142,7 +142,7 @@ pub fn export_all_to_workspace(
     ));
 
     let armor_started = Instant::now();
-    let armor = crate::mcreator_armor::export_armor_to_workspace(
+    let armor = crate::targets::mcreator::elements::armor::export_armor_to_workspace(
         source_roots, &workspace_root, &import_modid, imported_fv
     )?;
     warnings.extend(armor.warnings.iter().cloned());
@@ -158,7 +158,7 @@ pub fn export_all_to_workspace(
     ));
 
     let blocks_started = Instant::now();
-    let blocks = crate::mcreator_block::export_blocks_to_workspace(
+    let blocks = crate::targets::mcreator::elements::block::export_blocks_to_workspace(
         source_roots, &workspace_root, &import_modid, imported_fv
     )?;
     warnings.extend(blocks.warnings.iter().cloned());
@@ -174,7 +174,7 @@ pub fn export_all_to_workspace(
     ));
 
     let plants_started = Instant::now();
-    let plants = crate::mcreator_plant::export_plants_to_workspace(
+    let plants = crate::targets::mcreator::elements::plant::export_plants_to_workspace(
         source_roots, &workspace_root, &import_modid, imported_fv
     )?;
     warnings.extend(plants.warnings.iter().cloned());
@@ -190,7 +190,7 @@ pub fn export_all_to_workspace(
     ));
 
     let worldgen_started = Instant::now();
-    let worldgen = crate::mcreator_worldgen::export_worldgen_to_workspace(
+    let worldgen = crate::targets::mcreator::elements::worldgen::export_worldgen_to_workspace(
         source_roots, &workspace_root, &import_modid, imported_fv
     )?;
     warnings.extend(worldgen.warnings.iter().cloned());
@@ -208,7 +208,7 @@ pub fn export_all_to_workspace(
     let entities_started = Instant::now();
     let graph_root = source_roots.first()
         .ok_or_else(|| anyhow::anyhow!("export-all requires at least one source root"))?;
-    let graph = crate::mod_graph::scan_mod_graph(graph_root, source_roots)?;
+    let graph = crate::discovery::mod_graph::scan_mod_graph(graph_root, source_roots)?;
     let workspace_bytes = fs::read(&workspace_file)
         .with_context(|| format!("Reading {}", workspace_file.display()))?;
     let workspace_descriptor: Value = serde_json::from_slice(&workspace_bytes)
@@ -220,7 +220,7 @@ pub fn export_all_to_workspace(
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("neoforge-1.21.1")
         .to_owned();
-    let entities = crate::mcreator_workspace::export_living_entities_to_workspace_with_modid(
+    let entities = crate::targets::mcreator::workspace_export::export_living_entities_to_workspace_with_modid(
         &graph, &workspace_root, &target_generator, false, Some(&import_modid)
     )?;
     let entity_details = serde_json::to_value(&entities)?;
@@ -254,7 +254,7 @@ pub fn export_all_to_workspace(
     // Recipe references are resolved only after item/tool/block elements exist.
     let recipes_started = Instant::now();
     let registry_to_element = registry_element_map(&workspace_file)?;
-    let recipes = crate::recipe_bridge::export_recipes_to_workspace(
+    let recipes = crate::targets::mcreator::recipes::export_recipes_to_workspace(
         source_roots, &workspace_root, &import_modid, &registry_to_element, imported_fv
     )?;
     warnings.extend(recipes.warnings.iter().cloned());
@@ -270,7 +270,7 @@ pub fn export_all_to_workspace(
     ));
 
     let validation_started = Instant::now();
-    let validation = crate::workspace_validation::validate_workspace(
+    let validation = crate::targets::mcreator::validation::validate_workspace(
         &workspace_root,
         None,
         true,

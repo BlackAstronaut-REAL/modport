@@ -4,7 +4,7 @@
 //! (`func_149701_w`) returning 1 means the alpha pass (translucent), and `getRenderType` (`func_149645_b`)
 //! returning 1 means the crossed-plane plant renderer (cutout).
 
-use crate::{bytecode::decode_instructions, compiled_registry::CompiledRegistryIndex};
+use crate::{bytecode::decode_instructions, discovery::compiled_registry::CompiledRegistryIndex};
 
 fn render_layer(name: &str) -> Option<(&'static str, bool)> {
     match name {

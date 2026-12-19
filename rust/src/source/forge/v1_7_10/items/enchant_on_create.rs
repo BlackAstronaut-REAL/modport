@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result};
 
-use crate::{bytecode::decode_instructions, compiled_registry::CompiledRegistryIndex};
+use crate::{bytecode::decode_instructions, discovery::compiled_registry::CompiledRegistryIndex};
 
 fn simple(name: &str) -> &str { name.rsplit(['/', '.']).next().unwrap_or(name) }
 

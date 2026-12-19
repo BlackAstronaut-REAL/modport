@@ -17,7 +17,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     // Prefer calls that explicitly set the registered item's/block's icon.
     // Include MCP and SRG names used by Forge 1.12.2 source and compiled code.
     static CALL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let call_pattern = CALL.get_or_init(|| crate::regex_cache::cached_regex(
+    let call_pattern = CALL.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)\b(setTextureName|func_111206_d|setBlockTextureName|func_149658_d|registerIcon|func_94245_a|registerBlockIcons|registerIcons|func_94581_a)\s*\([^)]*?["']([^"']+)["']"#
     ).expect("static legacy texture API regex"));
     for capture in call_pattern.captures_iter(source_text) {
@@ -38,7 +38,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     // rather than passed directly to setTextureName/registerIcon. The preview
     // resolves these too; the native port must use the same source evidence.
     static FIELD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let field_pattern = FIELD.get_or_init(|| crate::regex_cache::cached_regex(
+    let field_pattern = FIELD.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)\b(?:texture(?:name|location|path|file)?|icon(?:name|path)?|sprite(?:name|location)?|particletexture|guiTexture)\s*(?:=|:)\s*["']([^"']+)["']"#
     ).expect("static texture field regex"));
     for capture in field_pattern.captures_iter(source_text) {
@@ -51,7 +51,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     // 1.12.2 Forge. Do not match ModelResourceLocation: its variant identifies a
     // baked model (for example "inventory" or blockstate properties), not a texture.
     static RESLOC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let resource_location_pattern = RESLOC.get_or_init(|| crate::regex_cache::cached_regex(
+    let resource_location_pattern = RESLOC.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*["']([^"']+)["']\s*(?:,\s*["']([^"']+)["'])?"#
     ).expect("static ResourceLocation texture regex"));
     for capture in resource_location_pattern.captures_iter(source_text) {
@@ -71,7 +71,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     // Some mods use a namespace constant for the first argument, e.g.
     // new ResourceLocation(MOD_ID, "items/ruby"). Recover the literal path.
     static RESLOC_PATH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::regex_cache::cached_regex(
+    let resource_location_path_pattern = RESLOC_PATH.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)(?:new\s+)?\bResourceLocation\s*\(\s*[^,()]+,\s*["']([^"']+)["']"#
     ).expect("static ResourceLocation path regex"));
     for capture in resource_location_path_pattern.captures_iter(source_text) {
@@ -83,7 +83,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     // Literal resource paths are a weaker signal than API calls, but cover
     // helper methods, constants and generated source that inlines a path.
     static LITERAL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let literal_pattern = LITERAL.get_or_init(|| crate::regex_cache::cached_regex(
+    let literal_pattern = LITERAL.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)["']/?((?:[a-z0-9_.-]+:)?(?:textures/)?(?:items?|blocks?|item|block|entity|entities|models?|armor|gui|particle|particles|font)/[a-z0-9_./-]{1,200}(?:\.png)?)["']"#
     ).expect("static texture reference regex"));
     for capture in literal_pattern.captures_iter(source_text) {
@@ -93,7 +93,7 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
     }
 
     static PNG: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let png_pattern = PNG.get_or_init(|| crate::regex_cache::cached_regex(
+    let png_pattern = PNG.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r#"(?i)["']([^"\n]{1,240}\.png)["']"#
     ).expect("static PNG texture reference regex"));
     for capture in png_pattern.captures_iter(source_text) {

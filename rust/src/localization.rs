@@ -57,7 +57,7 @@ impl LocalizationCatalog {
             }
         }
         // Compiled-only mods keep their English names in LanguageRegistry bytecode calls.
-        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             for (registry, display) in &index.registry_display_names {
                 catalog.add(&format!("item.{registry}.name"), display);
                 catalog.add(&format!("block.{registry}.name"), display);
@@ -104,7 +104,7 @@ impl LocalizationCatalog {
     }
 
     fn add_java_localizations(&mut self, source: &str, field_registry_map: &BTreeMap<String, BTreeSet<String>>) {
-        let add_name = crate::regex_cache::cached_regex(
+        let add_name = crate::parsing::regex_cache::cached_regex(
             r#"(?s)\baddNameForObject\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("addNameForObject regex");
         for capture in add_name.captures_iter(source) {
@@ -119,7 +119,7 @@ impl LocalizationCatalog {
             }
         }
 
-        let add_string = crate::regex_cache::cached_regex(
+        let add_string = crate::parsing::regex_cache::cached_regex(
             r#"(?s)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("addStringLocalization regex");
         for capture in add_string.captures_iter(source) {
@@ -168,9 +168,9 @@ impl LocalizationCatalog {
     }
 
     pub fn extract_tooltips(source: &str) -> Vec<String> {
-        let calls = crate::regex_cache::cached_regex(r#"(?s)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\((.*?)\)\s*;"#)
+        let calls = crate::parsing::regex_cache::cached_regex(r#"(?s)\b(?:tooltip|list|par\d+List)\s*\.\s*add\s*\((.*?)\)\s*;"#)
             .expect("tooltip call regex");
-        let literals = crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("Java string regex");
+        let literals = crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("Java string regex");
         let formatting = [
             ("BLACK", "§0"), ("DARK_BLUE", "§1"), ("DARK_GREEN", "§2"), ("DARK_AQUA", "§3"),
             ("DARK_RED", "§4"), ("DARK_PURPLE", "§5"), ("GOLD", "§6"), ("GRAY", "§7"),
@@ -187,7 +187,7 @@ impl LocalizationCatalog {
                 let pattern = format!(
                     r"\b(?:TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\.{name}\b"
                 );
-                if crate::regex_cache::cached_regex(&pattern).is_ok_and(|regex| regex.is_match(expression)) {
+                if crate::parsing::regex_cache::cached_regex(&pattern).is_ok_and(|regex| regex.is_match(expression)) {
                     value.push_str(code);
                 }
             }
@@ -231,7 +231,7 @@ impl CreativeTabCatalog {
     pub fn load(roots: &[PathBuf]) -> Self {
         let mut catalog = Self::default();
         let mut class_bodies = Vec::<(String, String)>::new();
-        let class_header = crate::regex_cache::cached_regex(
+        let class_header = crate::parsing::regex_cache::cached_regex(
             r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w.$]*))?"
         ).expect("Java class header regex");
 
@@ -276,31 +276,31 @@ impl CreativeTabCatalog {
         //   public static final CreativeTabs RUBY = new CreativeTabs("ruby") { ... };
         // Some mods wrap CreativeTabs in a named subclass whose constructor calls
         // super("ruby"). Recover both forms before resolving item field references.
-        let tab_super = crate::regex_cache::cached_regex(
+        let tab_super = crate::parsing::regex_cache::cached_regex(
             r#"(?s)\bsuper\s*\(\s*"([^"]+)"\s*\)"#
         ).expect("custom creative tab constructor regex");
-        let legacy_tab_field = crate::regex_cache::cached_regex(
+        let legacy_tab_field = crate::parsing::regex_cache::cached_regex(
             r#"\b(?:CreativeTabs?|CreativeModeTab)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+(?:[A-Za-z_$][\w$.]*\.)?(?:CreativeTabs?|CreativeModeTab)\s*\(\s*"([^"]+)""#
         ).expect("legacy creative tab field regex");
-        let legacy_tab_wrapper = crate::regex_cache::cached_regex(
+        let legacy_tab_wrapper = crate::parsing::regex_cache::cached_regex(
             r#"\b[A-Za-z_$][\w$.<>?]*\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+([A-Za-z_$][\w$.]*)\s*\("#
         ).expect("wrapped creative tab field regex");
-        let modern_tab_field = crate::regex_cache::cached_regex(
+        let modern_tab_field = crate::parsing::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$.]*register\s*\(\s*"([^"]+)"\s*,[\s\S]{0,500}?\bCreativeModeTab\.builder\s*\("#
         ).expect("modern creative tab registration regex");
-        let accepted_item_field = crate::regex_cache::cached_regex(
+        let accepted_item_field = crate::parsing::regex_cache::cached_regex(
             r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)"
         ).expect("creative tab accepted item field regex");
         // DeferredRegister holders are commonly accepted through .get(). Keep
         // that accessor outside the captured field name (otherwise the generic
         // expression below greedily records "get" instead of the holder field).
-        let accepted_item_holder_field = crate::regex_cache::cached_regex(
+        let accepted_item_holder_field = crate::parsing::regex_cache::cached_regex(
             r"\boutput\s*\.\s*accept\s*\(\s*(?:new\s+ItemStack\s*\(\s*)?(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)\s*\.\s*get\s*\(\s*\)"
         ).expect("creative tab accepted registered item field regex");
-        let literal_tab_title = crate::regex_cache::cached_regex(
+        let literal_tab_title = crate::parsing::regex_cache::cached_regex(
             r#"(?s)\.title\s*\(\s*Component\.literal\s*\(\s*"((?:\\.|[^"\\])*)""#
         ).expect("creative tab literal title regex");
-        let registry_tab_field = crate::regex_cache::cached_regex(
+        let registry_tab_field = crate::parsing::regex_cache::cached_regex(
             r#"\b([A-Za-z_$][\w$]*)\s*=\s*CreativeTabRegistry\.register\s*\(\s*"([^"]+)""#
         ).expect("legacy creative tab registry regex");
 
@@ -531,10 +531,10 @@ fn creative_tab_display_title(id: &str) -> String {
 }
 
 fn direct_custom_creative_tab(source: &str, fields: &BTreeMap<String, String>) -> Option<String> {
-    let assignment = crate::regex_cache::cached_regex(
+    let assignment = crate::parsing::regex_cache::cached_regex(
         r"(?s)\b(?:setCreativeTab|func_77637_a|func_149647_a)\s*\(\s*([A-Za-z_$][\w.$]*)"
     ).ok()?;
-    let returned = crate::regex_cache::cached_regex(
+    let returned = crate::parsing::regex_cache::cached_regex(
         r"(?s)\bgetCreativeTabs?\s*\([^)]*\)\s*\{[^}]*?\breturn\s+([A-Za-z_$][\w.$]*)"
     ).ok()?;
     let reference = assignment.captures(source).or_else(|| returned.captures(source))?
@@ -635,7 +635,7 @@ fn compiled_custom_tab_field_reference(
 }
 
 fn scan_compiled_creative_tabs(catalog: &mut CreativeTabCatalog, roots: &[PathBuf]) {
-    let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) else { return };
+    let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) else { return };
     let mut classes: Vec<_> = index.parsed_classes.iter().collect();
     classes.sort_by(|(left, _), (right, _)| left.cmp(right));
 
@@ -737,7 +737,7 @@ fn scan_compiled_creative_tabs(catalog: &mut CreativeTabCatalog, roots: &[PathBu
 }
 
 fn direct_creative_tab(source: &str) -> Option<String> {
-    let pattern = crate::regex_cache::cached_regex(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"\b(?:setCreativeTab|func_77637_a|func_149647_a)\s*\(\s*(?:CreativeTabs|CreativeModeTabs)\.([A-Za-z_$][\w$]*)"
     ).ok()?;
     let field = pattern.captures(source)?.get(1)?.as_str();
@@ -885,7 +885,7 @@ pub fn migrate_legacy_language_entries(
     // Forge projects often register translated strings in Java instead of
     // packaging an en_us.lang resource. Recover those calls too, but only
     // accept keys which belong to known game translation categories.
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(roots, source_mod_id);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(roots, source_mod_id);
     let add_string = Regex::new(
         r#"(?is)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
     ).unwrap();

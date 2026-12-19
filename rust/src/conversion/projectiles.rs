@@ -88,47 +88,47 @@ pub(crate) struct ProjectileRecord {
 pub(crate) fn projectile_return_profile(source_text: &str) -> Option<ProjectileReturnProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
     let lower = source.to_ascii_lowercase();
-    let rebound = crate::regex_cache::cached_regex(
+    let rebound = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:rebound|returning)\s*=\s*true"
     ).ok()?.is_match(&source);
-    let owner = crate::regex_cache::cached_regex(
+    let owner = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:getThrower|func_85052_h|getOwner)\s*\("
     ).ok()?.is_match(&source);
-    let inventory = crate::regex_cache::cached_regex(
+    let inventory = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70441_a|addItemStackToInventory|inventory\s*\.\s*add)"
     ).ok()?.is_match(&source);
     if !rebound || !owner || !inventory { return None; }
 
-    let lock_tag = crate::regex_cache::cached_regex(
+    let lock_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*0\s*\)"#
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_owned())?;
-    let return_distance = crate::regex_cache::cached_regex(
+    let return_distance = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:length|func_72433_c)\s*\(\s*\)\s*<\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.1 && *value <= 32.0)?;
-    let initial_speed = crate::regex_cache::cached_regex(
+    let initial_speed = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:double|float)\s+speed\s*=\s*(\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
-    let maximum_speed = crate::regex_cache::cached_regex(
+    let maximum_speed = crate::parsing::regex_cache::cached_regex(
         r"(?is)speed\s*<\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value >= initial_speed && *value <= 16.0)?;
-    let speed_increment = crate::regex_cache::cached_regex(
+    let speed_increment = crate::parsing::regex_cache::cached_regex(
         r"(?is)speed\s*\+=\s*(\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
-    let flight_timeout_ticks = crate::regex_cache::cached_regex(
+    let flight_timeout_ticks = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
     ).ok().and_then(|regex| regex.captures(&source))
         .and_then(|capture| capture.get(1))
@@ -136,7 +136,7 @@ pub(crate) fn projectile_return_profile(source_text: &str) -> Option<ProjectileR
         .filter(|value| (1..=12_000).contains(value))
         .unwrap_or(40);
     let essence_tag = if lower.contains("++this.essence") {
-        crate::regex_cache::cached_regex(
+        crate::parsing::regex_cache::cached_regex(
             r#"(?is)(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*this\s*\.\s*essence\s*\)"#
         ).ok().and_then(|regex| regex.captures(&source))
             .and_then(|capture| capture.get(1))
@@ -153,28 +153,28 @@ pub(crate) fn projectile_return_profile(source_text: &str) -> Option<ProjectileR
 /// spawns same-class children with inherited ownership and recovered heading.
 pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<ProjectileSplitProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
-    let tick_pattern = crate::regex_cache::cached_regex(
+    let tick_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\([^)]*\)\s*\{"
     ).ok()?;
     let tick = tick_pattern.find(&source)?;
     let open = tick.end().checked_sub(1)?;
     let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
 
-    let flag = crate::regex_cache::cached_regex(
+    let flag = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bboolean\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*false\b"
     ).ok()?.captures(&source)?.get(1)?.as_str().to_owned();
     if !body.contains(&flag) { return None; }
 
-    let class_name = crate::regex_cache::cached_regex(
+    let class_name = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&source)?.get(1)?.as_str().to_owned();
-    let delay_ticks = crate::regex_cache::cached_regex(
+    let delay_ticks = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:field_70173_aa|ticksExisted|tickCount)\s*>=\s*(\d+)"
     ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
     if !(1..=1200).contains(&delay_ticks) { return None; }
 
     let child_constructor = format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(&class_name));
-    let child_constructor = crate::regex_cache::cached_regex(&child_constructor).ok()?;
+    let child_constructor = crate::parsing::regex_cache::cached_regex(&child_constructor).ok()?;
     if !child_constructor.is_match(&body)
         || (!body.contains("setThrower") && !body.contains("setOwner"))
         || (!body.contains("func_70186_c") && !body.contains("setThrowableHeading") && !body.contains(".shoot("))
@@ -184,7 +184,7 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
 
     // Fear Bomb's client tick has a separate two-particle loop before the
     // server-side split loop. Select the loop that actually constructs children.
-    let loop_pattern = crate::regex_cache::cached_regex(
+    let loop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok()?;
     let child_count = loop_pattern.captures_iter(&body).find_map(|capture| {
@@ -196,7 +196,7 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
     })?;
     if !(1..=256).contains(&child_count) { return None; }
 
-    let heading = crate::regex_cache::cached_regex(
+    let heading = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70186_c|setThrowableHeading|shoot)\s*\("
     ).ok()?.find(&body)?;
     let open = heading.end().checked_sub(1)?;
@@ -207,11 +207,11 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
     let child_inaccuracy = arguments.get(4).and_then(|value| parse_projectile_number(value))
         .filter(|value| *value <= 64.0)?;
 
-    let sound_id = crate::regex_cache::cached_regex(
+    let sound_id = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bSoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body).and_then(|capture| capture.get(1))
         .and_then(|capture| crate::conversion::sounds::normalize_legacy_sound_id(capture.as_str()));
-    let sound_call = crate::regex_cache::cached_regex(
+    let sound_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_184185_a|playSound)\s*\("
     ).ok()?.find(&body);
     let (sound_volume, sound_pitch) = if let Some(call) = sound_call {
@@ -234,7 +234,7 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
 
 pub(crate) fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
     let source = crate::source::java::strip_java_comments(source_text);
-    let Some(patterns) = crate::regex_cache::cached_regex(
+    let Some(patterns) = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bPattern\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*Pattern\s*\.\s*compile\s*\(\s*"([^"]+)"\s*\)"#
     ).ok() else { return Vec::new(); };
     let patterns = patterns.captures_iter(&source).filter_map(|capture| Some((
@@ -242,7 +242,7 @@ pub(crate) fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
     ))).collect::<BTreeMap<_, _>>();
     // Find the declaration, not the first call site inside onHit. The
     // call commonly appears before the helper declaration in legacy classes.
-    let Some(method) = crate::regex_cache::cached_regex(
+    let Some(method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:(?:private|public|protected)\s+)?(?:(?:static|final|synchronized)\s+)*(?:boolean|Boolean)\s+regexMatch\s*\("
     ).ok().and_then(|regex| regex.find(&source)) else { return Vec::new(); };
     let Some(open) = method.end().checked_sub(1) else { return Vec::new(); };
@@ -252,7 +252,7 @@ pub(crate) fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
         else { return Vec::new(); };
     let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}')
         else { return Vec::new(); };
-    let Some(cases) = crate::regex_cache::cached_regex(
+    let Some(cases) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bcase\s+(\d+)\s*:\s*return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*matcher\s*\("
     ).ok() else { return Vec::new(); };
     let mut groups = BTreeMap::<usize, String>::new();
@@ -268,7 +268,7 @@ pub(crate) fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
 
 pub(crate) fn projectile_zero_gravity(source_text: &str) -> bool {
     let source = crate::source::java::strip_java_comments(source_text);
-    let Some(method) = crate::regex_cache::cached_regex(
+    let Some(method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70185_h|getGravityVelocity|getDefaultGravity)\s*\(\s*\)"
     ).ok().and_then(|regex| regex.find(&source)) else { return false; };
     let Some(open) = source[method.start()..method.end()].rfind('(')
@@ -279,7 +279,7 @@ pub(crate) fn projectile_zero_gravity(source_text: &str) -> bool {
         else { return false; };
     let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}')
         else { return false; };
-    crate::regex_cache::cached_regex(r"(?is)\breturn\s+0(?:\.0+)?[fFdD]?\s*;")
+    crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+0(?:\.0+)?[fFdD]?\s*;")
         .ok().is_some_and(|regex| regex.is_match(&body))
 }
 
@@ -288,7 +288,7 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
         return None;
     }
     let source = crate::source::java::strip_java_comments(source_text);
-    let tick = crate::regex_cache::cached_regex(
+    let tick = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70071_h_|tick)\s*\("
     ).ok()?.find(&source)?;
     let signature_open = tick.end().checked_sub(1)?;
@@ -306,19 +306,19 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     if !body.contains("field_70130_N") || !body.contains("field_70131_O") {
         return None;
     }
-    let particle = crate::regex_cache::cached_regex(
+    let particle = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:ParticleInit|ParticleTypes)\s*\.\s*([A-Z0-9_]+)"
     ).ok()?.captures(&body)?.get(1)?.as_str().to_ascii_lowercase();
     if particle != "laser_fizzle" {
         return None;
     }
-    let spawn_call = crate::regex_cache::cached_regex(
+    let spawn_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
     ).ok()?.is_match(&body);
     if !spawn_call {
         return None;
     }
-    let count = crate::regex_cache::cached_regex(
+    let count = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
     (1..=32).contains(&count).then_some((particle, count))
@@ -399,7 +399,7 @@ pub(crate) fn compiled_projectile_trail_profile(
 
 pub(crate) fn projectile_selection_type_tag(source_text: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source_text);
-    crate::regex_cache::cached_regex(
+    crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bsetSelectionType\s*\([^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
@@ -417,7 +417,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let source = crate::source::java::strip_java_comments(source_text);
     let return_behavior = projectile_return_profile(&source);
     let split_behavior = source_projectile_split_profile(&source);
-    let hook = crate::regex_cache::cached_regex(
+    let hook = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfunc_70184_a\s*\("
     ).ok()?.find(&source)?;
     let open = hook.end().checked_sub(1)?;
@@ -437,7 +437,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         && has_any(&["getDuration", "func_76459_b"])
         && has_any(&["addEffect", "addPotionEffect", "func_70690_d"]);
     let area_radius = if body.contains("func_72872_a") {
-        crate::regex_cache::cached_regex(
+        crate::parsing::regex_cache::cached_regex(
             r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
         ).ok().and_then(|regex| regex.captures(&body))
             .and_then(|capture| capture.get(1))
@@ -448,7 +448,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let parse_damage_classes = |arguments: &[String], preferred: usize| -> Vec<String> {
         let candidate = arguments.get(preferred).or_else(|| arguments.get(preferred.saturating_sub(1)));
         candidate.and_then(|value| {
-            crate::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
+            crate::parsing::regex_cache::cached_regex(r#"(?is)"([^"]+)""#).ok()
                 .map(|regex| regex.captures_iter(value)
                     .filter_map(|capture| capture.get(1).map(|part| part.as_str().to_owned()))
                     .collect::<Vec<_>>())
@@ -456,7 +456,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     };
     let parse_multiplier = |arguments: &[String]| -> f32 {
         arguments.get(3)
-            .and_then(|argument| crate::regex_cache::cached_regex(
+            .and_then(|argument| crate::parsing::regex_cache::cached_regex(
                 r"(?is)(\d+(?:\.\d+)?)\s*[fFdD]?"
             ).ok().and_then(|regex| regex.captures(argument)))
             .and_then(|capture| capture.get(1))
@@ -466,7 +466,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     };
     let parse_additional_target_multiplier = |arguments: &[String]| -> f32 {
         arguments.get(3)
-            .and_then(|argument| crate::regex_cache::cached_regex(
+            .and_then(|argument| crate::parsing::regex_cache::cached_regex(
                 r"(?is)\+\s*(\d+(?:\.\d+)?)\s*\*\s*\([^)]*(?:\.size|size)\s*\(\s*\)\s*-\s*1\s*\)"
             ).ok().and_then(|regex| regex.captures(argument)))
             .and_then(|capture| capture.get(1))
@@ -534,16 +534,16 @@ pub(crate) fn projectile_impact_profile_with_effects(
     // Preserve paired damage branches driven by a target potion/effect check.
     // Effect names are resolved through the source mod's registries.
     let mut effect_conditional_rules = Vec::<ProjectileImpactRule>::new();
-    let effect_condition = crate::regex_cache::cached_regex(
+    let effect_condition = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bif\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{"
     ).ok()?;
     let remove_effect_call = |effect_field: &str| {
-        crate::regex_cache::cached_regex(&format!(
+        crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)",
             regex::escape(effect_field)
         )).ok()
     };
-    let add_effect_call = crate::regex_cache::cached_regex(
+    let add_effect_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70690_d|addPotionEffect|addEffect)\s*\("
     ).ok()?;
     for condition in effect_condition.captures_iter(&body) {
@@ -570,7 +570,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
                             if let Ok((else_body, _)) =
                                 crate::source::java::extract_balanced(after_condition, 0, '{', '}') {
                                 let fragment = format!("{else_condition}\n{else_body}");
-                                let effect_constructor = crate::regex_cache::cached_regex(&format!(
+                                let effect_constructor = crate::parsing::regex_cache::cached_regex(&format!(
                                     r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)",
                                     regex::escape(effect_field)
                                 )).ok();
@@ -588,7 +588,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
             } else if else_branch.starts_with('{') {
                 if let Ok((else_body, _)) =
                     crate::source::java::extract_balanced(else_branch, 0, '{', '}') {
-                    let effect_constructor = crate::regex_cache::cached_regex(&format!(
+                    let effect_constructor = crate::parsing::regex_cache::cached_regex(&format!(
                         r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)",
                         regex::escape(effect_field)
                     )).ok();
@@ -604,7 +604,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         }
 
         for (fragment, required_present, consume, apply_duration) in branches {
-            let Some(call) = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(")
+            let Some(call) = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(")
                 .ok().and_then(|pattern| pattern.find(&fragment)) else { continue; };
             let Some(call_open) = call.end().checked_sub(1) else { continue; };
             let Ok((arguments, _)) =
@@ -633,7 +633,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     if body.contains("getForm") {
         // Shared color projectiles keep one impact rule per form. The item-use
         // adapter selects the form from the registering item's own registry ID.
-        let switch_pattern = crate::regex_cache::cached_regex(
+        let switch_pattern = crate::parsing::regex_cache::cached_regex(
             r"(?is)\bswitch\s*\(\s*(?:(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?getForm\s*\(\s*\))\s*\)\s*\{"
         ).ok()?;
         let switch_match = switch_pattern.find(&body)?;
@@ -641,10 +641,10 @@ pub(crate) fn projectile_impact_profile_with_effects(
         let (switch_body, _) = crate::source::java::extract_balanced(
             &body, switch_open, '{', '}'
         ).ok()?;
-        let cases = crate::regex_cache::cached_regex(r"(?is)\bcase\s+(\d+)\s*:").ok()?;
-        let default_case = crate::regex_cache::cached_regex(r"(?is)\bdefault\s*:").ok()?;
+        let cases = crate::parsing::regex_cache::cached_regex(r"(?is)\bcase\s+(\d+)\s*:").ok()?;
+        let default_case = crate::parsing::regex_cache::cached_regex(r"(?is)\bdefault\s*:").ok()?;
         let case_labels = cases.find_iter(&switch_body).collect::<Vec<_>>();
-        let damage_call = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
         for (index, label) in case_labels.iter().enumerate() {
             let form = cases.captures(label.as_str())?.get(1)?.as_str().parse::<u8>().ok()?;
             let case_end = case_labels.get(index + 1).map(|next| next.start())
@@ -686,8 +686,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
         } else {
         // Single-form projectiles use the same source-backed damage rules. This
         // covers ordinary thrown weapons as well as conditional true-damage shots.
-        let true_call = crate::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
-        let max_call = crate::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        let true_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+        let max_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
         let first_true = true_call.find(&body);
         let first_max = max_call.find(&body);
         let shared_conditions = parse_health_conditions(&body);
@@ -697,11 +697,11 @@ pub(crate) fn projectile_impact_profile_with_effects(
             let (arguments, _) = crate::source::java::extract_balanced(&body, call_open, '(', ')').ok()?;
             let arguments = crate::source::java::split_top_level(&arguments, ',');
             let amount = arguments.get(2)?;
-            let maximum_health = crate::regex_cache::cached_regex(
+            let maximum_health = crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)\s*\?\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
             ).ok()?.captures(amount);
             let (fallback_multiplier, upgraded_multiplier) = if amount.contains('?') {
-                let captures = crate::regex_cache::cached_regex(
+                let captures = crate::parsing::regex_cache::cached_regex(
                     r"(?is)\?\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*:\s*(\d+(?:\.\d+)?)"
                 ).ok()?.captures(amount)?;
                 let fallback = captures.get(2)?.as_str().parse::<f32>().ok()
@@ -713,7 +713,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
                 let value = capture.get(1)?.as_str().parse::<f32>().ok()
                     .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10.0)?;
                 (value, None)
-            } else if crate::regex_cache::cached_regex(
+            } else if crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*$"
             ).ok()?.is_match(amount) {
                 // A direct max-health amount is 100% max-health true damage.
@@ -776,7 +776,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let accumulate_pierced_targets = block_impact_only
         && source.contains("hitCreatures")
         && source.contains("func_72872_a");
-    let excluded_entity_class = crate::regex_cache::cached_regex(
+    let excluded_entity_class = crate::parsing::regex_cache::cached_regex(
         r"(?is)instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
     ).ok().and_then(|pattern| pattern.captures(&source))
         .and_then(|capture| capture.get(1))
@@ -834,7 +834,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         ammo_tag: None,
         maximum_ammo: None,
     };
-    let Some(method) = crate::regex_cache::cached_regex(
+    let Some(method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
     ).ok().and_then(|regex| regex.find(&source)) else {
         return fallback;
@@ -851,7 +851,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     };
 
     let mut profile = fallback;
-    if let Some(count) = crate::regex_cache::cached_regex(
+    if let Some(count) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok().and_then(|regex| regex.captures(&body))
         .and_then(|capture| capture.get(1))
@@ -860,7 +860,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         profile.shot_count = count;
     }
 
-    if let Some(heading) = crate::regex_cache::cached_regex(
+    if let Some(heading) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_184538_a|shootFromRotation)\s*\("
     ).ok().and_then(|regex| regex.find(&body)) {
         if let Some(open) = heading.end().checked_sub(1) {
@@ -878,17 +878,17 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         }
     }
 
-    profile.upgraded = crate::regex_cache::cached_regex(
+    profile.upgraded = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.(?:setUpgraded|setDouble)\s*\(\s*\)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
     // Only the launcher whose item-use path explicitly arms the projectile
     // enables splitting. Other weapons using the same projectile remain normal.
-    profile.split_on_launch = crate::regex_cache::cached_regex(
+    profile.split_on_launch = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.\s*setSplitting\s*\(\s*\)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
     // Legacy counted projectiles store a finite reserve on the stack, then
     // decrement it once per use and delete the last item when exhausted.
-    if let Some(initial) = crate::regex_cache::cached_regex(
+    if let Some(initial) = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt)\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#
     ).ok().and_then(|regex| regex.captures(&body)) {
         let tag = initial.get(1).map(|value| value.as_str().to_owned());
@@ -896,11 +896,11 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
             .filter(|value| (1..=100_000).contains(value));
         if let (Some(tag), Some(maximum)) = (tag, maximum) {
             let escaped = regex::escape(&tag);
-            let decrements = crate::regex_cache::cached_regex(&format!(
+            let decrements = crate::parsing::regex_cache::cached_regex(&format!(
                 r#"(?is)(?:func_74768_a|putInt)\s*\(\s*"{escaped}"\s*,[\s\S]*?(?:func_74762_e|getInt)\s*\(\s*"{escaped}"\s*\)\s*-\s*1\s*\)"#
             )).ok().is_some_and(|regex| regex.is_match(&body));
             let removes_empty_stack = body.contains("func_190918_g(1)")
-                && crate::regex_cache::cached_regex(&format!(
+                && crate::parsing::regex_cache::cached_regex(&format!(
                     r#"(?is)(?:func_74762_e|getInt)\s*\(\s*"{escaped}"\s*\)\s*(?:==|<=)\s*0"#
                 )).ok().is_some_and(|regex| regex.is_match(&body));
             if decrements && removes_empty_stack {
@@ -912,7 +912,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
 
 
     let wanted_registry = registry_name.rsplit(':').next().unwrap_or(registry_name);
-    if let Some(form) = crate::regex_cache::cached_regex(
+    if let Some(form) = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bcase\s+"([^"]+)"\s*:\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*setForm\s*\(\s*\(byte\)\s*(\d+)\s*\)"#
     ).ok().and_then(|regex| regex.captures_iter(&body).find(|capture| {
         capture.get(1).is_some_and(|value| value.as_str() == wanted_registry)
@@ -920,14 +920,14 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         .and_then(|capture| capture.as_str().parse::<u8>().ok()) {
         profile.weapon_form = Some(form);
     }
-    profile.random_weapon_form_bound = crate::regex_cache::cached_regex(
+    profile.random_weapon_form_bound = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.setForm\s*\(\s*\(byte\)\s*[A-Za-z_$][A-Za-z0-9_$.]*\.nextInt\s*\(\s*(\d+)\s*\)\s*\)"
     ).ok().and_then(|regex| regex.captures(&body))
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u8>().ok())
         .filter(|bound| (1..=32).contains(bound));
 
-    if let Some(cooldown) = crate::regex_cache::cached_regex(
+    if let Some(cooldown) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetCooldown\s*\([^)]*\)\s*\{"
     ).ok().and_then(|regex| regex.find(&source)) {
         if let Some(open) = source[cooldown.start()..cooldown.end()].rfind('{')
@@ -935,7 +935,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
             if let Ok((cooldown_body, _)) = crate::source::java::extract_balanced(
                 &source, open, '{', '}'
             ) {
-                if let Some(milliseconds) = crate::regex_cache::cached_regex(
+                if let Some(milliseconds) = crate::parsing::regex_cache::cached_regex(
                     r"(?is)\breturn\s+(\d+)\s*;"
                 ).ok().and_then(|regex| regex.captures(&cooldown_body))
                     .and_then(|capture| capture.get(1))

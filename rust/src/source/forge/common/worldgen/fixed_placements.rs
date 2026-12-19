@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction, MemberInfo};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FixedPlacement {
@@ -781,7 +781,7 @@ mod tests {
     fn lis_fixture_index() -> CompiledRegistryIndex {
         let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lis_fixed_worldgen");
-        crate::compiled_registry::scan_compiled_registrations(&[fixture]).unwrap()
+        crate::discovery::compiled_registry::scan_compiled_registrations(&[fixture]).unwrap()
     }
 
     #[test]

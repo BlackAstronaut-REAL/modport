@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::bytecode::{decode_instructions, ClassFile};
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_biome::LegacyBiome;
-use crate::legacy_noise_worldgen::LegacyNoisePlan;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::worldgen::biomes::LegacyBiome;
+use crate::source::forge::common::worldgen::noise::LegacyNoisePlan;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyBiomeDecorationPlan {
@@ -1044,11 +1044,11 @@ mod tests {
             .join("tests/fixtures/lost_infinity_shadow_sea");
         let compiled = fixture.join("compiled");
         let roots = vec![compiled.clone(), fixture.join("decompiled")];
-        let index = crate::compiled_registry::scan_compiled_registrations(&[compiled]).unwrap();
-        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[compiled]).unwrap();
+        let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
         let west = biomes.iter().find(|biome| biome.class_name == "BiomeShadowSea").unwrap();
         let east = biomes.iter().find(|biome| biome.class_name == "BiomeMoltenSea").unwrap();
-        let band = |biome: &LegacyBiome| crate::legacy_noise_worldgen::LegacyNoiseBand {
+        let band = |biome: &LegacyBiome| crate::source::forge::common::worldgen::noise::LegacyNoiseBand {
             biome_slug: biome.slug.clone(),
             biome_id: format!("lostinfinity:{}", biome.slug),
             terrain_block: "lostinfinity:seastone".to_owned(),

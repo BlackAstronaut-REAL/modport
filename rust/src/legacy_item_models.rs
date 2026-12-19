@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 
 use crate::{
     bytecode::{decode_instructions, ClassFile, ConstantValue},
-    compiled_registry::CompiledRegistryIndex,
+    discovery::compiled_registry::CompiledRegistryIndex,
 };
 
 fn simple(name: &str) -> &str { name.rsplit(['/', '.']).next().unwrap_or(name) }
@@ -219,12 +219,12 @@ pub fn write_item_models(
     for r in &renders {
         let generated = model_classes.get(&r.model_class).cloned().or_else(|| {
             let path = class_paths.iter().find(|(n, _)| simple(n) == r.model_class).map(|(_, p)| p)?;
-            let parsed = match crate::mcreator_model::parse_model_source_with_args(path, &[]) {
+            let parsed = match crate::targets::mcreator::models::parse_model_source_with_args(path, &[]) {
                 Ok(p) => p,
                 Err(e) => { warnings.push(format!("Held model '{}' could not be parsed: {e:#}", r.model_class)); return None; }
             };
             let class_name = format!("Converted{}ItemModel", r.model_class.trim_start_matches("Model"));
-            match crate::mcreator_model::generate_neoforge_static_entity_model_sources(&parsed, &class_name, mod_id, package) {
+            match crate::targets::mcreator::models::generate_neoforge_static_entity_model_sources(&parsed, &class_name, mod_id, package) {
                 Ok(g) => {
                     let _ = fs::write(model_dir.join(format!("{}.java", g.class_name)), &g.source);
                     written.push(format!("src/main/java/{}/client/model/{}.java", package.replace('.', "/"), g.class_name));

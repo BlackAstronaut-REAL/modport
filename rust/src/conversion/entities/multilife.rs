@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue};
 use crate::source::java::extract_balanced;
-use crate::mod_graph::{EntityMetadata, ModGraph};
+use crate::discovery::mod_graph::{EntityMetadata, ModGraph};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeFinalDeathParticle {
@@ -526,7 +526,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
 mod tests {
     use super::*;
     use crate::targets::neoforge::v1_21_1::runtime::multilife::generate_multi_life_events_java;
-    use crate::mod_graph::{EntityBehavior, EntityMetadata, ModGraph};
+    use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata, ModGraph};
     use std::collections::BTreeMap;
     use tempfile::tempdir;
 

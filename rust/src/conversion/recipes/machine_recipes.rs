@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::bytecode::{decode_instructions, ClassFile};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 use crate::conversion::blocks::gui::{has_selection_sequence_buttons, NativeGuiPlan};
-use crate::recipe_bridge::{java_recipe_item_ref, source_field_registered_names};
+use crate::targets::mcreator::recipes::{java_recipe_item_ref, source_field_registered_names};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeMachineIngredient {

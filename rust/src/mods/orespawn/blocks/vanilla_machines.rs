@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use anyhow::{Context, Result};
 use serde_json::json;
 
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Workbench, Furnace }

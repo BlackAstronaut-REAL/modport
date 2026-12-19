@@ -17,8 +17,8 @@ use flate2::{write::GzEncoder, Compression};
 use serde_json::json;
 
 use crate::bytecode::{decode_instructions, ClassFile};
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_fixed_placements::{record_structure_builder, Recorded};
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::worldgen::fixed_placements::{record_structure_builder, Recorded};
 
 const BUILDER_CLASSES: [&str; 4] = ["GenericDungeon", "NightmareDungeon", "RubyBirdDungeon", "BasiliskMaze"];
 const DATA_VERSION: i32 = 3955;
@@ -435,7 +435,7 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
                     seed += 7919;
                     // ints: x y z, tree_type, radius; booleans: no chests or critters; Round has none.
                     let ints = [0, 0, 0, tree_type, radius, 1];
-                    if let Some(r) = crate::legacy_fixed_placements::record_tree_method(index, class, method, &ints, &["field_150364_r", leaf, "field_150341_Y"], seed) {
+                    if let Some(r) = crate::source::forge::common::worldgen::fixed_placements::record_tree_method(index, class, method, &ints, &["field_150364_r", leaf, "field_150341_Y"], seed) {
                         runs.push(r);
                     }
                 }
@@ -473,7 +473,7 @@ pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Ve
             .map(|m| m.name.clone()).collect();
         for method in methods {
             let runs: Vec<Recorded> = (0..TREE_VARIANTS)
-                .filter_map(|k| crate::legacy_fixed_placements::record_builder(index, provider, &method, 1000 + k * 7919, &[], true))
+                .filter_map(|k| crate::source::forge::common::worldgen::fixed_placements::record_builder(index, provider, &method, 1000 + k * 7919, &[], true))
                 .collect();
             let Some(lo) = runs.iter().filter_map(kept_min)
                 .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
@@ -842,7 +842,7 @@ mod tests {
     fn names_and_states_map() {
         assert_eq!(structure_name("GenericDungeon", "makeFrogPond"), "frog_pond");
         assert_eq!(structure_name("NightmareDungeon", "makeDungeon"), "nightmare_dungeon");
-        let index = crate::compiled_registry::CompiledRegistryIndex::default();
+        let index = crate::discovery::compiled_registry::CompiledRegistryIndex::default();
         assert_eq!(
             crate::registries::block_ids::block_state_for_key(&index, "orespawn", "field_150406_ce", 14),
             "minecraft:red_terracotta"
@@ -857,7 +857,7 @@ mod tests {
     #[ignore = "needs the compiled OreSpawn jar tree"]
     fn orespawn_builders_bake() {
         let root = std::path::PathBuf::from(std::env::var("OS_COMPILED").expect("OS_COMPILED"));
-        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
         let found = recover_code_structures(&index, "orespawn");
         for s in &found { eprintln!("{} chance={} dims={:?} base={} size={:?}", s.name, s.chance, s.dims, s.base_world, s.size); }
         assert!(found.len() > 10);
@@ -870,7 +870,7 @@ mod tree_debug {
     #[ignore = "needs the compiled OreSpawn jar tree"]
     fn tall_crystal_tree_runs() {
         let root = std::path::PathBuf::from(std::env::var("OS_COMPILED").expect("OS_COMPILED"));
-        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
-        let _ = crate::legacy_fixed_placements::record_builder(&index, "ChunkProviderOreSpawn5", "TallCrystalTree", 1000, &[], true);
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let _ = crate::source::forge::common::worldgen::fixed_placements::record_builder(&index, "ChunkProviderOreSpawn5", "TallCrystalTree", 1000, &[], true);
     }
 }

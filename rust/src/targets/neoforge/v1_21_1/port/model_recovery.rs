@@ -49,7 +49,7 @@ pub(super) fn collect_native_armor_models(
             ) else { continue; };
             if !seen.insert(source_path.clone()) { continue; }
             let model_path = Path::new(source_path);
-            let parsed = match crate::mcreator_model::parse_model_source_with_args(model_path, &[]) {
+            let parsed = match crate::targets::mcreator::models::parse_model_source_with_args(model_path, &[]) {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     warnings.push(format!(
@@ -142,7 +142,7 @@ pub(super) fn valid_registry_name_for_cube(value: &str) -> bool {
 }
 
 pub(super) fn entity_has_raw_cube_pickup_shape(
-    graph: &crate::mod_graph::ModGraph,
+    graph: &crate::discovery::mod_graph::ModGraph,
     entity: &EntityMetadata,
 ) -> bool {
     let source_path = graph.java_files.iter()
@@ -205,7 +205,7 @@ pub(super) fn raw_cube_texture_path(
 }
 
 pub(super) fn collect_native_raw_cube_pickups(
-    graph: &crate::mod_graph::ModGraph,
+    graph: &crate::discovery::mod_graph::ModGraph,
     entities: &[EntityMetadata],
     equipment: &[EquipmentSource],
     items: &[ItemRecord],
@@ -386,7 +386,7 @@ pub(super) fn write_projectile_placeholder_texture(path: &Path) -> Result<()> {
 }
 
 pub(super) fn collect_native_projectile_models(
-    graph: &crate::mod_graph::ModGraph,
+    graph: &crate::discovery::mod_graph::ModGraph,
     projectiles: &[ProjectileRecord],
     roots: &[PathBuf],
     resources_root: &Path,
@@ -414,7 +414,7 @@ pub(super) fn collect_native_projectile_models(
                 .map(|(_, path)| path);
             if let Some(path) = renderer_path {
                 if let Ok(source) = fs::read_to_string(path) {
-                    let regex = crate::regex_cache::cached_regex(
+                    let regex = crate::parsing::regex_cache::cached_regex(
                         r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\("
                     ).expect("static projectile renderer model regex");
                     if let Some(capture) = regex.captures(&source).and_then(|capture| capture.get(1)) {
@@ -466,7 +466,7 @@ pub(super) fn collect_native_projectile_models(
             "ConvertedProjectile{}Model", java_type_identifier(&projectile.class_name)
         );
         let parsed = if let Some(source_model) = source_model.as_ref() {
-            match crate::mcreator_model::parse_model_source_with_args(
+            match crate::targets::mcreator::models::parse_model_source_with_args(
                 source_model, &registration.model_args
             ) {
                 Ok(model) => model,
@@ -559,7 +559,7 @@ pub(super) fn collect_native_projectile_models(
 
 
 pub(super) fn collect_native_entity_models(
-    graph: &crate::mod_graph::ModGraph,
+    graph: &crate::discovery::mod_graph::ModGraph,
     entities: &[EntityMetadata],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
     mod_id: &str,
@@ -568,7 +568,7 @@ pub(super) fn collect_native_entity_models(
 ) -> Vec<NativeEntityModelSource> {
     let mut output = Vec::new();
     for entity in entities {
-        let registrations: Vec<&crate::mod_graph::RendererRegistration> = graph.registrations.iter()
+        let registrations: Vec<&crate::discovery::mod_graph::RendererRegistration> = graph.registrations.iter()
             .filter(|registration| compact(&registration.entity_class) == compact(&entity.class_name))
             .collect();
         let mut recovered = false;
@@ -580,7 +580,7 @@ pub(super) fn collect_native_entity_models(
                     .map(|(_, path)| path);
                 if let Some(renderer_path) = renderer_path {
                     if let Ok(renderer_source) = fs::read_to_string(renderer_path) {
-                        let model_reference = crate::regex_cache::cached_regex(r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\(")
+                        let model_reference = crate::parsing::regex_cache::cached_regex(r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\(")
                             .expect("static renderer model fallback regex");
                         if let Some(found) = model_reference.captures(&renderer_source)
                             .and_then(|capture| capture.get(1)) {
@@ -595,7 +595,7 @@ pub(super) fn collect_native_entity_models(
                     .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
                     .and_then(|(_, path)| fs::read(path).ok())
                     .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
-                    .map(|class| crate::mod_graph::renderer_model_info(&class));
+                    .map(|class| crate::discovery::mod_graph::renderer_model_info(&class));
                 if let Some((Some(model), _)) = compiled_info { resolved_model_class = model; }
             }
             if resolved_model_class.is_empty() {
@@ -620,7 +620,7 @@ pub(super) fn collect_native_entity_models(
                 ));
                 continue;
             };
-            let parsed = match crate::mcreator_model::parse_model_source_with_args(source, &registration.model_args) {
+            let parsed = match crate::targets::mcreator::models::parse_model_source_with_args(source, &registration.model_args) {
                 Ok(model) => model,
                 Err(error) => {
                     warnings.push(format!(

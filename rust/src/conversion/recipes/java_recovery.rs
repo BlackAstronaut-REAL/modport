@@ -53,7 +53,7 @@ pub struct JavaBrewingRecipePayload {
 fn qualified_java_call_arguments(source: &str, receiver: &str, method: &str) -> Vec<String> {
     use crate::source::java::{extract_balanced, strip_java_comments};
     let source = strip_java_comments(source);
-    let pattern = crate::regex_cache::cached_regex(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"\b{}\s*\.\s*{}\s*\(",
         regex::escape(receiver),
         regex::escape(method),
@@ -258,7 +258,7 @@ pub fn source_field_registered_names(
 
     // NeoForge DeferredRegister fields are commonly declared as:
     // RegistryObject<Item> RUBY = ITEMS.register("ruby", () -> new RubyItem()).
-    let modern = crate::regex_cache::cached_regex(
+    let modern = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:ITEMS|BLOCKS|ITEM_REGISTRY|BLOCK_REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*[^;]{0,1800}\)\s*;"#
     ).expect("modern deferred registration expression");
     for capture in modern.captures_iter(&combined) {
@@ -272,10 +272,10 @@ pub fn source_field_registered_names(
     // Legacy item initialization commonly assigns an Item subclass directly
     // to ItemInit fields and publishes the instances through a shared list.
     // In those cases the first constructor string is the registry name.
-    let item_constructor_assignment = crate::regex_cache::cached_regex(
+    let item_constructor_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+(Item[A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).expect("static legacy item constructor assignment regex");
-    let class_name_pattern = crate::regex_cache::cached_regex(
+    let class_name_pattern = crate::parsing::regex_cache::cached_regex(
         r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("static Java class name regex");
     for path in &java_files {
@@ -313,7 +313,7 @@ pub fn source_field_registered_names(
     // Legacy block initialization uses the same direct-constructor pattern,
     // but block classes do not start with "Item". Resolve these fields too so
     // use-on-block handlers can bind source BlockInit fields to ModBlocks.
-    let block_constructor_assignment = crate::regex_cache::cached_regex(
+    let block_constructor_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+Block[A-Za-z_$][A-Za-z0-9_$.]*\s*\("
     ).expect("static legacy block constructor assignment regex");
     for path in &java_files {
@@ -352,7 +352,7 @@ pub fn source_field_registered_names(
     // registerAll(set.getArmor()) instead of registerItem(field, name).
     // Recover the qualified ArmorSet field and its constructor name so
     // expressions such as ArmorInit.vampyreonPrimeSet.helmet resolve uniquely.
-    let armor_set_assignment = crate::regex_cache::cached_regex(
+    let armor_set_assignment = crate::parsing::regex_cache::cached_regex(
         r#"(?m)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ArmorSet\s*\(\s*"([^"]+)""#
     ).expect("static legacy ArmorSet assignment regex");
     for path in &java_files {

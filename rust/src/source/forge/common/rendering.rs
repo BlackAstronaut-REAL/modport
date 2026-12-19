@@ -2,4 +2,4 @@
 
 pub use crate::animation::{legacy as compiled_animation, source as java_animation};
 pub use crate::bytecode::legacy_model as compiled_model;
-pub use crate::{legacy_item_models, legacy_model_motion};
+pub use crate::{legacy_item_models, targets::neoforge::v1_21_1::runtime::model_motion as legacy_model_motion};

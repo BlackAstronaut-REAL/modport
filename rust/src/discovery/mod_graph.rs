@@ -284,7 +284,7 @@ fn cached_regex(pattern: &str) -> Result<Regex> {
             return Ok(regex.clone());
         }
     }
-    let compiled = crate::regex_cache::cached_regex(pattern)?;
+    let compiled = crate::parsing::regex_cache::cached_regex(pattern)?;
     let mut guard = cache.lock()
         .map_err(|_| anyhow::anyhow!("shared regex cache lock was poisoned"))?;
     Ok(guard.entry(pattern.to_owned()).or_insert(compiled).clone())
@@ -330,7 +330,7 @@ fn source_index(paths: &[PathBuf]) -> BTreeMap<String, Vec<PathBuf>> {
 
 fn compiled_class_is_entity(
     class_name: &str,
-    classes: &BTreeMap<String, crate::compiled_registry::CompiledClassInfo>,
+    classes: &BTreeMap<String, crate::discovery::compiled_registry::CompiledClassInfo>,
 ) -> bool {
     const ENTITY_BASES: &[&str] = &[
         "Entity", "EntityLiving", "EntityLivingBase", "EntityCreature", "EntityAgeable",
@@ -355,13 +355,13 @@ fn compiled_class_is_entity(
 
 fn registry_names(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
-    let modern = crate::regex_cache::cached_regex(
+    let modern = crate::parsing::regex_cache::cached_regex(
         r#"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]{0,1200}?\.register\s*\(\s*"([^"]+)""#
     ).unwrap();
-    let old_class_first = crate::regex_cache::cached_regex(
+    let old_class_first = crate::parsing::regex_cache::cached_regex(
         r#"(?i)\b[A-Za-z_$][A-Za-z0-9_$]*(?:Entry|Entity|Projectile|Mob|Eggless|Register)[A-Za-z0-9_$]*\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\.class\s*,\s*"([^"]+)""#
     ).unwrap();
-    let old_string_first = crate::regex_cache::cached_regex(
+    let old_string_first = crate::parsing::regex_cache::cached_regex(
         r#"(?i)\b[A-Za-z_$][A-Za-z0-9_$]*(?:Entry|Entity|Projectile|Mob|Eggless|Register)[A-Za-z0-9_$]*\s*\(\s*"([^"]+)"\s*,\s*([A-Za-z_$][A-Za-z0-9_$.]*)\.class"#
     ).unwrap();
     for path in java_paths {
@@ -565,8 +565,8 @@ fn renderer_info(renderer: &str, index: &BTreeMap<String, Vec<PathBuf>>, java_te
 
 fn registry_field_entities(java_paths: &[PathBuf], java_texts: &HashMap<PathBuf, String>) -> HashMap<String, String> {
     let patterns = [
-        crate::regex_cache::cached_regex(r"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,1200}?\.register\s*\(").unwrap(),
-        crate::regex_cache::cached_regex(r"(?:static\s+final\s+)?EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=").unwrap()
+        crate::parsing::regex_cache::cached_regex(r"(?s)RegistryObject\s*<\s*EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,1200}?\.register\s*\(").unwrap(),
+        crate::parsing::regex_cache::cached_regex(r"(?:static\s+final\s+)?EntityType\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*>\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=").unwrap()
     ];
     let mut result = HashMap::new();
     for path in java_paths {
@@ -1255,7 +1255,7 @@ fn compiled_registration_from_call(
 /// Maps `@Owner.FIELD` sound references to the sound name each static
 /// `SoundEvent` field is registered under (`ldc "name"; ...; putstatic FIELD`).
 fn resolve_sound_event_fields(
-    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex,
     source_texts: &HashMap<PathBuf, String>,
     entities: &mut BTreeMap<String, EntityMetadata>,
 ) {
@@ -1693,7 +1693,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
 
 
 
-fn compiled_registry_names(compiled: &crate::compiled_registry::CompiledRegistryIndex) -> BTreeMap<String, String> {
+fn compiled_registry_names(compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     let markers = ["registerModEntity", "registerGlobalEntityID", "EntityEntryBuilder"];
     for info in compiled.classes.values() {
@@ -2228,7 +2228,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         .filter_map(|path| read_java(path).ok().map(|text| (path.clone(), text)))
         .collect();
     let java_texts: HashMap<PathBuf, String> = loaded_java.into_iter().collect();
-    let compiled_content = crate::compiled_registry::scan_compiled_registrations(&roots)?;
+    let compiled_content = crate::discovery::compiled_registry::scan_compiled_registrations(&roots)?;
     for info in compiled_content.classes.values() {
         if !class_paths.contains(&info.path) {
             class_paths.push(info.path.clone());
@@ -2277,7 +2277,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
     let field_entities = registry_field_entities(&java_paths, &java_texts);
     let mut registrations = Vec::new();
     let mut warnings = compiled_content.warnings.clone();
-    let call_pattern = crate::regex_cache::cached_regex(r"\b(registerEntityRenderingHandler|registerRender|registerRenderer|registerEntityRenderer)\s*\(").unwrap();
+    let call_pattern = crate::parsing::regex_cache::cached_regex(r"\b(registerEntityRenderingHandler|registerRender|registerRenderer|registerEntityRenderer)\s*\(").unwrap();
     let source_registrations: Vec<(PathBuf, Vec<RendererRegistration>)> = java_paths.par_iter()
         .map(|path| {
             let mut found_registrations = Vec::new();
@@ -2571,7 +2571,7 @@ mod tests {
 
         let mut entities = BTreeMap::from([("EntityCryonus".to_owned(), metadata)]);
         resolve_sound_event_fields(
-            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &crate::discovery::compiled_registry::CompiledRegistryIndex::default(),
             &source_texts,
             &mut entities,
         );
@@ -2594,7 +2594,7 @@ mod tests {
         let metadata = parse_entity_source_metadata_from_text(source, &path, Some("deviant_piglin")).unwrap();
         let mut entities = BTreeMap::from([("EntityPiglin".to_owned(), metadata)]);
         resolve_sound_event_fields(
-            &crate::compiled_registry::CompiledRegistryIndex::default(),
+            &crate::discovery::compiled_registry::CompiledRegistryIndex::default(),
             &HashMap::from([(path, source.to_owned())]),
             &mut entities,
         );
@@ -2799,7 +2799,7 @@ mod tests {
 
     #[test]
     fn recognizes_compiled_entity_subclasses_but_not_item_subclasses() {
-        use crate::compiled_registry::CompiledClassInfo;
+        use crate::discovery::compiled_registry::CompiledClassInfo;
         let classes = BTreeMap::from([
             ("CustomMobBase".to_owned(), CompiledClassInfo {
                 class_name: "CustomMobBase".to_owned(),
@@ -3362,7 +3362,7 @@ fn source_breeding_items(text: &str) -> Vec<String> {
         for capture in field.captures_iter(&body) {
             let Some(owner) = capture.get(1).map(|value| value.as_str()) else { continue };
             let Some(name) = capture.get(2).map(|value| value.as_str()) else { continue };
-            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(&format!("{owner}.{name}")) {
+            if let Some(id) = crate::source::forge::v1_7_10::recipes::vanilla_item_for_field(&format!("{owner}.{name}")) {
                 if !items.contains(&id) { items.push(id); }
             }
         }
@@ -3386,7 +3386,7 @@ fn compiled_breeding_items(class: &ClassFile) -> Vec<String> {
             let Some((owner, field, _)) = class.member_reference(index) else { continue };
             let owner = simple_name(&owner);
             if !matches!(owner, "Items" | "Blocks") { continue; }
-            if let Some(id) = crate::legacy_recipes::vanilla_item_for_field(&format!("{owner}.{field}")) {
+            if let Some(id) = crate::source::forge::v1_7_10::recipes::vanilla_item_for_field(&format!("{owner}.{field}")) {
                 if !items.contains(&id) { items.push(id); }
             }
         }

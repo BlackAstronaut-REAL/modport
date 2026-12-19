@@ -28,7 +28,7 @@ pub(super) fn prepare_recipe_and_structure_resources(
         Ok(files) => generated_resource_files.extend(files),
         Err(error) => warnings.push(format!("Could not write recovered machine recipe resources: {error:#}")),
     }
-    match crate::legacy_biome::relocate_structure_templates(resources_root) {
+    match crate::source::forge::common::worldgen::biomes::relocate_structure_templates(resources_root) {
         Ok(files) if !files.is_empty() => {
             warnings.push(format!(
                 "{} legacy structure template(s) were moved to data/<mod>/structure; placement call sites still require recovery unless emitted by a source-backed worldgen feature.",
@@ -49,7 +49,7 @@ pub(super) fn normalize_generated_model_resources(
 ) {
     // The first normalization pass only saw copied models. Generated block/item
     // models can still reference legacy `blocks/` and `items/` atlas folders.
-    if let Err(error) = crate::resource_bridge::normalize_model_texture_references(
+    if let Err(error) = crate::targets::neoforge::v1_21_1::resources::bridge::normalize_model_texture_references(
         resources_root, source_mod_id, target_mod_id
     ) {
         warnings.push(format!("Could not normalize generated model texture references: {error:#}"));
@@ -62,7 +62,7 @@ pub(super) fn finalize_target_resource_layout(
     java_files: &BTreeMap<String, PathBuf>,
     warnings: &mut Vec<String>,
 ) {
-    let drops = crate::legacy_block_drops::write_block_drops(
+    let drops = crate::source::forge::v1_7_10::blocks::drops::write_block_drops(
         &output_root.join("src/main/resources"), target_mod_id, java_files
     );
     if drops > 0 {
@@ -70,10 +70,10 @@ pub(super) fn finalize_target_resource_layout(
             "Custom block drops: {drops} loot table(s) rewritten from the original getItemDropped/quantityDropped overrides (ores, crops, spawner blocks)."
         ));
     }
-    for (event, target) in crate::sound_aliases::alias_missing_events(output_root, target_mod_id) {
+    for (event, target) in crate::targets::neoforge::v1_21_1::resources::sound_aliases::alias_missing_events(output_root, target_mod_id) {
         warnings.push(format!("Sound event `{event}` was never defined in the original sounds.json; it now plays `{target}`, the evident intent."));
     }
-    for note in crate::data_layout_121::normalize(output_root) {
+    for note in crate::targets::neoforge::v1_21_1::registry::data_layout_121::normalize(output_root) {
         warnings.push(format!("Data folder renamed to the 1.21 layout: {note}"));
     }
 }

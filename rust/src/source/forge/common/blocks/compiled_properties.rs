@@ -7,7 +7,7 @@ use crate::bytecode::{
     decode_instructions, parse_method_descriptor, ClassFile, ConstantValue, Instruction, JvmType,
     MemberInfo,
 };
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, PartialEq)]
 enum ValueOnStack {
@@ -525,7 +525,7 @@ mod tests {
         let mut index = CompiledRegistryIndex::default();
         let class = std::sync::Arc::new(class);
         let path = PathBuf::from("GlowBlock.class");
-        index.classes.insert("GlowBlock".into(), crate::compiled_registry::CompiledClassInfo {
+        index.classes.insert("GlowBlock".into(), crate::discovery::compiled_registry::CompiledClassInfo {
             class_name: "GlowBlock".into(),
             superclass: "Block".into(),
             access_flags: 0x0021,
@@ -542,14 +542,14 @@ mod tests {
         assert_eq!(found["destroy_tool"], "Pickaxe");
         let fragment = source_fragment(&index, "GlowBlock");
         assert!(fragment.contains(".lightLevel(() -> 12)"));
-        let block_source = crate::mcreator_block::BlockSource {
+        let block_source = crate::targets::mcreator::elements::block::BlockSource {
             class_name: "GlowBlock".into(),
             superclass: "Block".into(),
             registry_name: "glow_block".into(),
             source_path: "GlowBlock.class".into(),
             source_text: fragment,
         };
-        let normalized = crate::mcreator_block::source_block_properties(&block_source);
+        let normalized = crate::targets::mcreator::elements::block::source_block_properties(&block_source);
         assert_eq!(normalized["hardness"], 2.0);
         assert_eq!(normalized["resistance"], 6.0);
         assert_eq!(normalized["light_level"], 12.0);
@@ -697,7 +697,7 @@ mod debug_probe {
     #[ignore]
     fn probe_real_mod() {
         let Ok(root) = std::env::var("MODPORT_PROBE_ROOT") else { return };
-        let index = crate::compiled_registry::scan_compiled_registrations(&[std::path::PathBuf::from(root)]).unwrap();
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[std::path::PathBuf::from(root)]).unwrap();
         let fragments = super::scan_block_instance_fragments(&index);
         println!("INSTANCES {} light={} ", fragments.len(), fragments.values().filter(|f| f.contains("lightLevel")).count());
         for key in ["champion_heat_trap", "mushweed", "concentrated_acid"] { println!("FRAG {key}: {:?}", fragments.get(key)); }

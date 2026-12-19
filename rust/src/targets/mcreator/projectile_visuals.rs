@@ -6,7 +6,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-use crate::mod_graph::{ModGraph, RendererRegistration};
+use crate::discovery::mod_graph::{ModGraph, RendererRegistration};
 use crate::model::{Cube, ParsedModel, Part};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +99,7 @@ fn class_superclass(graph: &ModGraph, class_name: &str) -> Option<String> {
     match path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "java" => {
             let text = fs::read_to_string(path).ok()?;
-            let class_re = crate::regex_cache::cached_regex(
+            let class_re = crate::parsing::regex_cache::cached_regex(
                 r"(?s)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
             ).ok()?;
             class_re.captures(&text).and_then(|capture| capture.get(1))
@@ -478,7 +478,7 @@ fn write_visual_model(
     target_generator: &str,
 ) -> Result<(String, Vec<String>)> {
     let class_name = format!("Model{}Projectile", pascal(element_name));
-    let exported = crate::mcreator_model::export_parsed_model_sources(
+    let exported = crate::targets::mcreator::models::export_parsed_model_sources(
         model, model_source, workspace_root, modid, Some(&class_name), target_generator, true
     )?;
     let mut files = Vec::new();
@@ -504,7 +504,7 @@ pub fn apply_projectile_visuals(
         .context("Parsing projectile workspace descriptor")?;
     let root = source_roots.first()
         .ok_or_else(|| anyhow::anyhow!("Projectile visual recovery requires a source root"))?;
-    let graph = crate::mod_graph::scan_mod_graph(root, source_roots)?;
+    let graph = crate::discovery::mod_graph::scan_mod_graph(root, source_roots)?;
     let target_modid = workspace.get("workspaceSettings").and_then(|value| value.get("modid"))
         .and_then(Value::as_str).filter(|value| !value.trim().is_empty())
         .unwrap_or("converted_mod").to_owned();
@@ -547,7 +547,7 @@ pub fn apply_projectile_visuals(
         });
         let parsed_model = model_path.as_ref().and_then(|path| {
             let args = registration.map(|entry| entry.model_args.as_slice()).unwrap_or(&[]);
-            crate::mcreator_model::parse_model_source_with_args(path, args).ok()
+            crate::targets::mcreator::models::parse_model_source_with_args(path, args).ok()
         });
         let texture_source = registration.and_then(|entry| {
             let explicit = resolve_texture(&entry.texture_refs, &roots, source_modid);
@@ -592,7 +592,7 @@ pub fn apply_projectile_visuals(
                         )?;
                         let model = arrow_model(width / 32);
                         let model_source = Path::new("generated-arrow-projectile");
-                        let exported = crate::mcreator_model::export_parsed_model_sources(
+                        let exported = crate::targets::mcreator::models::export_parsed_model_sources(
                             &model, model_source, &workspace_root, &target_modid,
                             Some(&format!("Model{}Projectile", pascal(&element_name))),
                             &target_generator, true
@@ -623,7 +623,7 @@ pub fn apply_projectile_visuals(
                 write_png(&texture_path, width, height, &pixels)?;
                 let model = arrow_model(1);
                 let model_source = Path::new("generated-arrow-projectile");
-                let exported = crate::mcreator_model::export_parsed_model_sources(
+                let exported = crate::targets::mcreator::models::export_parsed_model_sources(
                     &model, model_source, &workspace_root, &target_modid,
                     Some(&format!("Model{}Projectile", pascal(&element_name))),
                     &target_generator, true
@@ -677,7 +677,7 @@ pub fn apply_projectile_visuals(
                     &format!("Model{}Projectile", pascal(&element_name)), width, height, scale
                 );
                 let model_source = Path::new("generated-projectile-sprite");
-                let exported = crate::mcreator_model::export_parsed_model_sources(
+                let exported = crate::targets::mcreator::models::export_parsed_model_sources(
                     &model, model_source, &workspace_root, &target_modid,
                     Some(&format!("Model{}Projectile", pascal(&element_name))),
                     &target_generator, true

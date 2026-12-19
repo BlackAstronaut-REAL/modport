@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use rayon::prelude::*;
 
-use crate::mcreator_entity::{build_living_entity_element, find_living_entity_template, write_living_entity_element};
-use crate::mcreator_model::{
+use crate::targets::mcreator::elements::entity::{build_living_entity_element, find_living_entity_template, write_living_entity_element};
+use crate::targets::mcreator::models::{
     export_parsed_model_sources, parse_model_source_with_args, McreatorAnimationRecord, ModelSourceExport,
 };
-use crate::mod_graph::{scan_mod_graph, EntityMetadata, ModGraph, RendererRegistration};
-use crate::source_bridge::{copy_animation_metadata, copy_model_sources};
+use crate::discovery::mod_graph::{scan_mod_graph, EntityMetadata, ModGraph, RendererRegistration};
+use crate::targets::mcreator::workspace::source_bridge::{copy_animation_metadata, copy_model_sources};
 use crate::texture::TextureIndex;
 
 #[derive(Debug, Clone, Serialize)]
@@ -330,7 +330,7 @@ pub fn export_living_entities_to_workspace_with_modid(
     roots.extend(graph.source_roots.iter().cloned());
     roots.sort();
     roots.dedup();
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(&roots, &source_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(&roots, &source_modid);
     let localization = crate::localization::LocalizationCatalog::load(&roots, &field_registry_map);
     let shallow_roots = graph.source_roots.clone();
     let texture_index = TextureIndex::new(&roots, &shallow_roots).ok();
@@ -588,7 +588,7 @@ pub fn scan_and_export_living_entities(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mod_graph::{EntityMetadata, RendererRegistration};
+    use crate::discovery::mod_graph::{EntityMetadata, RendererRegistration};
     use tempfile::tempdir;
 
     #[test]

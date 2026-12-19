@@ -4,7 +4,7 @@
 //! * `MapGenVillage` subclasses become a datapack structure set with the original spacing, limited
 //!   to the dimension whose chunk generator constructs them.
 
-use crate::legacy_dimension::LegacyDimension;
+use crate::source::forge::common::dimensions::providers::LegacyDimension;
 use anyhow::Result;
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -79,7 +79,7 @@ pub fn write_village_sets(output_root: &Path, mod_id: &str, java_files: &BTreeMa
             if !provider_text.contains(&ctor) { continue; }
             let Some(dim) = dims.iter().find(|d| d.chunk_generator.as_deref().is_some_and(|g| simple(g) == simple(provider))) else { continue };
             let biome = dim.biome_slug.as_deref().map(|s| format!("{mod_id}:{s}"))
-                .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(mod_id, &dim.slug));
+                .unwrap_or_else(|| crate::source::forge::common::dimensions::compiled::dimension_biome_id(mod_id, &dim.slug));
             let worldgen = output_root.join("src/main/resources/data").join(mod_id).join("worldgen");
             fs::create_dir_all(worldgen.join("structure"))?;
             fs::create_dir_all(worldgen.join("structure_set"))?;

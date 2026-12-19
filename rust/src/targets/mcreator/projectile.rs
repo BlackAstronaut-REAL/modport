@@ -172,7 +172,7 @@ fn simple_name(value: &str) -> String {
 }
 
 fn class_headers(source: &str) -> Vec<(String, String, bool)> {
-    let regex = crate::regex_cache::cached_regex(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r"\b((?:(?:public|protected|private|static|final|abstract)\s+)*)class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     regex.captures_iter(source).filter_map(|capture| {
@@ -201,7 +201,7 @@ fn is_projectile_super(superclass: &str, parents: &BTreeMap<String,String>, dept
 }
 
 fn source_instantiations(text: &str) -> BTreeSet<String> {
-    let regex = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
+    let regex = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
     regex.captures_iter(text)
         .filter_map(|capture| capture.get(1).map(|value|simple_name(value.as_str())))
         .collect()
@@ -209,7 +209,7 @@ fn source_instantiations(text: &str) -> BTreeSet<String> {
 
 fn resource_location_pairs(source: &str) -> Vec<(String, String)> {
     let mut resources = Vec::new();
-    let two_part = crate::regex_cache::cached_regex(
+    let two_part = crate::parsing::regex_cache::cached_regex(
         r#"new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
     ).unwrap();
     for capture in two_part.captures_iter(source) {
@@ -218,7 +218,7 @@ fn resource_location_pairs(source: &str) -> Vec<(String, String)> {
             if !resources.contains(&value) { resources.push(value); }
         }
     }
-    let one_part = crate::regex_cache::cached_regex(
+    let one_part = crate::parsing::regex_cache::cached_regex(
         r#"new\s+ResourceLocation\s*\(\s*"([a-z0-9_.-]+):([^"]+)"\s*\)"#
     ).unwrap();
     for capture in one_part.captures_iter(source) {
@@ -240,19 +240,19 @@ fn projectile_renderer_registry(source_roots: &[PathBuf]) -> BTreeMap<String, Pr
             .or_insert_with(|| strip_comments(&String::from_utf8_lossy(&bytes)));
     }
 
-    let registration = crate::regex_cache::cached_regex(
+    let registration = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\bregisterRender\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\.class\s*,\s*(.*?)\)\s*;"#
     ).unwrap();
-    let constructor_renderer = crate::regex_cache::cached_regex(
+    let constructor_renderer = crate::parsing::regex_cache::cached_regex(
         r#"\bnew\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\("#
     ).unwrap();
-    let reference_renderer = crate::regex_cache::cached_regex(
+    let reference_renderer = crate::parsing::regex_cache::cached_regex(
         r#"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*::\s*new\b"#
     ).unwrap();
-    let scale_regex = crate::regex_cache::cached_regex(
+    let scale_regex = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"#
     ).unwrap();
-    let integer_regex = crate::regex_cache::cached_regex(r#"\b([2-9]|[1-9][0-9]+)\s*\)"#).unwrap();
+    let integer_regex = crate::parsing::regex_cache::cached_regex(r#"\b([2-9]|[1-9][0-9]+)\s*\)"#).unwrap();
 
     let mut output = BTreeMap::new();
     for registry_text in source_by_stem.values() {
@@ -320,7 +320,7 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
     }
 
     let instantiated = source_instantiations(&combined);
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     for (class, info) in &compiled.classes {
         class_paths.entry(class.clone()).or_insert_with(|| info.path.clone());
         parents.entry(class.clone()).or_insert_with(|| info.superclass.clone());
@@ -330,7 +330,7 @@ pub fn discover_projectile_sources(source_roots: &[PathBuf]) -> Result<Vec<Proje
     }
     let mut registry_names = BTreeMap::<String,String>::new();
     if let Some(root) = source_roots.first() {
-        if let Ok(graph) = crate::mod_graph::scan_mod_graph(root,source_roots) {
+        if let Ok(graph) = crate::discovery::mod_graph::scan_mod_graph(root,source_roots) {
             registry_names = graph.registry_names;
         }
     }
@@ -396,7 +396,7 @@ fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
     let source = strip_comments(source);
     let mut profile = ProjectileBehaviorProfile::default();
 
-    let damage = crate::regex_cache::cached_regex(
+    let damage = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setDamage|setProjectileDamage)\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[fFdD]?\s*\)|\b(?:this\s*\.\s*)?(?:damage|damageAmount|projectileDamage)\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[fFdD]?"
     ).ok();
     if let Some(capture) = damage.as_ref().and_then(|regex| regex.captures(&source)) {
@@ -404,7 +404,7 @@ fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
             .and_then(|value| numeric_literal(value.as_str()));
     }
 
-    let knockback = crate::regex_cache::cached_regex(
+    let knockback = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setKnockbackStrength|setKnockback)\s*\(\s*(\d+)\s*\)|\b(?:knockbackStrength|knockback)\s*=\s*(\d+)"
     ).ok();
     if let Some(capture) = knockback.as_ref().and_then(|regex| regex.captures(&source)) {
@@ -415,7 +415,7 @@ fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
 
     // Legacy Throwable and Arrow APIs place launch velocity at argument 4
     // (zero-based 3), while the shooter overload places it at argument 5.
-    let launch = crate::regex_cache::cached_regex(
+    let launch = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setThrowableHeading|shoot)\s*\("
     ).ok();
     if let Some(regex) = launch {
@@ -438,12 +438,12 @@ fn projectile_behavior_profile(source: &str) -> ProjectileBehaviorProfile {
         }
     }
 
-    profile.ignite_fire = crate::regex_cache::cached_regex(
+    profile.ignite_fire = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setSecondsOnFire|igniteForSeconds|setFire)\s*\(\s*(?:true|[1-9]\d*)"
     ).ok().is_some_and(|regex| regex.is_match(&source))
-        || crate::regex_cache::cached_regex(r"(?is)\bignite\s*\(\s*\)").ok()
+        || crate::parsing::regex_cache::cached_regex(r"(?is)\bignite\s*\(\s*\)").ok()
             .is_some_and(|regex| regex.is_match(&source));
-    profile.disable_gravity = crate::regex_cache::cached_regex(
+    profile.disable_gravity = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setNoGravity|setNoGravityFlag)\s*\(\s*true\s*\)|\bnoGravity\s*=\s*true"
     ).ok().is_some_and(|regex| regex.is_match(&source));
     profile
@@ -909,7 +909,7 @@ fn write_projectile_model_and_texture(
             make_part("projectile_cross_plane", [0.0, std::f64::consts::FRAC_PI_2, 0.0], 1),
         ], Vec::new()
     );
-    let model_export = crate::mcreator_model::export_parsed_model_sources(
+    let model_export = crate::targets::mcreator::models::export_parsed_model_sources(
         &model, Path::new("generated-projectile-renderer"), workspace_root,
         target_modid, Some(&model_class), target_generator, true
     )?;
@@ -972,14 +972,14 @@ fn apply_projectile_renderer_to_element(
 
 fn source_class_text<'a>(java: &'a [(String,String)], class_name: &str) -> Option<&'a str> {
     let simple = simple_name(class_name);
-    let declaration = crate::regex_cache::cached_regex(&format!(r"\bclass\s+{}\b",regex::escape(&simple))).ok()?;
+    let declaration = crate::parsing::regex_cache::cached_regex(&format!(r"\bclass\s+{}\b",regex::escape(&simple))).ok()?;
     java.iter()
         .find(|(file_name,text)|file_name.eq_ignore_ascii_case(&simple)||declaration.is_match(text))
         .map(|(_,text)|text.as_str())
 }
 
 fn source_method_body(source: &str, method_name: &str) -> Option<String> {
-    let pattern = crate::regex_cache::cached_regex(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?s)\b{}\s*\([^;{{}}]*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
@@ -1000,11 +1000,11 @@ fn source_reaches_projectile(
     java: &[(String, String)],
     projectile_class: &str,
 ) -> bool {
-    let constructor = crate::regex_cache::cached_regex(&format!(
+    let constructor = crate::parsing::regex_cache::cached_regex(&format!(
         r"\bnew\s+{}\s*\(",
         regex::escape(projectile_class)
     )).unwrap();
-    let qualified_call = crate::regex_cache::cached_regex(
+    let qualified_call = crate::parsing::regex_cache::cached_regex(
         r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).unwrap();
     let mut pending = vec![source.to_owned()];
@@ -1043,7 +1043,7 @@ fn binding_items(
     projectiles: &[ProjectileSource],
 ) -> BTreeMap<String,String> {
     let Some(elements)=workspace.get("mod_elements").and_then(Value::as_array) else {return BTreeMap::new()};
-    let field_map=crate::recipe_bridge::source_field_registered_names(source_roots,source_modid);
+    let field_map=crate::targets::mcreator::recipes::source_field_registered_names(source_roots,source_modid);
     let mut item_by_registry=BTreeMap::<String,String>::new();
     let mut item_source_classes=Vec::<(String,String)>::new();
     for item in elements {
@@ -1070,7 +1070,7 @@ fn binding_items(
     for projectile in projectiles {
         let mut candidates=Vec::<(i32,String)>::new();
         for (field,registries) in &field_map {
-            if !crate::regex_cache::cached_regex(&format!(r"\b{}\b",regex::escape(field))).unwrap().is_match(&projectile.source_text) {
+            if !crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\b",regex::escape(field))).unwrap().is_match(&projectile.source_text) {
                 continue;
             }
             for registry in registries {
@@ -1080,7 +1080,7 @@ fn binding_items(
             }
         }
 
-        let constructor=crate::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
+        let constructor=crate::parsing::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(",regex::escape(&projectile.class_name))).unwrap();
         for (source_class,item_name) in &item_source_classes {
             if let Some(text)=source_class_text(&all_java,source_class) {
                 if constructor.is_match(text)
@@ -1099,7 +1099,7 @@ fn binding_items(
 }
 
 fn compiled_item_reaches_projectile(
-    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex,
     source_class: &str,
     projectile_class: &str,
 ) -> bool {
@@ -1157,7 +1157,7 @@ fn update_ranged_items(
         let bytes=fs::read(path).ok()?;
         Some((stem,strip_comments(&String::from_utf8_lossy(&bytes))))
     }).collect();
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     let Some(descriptors)=workspace.get("mod_elements").and_then(Value::as_array) else {return Ok(0)};
     let mut updated=0usize;
 
@@ -1216,7 +1216,7 @@ pub fn export_projectiles_to_workspace(
     let target_modid=workspace.get("workspaceSettings").and_then(|v|v.get("modid")).and_then(Value::as_str)
         .filter(|v|!v.trim().is_empty()).unwrap_or("converted_mod").to_owned();
     let projectiles=discover_projectile_sources(source_roots)?;
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, &import_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, &import_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let template=template_for(&workspace_root)?;
     let bindings=binding_items(&workspace,source_roots,&import_modid,&projectiles);
@@ -1549,7 +1549,7 @@ mod tests{
         use crate::bytecode::{
             ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo,
         };
-        use crate::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
+        use crate::discovery::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
         use std::sync::Arc;
 
         let mut index = CompiledRegistryIndex::default();

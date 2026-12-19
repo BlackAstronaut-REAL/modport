@@ -3,7 +3,7 @@
 /// Normalize a legacy sound identifier into a resource path, omitting known
 /// vanilla legacy sound names that should resolve to Minecraft's sound events.
 pub fn normalize_legacy_sound_id(raw: &str) -> Option<String> {
-    if crate::legacy_sounds::vanilla_sound_constant(raw).is_some() {
+    if crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant(raw).is_some() {
         return None;
     }
     let name = raw.rsplit_once(':').map(|(_, name)| name).unwrap_or(raw).trim();

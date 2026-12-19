@@ -72,7 +72,7 @@ pub(crate) fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<N
 /// Recover biome damage allowlists from source-backed `allowedTypes()` methods.
 pub fn discover_biome_damage_classes(
     roots: &[std::path::PathBuf],
-    biomes: &[crate::legacy_biome::LegacyBiome],
+    biomes: &[crate::source::forge::common::worldgen::biomes::LegacyBiome],
 ) -> Vec<NativeBiomeDamageClassPlan> {
     let method = Regex::new(r"(?is)\ballowedTypes\s*\([^)]*\)\s*\{([^}]*)\}").unwrap();
     let returned_string = Regex::new(r#"(?is)\breturn\s+["']([^"']+)["']"#).unwrap();
@@ -113,7 +113,7 @@ pub fn discover_biome_damage_classes(
 /// Recover biome damage allowlists from compiled return-value methods.
 pub fn discover_compiled_biome_damage_classes(
     class_files: &BTreeMap<String, PathBuf>,
-    biomes: &[crate::legacy_biome::LegacyBiome],
+    biomes: &[crate::source::forge::common::worldgen::biomes::LegacyBiome],
 ) -> Vec<NativeBiomeDamageClassPlan> {
     let mut parsed = Vec::new();
     for path in class_files.values() {
@@ -203,7 +203,7 @@ mod tests {
                 public String allowedTypes() { return "Aquatic"; }
             }
         "#).unwrap();
-        let biomes = vec![crate::legacy_biome::LegacyBiome {
+        let biomes = vec![crate::source::forge::common::worldgen::biomes::LegacyBiome {
             slug: "coastal_wastes".to_owned(),
             class_name: "AquaticBiome".to_owned(),
             display_name: "Coastal Wastes".to_owned(),

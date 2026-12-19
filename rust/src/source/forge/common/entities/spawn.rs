@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnRule {

@@ -15,4 +15,4 @@ pub mod bridge;
 pub use self::bridge as resource_bridge;
 
 // Resource-derived MCreator worldgen conversion remains available on the historical path.
-pub use crate::worldgen_bridge;
+pub use crate::targets::mcreator::worldgen_resources;

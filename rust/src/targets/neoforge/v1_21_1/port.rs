@@ -17,11 +17,11 @@ use walkdir::WalkDir;
 use crate::parsing::archive::extract_archive;
 use crate::parsing::metadata::{infer_mod_metadata, ModMetadata};
 use crate::discovery::mod_graph::{scan_mod_graph, AiTask, EntityMetadata};
-use crate::mcreator_armor::{compiled_armor_stats, discover_armor_sources, source_armor_stats, ArmorSetSource};
-use crate::mcreator_block::{
+use crate::targets::mcreator::elements::armor::{compiled_armor_stats, discover_armor_sources, source_armor_stats, ArmorSetSource};
+use crate::targets::mcreator::elements::block::{
     discover_block_sources, is_plant_source, source_block_properties_with_registry_map, BlockSource,
 };
-use crate::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
+use crate::targets::mcreator::elements::equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, EquipmentSource, ToolMaterialStats};
 use crate::source::forge::common::items::actions::{
     scan_legacy_block_actions, scan_legacy_item_actions, LegacyBlockActionPlan,
     LegacyItemActionPlan, LegacyTeleportRoute,
@@ -32,7 +32,7 @@ use crate::conversion::entities::legacy_interactions::{
     LegacyDeviantEntityInput, LegacyMobInteractionReport, LegacyMutationAttackBehavior,
 };
 use crate::mcreator_projectile::{discover_projectile_sources, ProjectileSource};
-use crate::neoforge_docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
+use crate::targets::neoforge::v1_21_1::docs::{default_docs_root, DocSearchResult, NeoForgeDocsIndex};
 use crate::native_recipe_bridge::{export_native_recipes, NativeBrewingRecipe, NativeRecipeReport};
 use crate::native_block_entity::discover_block_entities;
 use crate::native_fluid::{discover_native_fluids, normalize_fluid_textures, NativeFluidSource};
@@ -49,9 +49,9 @@ use crate::localization::{CreativeTabCatalog, CustomCreativeTab};
 use crate::item_method_dictionary::{map_legacy_item_methods, ItemMethodMapping};
 use crate::legacy_api_dictionary::{map_legacy_api_methods, map_legacy_api_usages, LegacyApiMethodMapping};
 use crate::source::version::detection::{detect_source_version, SourceVersionDetection};
-use crate::target_api_dictionary::{target_api_dictionary, TargetApiMethod};
-use crate::neoforge_project::{create_neoforge_project, NeoForgeProjectReport, DEFAULT_NEOFORGE_VERSION};
-use crate::resource_bridge::copy_source_resources;
+use crate::targets::neoforge::v1_21_1::api::{target_api_dictionary, TargetApiMethod};
+use crate::targets::neoforge::v1_21_1::project::{create_neoforge_project, NeoForgeProjectReport, DEFAULT_NEOFORGE_VERSION};
+use crate::targets::neoforge::v1_21_1::resources::bridge::copy_source_resources;
 use crate::discovery::project_scan::scan_project;
 
 mod discovery_stage;

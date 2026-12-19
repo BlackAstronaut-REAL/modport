@@ -1,9 +1,9 @@
 use std::fs;
 use tempfile::tempdir;
 
-use mojmodelbridge::metadata::infer_mod_metadata;
+use mojmodelbridge::parsing::metadata::infer_mod_metadata;
 use mojmodelbridge::pipeline::convert_model_source;
-use mojmodelbridge::scan::scan_project;
+use mojmodelbridge::discovery::project_scan::scan_project;
 
 #[test]
 fn reads_fabric_metadata_and_merges_a_project_scan() {

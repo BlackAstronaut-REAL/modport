@@ -9,7 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
-use crate::target_api_dictionary::{find_target_api_methods, find_target_api_methods_by_legacy_alias, TargetApiMethod};
+use crate::targets::neoforge::v1_21_1::api::{find_target_api_methods, find_target_api_methods_by_legacy_alias, TargetApiMethod};
 
 const V_ALL: &[&str] = &["1.7.10", "1.8.9", "1.12.2"];
 const V_18: &[&str] = &["1.8.9", "1.12.2"];
@@ -5874,35 +5874,35 @@ fn to_mapping(definition: &Definition) -> LegacyApiMethodMapping {
 
 fn invocation_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?P<receiver>[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).expect("static legacy API invocation regex"))
 }
 
 fn typed_variable_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?P<owner>[A-Za-z_$][A-Za-z0-9_$.]*)\s+(?P<variable>[A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[;=,)\[])"
     ).expect("static legacy API typed-variable regex"))
 }
 
 fn inheritance_list_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?:extends|implements)\s+(?P<owners>[A-Za-z_$][A-Za-z0-9_$.]*(?:\s*,\s*[A-Za-z_$][A-Za-z0-9_$.]*)*)"
     ).expect("static Java inheritance list regex"))
 }
 
 fn inheritance_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?:extends|implements)\s+(?P<owner>[A-Za-z_$][A-Za-z0-9_$.]*)"
     ).expect("static legacy API inheritance regex"))
 }
 
 fn implemented_interfaces_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\bimplements\s+(?P<owners>[A-Za-z_$][A-Za-z0-9_$.]*(?:\s*,\s*[A-Za-z_$][A-Za-z0-9_$.]*)*)"
     ).expect("static legacy API interface-list regex"))
 }
@@ -6349,7 +6349,7 @@ struct ClassScope {
 
 fn class_declaration_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?m)\b(?:class|interface|enum|record)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)(?:\s*<[^{}]*>)?(?P<header>[^{};]*)\{"
     ).expect("static Java class declaration regex"))
 }
@@ -6539,7 +6539,7 @@ pub fn map_legacy_api_usages(source: &str, version: Option<&str>) -> Vec<LegacyA
 
 fn declaration_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| crate::regex_cache::cached_regex(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?m)^[ \t]*(?:(?:@[A-Za-z_$][A-Za-z0-9_$.]*(?:\([^)]*\))?)[ \t]*\r?\n[ \t]*)*(?:(?:public|protected|private)\s+)?(?:(?:static|final|synchronized|native|abstract|default)\s+)*(?:<[^>\r\n]+>\s*)?[A-Za-z_$][A-Za-z0-9_$.<>\[\], ?]*[ \t]+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\("
     ).expect("static legacy API declaration regex"))
 }

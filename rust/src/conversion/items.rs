@@ -7,7 +7,7 @@ pub use self::lore as native_lore;
 
 pub mod tool_charges;
 
-pub use crate::{item_method_dictionary, legacy_held_items, legacy_item_actions};
+pub use crate::{item_method_dictionary, source::forge::common::items::held_items as legacy_held_items, source::forge::common::items::actions as legacy_item_actions};
 /// Historical conversion namespace retained with its former target writer export.
 pub mod native_tool_charges {
     pub use super::tool_charges::{

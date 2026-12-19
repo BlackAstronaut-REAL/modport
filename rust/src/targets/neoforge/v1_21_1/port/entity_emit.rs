@@ -108,7 +108,7 @@ pub(super) fn entity_sound_field(sound: &str) -> String {
 }
 
 pub(super) fn legacy_sound_event_expression(package: &str, raw: &str) -> Option<String> {
-    if let Some(constant) = crate::legacy_sounds::vanilla_sound_constant(raw) {
+    if let Some(constant) = crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant(raw) {
         return Some(format!(
             "{package}.registry.LegacySounds.vanilla({})",
             java_string_literal(&constant)
@@ -509,9 +509,9 @@ pub(super) fn generate_entity_java_with_mutation(
     has_mutation_state: bool,
     is_imax_attack_immune: bool,
     is_conditional_damage_immune: bool,
-    max_attack_entity_hooks: Option<&crate::legacy_mob_interactions::LegacyMaxAttackEntityHooks>,
+    max_attack_entity_hooks: Option<&crate::conversion::entities::legacy_interactions::LegacyMaxAttackEntityHooks>,
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
-    supermutation_ai: Option<&crate::legacy_mob_interactions::LegacySupermutationAiBehavior>,
+    supermutation_ai: Option<&crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior>,
     ranged_projectile: Option<&ProjectileRecord>,
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
@@ -952,7 +952,7 @@ pub(super) fn generate_entity_java_with_mutation(
     }
     let mut sounds = String::new();
     let sound_method = |value: &Option<String>, signature: &str| -> String {
-        if let Some(constant) = value.as_deref().and_then(crate::legacy_sounds::vanilla_sound_constant) {
+        if let Some(constant) = value.as_deref().and_then(crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant) {
             return format!(
                 "\n    @Override\n    {signature} {{\n        return {package}.registry.LegacySounds.vanilla(\"{constant}\");\n    }}\n"
             );
@@ -1093,7 +1093,7 @@ pub(super) fn generate_entity_java_with_mutation(
         let mut attack = String::new();
         let mut ambient = String::new();
         for cue in &behavior.sound_cues {
-            let event = if let Some(constant) = crate::legacy_sounds::vanilla_sound_constant(&cue.sound) {
+            let event = if let Some(constant) = crate::source::forge::v1_12_2::audio::sound_events::vanilla_sound_constant(&cue.sound) {
                 format!("{package}.registry.LegacySounds.vanilla(\"{constant}\")")
             } else if let Some(id) = entity_sound_id(&cue.sound) {
                 format!("{package}.registry.ModEntities.{}.get()", entity_sound_field(&id))
@@ -1294,7 +1294,7 @@ pub(super) fn generate_entity_renderers_java(
     models: &[NativeEntityModelSource],
     projectile_models: &[NativeProjectileModelSource],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
-    renderer_registrations: &[crate::mod_graph::RendererRegistration],
+    renderer_registrations: &[crate::discovery::mod_graph::RendererRegistration],
 ) -> String {
     let mut body = format!(r#"package {package}.client;
 

@@ -187,7 +187,7 @@ pub(super) fn apply_source_armor_names(
     let lang = resources_root.join("assets").join(mod_id).join("lang/en_us.json");
     let Ok(bytes) = fs::read(&lang) else { return; };
     let Some(mut map) = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.as_object().cloned()) else { return; };
-    let field_map = crate::recipe_bridge::source_field_registered_names(roots, source_mod_id);
+    let field_map = crate::targets::mcreator::recipes::source_field_registered_names(roots, source_mod_id);
     let catalog = crate::localization::LocalizationCatalog::load(roots, &field_map);
     let mut changed = false;
     for armor in armors {

@@ -171,7 +171,7 @@ fn source_modid_for_root(root: &Path, supplied: &str) -> String {
 fn source_biomes(source_roots: &[PathBuf], source_modid: &str) -> BTreeMap<String, Value> {
     let mut result = BTreeMap::new();
     for root in source_roots {
-        for (registry, value) in crate::worldgen_bridge::resource_biome_definitions(root, source_modid) {
+        for (registry, value) in crate::targets::mcreator::worldgen_resources::resource_biome_definitions(root, source_modid) {
             result.entry(registry).or_insert(value);
         }
     }
@@ -185,7 +185,7 @@ fn source_dimensions(
     let mut dimensions = BTreeMap::new();
     let mut dimension_types = BTreeMap::new();
     for root in source_roots {
-        let (root_dimensions, root_types) = crate::worldgen_bridge::resource_dimension_definitions(root, source_modid);
+        let (root_dimensions, root_types) = crate::targets::mcreator::worldgen_resources::resource_dimension_definitions(root, source_modid);
         for (registry, value) in root_dimensions {
             dimensions.entry(registry).or_insert(value);
         }
@@ -204,7 +204,7 @@ fn dimension_type_for<'a>(
 ) -> Option<&'a Value> {
     let referenced = payload.get("type")
         .and_then(Value::as_str)
-        .map(|value| crate::worldgen_bridge::resource_namespaced_registry(&json!(value), source_modid))
+        .map(|value| crate::targets::mcreator::worldgen_resources::resource_namespaced_registry(&json!(value), source_modid))
         .filter(|value| !value.is_empty());
     referenced.as_ref().and_then(|key| types.get(key))
         .or_else(|| types.get(dimension_registry))
@@ -217,7 +217,7 @@ fn dimension_biome_fallback(payload: &Value, source_modid: &str, biomes: &BTreeM
         .and_then(Value::as_array) {
         for entry in entries {
             if let Some(value) = entry.get("biome") {
-                let registry = crate::worldgen_bridge::resource_namespaced_registry(value, source_modid);
+                let registry = crate::targets::mcreator::worldgen_resources::resource_namespaced_registry(value, source_modid);
                 if !registry.is_empty() {
                     return registry;
                 }
@@ -315,7 +315,7 @@ pub fn export_worldgen_to_workspace(
     let import_modid = source_roots.first()
         .map(|root| source_modid_for_root(root, source_modid))
         .unwrap_or_else(|| source_modid_for_root(&workspace_root, source_modid));
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, &import_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, &import_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
 
     let biomes = source_biomes(source_roots, &import_modid);
@@ -352,7 +352,7 @@ pub fn export_worldgen_to_workspace(
             report.skipped += 1;
             continue;
         }
-        let updates = crate::worldgen_bridge::resource_biome_updates(payload);
+        let updates = crate::targets::mcreator::worldgen_resources::resource_biome_updates(payload);
         let name = localization.translated_name(registry, &display_name(registry));
         let mut definition = merge_definition(&biome_template,&updates,&name);
         if let Some(object) = definition.as_object_mut() {
@@ -389,7 +389,7 @@ pub fn export_worldgen_to_workspace(
             report.warnings.push(format!("Dimension {registry} has no matching dimension_type JSON; conservative type defaults were used."));
         }
         let biome_fallback = dimension_biome_fallback(payload,&import_modid,&biomes);
-        let updates = crate::worldgen_bridge::resource_dimension_updates(
+        let updates = crate::targets::mcreator::worldgen_resources::resource_dimension_updates(
             payload,&dtype,&biome_fallback,&import_modid
         );
         let name = localization.translated_name(registry, &display_name(registry));

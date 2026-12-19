@@ -194,13 +194,13 @@ pub(super) fn armor_model_geometry_slot_score(path: &str, part: &str) -> usize {
         "boots" => "FEET",
         _ => return 0,
     };
-    let Ok(model) = crate::mcreator_model::parse_model_source_with_args(Path::new(path), &[]) else {
+    let Ok(model) = crate::targets::mcreator::models::parse_model_source_with_args(Path::new(path), &[]) else {
         return 0;
     };
     let by_name: HashMap<String, usize> = model.parts.iter().enumerate()
         .map(|(index, model_part)| (model_part.name.clone(), index)).collect();
     model.parts.iter().enumerate().filter(|(index, _)| {
-        crate::mcreator_model::inferred_armor_slot_for_part(
+        crate::targets::mcreator::models::inferred_armor_slot_for_part(
             &model, *index, &by_name, &mut BTreeSet::new()
         ) == Some(desired)
     }).count()
@@ -716,13 +716,13 @@ pub(super) fn discover_blockstate_fallbacks(
     let mut seen = BTreeSet::new();
     let excluded_namespaces = ["minecraft", "forge", "neoforge", "fabric", "quilt", "c", "builtin"];
     // Hardness, light and sounds live in the registration code, not in blockstate JSON.
-    let instance_fragments = crate::compiled_registry::scan_compiled_registrations(roots)
-        .map(|index| crate::compiled_block_properties::scan_block_instance_fragments(&index))
+    let instance_fragments = crate::discovery::compiled_registry::scan_compiled_registrations(roots)
+        .map(|index| crate::source::forge::common::blocks::compiled_properties::scan_block_instance_fragments(&index))
         .unwrap_or_default();
 
     for root in roots {
         if !root.is_dir() { continue; }
-        let metadata = crate::metadata::infer_mod_metadata(root);
+        let metadata = crate::parsing::metadata::infer_mod_metadata(root);
         let preferred = if !metadata.modid.trim().is_empty() {
             metadata.modid.trim().to_owned()
         } else if let Some(namespace) = infer_namespace(root) {

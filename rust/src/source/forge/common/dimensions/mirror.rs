@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::bytecode::{decode_instructions, ClassFile};
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_dimension::LegacyDimension;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::dimensions::providers::LegacyDimension;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyDimensionMirrorPlan {

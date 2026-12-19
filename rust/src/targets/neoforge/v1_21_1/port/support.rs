@@ -53,7 +53,7 @@ pub(super) fn display_name_from_id(value: &str) -> String {
 }
 
 pub(super) fn source_unlocalized_name(source_text: &str) -> Option<String> {
-    let pattern = crate::regex_cache::cached_regex(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?i)\b(?:setUnlocalizedName|setBlockName|setTranslationKey|setDescriptionId)\s*\(\s*["']([^"']+)["']"#
     ).expect("static unlocalized name regex");
     let raw = pattern.captures(source_text)?.get(1)?.as_str().trim();

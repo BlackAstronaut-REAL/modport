@@ -3,7 +3,7 @@
 pub mod machine_recipes;
 pub mod java_recovery;
 pub mod source_files;
-pub use crate::{legacy_recipes, native_recipe_bridge, recipe_bridge};
+pub use crate::{source::forge::v1_7_10::recipes as legacy_recipes, native_recipe_bridge, targets::mcreator::recipes as recipe_bridge};
 
 /// Historical conversion namespace retained with its original public API.
 pub mod native_machine_recipes {

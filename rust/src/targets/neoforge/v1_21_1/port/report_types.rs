@@ -139,7 +139,7 @@ pub struct NativeEntityPlan {
     pub flying_mob: bool,
     pub water_mob: bool,
     pub render_scale: Option<f64>,
-    pub spawn_rules: crate::mod_graph::SpawnBehavior,
+    pub spawn_rules: crate::discovery::mod_graph::SpawnBehavior,
     pub generated_as: String,
     pub warnings: Vec<String>,
 }

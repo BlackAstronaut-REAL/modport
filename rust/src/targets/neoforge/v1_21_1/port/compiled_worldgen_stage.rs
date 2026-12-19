@@ -8,7 +8,7 @@ use super::*;
 pub(super) struct CompiledWorldgenStageContext<'a> {
     pub(super) input_roots: &'a [PathBuf],
     pub(super) roots: &'a [PathBuf],
-    pub(super) graph: &'a crate::mod_graph::ModGraph,
+    pub(super) graph: &'a crate::discovery::mod_graph::ModGraph,
     pub(super) native_entities: &'a [EntityMetadata],
     pub(super) native_combat: &'a mut Option<crate::native_combat::NativeCombatPlan>,
     pub(super) source_mod_id: &'a str,
@@ -29,9 +29,9 @@ pub(super) fn run_compiled_worldgen_stage(context: CompiledWorldgenStageContext<
         orespawn_adapter_active, generated_java_files, generated_resource_files, mut warnings,
     } = context;
 
-match crate::compiled_registry::scan_compiled_registrations(input_roots) {
+match crate::discovery::compiled_registry::scan_compiled_registrations(input_roots) {
     Ok(index) => {
-        let biomes = crate::legacy_biome::scan_legacy_biomes(&index);
+        let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
         if let Some(combat) = native_combat.as_mut() {
             let mut biome_damage_classes =
                 crate::native_combat::discover_biome_damage_classes(roots, &biomes);
@@ -52,7 +52,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
             }
         }
         if !biomes.is_empty() {
-            match crate::legacy_biome::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
+            match crate::source::forge::common::worldgen::biomes::write_legacy_biomes(&resources_root, &target_mod_id, &biomes) {
                 Ok(files) => {
                     warnings.push(format!(
                         "{} legacy biome(s) were emitted with recovered climate values; custom decorate hooks are translated separately when a matching source-backed generator/biome pair is recovered.",
@@ -63,13 +63,13 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 Err(error) => warnings.push(format!("Could not write legacy biomes: {error:#}")),
             }
         }
-        let mut biome_fields = crate::legacy_biome::biome_static_fields(&index, &biomes);
-        let mut spawn_rules = crate::legacy_spawn::scan_spawn_rules(&index);
-        let scanned_dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
-        let mut dimension_spawns = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &scanned_dimensions);
+        let mut biome_fields = crate::source::forge::common::worldgen::biomes::biome_static_fields(&index, &biomes);
+        let mut spawn_rules = crate::source::forge::common::entities::spawn::scan_spawn_rules(&index);
+        let scanned_dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
+        let mut dimension_spawns = crate::source::forge::common::dimensions::compiled::scan_dimension_spawns(&index, &scanned_dimensions);
         let provider_listed: std::collections::BTreeSet<String> = dimension_spawns.iter()
             .flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned)).collect();
-        dimension_spawns.extend(crate::legacy_bytecode_dimensions::scan_biome_class_spawns(&index, &scanned_dimensions, &provider_listed));
+        dimension_spawns.extend(crate::source::forge::common::dimensions::compiled::scan_biome_class_spawns(&index, &scanned_dimensions, &provider_listed));
         for rule in &dimension_spawns {
             for field in &rule.biome_fields {
                 if let Some(slug) = field.strip_prefix("DIM.") {
@@ -90,7 +90,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
         if !spawn_rules.is_empty() {
             let registry_by_class: BTreeMap<String, String> = native_entities.iter()
                 .map(|entity| (entity.class_name.clone(), normalized_id(&entity.registry_name))).collect();
-            match crate::legacy_spawn::write_spawn_rules(&resources_root, &target_mod_id, &spawn_rules, &registry_by_class, &biome_fields) {
+            match crate::source::forge::common::entities::spawn::write_spawn_rules(&resources_root, &target_mod_id, &spawn_rules, &registry_by_class, &biome_fields) {
                 Ok(files) => {
                     if !files.is_empty() {
                         warnings.push(format!(
@@ -103,28 +103,28 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
             }
         }
-        let mut dimensions = crate::legacy_dimension::scan_legacy_dimensions(&index);
+        let mut dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
         for dim in &mut dimensions {
             if let Some(provider) = dim.biome_provider.clone() {
-                dim.biome_slug = crate::legacy_biome::biome_for_provider(&index, &provider, &biomes);
+                dim.biome_slug = crate::source::forge::common::worldgen::biomes::biome_for_provider(&index, &provider, &biomes);
             }
         }
         if !dimensions.is_empty() {
-            let detected_grid_plans = crate::legacy_grid_worldgen::scan_legacy_grid_generators(
+            let detected_grid_plans = crate::source::forge::common::worldgen::grid_source::scan_legacy_grid_generators(
                 roots, &index, &dimensions, &source_mod_id, &target_mod_id
             );
             let detected_cartographer_plans =
-                crate::legacy_grid_worldgen::scan_legacy_cartographer_generators(roots, &dimensions);
+                crate::source::forge::common::worldgen::grid_source::scan_legacy_cartographer_generators(roots, &dimensions);
             let detected_random_template_plans =
-                crate::legacy_grid_worldgen::scan_legacy_outpost_random_generators(roots, &dimensions);
+                crate::source::forge::common::worldgen::grid_source::scan_legacy_outpost_random_generators(roots, &dimensions);
             let mut active_grid_plans = Vec::new();
             let mut active_cartographer_plans = Vec::new();
             let mut active_random_template_plans = Vec::new();
             let detected_mirror_plans =
-                crate::legacy_dimension_mirror::scan_legacy_dimension_mirror_plans(roots, &index, &dimensions);
+                crate::source::forge::common::dimensions::mirror::scan_legacy_dimension_mirror_plans(roots, &index, &dimensions);
             let mut active_mirror_plans = Vec::new();
             if !detected_mirror_plans.is_empty() {
-                match crate::legacy_dimension_mirror::write_legacy_dimension_mirror_java(
+                match crate::source::forge::common::dimensions::mirror::write_legacy_dimension_mirror_java(
                     output_root, &target_package, &target_mod_id, &detected_mirror_plans
                 ) {
                     Ok(files) => {
@@ -145,7 +145,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 || !detected_random_template_plans.is_empty()
                 || dimensions.iter().any(|dimension| !dimension.fixed_placements.is_empty());
             if needs_grid_codec {
-                match crate::legacy_grid_worldgen::write_legacy_grid_generator_java(
+                match crate::source::forge::common::worldgen::grid_source::write_legacy_grid_generator_java(
                     output_root, &target_package, &target_mod_id
                 ) {
                     Ok(files) => {
@@ -160,20 +160,20 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 }
             }
 
-            let mut detected_noise_plans = crate::legacy_noise_worldgen::scan_legacy_noise_generators(
+            let mut detected_noise_plans = crate::source::forge::common::worldgen::noise::scan_legacy_noise_generators(
                 roots, &source_mod_id, &target_mod_id, &index, &dimensions, &biomes, &biome_fields
             );
-            let bytecode_noise_plans = crate::legacy_bytecode_dimensions::scan_noise_plans(
+            let bytecode_noise_plans = crate::source::forge::common::dimensions::compiled::scan_noise_plans(
                 &index, &dimensions, &biomes, &target_mod_id, &detected_noise_plans
             );
             detected_noise_plans.extend(bytecode_noise_plans);
-            let detected_cave_plans = crate::legacy_noise_worldgen::scan_legacy_cave_generators(
+            let detected_cave_plans = crate::source::forge::common::worldgen::noise::scan_legacy_cave_generators(
                 roots, &index, &detected_noise_plans, &target_mod_id
             );
             let cave_plan = detected_cave_plans.first();
             let mut active_noise_plans = Vec::new();
             if !detected_noise_plans.is_empty() {
-                match crate::legacy_noise_worldgen::write_legacy_noise_generator_java(
+                match crate::source::forge::common::worldgen::noise::write_legacy_noise_generator_java(
                     output_root, &target_package, &target_mod_id, cave_plan
                 ) {
                     Ok(files) => {
@@ -186,11 +186,11 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 }
             }
 
-            let detected_decoration_plans = crate::legacy_biome_decoration::scan_legacy_biome_decorations(
+            let detected_decoration_plans = crate::source::forge::common::worldgen::biome_decoration::scan_legacy_biome_decorations(
                 roots, &index, &active_noise_plans, &biomes, &target_mod_id
             );
             if !detected_decoration_plans.is_empty() {
-                match crate::legacy_biome_decoration::write_legacy_biome_decoration(
+                match crate::source::forge::common::worldgen::biome_decoration::write_legacy_biome_decoration(
                     output_root, &resources_root, &target_package, &target_mod_id,
                     &detected_decoration_plans
                 ) {
@@ -227,7 +227,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                 let veggie_biomes: Vec<String> = crate::mods::orespawn::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
                     dimensions.iter().filter(|d| !d.void_terrain).find(|d| crate::mods::orespawn::worldgen::code_structures::provider_suffix(&d.provider_class) == suffix.as_str()).map(|d| {
                         d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
-                            .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug))
+                            .unwrap_or_else(|| crate::source::forge::common::dimensions::compiled::dimension_biome_id(&target_mod_id, &d.slug))
                     })
                 }).collect();
                 let has_duplicator = crate::mods::orespawn::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
@@ -242,7 +242,7 @@ match crate::compiled_registry::scan_compiled_registrations(input_roots) {
                     &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
                         let suffix = crate::mods::orespawn::worldgen::code_structures::provider_suffix(&d.provider_class).to_owned();
                         let biome = d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
-                            .unwrap_or_else(|| crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug));
+                            .unwrap_or_else(|| crate::source::forge::common::dimensions::compiled::dimension_biome_id(&target_mod_id, &d.slug));
                         (suffix, biome)
                     }).collect()
                 ) {
@@ -295,13 +295,13 @@ match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(ou
                 }
                 Err(error) => warnings.push(format!("Could not emit held item models: {error:#}")),
             }
-            match crate::legacy_recipes::write_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id, &graph.java_files) {
+            match crate::source::forge::v1_7_10::recipes::write_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((written, skipped)) => warnings.push(format!("Code-defined crafting recipes: {written} converted from GameRegistry calls, {skipped} skipped (unresolved items, spawn eggs or stack variables).")),
                 Err(error) => warnings.push(format!("Could not convert code-defined recipes: {error:#}")),
             }
             {
-                let removed = crate::legacy_recipes::clean_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id);
+                let removed = crate::source::forge::v1_7_10::recipes::clean_recipes(output_root, &output_root.join("src/main/resources"), &target_mod_id);
                 if removed > 0 { warnings.push(format!("Recipe cleanup: removed {removed} duplicate or unresolved recipe files.")); }
             }
             if orespawn_adapter_active {
@@ -318,12 +318,12 @@ match crate::mods::orespawn::projectiles::hits::write(output_root, &target_packa
                 Err(error) => warnings.push(format!("Could not convert projectile impacts: {error:#}")),
             }
             }
-            match crate::legacy_dimension_travel::write_entity_travel(output_root, &target_package, &target_mod_id, &graph.java_files, &dimensions) {
+            match crate::source::forge::common::dimensions::travel::write_entity_travel(output_root, &target_package, &target_mod_id, &graph.java_files, &dimensions) {
                 Ok(0) => {}
                 Ok(n) => warnings.push(format!("{n} entity(ies) that teleported players between dimensions on right-click now do so again (empty hand).")),
                 Err(error) => warnings.push(format!("Could not add dimension travel: {error:#}")),
             }
-            match crate::legacy_dimension_travel::write_village_sets(output_root, &target_mod_id, &graph.java_files, &dimensions) {
+            match crate::source::forge::common::dimensions::travel::write_village_sets(output_root, &target_mod_id, &graph.java_files, &dimensions) {
                 Ok(0) => {}
                 Ok(n) => warnings.push(format!("{n} custom village generator(s) were rebuilt as structure sets with the original spacing.")),
                 Err(error) => warnings.push(format!("Could not add village structure sets: {error:#}")),
@@ -350,7 +350,7 @@ match crate::mods::orespawn::blocks::tints::write(output_root, &target_package, 
                 Ok(count) => warnings.push(format!("Block transparency: {count} block models with transparent textures now use the cutout/translucent render type.")),
                 Err(error) => warnings.push(format!("Could not apply block transparency: {error:#}")),
             }
-            match crate::legacy_translucent_mobs::write(output_root, &target_package) {
+            match crate::targets::neoforge::v1_21_1::runtime::translucent_mobs::write(output_root, &target_package) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Translucent mobs: {count} mob textures with semi-transparent pixels now use the translucent render layer.")),
                 Err(error) => warnings.push(format!("Could not apply mob texture transparency: {error:#}")),
@@ -433,7 +433,7 @@ if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_f
                 }
             }
             }
-            match crate::legacy_enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
+            match crate::source::forge::v1_7_10::items::enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
                 Ok(files) => {
                     if !files.is_empty() {
                         generated_java_files.extend(files);
@@ -445,7 +445,7 @@ if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_f
             if orespawn_adapter_active {
 if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
                 if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
-                    let biome = crate::legacy_bytecode_dimensions::dimension_biome_id(&target_mod_id, &d.slug);
+                    let biome = crate::source::forge::common::dimensions::compiled::dimension_biome_id(&target_mod_id, &d.slug);
                     match crate::mods::orespawn::worldgen::skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
                         Ok(files) => {
                             for file in files {
@@ -459,35 +459,35 @@ if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
             }
             }
 
-            match crate::legacy_dimension::write_legacy_dimensions_with_worldgen_plans(
+            match crate::source::forge::common::dimensions::providers::write_legacy_dimensions_with_worldgen_plans(
                 &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
                 &active_noise_plans, &active_cartographer_plans, &active_random_template_plans
             ) {
                 Ok(files) => generated_resource_files.extend(files),
                 Err(error) => warnings.push(format!("Could not write legacy dimensions: {error:#}")),
             }
-            match crate::legacy_dimension_mirror::write_mirror_dimension_types(
+            match crate::source::forge::common::dimensions::mirror::write_mirror_dimension_types(
                 &resources_root, &target_mod_id, &dimensions, &active_mirror_plans
             ) {
                 Ok(files) => generated_resource_files.extend(files),
                 Err(error) => warnings.push(format!("Could not apply legacy mirrored-dimension height settings: {error:#}")),
             }
             {
-                let flats = crate::legacy_bytecode_dimensions::scan_flat_dimensions(&index, &dimensions, &target_mod_id);
+                let flats = crate::source::forge::common::dimensions::compiled::scan_flat_dimensions(&index, &dimensions, &target_mod_id);
                 if !flats.is_empty() {
-                    match crate::legacy_bytecode_dimensions::write_flat_dimensions(&resources_root, &target_mod_id, &flats) {
+                    match crate::source::forge::common::dimensions::compiled::write_flat_dimensions(&resources_root, &target_mod_id, &flats) {
                         Ok(files) => {
                             warnings.push(format!(
                                 "{} dimension(s) use a flat layer table recovered from the compiled chunk provider constructor.",
                                 flats.len()
                             ));
                             let _ = files;
-                            match crate::legacy_bytecode_dimensions::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees,
+                            match crate::source::forge::common::dimensions::compiled::write_dimension_content(&resources_root, &target_mod_id, &index, &dimensions, &provider_trees,
                                 &{
-                                    let mut listed = crate::legacy_bytecode_dimensions::scan_dimension_spawns(&index, &dimensions).iter()
+                                    let mut listed = crate::source::forge::common::dimensions::compiled::scan_dimension_spawns(&index, &dimensions).iter()
                                         .flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned).collect::<Vec<_>>())
                                         .collect::<std::collections::BTreeSet<String>>();
-                                    let rest = crate::legacy_bytecode_dimensions::scan_biome_class_spawns(&index, &dimensions, &listed);
+                                    let rest = crate::source::forge::common::dimensions::compiled::scan_biome_class_spawns(&index, &dimensions, &listed);
                                     listed.extend(rest.iter().flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned).collect::<Vec<_>>()));
                                     listed
                                 }) {

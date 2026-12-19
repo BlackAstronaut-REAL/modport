@@ -468,11 +468,11 @@ fn extract_archive_classes(
         .with_context(|| format!("Opening compiled mod archive {}", archive_path.display()))?;
     let mut archive = ZipArchive::new(file)
         .with_context(|| format!("Reading compiled mod archive {}", archive_path.display()))?;
-    if archive.len() > crate::archive::MAX_ARCHIVE_ENTRIES {
+    if archive.len() > crate::parsing::archive::MAX_ARCHIVE_ENTRIES {
         anyhow::bail!(
             "Archive has {} entries; limit is {}",
             archive.len(),
-            crate::archive::MAX_ARCHIVE_ENTRIES
+            crate::parsing::archive::MAX_ARCHIVE_ENTRIES
         );
     }
 

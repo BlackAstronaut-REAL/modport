@@ -220,7 +220,7 @@ fn generate_neoforge_entity_model_sources_internal(
                     .filter(|name| !name.is_empty())
                     .map(move |name| (name.as_str(), identifier))
             }).collect();
-        crate::legacy_model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
+        crate::targets::neoforge::v1_21_1::runtime::model_motion::translate_model_motion(class, &|name| by_variable.get(name).map(|id| (*id).clone()))
     }) } else { None };
     let class_name = java_identifier(class_name, "ConvertedEntityModel");
     let generated_animation = if animate {

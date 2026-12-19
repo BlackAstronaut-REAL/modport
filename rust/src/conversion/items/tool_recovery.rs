@@ -51,7 +51,7 @@ pub(crate) fn recover_tools(
 ) -> Vec<RecoveredToolRecord> {
     let numeric_field = |source: &str, names: &[&str]| -> Option<f64> {
         for name in names {
-            let regex = crate::regex_cache::cached_regex(&format!(
+            let regex = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)(?:this\s*\.\s*)?\b{}\s*=\s*(-?\d+(?:\.\d+)?)\s*[fFdD]?",
                 regex::escape(name)
             )).ok()?;
@@ -62,7 +62,7 @@ pub(crate) fn recover_tools(
         }
         None
     };
-    let durability_call = crate::regex_cache::cached_regex(
+    let durability_call = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)"
     ).expect("static durability regex");
     let mut tools = Vec::new();

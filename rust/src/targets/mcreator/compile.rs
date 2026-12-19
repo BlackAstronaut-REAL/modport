@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use crate::workspace_validation::{validate_workspace, WorkspaceValidationReport};
+use crate::targets::mcreator::validation::{validate_workspace, WorkspaceValidationReport};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileDiagnostic {
@@ -135,7 +135,7 @@ pub fn compile_workspace(
     // Older generated projects did not include a Gradle launcher. Install the
     // self-bootstrapping platform launcher before trying to build so users do
     // not need a global gradle.bat/gradle installation.
-    crate::neoforge_project::ensure_gradle_launcher(&root)?;
+    crate::targets::neoforge::v1_21_1::project::ensure_gradle_launcher(&root)?;
 
     let validation: Option<WorkspaceValidationReport> = if skip_validation {
         None
@@ -285,7 +285,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("build.gradle"), "plugins { }\n").unwrap();
 
-        crate::neoforge_project::ensure_gradle_launcher(&root).unwrap();
+        crate::targets::neoforge::v1_21_1::project::ensure_gradle_launcher(&root).unwrap();
 
         #[cfg(windows)]
         assert!(root.join("gradlew.bat").is_file());

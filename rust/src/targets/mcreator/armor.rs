@@ -171,7 +171,7 @@ fn field_part(field: &str) -> Option<(&'static str, String)> {
 
 fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut groups = BTreeMap::<String, BTreeMap<String, String>>::new();
-    let field_regex = crate::regex_cache::cached_regex(
+    let field_regex = crate::parsing::regex_cache::cached_regex(
         r"\b(?:[A-Za-z_$][A-Za-z0-9_$.]*Armor|ItemArmor)\s+([A-Za-z0-9_]+)\s*;"
     ).unwrap();
     for capture in field_regex.captures_iter(source) {
@@ -183,7 +183,7 @@ fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>
 
     // The legacy engine also groups nested ArmorSet containers that expose no
     // top-level four-piece declarations. Keep the inferred piece aliases explicit.
-    let set_regex = crate::regex_cache::cached_regex(r"\b[A-Za-z0-9_.$]*ArmorSet\s+([A-Za-z0-9_]+?)(?:Set)?\s*;").unwrap();
+    let set_regex = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z0-9_.$]*ArmorSet\s+([A-Za-z0-9_]+?)(?:Set)?\s*;").unwrap();
     for capture in set_regex.captures_iter(source) {
         let Some(prefix) = capture.get(1).map(|value| value.as_str()) else { continue };
         let fields = groups.entry(prefix.to_owned()).or_default();
@@ -196,7 +196,7 @@ fn group_armor_fields(source: &str) -> BTreeMap<String, BTreeMap<String, String>
 }
 
 fn quoted_values(source: &str) -> Vec<String> {
-    let regex = crate::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
+    let regex = crate::parsing::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
     regex.captures_iter(source)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect()
@@ -269,7 +269,7 @@ fn field_registry_map(source: &str) -> BTreeMap<String, String> {
 
     // Modernized source may assign an item reference via BuiltInRegistries rather
     // than an explicit registration helper.
-    let modern = crate::regex_cache::cached_regex(
+    let modern = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:\([^;]+?\)\s*)?BuiltInRegistries\.ITEM\.get\s*\(\s*ResourceLocation\.fromNamespaceAndPath\s*\(\s*[^,]+,\s*"([^"]+)""#
     ).unwrap();
     for capture in modern.captures_iter(source) {
@@ -354,7 +354,7 @@ fn compiled_armor_model_classes(class: &crate::bytecode::ClassFile) -> Vec<Strin
 
 fn compiled_class_exposes_wearable_armor_api(
     class_name: &str,
-    compiled: &crate::compiled_registry::CompiledRegistryIndex,
+    compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex,
 ) -> bool {
     let Some(info) = compiled.classes.get(class_name) else { return false; };
     let Ok(bytes) = fs::read(&info.path) else { return false; };
@@ -372,7 +372,7 @@ fn compiled_class_exposes_wearable_armor_api(
     has_equipment_slot && has_armor_texture && has_armor_model
 }
 
-fn compiled_is_item_armor(class_name: &str, compiled: &crate::compiled_registry::CompiledRegistryIndex) -> bool {
+fn compiled_is_item_armor(class_name: &str, compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex) -> bool {
     let mut parent = compiled.classes.get(class_name).map(|info| info.superclass.clone()).unwrap_or_default();
     let mut visited = BTreeSet::new();
     for _ in 0..16 {
@@ -421,7 +421,7 @@ pub fn discover_armor_sources(source_roots: &[PathBuf]) -> Result<Vec<ArmorSetSo
     // with directly recognized registry calls: legacy ArmorSet classes use
     // reflection to construct slot-specific pieces, and their constructor
     // classes have no conventional "Helmet"/"Chestplate" suffix.
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     let mut derived_piece_ids = BTreeMap::<String, String>::new();
     for (class_name, info) in &compiled.classes {
         if info.access_flags & 0x0400 != 0 || !compiled_is_item_armor(class_name, &compiled) {
@@ -688,7 +688,7 @@ fn armor_layer_candidates(source_roots: &[PathBuf], stems: &[String]) -> Vec<Pat
 fn copy_texture(source: &Path, target: &Path) -> Result<()> {
     if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
     fs::copy(source, target).with_context(|| format!("Copying {} to {}", source.display(), target.display()))?;
-    crate::source_bridge::copy_animation_metadata(source, target)?;
+    crate::targets::mcreator::workspace::source_bridge::copy_animation_metadata(source, target)?;
     Ok(())
 }
 
@@ -966,7 +966,7 @@ fn armor_stats_from_numbers(numbers: &[f64]) -> Option<BTreeMap<String, f64>> {
 /// Recover get_armorstats/load_armorstats tables directly from JVM bytecode.
 /// Labels and static assignment names are both indexed for later material matching.
 pub fn compiled_armor_stats(source_roots: &[PathBuf]) -> Result<BTreeMap<String, BTreeMap<String, f64>>> {
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     let class_infos: Vec<_> = compiled.classes.values().collect();
     let per_class: Vec<BTreeMap<String, BTreeMap<String, f64>>> = class_infos.par_iter().map(|info| {
         let Some(class) = compiled.parsed_class_paths.get(&info.path) else {
@@ -992,7 +992,7 @@ pub fn compiled_armor_stats(source_roots: &[PathBuf]) -> Result<BTreeMap<String,
                 let (numbers, label) = compiled_stat_arguments(&class, &instructions, index, 14);
                 let Some(stats) = armor_stats_from_numbers(&numbers) else { continue; };
                 let target = compiled_stat_next_field(&class, &instructions, index, 12).unwrap_or_default();
-                let stripped = crate::regex_cache::cached_regex(r"(?i)_?armorstats$").unwrap()
+                let stripped = crate::parsing::regex_cache::cached_regex(r"(?i)_?armorstats$").unwrap()
                     .replace(&target, "").to_string();
                 for key in [&label, &target, &stripped] {
                     let key = compact_id(key);
@@ -1014,8 +1014,8 @@ pub fn compiled_armor_stats(source_roots: &[PathBuf]) -> Result<BTreeMap<String,
 pub fn source_armor_stats(source_roots: &[PathBuf]) -> BTreeMap<String, BTreeMap<String, f64>> {
     use crate::source::java::{extract_balanced, split_top_level};
 
-    let call = crate::regex_cache::cached_regex(r"(?i)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:get|load)_armorstats\s*\(").unwrap();
-    let numeric = crate::regex_cache::cached_regex(r"^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*$").unwrap();
+    let call = crate::parsing::regex_cache::cached_regex(r"(?i)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:get|load)_armorstats\s*\(").unwrap();
+    let numeric = crate::parsing::regex_cache::cached_regex(r"^\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*$").unwrap();
     let mut result = BTreeMap::<String, BTreeMap<String, f64>>::new();
 
     for path in java_files(source_roots) {
@@ -1097,7 +1097,7 @@ pub fn export_armor_to_workspace(
     let mut workspace: Value = serde_json::from_slice(&bytes)?;
     let target_modid = json_string(workspace.get("workspaceSettings").unwrap_or(&Value::Null),"modid","converted_mod");
     let discovered = discover_armor_sources(source_roots)?;
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, source_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, source_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let mut recovered_armor_stats = compiled_armor_stats(source_roots)?;
     // Readable source has higher fidelity than nearby compiled constants.
@@ -1312,7 +1312,7 @@ mod tests {
     #[test]
     fn recognizes_compiled_armor_equipment_slot_and_custom_model_reference() {
         use crate::bytecode::{ClassFile, ConstantPoolEntry, MemberInfo};
-        use crate::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
+        use crate::discovery::compiled_registry::{CompiledClassInfo, CompiledRegistryIndex};
 
         let class = ClassFile {
             minor_version: 0,

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::discovery::{discover_mod_layout, ModLayout};
-use crate::metadata::{infer_mod_metadata, ModMetadata};
+use crate::parsing::metadata::{infer_mod_metadata, ModMetadata};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RootScan {

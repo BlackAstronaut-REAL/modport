@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyBiome {
@@ -251,7 +251,7 @@ mod tests {
     fn shadow_sea_biome_provider_recovers_fixed_shadow_biome() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost_infinity_shadow_sea/compiled");
-        let index = crate::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
+        let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[root]).unwrap();
         let biomes = scan_legacy_biomes(&index);
         assert_eq!(
             biome_for_provider(&index, "BiomeProviderShadowSea", &biomes).as_deref(),

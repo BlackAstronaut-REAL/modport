@@ -11,7 +11,7 @@ pub(super) struct LegacyBehaviorRecoveryContext<'a> {
     pub(super) block_sources: &'a [BlockSource],
     pub(super) native_registry_fields: &'a BTreeMap<String, BTreeSet<String>> ,
     pub(super) native_entities: &'a [EntityMetadata],
-    pub(super) graph: &'a crate::mod_graph::ModGraph,
+    pub(super) graph: &'a crate::discovery::mod_graph::ModGraph,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) native_projectile_records: &'a [crate::conversion::projectiles::ProjectileRecord],
     pub(super) source_mod_id: &'a str,
@@ -21,12 +21,12 @@ pub(super) struct LegacyBehaviorRecoveryContext<'a> {
 }
 
 pub(super) struct LegacyBehaviorRecoveryStage {
-    pub(super) legacy_mob_interactions: crate::legacy_mob_interactions::LegacyMobInteractionReport,
+    pub(super) legacy_mob_interactions: crate::conversion::entities::legacy_interactions::LegacyMobInteractionReport,
     pub(super) legacy_potion_effects: Vec<crate::conversion::combat::plan::NativeLegacyPotionEffect>,
-    pub(super) legacy_held_items: Vec<crate::legacy_held_items::LegacyHeldItemPlan>,
-    pub(super) legacy_effect_ticks: Vec<crate::legacy_held_items::LegacyEffectTickPlan>,
-    pub(super) legacy_item_actions: Vec<crate::legacy_item_actions::LegacyItemActionPlan>,
-    pub(super) legacy_block_actions: Vec<crate::legacy_item_actions::LegacyBlockActionPlan>,
+    pub(super) legacy_held_items: Vec<crate::source::forge::common::items::held_items::LegacyHeldItemPlan>,
+    pub(super) legacy_effect_ticks: Vec<crate::source::forge::common::items::held_items::LegacyEffectTickPlan>,
+    pub(super) legacy_item_actions: Vec<crate::source::forge::common::items::actions::LegacyItemActionPlan>,
+    pub(super) legacy_block_actions: Vec<crate::source::forge::common::items::actions::LegacyBlockActionPlan>,
 }
 
 pub(super) fn recover_legacy_behavior_stage(
@@ -55,7 +55,7 @@ let (block_interactions, block_interaction_warnings) =
 legacy_mob_interactions.block_interactions = block_interactions;
 legacy_mob_interactions.warnings.extend(block_interaction_warnings);
 let (special_harvests, special_harvest_warnings) =
-    crate::legacy_mob_interactions::scan_legacy_special_harvests(&block_sources, &native_registry_fields);
+    crate::conversion::entities::legacy_interactions::scan_legacy_special_harvests(&block_sources, &native_registry_fields);
 legacy_mob_interactions.special_harvests = special_harvests;
 legacy_mob_interactions.warnings.extend(special_harvest_warnings);
 legacy_mob_interactions.warnings.sort();
@@ -90,7 +90,7 @@ let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
     .filter(|effect| !effect.field_name.trim().is_empty())
     .map(|effect| effect.field_name.clone())
     .collect();
-let mut legacy_held_items = crate::legacy_held_items::scan_legacy_held_items(
+let mut legacy_held_items = crate::source::forge::common::items::held_items::scan_legacy_held_items(
     roots, &equipment, &legacy_effect_fields
 );
 legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
@@ -106,7 +106,7 @@ if !legacy_held_items.is_empty() {
 let available_projectiles: BTreeMap<String, String> = native_projectile_records.iter()
     .map(|projectile| (projectile.class_name.clone(), projectile.id.clone()))
     .collect();
-let legacy_effect_ticks = crate::legacy_held_items::scan_legacy_effect_tick_runtime_with_classes(
+let legacy_effect_ticks = crate::source::forge::common::items::held_items::scan_legacy_effect_tick_runtime_with_classes(
     roots, &legacy_effect_fields, &available_projectiles, &graph.class_files
 );
 if !legacy_effect_ticks.is_empty() {

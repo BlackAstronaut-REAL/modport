@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue};
 use walkdir::WalkDir;
 
-use crate::mcreator_block::BlockSource;
-use crate::mcreator_equipment::EquipmentSource;
-use crate::mod_graph::EntityMetadata;
+use crate::targets::mcreator::elements::block::BlockSource;
+use crate::targets::mcreator::elements::equipment::EquipmentSource;
+use crate::discovery::mod_graph::EntityMetadata;
 
 mod special_mobs;
 use special_mobs::*;
@@ -997,7 +997,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                         .map(|value| value.as_str())
                     {
                         if let Some(value) =
-                            crate::java_scalar::parse_java_return_expression(&body, Some(parameter))
+                            crate::parsing::java::scalar::parse_java_return_expression(&body, Some(parameter))
                         {
                             if value.coefficient.is_finite()
                                 && value.coefficient.abs() <= f32::MAX as f64
@@ -1035,7 +1035,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         if knockback_implements {
             if let Some(source) = source_knockback_class.map(|class| class.source.as_str()) {
                 if let Some(body) = first_method_body(source, &["getKnockbackResistance"]) {
-                    knockback_resistance = crate::java_scalar::parse_java_constant_return(&body)
+                    knockback_resistance = crate::parsing::java::scalar::parse_java_constant_return(&body)
                         .filter(|value| value.is_finite());
                 }
             }

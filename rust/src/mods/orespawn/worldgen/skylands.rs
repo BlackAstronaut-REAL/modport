@@ -11,7 +11,7 @@ use std::{fs, path::Path};
 use anyhow::{Context, Result};
 use serde_json::json;
 
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 /// True when the compiled mod carries the island entity and the world generator's island hook.
 pub fn has_island_generator(index: &CompiledRegistryIndex) -> bool {

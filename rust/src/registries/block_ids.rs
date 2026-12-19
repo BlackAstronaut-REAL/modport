@@ -3,7 +3,7 @@
 //! This mapping is used by compiled dimensions, structure templates, and loot
 //! recovery. It is intentionally separate from the OreSpawn structure baker.
 
-use crate::compiled_registry::CompiledRegistryIndex;
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
 
 const COLORS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
     "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];

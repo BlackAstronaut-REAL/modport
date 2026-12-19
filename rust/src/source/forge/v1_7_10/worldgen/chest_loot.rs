@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::{
     bytecode::{decode_instructions, Instruction},
-    compiled_registry::CompiledRegistryIndex,
+    discovery::compiled_registry::CompiledRegistryIndex,
 };
 
 const WRCC_ARRAY: &str = "[Lnet/minecraft/util/WeightedRandomChestContent;";

@@ -17,15 +17,15 @@ static FORMATTING: OnceLock<Regex> = OnceLock::new();
 static JAVA_STRING: OnceLock<Regex> = OnceLock::new();
 
 fn extract_component_lore_expression(expression: &str) -> Vec<String> {
-    let Ok(component_call) = crate::regex_cache::cached_regex(
+    let Ok(component_call) = crate::parsing::regex_cache::cached_regex(
         r"\b(?:Component|MutableComponent)\s*\.\s*literal\s*\("
     ) else { return Vec::new(); };
     let string_pattern = JAVA_STRING.get_or_init(|| {
-        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
+        crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
             .expect("static Java string regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
-        crate::regex_cache::cached_regex(
+        crate::parsing::regex_cache::cached_regex(
             r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
         ).expect("static tooltip formatting regex")
     });
@@ -258,15 +258,15 @@ pub fn extract_legacy_lore_for_registry(
 
 pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
     let call_pattern = TOOLTIP_ADD.get_or_init(|| {
-        crate::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
+        crate::parsing::regex_cache::cached_regex(r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$]*(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|(?:tooltip|lore|description|info)[A-Za-z0-9_$]*|list|par\d+List)\s*\.\s*add\s*\(")
             .expect("static tooltip add regex")
     });
     let formatting_pattern = FORMATTING.get_or_init(|| {
-        crate::regex_cache::cached_regex(r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
+        crate::parsing::regex_cache::cached_regex(r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)")
             .expect("static tooltip formatting regex")
     });
     let string_pattern = JAVA_STRING.get_or_init(|| {
-        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("static Java string regex")
+        crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).expect("static Java string regex")
     });
 
     let mut result = Vec::new();
@@ -319,12 +319,12 @@ pub fn extract_legacy_lore(source_text: &str) -> Vec<String> {
 /// with the matching ItemInit field instead of the shared description class.
 pub fn extract_legacy_constructor_lore(class_name: &str, arguments: &[String]) -> Vec<String> {
     let formatting_pattern = FORMATTING.get_or_init(|| {
-        crate::regex_cache::cached_regex(
+        crate::parsing::regex_cache::cached_regex(
             r"\b(?:TextFmt|TextFormatting|EnumChatFormatting|ChatFormatting|Formatting)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"
         ).expect("static constructor tooltip formatting regex")
     });
     let string_pattern = JAVA_STRING.get_or_init(|| {
-        crate::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
+        crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
             .expect("static Java string regex")
     });
     let class_name = class_name.to_ascii_lowercase();
@@ -725,7 +725,7 @@ fn item_registration_field(descriptor: &str) -> bool {
 /// mods commonly initialize one ItemBasicDescription instance with a registry
 /// name and tooltip, then publish that instance through a shared item list.
 pub fn extract_compiled_item_instances(
-    index: &crate::compiled_registry::CompiledRegistryIndex,
+    index: &crate::discovery::compiled_registry::CompiledRegistryIndex,
 ) -> Vec<CompiledItemInstance> {
     let mut instances = BTreeMap::<(String, String), CompiledItemInstance>::new();
     for class in index.parsed_classes.values() {
@@ -1100,7 +1100,7 @@ impl LegacyLanguageLoreIndex {
 
         // Older Forge code often creates localization entries in Java instead
         // of packaging en_US.lang; recover addStringLocalization once per mod.
-        let localize = crate::regex_cache::cached_regex(
+        let localize = crate::parsing::regex_cache::cached_regex(
             r#"(?is)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
         ).expect("static Java localization regex");
         for path in java_files {

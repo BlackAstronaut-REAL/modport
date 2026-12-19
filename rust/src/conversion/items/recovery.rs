@@ -27,19 +27,19 @@ pub(crate) struct FoodRecord {
 }
 
 pub(crate) fn recover_constant_getter(source_text: &str, method_name: &str) -> Option<f64> {
-    let declaration = crate::regex_cache::cached_regex(&format!(
+    let declaration = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?i)\b{}\s*\(\s*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
     let body_start = declaration.find(source_text)?.end();
     let body_end = source_text[body_start..].find('}')? + body_start;
     let body = &source_text[body_start..body_end];
-    let returned = crate::regex_cache::cached_regex(r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;").ok()?;
+    let returned = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;").ok()?;
     returned.captures(body)?.get(1)?.as_str().parse::<f64>().ok()
 }
 
 pub(crate) fn legacy_food_effect_name(expression: &str) -> Option<&'static str> {
-    let numeric_id = crate::regex_cache::cached_regex(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
+    let numeric_id = crate::parsing::regex_cache::cached_regex(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
         .expect("static potion ID lookup regex")
         .captures(expression)
         .and_then(|capture| capture.get(1))
@@ -117,7 +117,7 @@ pub(crate) fn legacy_food_effect_name(expression: &str) -> Option<&'static str> 
 }
 
 pub(crate) fn legacy_food_number(expression: &str) -> Option<f64> {
-    let pattern = crate::regex_cache::cached_regex(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"(?i)^\s*(?:\(\s*(?:float|double|int)\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$",
     ).expect("static food numeric literal regex");
     pattern.captures(expression)
@@ -127,7 +127,7 @@ pub(crate) fn legacy_food_number(expression: &str) -> Option<f64> {
 }
 
 pub(crate) fn recover_food_effects(source_text: &str) -> (Vec<FoodEffectRecord>, Vec<String>) {
-    let setter = crate::regex_cache::cached_regex(r"(?i)\bsetPotionEffect\s*\(")
+    let setter = crate::parsing::regex_cache::cached_regex(r"(?i)\bsetPotionEffect\s*\(")
         .expect("static food effect setter regex");
     let mut effects = Vec::new();
     let mut warnings = Vec::new();
@@ -149,7 +149,7 @@ pub(crate) fn recover_food_effects(source_text: &str) -> (Vec<FoodEffectRecord>,
         // 1.12.2 passes a PotionEffect object and probability.
         // 1.7.10/1.8.9 pass potion ID, duration in seconds, amplifier, probability.
         let (effect_expression, duration_expression, amplifier_expression, probability_expression, seconds_duration) =
-            if let Some(constructor) = crate::regex_cache::cached_regex(r"(?i)\bnew\s+PotionEffect\s*\(")
+            if let Some(constructor) = crate::parsing::regex_cache::cached_regex(r"(?i)\bnew\s+PotionEffect\s*\(")
                 .expect("static PotionEffect constructor regex")
                 .find(&arguments[0]) {
                 let Some(open) = arguments[0][constructor.start()..constructor.end()].rfind('(')
@@ -231,7 +231,7 @@ pub(crate) fn recover_food_properties(source: &EquipmentSource, source_release: 
     let class_marker = format!("class {}", source.class_name);
     let class_start = source.source_text.find(&class_marker).unwrap_or(0);
     let class_source = &source.source_text[class_start..];
-    let super_call = crate::regex_cache::cached_regex(r"(?s)\bsuper\s*\(([^)]*)\)")
+    let super_call = crate::parsing::regex_cache::cached_regex(r"(?s)\bsuper\s*\(([^)]*)\)")
         .expect("static food superclass constructor regex");
     let args = super_call.captures(class_source)
         .and_then(|capture| capture.get(1))
@@ -265,7 +265,7 @@ pub(crate) fn recover_food_properties(source: &EquipmentSource, source_release: 
         fast: lower.contains("fastfood") || lower.contains("fast_eating") || lower.contains("fastfood()"),
         wolf_favorite_meat: lower.contains(".meat()")
             || wolf_constructor_flag
-            || crate::regex_cache::cached_regex(r"(?is)\bisWolfsFavoriteMeat\s*\(\s*\)\s*\{[^}]*\breturn\s+true\s*;")
+            || crate::parsing::regex_cache::cached_regex(r"(?is)\bisWolfsFavoriteMeat\s*\(\s*\)\s*\{[^}]*\breturn\s+true\s*;")
                 .expect("static wolf-food override regex")
                 .is_match(&source.source_text),
         effects: Vec::new(),
@@ -283,7 +283,7 @@ pub(crate) struct RecoveredItemProperties {
 
 pub(crate) fn recover_item_properties(source: &EquipmentSource) -> RecoveredItemProperties {
     let text = &source.source_text;
-    let durability = crate::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)")
+    let durability = crate::parsing::regex_cache::cached_regex(r"(?i)(?:setMaxDamage|func_77656_e|\.durability)\s*\(\s*(\d+)")
         .expect("static item durability regex")
         .captures(text)
         .and_then(|capture| capture.get(1))
@@ -294,7 +294,7 @@ pub(crate) fn recover_item_properties(source: &EquipmentSource) -> RecoveredItem
             .filter(|value| value.is_finite() && *value > 0.0)
             .map(|value| value.round().clamp(1.0, 100_000.0) as u32));
 
-    let rarity = crate::regex_cache::cached_regex(
+    let rarity = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:setRarity|\.rarity)\s*\(\s*(?:(?:EnumRarity|Rarity)\s*\.\s*)?([A-Z_]+)"
     ).expect("static item rarity regex")
         .captures(text)
@@ -302,17 +302,17 @@ pub(crate) fn recover_item_properties(source: &EquipmentSource) -> RecoveredItem
         .map(|value| value.as_str().to_ascii_uppercase())
         .filter(|value| matches!(value.as_str(), "COMMON" | "UNCOMMON" | "RARE" | "EPIC"));
 
-    let fire_resistant = crate::regex_cache::cached_regex(r"(?i)(?:setFireResistant|fireResistant)\s*\(")
+    let fire_resistant = crate::parsing::regex_cache::cached_regex(r"(?i)(?:setFireResistant|fireResistant)\s*\(")
         .expect("static fire resistance regex")
         .is_match(text);
 
-    let craft_remainder = crate::regex_cache::cached_regex(
+    let craft_remainder = crate::parsing::regex_cache::cached_regex(
         r"(?i)setContainerItem\s*\(\s*(?:net\.minecraft\.init\.)?Items\s*\.\s*([A-Za-z0-9_]+)"
     ).expect("static container item regex")
         .captures(text)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_ascii_uppercase());
-    let no_repair = crate::regex_cache::cached_regex(r"(?i)setNoRepair\s*\(\s*\)")
+    let no_repair = crate::parsing::regex_cache::cached_regex(r"(?i)setNoRepair\s*\(\s*\)")
         .expect("static no-repair regex")
         .is_match(text);
 
@@ -448,7 +448,7 @@ pub(crate) fn recover_item_records(
     warnings: &mut Vec<String>,
     source_release: &str,
 ) -> Vec<RecoveredItemRecord> {
-    let stack_regex = crate::regex_cache::cached_regex(
+    let stack_regex = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)"
     ).expect("static regex");
     let mut items = Vec::new();

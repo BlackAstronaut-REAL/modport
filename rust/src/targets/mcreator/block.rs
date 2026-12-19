@@ -110,7 +110,7 @@ fn strip_comments(source: &str) -> String {
 }
 
 fn class_headers(source: &str) -> Vec<(String, String, String)> {
-    let regex = crate::regex_cache::cached_regex(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r"\b(?:(?:public|protected|private|abstract|final|static)\s+)*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>{}]*>)?\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     regex.captures_iter(source).filter_map(|capture| {
@@ -126,7 +126,7 @@ fn class_headers(source: &str) -> Vec<(String, String, String)> {
 }
 
 fn constructor_assignments(source: &str) -> Vec<(String, String)> {
-    let regex = crate::regex_cache::cached_regex(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).unwrap();
     regex.captures_iter(source).filter_map(|capture| {
@@ -180,7 +180,7 @@ fn java_registration_calls(source: &str, wanted: &[&str]) -> Vec<(String, String
 }
 
 fn quoted_values(source: &str) -> Vec<String> {
-    let regex = crate::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
+    let regex = crate::parsing::regex_cache::cached_regex(r#"\"([^\"\\]*(?:\\.[^\"\\]*)*)\""#).unwrap();
     regex.captures_iter(source)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect()
@@ -204,11 +204,11 @@ fn field_registry_map(source: &str) -> BTreeMap<String, String> {
 }
 
 fn modern_block_registrations(source: &str) -> Vec<(String, String)> {
-    let regex = crate::regex_cache::cached_regex(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b(?:BLOCKS|BLOCK_REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*([^;]{0,1600})"#
     ).unwrap();
-    let constructor = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
-    let factory = crate::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*::\s*new\b").unwrap();
+    let constructor = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
+    let factory = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*::\s*new\b").unwrap();
     let mut result = Vec::new();
     for capture in regex.captures_iter(source) {
         let registry = normalize_registry(capture.get(1).unwrap().as_str());
@@ -269,7 +269,7 @@ fn is_block_class(superclass: &str, parents: &BTreeMap<String, String>, depth: u
 /// of a legacy registerBlock call. Some mods register inline instances, while
 /// others wrap them in helper expressions or pass name/instance in reverse order.
 fn registered_block_class(expression: &str, field_classes: &BTreeMap<String, String>) -> Option<String> {
-    let constructor = crate::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").ok()?;
+    let constructor = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").ok()?;
     if let Some(class) = constructor.captures(expression)
         .and_then(|capture| capture.get(1))
         .map(|value| simple_name(value.as_str()))
@@ -277,7 +277,7 @@ fn registered_block_class(expression: &str, field_classes: &BTreeMap<String, Str
         return Some(class);
     }
 
-    let class_literal = crate::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*class\b").ok()?;
+    let class_literal = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*class\b").ok()?;
     if let Some(class) = class_literal.captures(expression)
         .and_then(|capture| capture.get(1))
         .map(|value| simple_name(value.as_str()))
@@ -340,7 +340,7 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
     }
 
     let combined = texts.join("\n");
-    let compiled = crate::compiled_registry::scan_compiled_registrations(source_roots)?;
+    let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(source_roots)?;
     for (class, info) in &compiled.classes {
         class_paths.entry(class.clone()).or_insert_with(|| info.path.clone());
         parents.entry(class.clone()).or_insert_with(|| info.superclass.clone());
@@ -388,7 +388,7 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
         // Compiled-only block classes have no Java source_text to parse. Decode their
         // constructor setters and append an equivalent source fragment so both the
         // NeoForge and MCreator exporters consume the same normalized property map.
-        source_text.push_str(&crate::compiled_block_properties::source_fragment(&compiled, &class));
+        source_text.push_str(&crate::source::forge::common::blocks::compiled_properties::source_fragment(&compiled, &class));
         let Some(source_path) = class_paths.get(&class) else { continue };
         for registry in registries {
             let source = BlockSource {
@@ -447,7 +447,7 @@ fn workspace_file(root: &Path) -> Result<PathBuf> {
 
 fn number_after(source: &str, patterns: &[&str]) -> Option<f64> {
     for pattern in patterns {
-        let regex=crate::regex_cache::cached_regex(pattern).ok()?;
+        let regex=crate::parsing::regex_cache::cached_regex(pattern).ok()?;
         if let Some(capture)=regex.captures(source) {
             if let Some(value)=capture.get(1).and_then(|m|m.as_str().parse::<f64>().ok()) {
                 if value.is_finite() {return Some(value);}
@@ -460,7 +460,7 @@ fn number_after(source: &str, patterns: &[&str]) -> Option<f64> {
 
 fn builder_method_present(source: &str, method: &str) -> bool {
     let pattern = format!(r"(?i)\.\s*{}\s*\(\s*\)", regex::escape(method));
-    crate::regex_cache::cached_regex(&pattern)
+    crate::parsing::regex_cache::cached_regex(&pattern)
         .is_ok_and(|expression| expression.is_match(source))
 }
 
@@ -469,7 +469,7 @@ fn builder_enum_argument(source: &str, method: &str) -> Option<String> {
         r"(?i)\.\s*{}\s*\(\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)\s*\)",
         regex::escape(method),
     );
-    crate::regex_cache::cached_regex(&pattern).ok()?
+    crate::parsing::regex_cache::cached_regex(&pattern).ok()?
         .captures(source)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().split_whitespace().collect::<String>())
@@ -480,7 +480,7 @@ fn builder_enum_value(source: &str, method: &str) -> Option<String> {
         r"(?i)\.\s*{}\s*\(\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)*([A-Za-z_$][\w$]*)\s*\)",
         regex::escape(method),
     );
-    crate::regex_cache::cached_regex(&pattern).ok()?
+    crate::parsing::regex_cache::cached_regex(&pattern).ok()?
         .captures(source)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_ascii_uppercase())
@@ -491,7 +491,7 @@ fn builder_boolean_predicate(source: &str, method: &str) -> Option<bool> {
         r"(?is)\.\s*{}\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*->\s*(true|false)",
         regex::escape(method),
     );
-    let raw = crate::regex_cache::cached_regex(&pattern).ok()?
+    let raw = crate::parsing::regex_cache::cached_regex(&pattern).ok()?
         .captures(source)?
         .get(1)?
         .as_str();
@@ -505,7 +505,7 @@ fn block_sound_type(source_text: &str) -> Option<&'static str> {
 
     // 1.7.10 and 1.8.9 use Block.soundTypeStone / soundTypeWood / etc.
     // 1.12.2 uses setSoundType(SoundType.*), which is matched below.
-    let legacy_pattern = crate::regex_cache::cached_regex(
+    let legacy_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:\bBlock\s*\.\s*)?soundType([A-Za-z0-9_]+)\b",
     ).ok()?;
     if let Some(raw) = legacy_pattern.captures(source_text).and_then(|capture| capture.get(1)) {
@@ -525,13 +525,13 @@ fn block_sound_type(source_text: &str) -> Option<&'static str> {
             _ => "STONE",
         });
     }
-    if crate::regex_cache::cached_regex(r"(?i)\b(?:Block\s*\.\s*)?SLIME_SOUND\b")
+    if crate::parsing::regex_cache::cached_regex(r"(?i)\b(?:Block\s*\.\s*)?SLIME_SOUND\b")
         .ok()?.is_match(source_text)
     {
         return Some("SLIME");
     }
 
-    let pattern = crate::regex_cache::cached_regex(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"(?:net\.minecraft\.world\.level\.block\.)?SoundType\.([A-Za-z0-9_]+)",
     ).ok()?;
     let raw = pattern.captures(source_text)?.get(1)?.as_str().to_ascii_uppercase();
@@ -698,7 +698,7 @@ fn extract_block_drop(
     }
 
     // Newer legacy sources often construct ItemStacks directly in getDrops().
-    let constructor = crate::regex_cache::cached_regex(r"\bnew\s+ItemStack\s*\(").ok()?;
+    let constructor = crate::parsing::regex_cache::cached_regex(r"\bnew\s+ItemStack\s*\(").ok()?;
     if let Some(found) = constructor.find(source_text) {
         let open = source_text[found.start()..found.end()].rfind('(')? + found.start();
         let (raw_arguments, _) =
@@ -715,13 +715,13 @@ fn extract_block_drop(
 
     // 1.7.10–1.12.2 commonly override getItemDropped() and quantityDropped()
     // independently. Only static return references/counts are safely portable.
-    let item_method = crate::regex_cache::cached_regex(
+    let item_method = crate::parsing::regex_cache::cached_regex(
         r"(?s)\bgetItemDropped\s*\([^)]*\)\s*\{(?P<body>[^{}]*)\}",
     ).ok()?;
     let body = item_method.captures(source_text)
         .and_then(|capture| capture.name("body"))
         .map(|capture| capture.as_str())?;
-    let return_statement = crate::regex_cache::cached_regex(r"(?s)\breturn\s+([^;]+);").ok()?;
+    let return_statement = crate::parsing::regex_cache::cached_regex(r"(?s)\breturn\s+([^;]+);").ok()?;
     let raw_reference = return_statement.captures(body)
         .and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().trim())?;
@@ -730,7 +730,7 @@ fn extract_block_drop(
     let count = if reference.is_empty() {
         0
     } else {
-        let quantity_method = crate::regex_cache::cached_regex(
+        let quantity_method = crate::parsing::regex_cache::cached_regex(
             r"(?s)\bquantityDropped\s*\([^)]*\)\s*\{\s*return\s+(\d+)\s*;",
         ).ok()?;
         quantity_method.captures(source_text)
@@ -777,7 +777,7 @@ pub fn source_block_properties_with_registry_map(
         r"(?i)\.hardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
         r"\bsetHardness\s*\(\s*(-?\d+(?:\.\d+)?)[fFdD]?",
     ]);
-    let unbreakable = crate::regex_cache::cached_regex(r"(?i)\bsetBlockUnbreakable\s*\(\s*\)")
+    let unbreakable = crate::parsing::regex_cache::cached_regex(r"(?i)\bsetBlockUnbreakable\s*\(\s*\)")
         .expect("static legacy unbreakable block regex")
         .is_match(text)
         || source_hardness.is_some_and(|value| value < 0.0);
@@ -909,12 +909,12 @@ pub fn source_block_properties_with_registry_map(
         "requires_correct_tool".to_owned(),
         json!(text.contains("setHarvestLevel") || text.contains("requiresCorrectToolForDrops")),
     );
-    let legacy_random_ticks = crate::regex_cache::cached_regex(r"(?i)\bsetTickRandomly\s*\(\s*(true|false)\s*\)")
+    let legacy_random_ticks = crate::parsing::regex_cache::cached_regex(r"(?i)\bsetTickRandomly\s*\(\s*(true|false)\s*\)")
         .expect("static legacy random tick flag regex")
         .captures(text)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().eq_ignore_ascii_case("true"));
-    let legacy_random_tick_call = crate::regex_cache::cached_regex(r"(?i)\bsetTickRandomly\s*\(")
+    let legacy_random_tick_call = crate::parsing::regex_cache::cached_regex(r"(?i)\bsetTickRandomly\s*\(")
         .expect("static legacy random tick setter regex")
         .is_match(text);
     let random_ticks = legacy_random_ticks.unwrap_or_else(|| {
@@ -1091,7 +1091,7 @@ pub fn export_blocks_to_workspace(
         .filter(|source| !is_plant_source(source))
         .collect();
     let template=definition_template(&workspace_root)?;
-    let field_registry_map = crate::recipe_bridge::source_field_registered_names(source_roots, source_modid);
+    let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, source_modid);
     let localization = crate::localization::LocalizationCatalog::load(source_roots, &field_registry_map);
     let creative_tabs = crate::localization::CreativeTabCatalog::load(source_roots);
 
@@ -1115,14 +1115,14 @@ pub fn export_blocks_to_workspace(
     for source in discovered{
         let registry=source.registry_name.to_ascii_lowercase();
         if existing.contains(&registry){report.skipped+=1;continue;}
-        let copied=crate::block_model_bridge::copy_source_block_model_resources(source_roots,source_modid,&target_modid,&registry,&workspace_root)?;
-        let info=crate::block_model_bridge::mcreator_block_model_info(source_roots,source_modid,&registry);
+        let copied=crate::targets::mcreator::blocks::model_bridge::copy_source_block_model_resources(source_roots,source_modid,&target_modid,&registry,&workspace_root)?;
+        let info=crate::targets::mcreator::blocks::model_bridge::mcreator_block_model_info(source_roots,source_modid,&registry);
         let model_path=info.get("modelPath").and_then(Value::as_str).map(Path::new);
         let mut textures=BTreeMap::<String,String>::new();
         for key in ["texture","textureTop","textureBottom","textureLeft","textureFront","textureRight","textureBack"]{
             let raw=info.get(key).and_then(Value::as_str).unwrap_or("");
             if raw.is_empty(){continue;}
-            let resolved=crate::block_model_bridge::copy_model_ref_texture_to_workspace(
+            let resolved=crate::targets::mcreator::blocks::model_bridge::copy_model_ref_texture_to_workspace(
                 model_path,raw,&texture_root,"block",&registry
             )?;
             if !resolved.starts_with("minecraft:") {

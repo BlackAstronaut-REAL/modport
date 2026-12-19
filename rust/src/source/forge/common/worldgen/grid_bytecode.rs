@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use crate::bytecode::classfile::{ClassFile, ConstantValue, MemberInfo};
 use crate::bytecode::instructions::{decode_instructions, Instruction};
-use crate::compiled_registry::CompiledRegistryIndex;
-use crate::legacy_grid_worldgen::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
+use crate::discovery::compiled_registry::CompiledRegistryIndex;
+use crate::source::forge::common::worldgen::grid_source::{LegacyGridCell, LegacyGridPlacement, LegacyGridPlan};
 
 const MAX_VALUES: usize = 512;
 const MAX_STATES: usize = 64;
@@ -500,7 +500,7 @@ pub fn plan_from_bytecode(
     }
     if pieces.is_empty() { return None; }
 
-    let grid_relative = crate::legacy_grid_worldgen::find_csv_relative_path(roots, source_modid, &header.grid_file)
+    let grid_relative = crate::source::forge::common::worldgen::grid_source::find_csv_relative_path(roots, source_modid, &header.grid_file)
         .unwrap_or_else(|| format!("predefined/{}", header.grid_file));
     Some(LegacyGridPlan {
         generator_class: generator_class.to_owned(),
