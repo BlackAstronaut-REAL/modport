@@ -529,6 +529,7 @@ pub fn port_to_neoforge(
         projectile_effect_registry_names,
     } = recover_combat_stage(CombatRecoveryStageContext {
         roots,
+        prepared: &prepared,
         graph: &graph,
         native_armors: &native_armors,
         equipment: &equipment,
