@@ -1,8 +1,8 @@
 //! NeoForge 1.21.1 armor and entity model Java generation.
 //!
 //! This module owns target-specific model hierarchy, humanoid-anchor, and
-//! procedural-motion emission. Parsed model data and generic animation-clip
-//! extraction remain in the shared/MCreator model module.
+//! procedural-motion emission. Parsed model data and identifier/literal helpers
+//! come from the shared model namespace.
 
 use anyhow::{bail, Result};
 use serde_json::Value;
@@ -10,8 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::model::{ParsedModel, Part};
 use crate::models::java::{java_float, java_identifier, java_string, part_identifiers};
-use crate::targets::mcreator::models::{
-    animation_is_idle, generate_animation_definition_java, generate_mojmap_model_java, GeneratedAnimationJava,
+use crate::models::java::{
+    java_float, java_identifier, java_string, part_identifiers, McreatorAnimationRecord,
 };
 
 fn animation_name_tokens(value: &str) -> HashSet<String> {
