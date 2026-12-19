@@ -464,6 +464,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract registered item/tool/block/armor recovery and related GUI/block-entity/machine-recipe/health-overlay discovery into `targets/neoforge/v1_21_1/port/content_stage.rs`.
   - [x] Extract item, armor, tool, and block source-recovery helpers into `targets/neoforge/v1_21_1/port/content_recovery.rs`; retain the existing orchestration and test call sites through the parent module's compatibility imports.
   - [x] Move recovered item/block record deduplication into `port/content_recovery.rs` alongside the recovery helpers that produce those records.
+  - [x] Extract armor model selection, entity/projectile recovery, and source model/texture association into `targets/neoforge/v1_21_1/port/model_recovery.rs`; preserve parent-level helper access for orchestration and regression tests.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
@@ -618,3 +619,6 @@ The twenty-first Phase 8 slice separates creative-tab membership recovery from J
 
 
 The content-recovery extraction now also owns item and block record deduplication. The port and content-stage call sites retain the same helper names through the existing parent-level imports; this is an ownership-only move.
+
+
+The twenty-second Phase 8 slice moves the NeoForge target-side armor model, entity/projectile record, and visual resource recovery helpers into `port/model_recovery.rs`. Source model/texture association remains separate from Java emission, while the existing parent-level helper names remain available to the orchestrator and regression tests.
