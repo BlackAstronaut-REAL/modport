@@ -86,7 +86,7 @@ if !world_splitter_items.is_empty() {
     );
 }
 
-for charge_plan in &native_tool_charge_systems {
+for charge_plan in native_tool_charge_systems {
     generated_java_files.extend(
         crate::targets::neoforge::v1_21_1::runtime::tool_charges::write_native_tool_charge_events_java(
             output_root, &target_package, &target_mod_id, charge_plan
