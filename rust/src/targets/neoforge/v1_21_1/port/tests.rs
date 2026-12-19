@@ -1707,7 +1707,7 @@ mod tests {
     #[test]
     fn common_legacy_item_setters_resolve_to_native_item_properties() {
         for version in ["1.7.10", "1.8.9", "1.12.2"] {
-            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let mappings = crate::conversion::mappings::legacy_api::legacy_api_dictionary_for_version(version);
             for (source_method, target_method) in [
                 ("setMaxStackSize", "stacksTo"),
                 ("setMaxDamage", "durability"),
@@ -1723,7 +1723,7 @@ mod tests {
         }
 
         for version in ["1.8.9", "1.12.2"] {
-            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let mappings = crate::conversion::mappings::legacy_api::legacy_api_dictionary_for_version(version);
             let no_repair = mappings.iter()
                 .find(|entry| entry.source_owner == "Item" && entry.source_method == "setNoRepair")
                 .unwrap_or_else(|| panic!("missing {version} Item#setNoRepair"));
@@ -1736,7 +1736,7 @@ mod tests {
     #[test]
     fn common_legacy_block_setters_resolve_to_native_properties_across_releases() {
         for version in ["1.7.10", "1.8.9", "1.12.2"] {
-            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let mappings = crate::conversion::mappings::legacy_api::legacy_api_dictionary_for_version(version);
             for (source_method, target_method) in [
                 ("setBlockUnbreakable", "strength"),
                 ("setHardness", "strength"),
@@ -1754,7 +1754,7 @@ mod tests {
         }
 
         for version in ["1.7.10", "1.8.9"] {
-            let mappings = crate::legacy_api_dictionary::legacy_api_dictionary_for_version(version);
+            let mappings = crate::conversion::mappings::legacy_api::legacy_api_dictionary_for_version(version);
             let step_sound = mappings.iter()
                 .find(|entry| entry.source_owner == "Block" && entry.source_method == "setStepSound")
                 .unwrap_or_else(|| panic!("missing {version} Block#setStepSound"));
@@ -1763,7 +1763,7 @@ mod tests {
             ), "{version} Block#setStepSound did not resolve to BlockBehaviour.Properties#sound");
         }
 
-        let v112 = crate::legacy_api_dictionary::legacy_api_dictionary_for_version("1.12.2");
+        let v112 = crate::conversion::mappings::legacy_api::legacy_api_dictionary_for_version("1.12.2");
         let sound_type = v112.iter()
             .find(|entry| entry.source_owner == "Block" && entry.source_method == "setSoundType")
             .expect("missing 1.12.2 Block#setSoundType");

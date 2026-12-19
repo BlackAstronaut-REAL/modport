@@ -6,4 +6,5 @@ pub mod tool_recovery;
 
 pub mod tool_charges;
 
-pub use crate::{item_method_dictionary, source::forge::common::items::held_items as legacy_held_items, source::forge::common::items::actions as legacy_item_actions};
+pub mod models;
+pub use crate::{source::forge::common::items::held_items as legacy_held_items, source::forge::common::items::actions as legacy_item_actions};

@@ -286,7 +286,7 @@ match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(ou
                     Err(error) => warnings.push(format!("Could not emit chest loot hooks: {error:#}")),
                 }
             }
-            match crate::legacy_item_models::write_item_models(output_root, &resources_root, &target_package, &target_mod_id, &index, &graph.class_files, &mut warnings) {
+            match crate::conversion::items::models::write_item_models(output_root, &resources_root, &target_package, &target_mod_id, &index, &graph.class_files, &mut warnings) {
                 Ok(files) => {
                     if !files.is_empty() {
                         generated_java_files.extend(files);
@@ -345,7 +345,7 @@ match crate::mods::orespawn::blocks::tints::write(output_root, &target_package, 
                 Err(error) => warnings.push(format!("Could not add block tints: {error:#}")),
             }
             }
-            match crate::legacy_block_transparency::write(output_root) {
+            match crate::conversion::blocks::transparency::write(output_root) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Block transparency: {count} block models with transparent textures now use the cutout/translucent render type.")),
                 Err(error) => warnings.push(format!("Could not apply block transparency: {error:#}")),

@@ -6,4 +6,4 @@ pub mod fluid;
 
 pub mod gui;
 
-pub use crate::legacy_block_transparency;
+pub mod transparency;

@@ -19,15 +19,11 @@ pub mod legacy_mob_drops {
     pub use crate::source::forge::common::entities::drops::write_compiled;
     pub use crate::source::forge::v1_7_10::entities::drops::write;
 }
-pub mod legacy_block_transparency;
 
 pub mod animation;
 pub mod blockbench;
 pub mod bytecode;
-pub mod legacy_item_models;
 pub mod discovery;
-pub mod item_method_dictionary;
-pub mod legacy_api_dictionary;
 pub mod localization;
 pub mod model;
 pub mod pipeline;
