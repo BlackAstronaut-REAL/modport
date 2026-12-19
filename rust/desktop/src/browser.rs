@@ -1,9 +1,9 @@
 use anyhow::{bail, Context, Result};
 use mojmodelbridge::parsing::metadata::infer_mod_metadata;
 use mojmodelbridge::discovery::mod_graph::{scan_mod_graph, EntityMetadata};
-use mojmodelbridge::mcreator_armor::{compiled_armor_stats, discover_armor_sources};
-use mojmodelbridge::mcreator_block::{discover_block_sources, is_plant_source};
-use mojmodelbridge::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, ToolMaterialStats};
+use mojmodelbridge::targets::mcreator::elements::mcreator_armor::{compiled_armor_stats, discover_armor_sources};
+use mojmodelbridge::targets::mcreator::elements::mcreator_block::{discover_block_sources, is_plant_source};
+use mojmodelbridge::targets::mcreator::elements::mcreator_equipment::{compiled_tool_materials, discover_equipment_sources, source_tool_materials, ToolMaterialStats};
 use mojmodelbridge::discovery::compiled_registry::scan_compiled_registrations;
 use mojmodelbridge::source::forge::common::worldgen::biomes::scan_legacy_biomes;
 use mojmodelbridge::source::forge::common::dimensions::providers::scan_legacy_dimensions;
@@ -484,7 +484,7 @@ pub fn scan_mod_roots(roots: &[PathBuf]) -> Result<BrowserIndex> {
             .unwrap_or_else(|| serde_json::json!({}));
         let component_lore = extract_component_lore(&mut components);
         append_unique(&mut lore, &component_lore);
-        let source_properties = mojmodelbridge::mcreator_block::source_block_properties(source);
+        let source_properties = mojmodelbridge::targets::mcreator::elements::mcreator_block::source_block_properties(source);
         if let Some(object) = components.as_object_mut() {
             object.insert("source_properties".to_owned(), Value::Object(source_properties));
         }
@@ -1179,7 +1179,7 @@ fn armor_source_properties(files: &[PathBuf], prefix: &str) -> Value {
     serde_json::json!({})
 }
 
-fn is_armor_source(source: &mojmodelbridge::mcreator_equipment::EquipmentSource) -> bool {
+fn is_armor_source(source: &mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource) -> bool {
     let behavior = source.source_text.to_ascii_lowercase();
     if ["extends armoritem", "extends itemarmor", "getarmormodel", "getarmortexture",
         "armortexture", "armormaterial", "equipmentslot", "equipment_slot"]
@@ -1191,7 +1191,7 @@ fn is_armor_source(source: &mojmodelbridge::mcreator_equipment::EquipmentSource)
     })
 }
 
-fn is_weapon_source(source: &mojmodelbridge::mcreator_equipment::EquipmentSource) -> bool {
+fn is_weapon_source(source: &mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource) -> bool {
     if matches!(source.tool_type.as_deref(), Some("Sword" | "Bow" | "Crossbow" | "Trident" | "Staff" | "Dagger" | "Spear" | "Mace")) {
         return true;
     }
@@ -1246,7 +1246,7 @@ fn numeric_source_call(source: &str, methods: &[&str]) -> Option<f64> {
 }
 
 fn item_source_properties(
-    source: &mojmodelbridge::mcreator_equipment::EquipmentSource,
+    source: &mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource,
     material: Option<&ToolMaterialStats>,
 ) -> (Value, Vec<String>) {
     let text = &source.source_text;
@@ -1838,14 +1838,14 @@ fn block_render_shape_from_model(path: &Path, files: &[PathBuf]) -> String {
 
 fn block_render_shape(
     path: &Path,
-    source: &mojmodelbridge::mcreator_block::BlockSource,
+    source: &mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource,
     files: &[PathBuf],
 ) -> String {
     let shape = block_render_shape_from_model(path, files);
     if shape == "custom" && is_plant_source(source) { "plant".to_owned() } else { shape }
 }
 
-fn infer_legacy_block_shape(source: &mojmodelbridge::mcreator_block::BlockSource) -> String {
+fn infer_legacy_block_shape(source: &mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource) -> String {
     if is_plant_source(source) {
         return "plant".to_owned();
     }
@@ -2534,7 +2534,7 @@ mod tests {
 
     #[test]
     fn recovers_legacy_and_modern_food_properties() {
-        let legacy = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let legacy = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemRoastBeast".to_owned(),
             superclass: "ItemFood".to_owned(),
             registry_name: "roast_beast".to_owned(),
@@ -2549,7 +2549,7 @@ mod tests {
         assert_eq!(legacy_properties["is_meat"], true);
         assert_eq!(legacy_properties["always_edible"], true);
 
-        let modern = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let modern = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemBerryPie".to_owned(),
             superclass: "Item".to_owned(),
             registry_name: "berry_pie".to_owned(),
@@ -2567,7 +2567,7 @@ mod tests {
 
     #[test]
     fn extracts_legacy_item_method_return_properties() {
-        let source = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let source = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemAncientBlade".to_owned(),
             superclass: "ItemSword".to_owned(),
             registry_name: "ancient_blade".to_owned(),
@@ -2632,7 +2632,7 @@ mod tests {
 
     #[test]
     fn classifies_generic_armor_registry_names_outside_named_equipment_slots() {
-        let armor = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let armor = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemDragonArmor".to_owned(),
             superclass: "Item".to_owned(),
             registry_name: "dragon_armor".to_owned(),
@@ -2646,7 +2646,7 @@ mod tests {
 
     #[test]
     fn name_fallback_does_not_treat_rainbow_items_as_weapons() {
-        let rainbow = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let rainbow = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemRainbowDye".to_owned(),
             superclass: "Item".to_owned(),
             registry_name: "rainbow_dye".to_owned(),
@@ -2657,7 +2657,7 @@ mod tests {
         };
         assert!(!is_weapon_source(&rainbow));
 
-        let war_axe = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let war_axe = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "ItemWarAxe".to_owned(),
             superclass: "Item".to_owned(),
             registry_name: "war_axe".to_owned(),
@@ -2671,7 +2671,7 @@ mod tests {
 
     #[test]
     fn classifies_weapons_from_registered_type_and_superclass_evidence() {
-        let mut source = mojmodelbridge::mcreator_equipment::EquipmentSource {
+        let mut source = mojmodelbridge::targets::mcreator::elements::mcreator_equipment::EquipmentSource {
             class_name: "CustomBlade".to_owned(),
             registry_name: "ancient_blade".to_owned(),
             superclass: "net.minecraft.item.ItemSword".to_owned(),
@@ -2695,14 +2695,14 @@ mod tests {
 
     #[test]
     fn detects_button_and_lever_block_shapes() {
-        let button = mojmodelbridge::mcreator_block::BlockSource {
+        let button = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
             class_name: "BlockStoneButton".to_owned(),
             superclass: "BlockButton".to_owned(),
             registry_name: "stone_button".to_owned(),
             source_path: String::new(),
             source_text: String::new(),
         };
-        let lever = mojmodelbridge::mcreator_block::BlockSource {
+        let lever = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
             class_name: "BlockLever".to_owned(),
             superclass: "Block".to_owned(),
             registry_name: "lever".to_owned(),
@@ -2724,7 +2724,7 @@ mod tests {
             ("BlockIronTrapdoor", "BlockTrapDoor", "trapdoor_bottom"),
         ];
         for (class_name, superclass, expected) in cases {
-            let source = mojmodelbridge::mcreator_block::BlockSource {
+            let source = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
                 class_name: class_name.to_owned(),
                 superclass: superclass.to_owned(),
                 registry_name: class_name.to_ascii_lowercase(),
@@ -2737,7 +2737,7 @@ mod tests {
 
     #[test]
     fn infers_legacy_plant_and_flat_block_render_shapes_from_class_hierarchy() {
-        let plant = mojmodelbridge::mcreator_block::BlockSource {
+        let plant = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
             class_name: "BlockBlueFlower".to_owned(),
             superclass: "net.minecraft.block.BlockBush".to_owned(),
             registry_name: "blue_flower".to_owned(),
@@ -2746,7 +2746,7 @@ mod tests {
         };
         assert_eq!(infer_legacy_block_shape(&plant), "plant");
 
-        let wire = mojmodelbridge::mcreator_block::BlockSource {
+        let wire = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
             class_name: "BlockRedstoneWire".to_owned(),
             superclass: "net.minecraft.block.Block".to_owned(),
             registry_name: "redstone_wire".to_owned(),
@@ -2755,7 +2755,7 @@ mod tests {
         };
         assert_eq!(infer_legacy_block_shape(&wire), "floor");
 
-        let stone = mojmodelbridge::mcreator_block::BlockSource {
+        let stone = mojmodelbridge::targets::mcreator::elements::mcreator_block::BlockSource {
             class_name: "BlockAncientStone".to_owned(),
             superclass: "net.minecraft.block.Block".to_owned(),
             registry_name: "ancient_stone".to_owned(),
