@@ -38,11 +38,11 @@ for (tab_id, tab) in &creative_tab_catalog.custom_tabs {
         migrated_language.insert(key, title);
     }
 }
-for gui in &native_guis {
+for gui in native_guis {
     migrated_language.entry(format!("container.{target_mod_id}.{}", gui.key))
         .or_insert_with(|| display_name_from_id(&gui.key));
 }
-for effect in &legacy_potion_effects {
+for effect in legacy_potion_effects {
     migrated_language.entry(format!("effect.{target_mod_id}.{}", effect.registry_name))
         .or_insert_with(|| display_name_from_id(&effect.registry_name));
 }
