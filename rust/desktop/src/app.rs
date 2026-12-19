@@ -13,9 +13,9 @@ use std::sync::{mpsc, mpsc::Receiver, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mojmodelbridge::gradle_bridge::{compile_workspace, GradleCompileReport};
-use mojmodelbridge::neoforge_port::{port_to_neoforge, NeoForgePortReport};
-use mojmodelbridge::neoforge_project::DEFAULT_NEOFORGE_VERSION;
+use mojmodelbridge::targets::mcreator::compile::{compile_workspace, GradleCompileReport};
+use mojmodelbridge::targets::neoforge::v1_21_1::port::{port_to_neoforge, NeoForgePortReport};
+use mojmodelbridge::targets::neoforge::v1_21_1::project::DEFAULT_NEOFORGE_VERSION;
 
 const BACKGROUND: Color32 = Color32::from_rgb(16, 20, 29);
 const SURFACE: Color32 = Color32::from_rgb(25, 32, 45);
