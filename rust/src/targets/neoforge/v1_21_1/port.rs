@@ -87,6 +87,9 @@ use content_recovery::*;
 mod resource_postprocess_stage;
 use resource_postprocess_stage::*;
 
+mod records;
+use records::*;
+
 mod report_types;
 use report_types::{NativeArmorModelSource, NativeEntityModelSource, NativeProjectileModelSource};
 pub use report_types::{
@@ -144,84 +147,6 @@ mod resource_emit;
 use resource_emit::*;
 
 // Report DTOs and target plan types are defined in report_types.rs.
-
-struct ItemRecord {
-    id: String,
-    class_name: String,
-    source_path: String,
-    source_text: String,
-    stack_size: u32,
-    kind: String,
-    lore: Vec<String>,
-    projectile_entity: Option<String>,
-    food: Option<FoodRecord>,
-    durability: Option<u32>,
-    rarity: Option<String>,
-    fire_resistant: bool,
-    craft_remainder: Option<String>,
-    no_repair: bool,
-    warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct ToolRecord {
-    id: String,
-    class_name: String,
-    source_path: String,
-    kind: String,
-    tier_field: String,
-    harvest_level: i32,
-    tag: String,
-    uses: u32,
-    efficiency: f32,
-    damage_bonus: f32,
-    enchantability: u32,
-    attribute_damage: f32,
-    attribute_speed: f32,
-    durability: u32,
-    lore: Vec<String>,
-    source_text: String,
-    warnings: Vec<String>,
-}
-
-
-struct BlockRecord {
-    id: String,
-    class_name: String,
-    source_path: String,
-    properties: Map<String, Value>,
-    plant_like: bool,
-    shape: String,
-    source_text: String,
-    warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct ArmorPieceRecord {
-    id: String,
-    class_name: String,
-    part: String,
-    source_path: String,
-    model_source_path: Option<String>,
-    generated_model_class: Option<String>,
-    durability: u32,
-    lore: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct ArmorSetRecord {
-    source_prefix: String,
-    material_id: String,
-    texture_asset: String,
-    armor_texture_path: Option<String>,
-    durability_multiplier: u32,
-    enchantability: u32,
-    defense: BTreeMap<String, u32>,
-    toughness: f32,
-    knockback_resistance: f32,
-    pieces: Vec<ArmorPieceRecord>,
-    warnings: Vec<String>,
-}
 
 pub fn port_to_neoforge(
     input_roots: &[PathBuf],
