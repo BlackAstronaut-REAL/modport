@@ -5,6 +5,16 @@
 
 use super::*;
 
+pub(super) fn apply_recovered_armor_display_names(
+    roots: &[PathBuf],
+    source_mod_id: &str,
+    resources_root: &Path,
+    target_mod_id: &str,
+    native_armors: &[ArmorSetRecord],
+) {
+    apply_source_armor_names(roots, source_mod_id, resources_root, target_mod_id, native_armors);
+}
+
 pub(super) fn prepare_recipe_and_structure_resources(
     resources_root: &Path,
     target_mod_id: &str,
