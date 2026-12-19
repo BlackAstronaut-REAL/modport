@@ -475,7 +475,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract entity/projectile registration preparation, multi-life recovery, raw-cube pickup discovery, source model/texture linking, launcher association, and projectile trail recovery into `targets/neoforge/v1_21_1/port/entity_projectile_link_stage.rs`.
   - [x] Extract post-content localization migration, recovered tab/GUI/effect language keys, mode-specific item model variants, and entity fallback texture completion into `targets/neoforge/v1_21_1/port/content_localization_stage.rs`.
   - [x] Move `port-analysis.json` and `port-status.json` serialization into `targets/neoforge/v1_21_1/port/report_emit.rs`; the parent retains report assembly and delegates final file emission.
-  - [x] Extract report-facing item, block, entity, armor, projectile, and API-recognition plan assembly plus its diagnostics into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
+  - [x] Extract report-facing item, block, entity, armor, and projectile plans, projectile warning summaries, and API-recognition mappings into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
   - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
@@ -669,3 +669,6 @@ The thirty-fourth Phase 8 slice centralizes creative-tab catalog loading, item m
 
 
 The resource postprocess stage now also owns the armor display-name update pass, keeping all post-registration resource mutation behind the same target-owned stage surface.
+
+
+The plan assembly stage now also constructs the public native-projectile report plans and their per-projectile pending-behavior warnings; the parent no longer maps those records inline.
