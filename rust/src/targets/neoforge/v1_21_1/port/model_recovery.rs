@@ -61,7 +61,7 @@ pub(super) fn collect_native_armor_models(
             };
             let fallback_piece = model_slots.get(source_path)
                 .and_then(armor_model_fallback_piece);
-            let generated = match crate::mcreator_model::generate_neoforge_armor_model_sources_for_slot(
+            let generated = match crate::targets::neoforge::v1_21_1::models::generate_neoforge_armor_model_sources_for_slot(
                 &parsed, generated_class, mod_id, package, fallback_piece
             ) {
                 Ok(generated) => generated,
@@ -499,7 +499,7 @@ pub(super) fn collect_native_projectile_models(
                 .and_then(|(_, path)| fs::read(path).ok())
                 .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
         });
-        let generated = match crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+        let generated = match crate::targets::neoforge::v1_21_1::models::generate_neoforge_entity_model_sources_with_motion(
             &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
         ) {
             Ok(generated) => generated,
@@ -645,11 +645,11 @@ pub(super) fn collect_native_entity_models(
                 pickup.entity_registry_name == normalized_id(&entity.registry_name)
             });
             let generated_result = if is_raw_cube_pickup {
-                crate::mcreator_model::generate_neoforge_static_entity_model_sources(
+                crate::targets::neoforge::v1_21_1::models::generate_neoforge_static_entity_model_sources(
                     &parsed, &generated_class, mod_id, package
                 )
             } else {
-                crate::mcreator_model::generate_neoforge_entity_model_sources_with_motion(
+                crate::targets::neoforge::v1_21_1::models::generate_neoforge_entity_model_sources_with_motion(
                     &parsed, &generated_class, mod_id, package, legacy_class.as_ref()
                 )
             };
