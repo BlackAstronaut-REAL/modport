@@ -474,6 +474,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract post-content localization migration, recovered tab/GUI/effect language keys, mode-specific item model variants, and entity fallback texture completion into `targets/neoforge/v1_21_1/port/content_localization_stage.rs`.
   - [x] Move `port-analysis.json` and `port-status.json` serialization into `targets/neoforge/v1_21_1/port/report_emit.rs`; the parent retains report assembly and delegates final file emission.
   - [x] Extract report-facing item, block, entity, armor, projectile, and API-recognition plan assembly plus its diagnostics into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
+  - [x] Extract machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -654,3 +655,6 @@ The thirtieth Phase 8 slice moves the final analysis/status artifact writers int
 
 
 The thirty-first Phase 8 slice moves normalized-to-report plan assembly into `port/plan_assembly_stage.rs`. It builds the report-facing item/tool, block, entity, armor, projectile, and API-recognition summaries, preserving the existing source-derived fields, generated-as descriptions, and pending-feature diagnostics.
+
+
+The thirty-second Phase 8 slice moves the remaining final resource passes into `port/resource_postprocess_stage.rs`: machine recipe assets, structure template relocation, generated model texture normalization, legacy loot-table rewriting, missing sound aliases, and 1.21 data-layout normalization. The parent calls each pass in its original sequence and retains warning/resource-file accumulation.
