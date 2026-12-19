@@ -84,6 +84,9 @@ use model_recovery::*;
 mod content_recovery;
 use content_recovery::*;
 
+mod resource_postprocess_stage;
+use resource_postprocess_stage::*;
+
 mod plan_assembly_stage;
 use plan_assembly_stage::*;
 
@@ -697,22 +700,11 @@ pub fn port_to_neoforge(
         generated_resource_files: &mut generated_resource_files,
     })?;
 
-    generated_resource_files.extend(fluid_texture_files);
-    match write_machine_recipe_resources(&resources_root, &target_mod_id, &native_machine_recipes) {
-        Ok(files) => generated_resource_files.extend(files),
-        Err(error) => warnings.push(format!("Could not write recovered machine recipe resources: {error:#}")),
-    }
-    match crate::legacy_biome::relocate_structure_templates(&resources_root) {
-        Ok(files) if !files.is_empty() => {
-            warnings.push(format!(
-                "{} legacy structure template(s) were moved to data/<mod>/structure; placement call sites still require recovery unless emitted by a source-backed worldgen feature.",
-                files.len()
-            ));
-            generated_resource_files.extend(files);
-        }
-        Ok(_) => {}
-        Err(error) => warnings.push(format!("Could not relocate structure templates: {error:#}")),
-    }
+    prepare_recipe_and_structure_resources(
+        &resources_root, &target_mod_id, fluid_texture_files, &native_machine_recipes,
+        &mut generated_resource_files, &mut warnings,
+    );
+
     run_compiled_worldgen_stage(CompiledWorldgenStageContext {
         input_roots,
         roots,
@@ -751,14 +743,7 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     })?;
 
-    // The first normalization pass only saw copied models. The block and item
-    // models generated above also reference legacy `blocks/` and `items/`
-    // texture folders, so run it again to point them at the atlas folders.
-    if let Err(error) = crate::resource_bridge::normalize_model_texture_references(
-        &resources_root, &source_mod_id, &target_mod_id
-    ) {
-        warnings.push(format!("Could not normalize generated model texture references: {error:#}"));
-    }
+    normalize_generated_model_resources(&resources_root, &source_mod_id, &target_mod_id, &mut warnings);
 
     let PortPlanAssembly {
         items,
@@ -790,18 +775,8 @@ pub fn port_to_neoforge(
             *counts.entry(extension.clone()).or_insert(0) += count;
             counts
         });
-    {
-        let drops = crate::legacy_block_drops::write_block_drops(&output_root.join("src/main/resources"), &target_mod_id, &graph.java_files);
-        if drops > 0 {
-            warnings.push(format!("Custom block drops: {drops} loot table(s) rewritten from the original getItemDropped/quantityDropped overrides (ores, crops, spawner blocks)."));
-        }
-    }
-    for (event, target) in crate::sound_aliases::alias_missing_events(output_root, &target_mod_id) {
-        warnings.push(format!("Sound event `{event}` was never defined in the original sounds.json; it now plays `{target}`, the evident intent."));
-    }
-    for note in crate::data_layout_121::normalize(output_root) {
-        warnings.push(format!("Data folder renamed to the 1.21 layout: {note}"));
-    }
+    finalize_target_resource_layout(output_root, &target_mod_id, &graph.java_files, &mut warnings);
+
     let analysis_file = output_root.join("modport/port-analysis.json");
     let target_api_knowledge = target_api_dictionary();
     let report = NeoForgePortReport {
