@@ -481,6 +481,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Reduce `port_to_neoforge` to stage sequencing and report assembly; content recovery, behavior discovery, plan conversion, target emission, resource completion, and report writing are delegated to named stages.
   - [x] Move public NeoForge report DTOs and target-facing plan types into `targets/neoforge/v1_21_1/port/report_types.rs`; preserve the previous `port::Native*` and `port::NeoForgePortReport` public paths through explicit re-exports.
   - [x] Move internal item, tool, block, armor-piece, and armor-set working records into `targets/neoforge/v1_21_1/port/records.rs`; keep their visibility parent-scoped for existing recovery, emitter, and test consumers.
+  - [x] Move the existing NeoForge port regression-test modules into `targets/neoforge/v1_21_1/port/tests.rs` without removing or changing test bodies or fixture assertions.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
 - [x] Review `mod_graph.rs` stage boundaries; retain the cohesive source/compiled entity-registration graph because stages share indexes, inherited metadata, renderer/model links, and cross-stage regression fixtures.
@@ -686,3 +687,6 @@ The thirty-eighth Phase 8 slice moves report DTOs and report-facing plan types t
 
 
 The thirty-ninth Phase 8 slice moves the internal mutable working records into `port/records.rs`. The records retain parent-scoped visibility so existing stages and regression tests can use the same fields without widening the public API.
+
+
+The fortieth Phase 8 slice relocates the existing NeoForge port regression-test modules to `port/tests.rs`. The parent source retains a single `#[cfg(test)] mod tests;` declaration; test bodies and fixture assertions were copied intact, and the fixture paths remain rooted at `CARGO_MANIFEST_DIR`.
