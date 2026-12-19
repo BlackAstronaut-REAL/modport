@@ -471,6 +471,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract NeoForge combat, multi-life, Lost Infinity player-life, tool-charge, and custom potion-effect runtime output into `targets/neoforge/v1_21_1/port/runtime_behavior_emit_stage.rs`; the stage consumes already-recovered plans and returns generated files through the existing accumulators.
   - [x] Extract source/compiled combat ability discovery, armor reductions/auras, tool-charge systems, Lost Infinity buffs, and world-splitter plan enrichment into `targets/neoforge/v1_21_1/port/combat_recovery_stage.rs`; preserve normalized plans, adapter flags, and diagnostic accumulation.
   - [x] Extract entity/projectile registration preparation, multi-life recovery, raw-cube pickup discovery, source model/texture linking, launcher association, and projectile trail recovery into `targets/neoforge/v1_21_1/port/entity_projectile_link_stage.rs`.
+  - [x] Extract post-content localization migration, recovered tab/GUI/effect language keys, mode-specific item model variants, and entity fallback texture completion into `targets/neoforge/v1_21_1/port/content_localization_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -642,3 +643,6 @@ The twenty-seventh Phase 8 slice moves generic combat and item-ability plan disc
 
 
 The twenty-eighth Phase 8 slice moves entity/projectile plan linking into `port/entity_projectile_link_stage.rs`. It retains the original compiled/source model recovery, multi-life discovery, raw-cube pickup linking, generic launcher association, and projectile trail enrichment order. The stage returns its normalized records to the parent for registration, rendering, and report assembly.
+
+
+The twenty-ninth Phase 8 slice moves post-content language/resource completion into `port/content_localization_stage.rs`. It preserves the localization merge rules for custom tabs, GUIs, and potion effects, writes the same mode-specific item model overrides and missing entity texture fallbacks, and returns the model-variant map to the report pipeline.
