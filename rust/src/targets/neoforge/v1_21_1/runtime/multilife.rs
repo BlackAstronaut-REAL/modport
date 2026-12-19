@@ -1,0 +1,124 @@
+//! NeoForge 1.21.1 runtime writer for source-recovered multi-life behavior.
+use std::fs;
+use std::path::Path;
+
+use crate::conversion::entities::multilife::NativeMultiLifePlan;
+
+fn entity_field(registry_name: &str) -> String {
+    let id = registry_name.rsplit(':').next().unwrap_or(registry_name);
+    let mut field = String::from("ENTITY_");
+    let mut word_start = true;
+    for ch in id.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if word_start && field.len() > "ENTITY_".len() { field.push('_'); }
+            field.push(ch.to_ascii_uppercase());
+            word_start = false;
+        } else {
+            word_start = true;
+        }
+    }
+    field
+}
+
+
+pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
+    let mut java = format!(r#"package {package}.combat;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModEntities;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class MultiLifeEvents {{
+    public static final String LIVES_USED_KEY = "modport_lives_used";
+    public static final String EXTRA_LIVES_KEY = "modport_extra_lives";
+    private MultiLifeEvents() {{}}
+
+    public static void removeLives(LivingEntity entity, int count) {{
+        if (entity == null || entity.level().isClientSide || count <= 0) return;
+        boolean supported = {supported_entities};
+        if (!supported) return;
+        DamageSource source = entity.damageSources().magic();
+        for (int removed = 0; removed < count && entity.isAlive(); removed++) {{
+            entity.setHealth(0.0F);
+            entity.die(source);
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {{
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide) return;
+"#, supported_entities=if plan.entities.is_empty() {
+    "false".to_owned()
+} else {
+    plan.entities.iter().map(|entry| format!(
+        "entity.getType() == ModEntities.{}.get()", entity_field(&entry.registry_name)
+    )).collect::<Vec<_>>().join(" || ")
+});
+    for entry in &plan.entities {
+        let field = entity_field(&entry.registry_name);
+        java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
+            int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
+            int nextUsed = used + 1;
+            int maxLives = {max_lives_expression}
+                + Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY));
+            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
+            if (nextUsed < maxLives) {{
+                entity.setHealth(entity.getMaxHealth());
+                event.setCanceled(true);
+            }}
+{final_death_action}            return;
+        }}
+"#, max_lives_expression=entry.max_lives_expression,
+    final_death_action=entry.final_death_spawn.as_ref().map(|spawn| {{
+        let dimension_gate = if spawn.overworld_only {{
+            " && serverLevel.dimension() == Level.OVERWORLD"
+        }} else {{ "" }};
+        let comparison = if spawn.succeeds_when_equal {{ "==" }} else {{ "!=" }};
+        let particle_code = spawn.particle.as_ref().map(|particle| {
+            format!(
+                "                serverLevel.sendParticles(ParticleTypes.{}, entity.getX(), entity.getY(), entity.getZ(), {}, {}D, {}D, {}D, {}D);\n",
+                particle.particle, particle.count, particle.spread_x, particle.spread_y,
+                particle.spread_z, particle.speed
+            )
+        }).unwrap_or_default();
+        let chat_code = spawn.chat.as_ref().map(|chat| {
+            format!(r#"                for (Player nearby : serverLevel.getEntitiesOfClass(Player.class, entity.getBoundingBox().inflate({}D))) {{
+                    nearby.sendSystemMessage(Component.literal({:?}).withStyle(ChatFormatting.{}));
+                }}
+"#, chat.radius, chat.message, chat.color)
+        }).unwrap_or_default();
+        format!(r#"            if (nextUsed >= maxLives && entity.level() instanceof ServerLevel serverLevel{dimension_gate}
+                    && serverLevel.getRandom().nextInt({}) {comparison} {}) {{
+                Entity finalDeathSpawn = ModEntities.{}.get().create(serverLevel);
+                if (finalDeathSpawn != null) {{
+                    finalDeathSpawn.moveTo(entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
+                    serverLevel.addFreshEntity(finalDeathSpawn);
+                }}
+{particle_code}{chat_code}            }}
+"#, spawn.chance_one_in, spawn.roll_value, entity_field(&spawn.registry_name))
+    }}).unwrap_or_default()));
+    }
+    java.push_str("    }\n}\n");
+    java
+}
+
+pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &NativeMultiLifePlan) -> anyhow::Result<Vec<String>> {
+    let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
+    fs::create_dir_all(&java_root)?;
+    fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
+    Ok(vec![format!("src/main/java/{}/combat/MultiLifeEvents.java", package.replace('.', "/"))])
+}
+

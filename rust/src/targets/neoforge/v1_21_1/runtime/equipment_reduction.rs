@@ -1,0 +1,434 @@
+//! NeoForge 1.21.1 equipment damage mitigation and armor aura runtime.
+
+use crate::conversion::combat::plan::NativeEquipmentReductionPlan;
+use crate::targets::neoforge::v1_21_1::runtime::java::{
+    java_float_literal, java_string_literal,
+};
+
+pub fn generate_equipment_damage_reduction_java(
+    package: &str,
+    mod_id: &str,
+    plan: Option<&NativeEquipmentReductionPlan>,
+) -> String {
+    let plan = plan.cloned().unwrap_or_default();
+    let item_location = |id: &str| {
+        format!(
+            "ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"{}\")",
+            id.replace('\\', "").replace('"', "")
+        )
+    };
+    let pieces = plan.armor_piece_ids.iter()
+        .map(|id| format!("        {}", item_location(id)))
+        .collect::<Vec<_>>().join(",\n");
+    let enhanced_pieces = plan.enhanced_piece_ids.iter()
+        .map(|id| format!("        {}", item_location(id)))
+        .collect::<Vec<_>>().join(",\n");
+    let reaction_rules = plan.held_item_reactions.iter().map(|rule| {
+        let true_radius = rule.true_damage_reflected_damage_radius
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        format!(
+            "        new ReactionRule({}, {}, {})",
+            item_location(&rule.registry_name),
+            java_float_literal(rule.reflected_damage_radius),
+            true_radius
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let nullable_projectile_rules = plan.nullable_projectile_reactions.iter().map(|rule| format!(
+        "        new NullableProjectileRule({}, {}, {}D, {}D, {}D, {}D, {}D, {}D, {}, {}L)",
+        item_location(&rule.registry_name),
+        item_location(&rule.projectile_registry_name),
+        rule.radius,
+        rule.velocity_scale,
+        rule.vertical_velocity,
+        rule.angle_step,
+        rule.maximum_angle,
+        rule.spawn_y_offset,
+        java_string_literal(&rule.cooldown_tag),
+        rule.cooldown_millis
+    )).collect::<Vec<_>>().join(",\n");
+    let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
+        let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        let timestamp_tags = rule.timestamp_tags.iter().map(|tag| java_string_literal(tag))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new BoundTargetRule({}, List.of({}), List.of({}), {}L)",
+            item_location(&rule.registry_name), id_tags, timestamp_tags, rule.expiry_millis
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let held_rules = plan.held_item_reductions.iter().map(|rule| {
+        let threshold = rule.health_threshold_fraction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        let charge_tag = rule.charge_tag.as_deref()
+            .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
+        let true_damage_reduction = rule.true_damage_reduction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        format!(
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {})",
+            item_location(&rule.registry_name),
+            threshold,
+            java_float_literal(rule.above_threshold_reduction),
+            java_float_literal(rule.at_or_below_threshold_reduction),
+            charge_tag,
+            rule.charge_maximum,
+            rule.charge_per_max_health_percent,
+            rule.charge_attack_threshold,
+            rule.charge_player_target_divisor,
+            rule.charge_other_target_divisor,
+            rule.charge_multiplier_divisor,
+            true_damage_reduction
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
+        if rule.registry_names.len() != 4 { return None; }
+        let ids = rule.registry_names.iter().map(|id| item_location(id))
+            .collect::<Vec<_>>().join(", ");
+        let below_divisor = rule.damage_divisor_below_threshold.unwrap_or(0);
+        let threshold = rule.health_threshold_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        let heal_below = rule.heal_per_target_below_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        let cap_below = rule.heal_cap_below_fraction.map(java_float_literal)
+            .unwrap_or_else(|| "-1.0F".to_owned());
+        Some(format!(
+            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {})",
+            rule.interval_ticks, rule.radius_x, rule.radius_y, rule.radius_z,
+            rule.target_players_only, rule.damage_divisor_above_threshold, below_divisor,
+            threshold, java_float_literal(rule.heal_per_target_above_fraction), heal_below,
+            java_float_literal(rule.heal_cap_above_fraction), cap_below
+        ))
+    }).collect::<Vec<_>>().join(",\n");
+    let sets = plan.armor_sets.iter().filter_map(|set| {
+        let ids = set.registry_names.iter().map(|id| item_location(id))
+            .collect::<Vec<_>>().join(", ");
+        (set.registry_names.len() == 4).then(|| format!(
+            "        new SetRule(Set.of({ids}))"
+        ))
+    }).collect::<Vec<_>>().join(",\n");
+
+    format!(r#"package {package}.combat;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
+import {package}.NeoForgeMod;
+import {package}.entity.*;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+/** Equipment mitigation and armor auras recovered from legacy source behavior. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class EquipmentDamageReduction {{
+    private static final float PER_PIECE = {per_piece};
+    private static final float NORMAL_SET_BONUS = {normal_bonus};
+    private static final float ENHANCED_SET_BONUS = {enhanced_bonus};
+    private static final float MINIMUM_MULTIPLIER = {minimum};
+    private static final Set<ResourceLocation> ARMOR_PIECES = Set.of(
+{pieces}
+    );
+    private static final Set<ResourceLocation> ENHANCED_PIECES = Set.of(
+{enhanced_pieces}
+    );
+    private static final List<SetRule> ARMOR_SETS = List.of(
+{sets}
+    );
+    private static final List<HeldRule> HELD_ITEM_RULES = List.of(
+{held_rules}
+    );
+    private static final List<HeldRule> TRUE_HELD_ITEM_RULES = HELD_ITEM_RULES.stream()
+        .filter(rule -> rule.trueDamageReduction() >= 0.0F).toList();
+    private static final List<ReactionRule> HELD_ITEM_REACTIONS = List.of(
+{reaction_rules}
+    );
+    private static final List<NullableProjectileRule> NULLABLE_PROJECTILE_REACTIONS = List.of(
+{nullable_projectile_rules}
+    );
+    private static final List<BoundTargetRule> BOUND_TARGET_RESTRICTIONS = List.of(
+{bound_target_rules}
+    );
+    private static final List<AuraRule> ARMOR_AURAS = List.of(
+{aura_rules}
+    );
+
+    private record SetRule(Set<ResourceLocation> pieces) {{}}
+    private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
+        String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
+        int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
+        float trueDamageReduction) {{}}
+    private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
+    private record NullableProjectileRule(ResourceLocation item, ResourceLocation projectile,
+        double radius, double velocityScale, double verticalVelocity, double angleStep,
+        double maximumAngle, double spawnYOffset, String cooldownTag, long cooldownMillis) {{}}
+    private record BoundTargetRule(ResourceLocation item, List<String> idTags,
+        List<String> timestampTags, long windowMillis) {{}}
+    private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
+        double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
+        float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
+
+    private EquipmentDamageReduction() {{}}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || ARMOR_AURAS.isEmpty()) return;
+        for (AuraRule rule : ARMOR_AURAS) {{
+            if (player.tickCount % rule.interval() != 0) continue;
+            Set<ResourceLocation> worn = new HashSet<>();
+            for (ItemStack stack : player.getArmorSlots()) {{
+                if (!stack.isEmpty()) worn.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+            }}
+            if (!worn.containsAll(rule.pieces())) continue;
+            boolean below = rule.healthThreshold() >= 0.0F
+                && player.getHealth() <= player.getMaxHealth() * rule.healthThreshold();
+            int divisor = below && rule.damageBelow() > 0 ? rule.damageBelow() : rule.damageAbove();
+            AABB bounds = player.getBoundingBox().inflate(rule.radiusX(), rule.radiusY(), rule.radiusZ());
+            List<? extends LivingEntity> targets = rule.playersOnly()
+                ? player.level().getEntitiesOfClass(Player.class, bounds, target -> target != player)
+                : player.level().getEntitiesOfClass(LivingEntity.class, bounds, target -> target != player);
+            int drained = 0;
+            for (LivingEntity target : targets) {{
+                drained++;
+                CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F);
+            }}
+            if (drained > 0) {{
+                float perTarget = below && rule.healPerTargetBelow() >= 0.0F
+                    ? rule.healPerTargetBelow() : rule.healPerTargetAbove();
+                float cap = below && rule.healCapBelow() >= 0.0F
+                    ? rule.healCapBelow() : rule.healCapAbove();
+                player.heal(Math.min(drained * player.getMaxHealth() * perTarget,
+                    player.getMaxHealth() * cap));
+            }}
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onHeldChargeAttack(AttackEntityEvent event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        if (!(event.getTarget() instanceof LivingEntity target)) return;
+        ItemStack held = player.getMainHandItem();
+        if (held.isEmpty()) return;
+        ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+        if (heldId == null) return;
+        for (HeldRule rule : HELD_ITEM_RULES) {{
+            if (rule.chargeTag() == null || !heldId.equals(rule.item())) continue;
+            CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            int charge = customData.getInt(rule.chargeTag());
+            if (charge < rule.chargeAttackThreshold()) return;
+            int divisor = target instanceof Player
+                ? rule.chargePlayerTargetDivisor() : rule.chargeOtherTargetDivisor();
+            if (divisor <= 0 || rule.chargeMultiplierDivisor() <= 0) return;
+            float multiplier = (float)Math.floorDiv(charge, rule.chargeMultiplierDivisor());
+            customData.putInt(rule.chargeTag(), 0);
+            held.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));
+            CombatDamage.dealMaxHealthDamage(player, target, divisor, multiplier);
+            return;
+        }}
+    }}
+
+    public static float apply(LivingEntity target, float damage, DamageResult result) {{
+        return apply(target, result == null ? null : result.getAttacker(), damage, result);
+    }}
+
+    public static float apply(LivingEntity target, Entity attacker, float damage, DamageResult result) {{
+        if (!(target instanceof Player player) || damage <= 0.0F ||
+            (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
+                && HELD_ITEM_REACTIONS.isEmpty() && NULLABLE_PROJECTILE_REACTIONS.isEmpty()
+                && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
+            return damage;
+        }}
+        if (attacker != null && !BOUND_TARGET_RESTRICTIONS.isEmpty()) {{
+            long now = System.currentTimeMillis();
+            for (BoundTargetRule rule : BOUND_TARGET_RESTRICTIONS) {{
+                for (ItemStack stack : player.getInventory().items) {{
+                    if (stack.isEmpty()) continue;
+                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    if (!rule.item().equals(id)) continue;
+                    CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    int pairCount = Math.min(rule.idTags().size(), rule.timestampTags().size());
+                    for (int pair = 0; pair < pairCount; pair++) {{
+                        if (data.getInt(rule.idTags().get(pair)) == attacker.getId()
+                            && now < data.getLong(rule.timestampTags().get(pair)) + rule.windowMillis()) {{
+                            result.markInvalid();
+                            return 0.0F;
+                        }}
+                    }}
+                }}
+            }}
+        }}
+        float multiplier = 1.0F;
+        Set<ResourceLocation> worn = new HashSet<>();
+        for (ItemStack stack : player.getArmorSlots()) {{
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (ARMOR_PIECES.contains(id)) {{
+                multiplier -= PER_PIECE;
+                worn.add(id);
+            }}
+        }}
+
+        boolean completeSet = ARMOR_SETS.stream().anyMatch(rule -> worn.containsAll(rule.pieces()));
+        if (completeSet) {{
+            boolean enhanced = worn.stream().anyMatch(ENHANCED_PIECES::contains);
+            multiplier -= enhanced ? ENHANCED_SET_BONUS : NORMAL_SET_BONUS;
+        }}
+
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : HELD_ITEM_RULES) {{
+                if (!heldId.equals(rule.item())) continue;
+                float reduction = rule.healthThreshold() < 0.0F
+                    ? rule.aboveReduction()
+                    : player.getHealth() > player.getMaxHealth() * rule.healthThreshold()
+                        ? rule.aboveReduction() : rule.belowReduction();
+                multiplier -= reduction;
+                if (rule.chargeTag() != null && player.getMaxHealth() > 0.0F) {{
+                    CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                    int gained = Math.max(0, Math.round(damage / player.getMaxHealth()
+                        * rule.chargePerMaxHealthPercent()));
+                    int updated = Math.min(rule.chargeMaximum(), customData.getInt(rule.chargeTag()) + gained);
+                    customData.putInt(rule.chargeTag(), updated);
+                    held.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));
+                }}
+            }}
+        }}
+
+        multiplier = Math.max(multiplier, MINIMUM_MULTIPLIER);
+        float adjusted = damage * multiplier;
+        float reduced = damage - adjusted;
+        if (reduced > 0.0F) result.addReduction(reduced);
+        applyHeldItemReactions(player, damage, adjusted, false);
+        return applyNullableProjectileReactions(player, adjusted, result);
+    }}
+
+    public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
+        if (!(target instanceof Player player) || damage <= 0.0F ||
+            (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty()
+                && NULLABLE_PROJECTILE_REACTIONS.isEmpty())) return damage;
+        float multiplier = 1.0F;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : TRUE_HELD_ITEM_RULES) {{
+                if (heldId.equals(rule.item())) multiplier -= rule.trueDamageReduction();
+            }}
+        }}
+        multiplier = Math.max(Math.max(0.2F, MINIMUM_MULTIPLIER), multiplier);
+        float adjusted = damage * multiplier;
+        if (damage > adjusted) result.addReduction(damage - adjusted);
+        applyHeldItemReactions(player, damage, adjusted, true);
+        return applyNullableProjectileReactions(player, adjusted, result);
+    }}
+
+    private static void applyHeldItemReactions(
+        Player player, float originalDamage, float adjustedDamage, boolean trueDamage
+    ) {{
+        if (HELD_ITEM_REACTIONS.isEmpty() || player.level().isClientSide) return;
+        float mitigatedDamage = originalDamage - adjustedDamage;
+        if (mitigatedDamage <= 0.0F) return;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (ReactionRule rule : HELD_ITEM_REACTIONS) {{
+                if (!heldId.equals(rule.item())) continue;
+                if (trueDamage && rule.trueDamageRadius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.trueDamageRadius());
+                }}
+                // IMaxAttack.performTrueReduction invokes both trueNullableReaction
+                // and nullableReaction for true damage; normal max-health damage
+                // invokes nullableReaction only.
+                if (rule.radius() > 0.0F) {{
+                    reflectMitigatedDamage(player, mitigatedDamage, rule.radius());
+                }}
+            }}
+        }}
+    }}
+
+    private static float applyNullableProjectileReactions(Player player, float damage, DamageResult result) {{
+        if (NULLABLE_PROJECTILE_REACTIONS.isEmpty() || player.level().isClientSide()) return damage;
+        long now = System.currentTimeMillis();
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (NullableProjectileRule rule : NULLABLE_PROJECTILE_REACTIONS) {{
+                if (!rule.item().equals(heldId)) continue;
+                CompoundTag data = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                long lastUse = data.getLong(rule.cooldownTag());
+                if (lastUse > 0L && now - lastUse < rule.cooldownMillis()) continue;
+                Entity created = BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                if (!(created instanceof Projectile projectile)) continue;
+                projectile.setOwner(player);
+                int spawned = 0;
+                for (double angle = 0.0D; angle <= rule.maximumAngle() + 1.0E-8D; angle += rule.angleStep()) {{
+                    Entity shotEntity = angle == 0.0D ? projectile
+                        : BuiltInRegistries.ENTITY_TYPE.get(rule.projectile()).create(player.level());
+                    if (!(shotEntity instanceof Projectile shot)) continue;
+                    shot.setOwner(player);
+                    shot.setPos(player.getX(), player.getY() + rule.spawnYOffset(), player.getZ());
+                    shot.setDeltaMovement(
+                        Math.cos(angle) * rule.radius() * rule.velocityScale(),
+                        rule.verticalVelocity(),
+                        Math.sin(angle) * rule.radius() * rule.velocityScale()
+                    );
+                    player.level().addFreshEntity(shot);
+                    spawned++;
+                }}
+                if (spawned > 0) {{
+                    data.putLong(rule.cooldownTag(), now);
+                    held.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                    result.markMissed();
+                    return 0.0F;
+                }}
+            }}
+        }}
+        return damage;
+    }}
+
+    private static void reflectMitigatedDamage(Player player, float mitigatedDamage, float radius) {{
+        for (LivingEntity nearby : player.level().getEntitiesOfClass(
+            LivingEntity.class, player.getBoundingBox().inflate(radius)
+        )) {{
+            if (nearby != player) {{
+                CombatDamage.dealTrueDamage(player, nearby, mitigatedDamage);
+            }}
+        }}
+    }}
+}}
+"#,
+        per_piece=java_float_literal(plan.per_piece_reduction),
+        normal_bonus=java_float_literal(plan.normal_set_bonus),
+        enhanced_bonus=java_float_literal(plan.enhanced_set_bonus),
+        minimum=java_float_literal(plan.minimum_multiplier),
+        pieces=if pieces.is_empty() { "        // No source-backed custom armor pieces were identified.".to_owned() } else { pieces },
+        enhanced_pieces=if enhanced_pieces.is_empty() { "        // No enhanced armor pieces were identified.".to_owned() } else { enhanced_pieces },
+        sets=if sets.is_empty() { "        // No complete four-piece armor sets were identified.".to_owned() } else { sets },
+        held_rules=if held_rules.is_empty() { "        // No source-backed held-item damage modifiers were identified.".to_owned() } else { held_rules },
+        reaction_rules=if reaction_rules.is_empty() { "        // No source-backed held-item reactions were identified.".to_owned() } else { reaction_rules },
+        nullable_projectile_rules=if nullable_projectile_rules.is_empty() {
+            "        // No source-backed radial IMaxNullable projectile callbacks were identified.".to_owned()
+        } else { nullable_projectile_rules },
+        bound_target_rules=if bound_target_rules.is_empty() { "        // No expiring held-item entity bindings were identified.".to_owned() } else { bound_target_rules },
+        aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
+    )
+}

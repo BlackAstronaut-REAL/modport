@@ -269,3 +269,43 @@ Export renderer-linked entities from a mixed source/class mod directory into an 
 mojmodelbridge export-mcreator-entities .\ExtractedMod .\MCreatorWorkspace --source-root .\DecompiledSources
 mojmodelbridge export-mcreator-entities .\ExtractedMod .\MCreatorWorkspace --overwrite
 ```
+## Rust module ownership and contributor guidance
+
+The Rust crate is organized by **source meaning first, target output second**. Keep new conversion logic out of the flat crate root and keep one target from depending on another target's implementation.
+
+- `conversion/` owns target-neutral source discovery, normalization, and recovered plans. It may understand legacy Java, compiled registrations, resource JSON, or model source, but should not generate target-specific Java or workspace schemas.
+- `targets/neoforge/v1_21_1/` owns NeoForge 1.21.1 adaptation and output. `port.rs` sequences the named recovery, linking, emission, resource, and report stages; `port/*_emit.rs` files write target Java; `models/` and `resources/` split target-specific model/resource families.
+- `targets/mcreator/` owns MCreator workspace elements, descriptors, and export serialization. It may consume `conversion/` records and shared model IR, but NeoForge code must not import MCreator exporter implementation.
+- `models/` owns target-neutral model IR and shared Java/model naming helpers. Version-specific model output belongs under its target namespace.
+- Root-level legacy modules and target facades are compatibility surfaces only. Keep existing public paths as thin re-exports while call sites or external users still rely on them; do not put new behavior behind those aliases.
+
+### Adding a feature
+
+1. Put source parsing and target-neutral recovered facts in the appropriate `conversion/` family. Return typed records/plans rather than generated strings.
+2. Add a target adapter only where the target's registration model or API requires translation. Keep target Java/resource generation in that target's `*_emit`, `models`, or `resources` module.
+3. Add a named stage to the versioned target orchestrator when a feature needs sequencing or shared context. Pass required inputs and output accumulators explicitly; avoid growing `port.rs` with scanner or writer implementations.
+4. Keep tests beside the owning conversion or target module. Preserve fixture inputs and expected output when moving code.
+5. Update the relevant module's README/docs and `migration.md` ownership checklist when introducing a new boundary.
+
+Prefer this flow:
+
+```text
+source roots / Java / class files / resources
+                 |
+                 v
+        conversion/* recovery
+                 |
+                 v
+       normalized records/plans
+                 |
+                 v
+   targets/<target>/<version> adapters
+                 |
+                 v
+         target emitters/resources
+                 |
+                 v
+          project + port report
+```
+
+Do not add new source scanners, item/recipe/model recovery, or target Java writers to `port.rs`, `mcreator_model.rs`, `recipe_bridge.rs`, or another crate-root compatibility alias. Extend the owning module and re-export only when needed to preserve an established API.

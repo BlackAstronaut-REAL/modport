@@ -2,6 +2,12 @@ pub mod java;
 pub mod legacy_model;
 pub mod model;
 
+// Grouped source namespaces are compatibility facades; existing paths stay public.
+pub mod forge;
+pub mod modern;
+pub mod models;
+pub mod version;
+
 pub use java::{
     eval_int, eval_number, extract_balanced, find_numeric_constants,
     split_top_level, strip_java_comments, unquote_java_string, JavaParseError,

@@ -1,0 +1,5 @@
+//! Explicit Lost Infinity adapters for the named item, armor, and mob mechanics that
+//! cannot be modeled as generic source behavior.
+
+pub mod player_life;
+pub mod pickle_buff;

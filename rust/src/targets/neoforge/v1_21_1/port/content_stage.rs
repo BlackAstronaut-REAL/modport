@@ -1,0 +1,381 @@
+//! Target-specific content discovery and source recovery stage.
+//!
+//! This stage combines normalized item/tool/block/armor records with associated
+//! GUI, block-entity, machine-recipe, and health-overlay plans. Java generation
+//! remains in the dedicated target emitter modules.
+
+use super::*;
+
+pub(super) struct PortContentStage {
+    pub(super) tool_records: Vec<ToolRecord>,
+    pub(super) item_records: Vec<ItemRecord>,
+    pub(super) block_records: Vec<BlockRecord>,
+    pub(super) native_guis: Vec<NativeGuiPlan>,
+    pub(super) native_block_entities: Vec<NativeBlockEntityPlan>,
+    pub(super) native_machine_recipes: Vec<NativeMachineRecipePlan>,
+    pub(super) native_armors: Vec<ArmorSetRecord>,
+    pub(super) native_armor_models: Vec<NativeArmorModelSource>,
+    pub(super) native_health_overlay: Option<NativeHealthOverlayPlan>,
+    pub(super) health_overlay_texture: Option<String>,
+    pub(super) native_fluids: Vec<NativeFluidSource>,
+    pub(super) resource_files_copied: usize,
+}
+
+pub(super) fn discover_target_content(
+    roots: &[PathBuf],
+    prepared: &PreparedSources,
+    graph: &crate::mod_graph::ModGraph,
+    equipment: &[EquipmentSource],
+    block_sources: &[BlockSource],
+    armor_sources: &[ArmorSetSource],
+    native_registry_fields: &BTreeMap<String, BTreeSet<String>>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+    target_package: &str,
+    source_version: &SourceVersionDetection,
+    output_root: &Path,
+    resources_root: &Path,
+    resource_fallbacks: Vec<BlockSource>,
+    mut native_fluids: Vec<NativeFluidSource>,
+    mut resource_files_copied: usize,
+    mut warnings: &mut Vec<String>,
+) -> Result<PortContentStage> {
+        let language_lore = LegacyLanguageLoreIndex::load(roots, source_mod_id);
+        let mut tool_materials = compiled_tool_materials(roots)?;
+        tool_materials.extend(source_tool_materials(roots, source_mod_id));
+        let mut tool_records = collect_native_tools(
+            &equipment, &tool_materials, &language_lore, &mut warnings
+        );
+        for tool in &mut tool_records {
+            tool.source_path = prepared.display_source_path(&tool.source_path);
+        }
+        let mut item_records = collect_items(
+            &equipment, &armor_sources, &language_lore, &mut warnings, &source_version.api_release
+        );
+        let mut all_block_sources = block_sources.to_vec();
+        let registered_block_ids: BTreeSet<String> = all_block_sources.iter()
+            .map(|source| normalized_block_id(&source.registry_name))
+            .collect();
+        all_block_sources.extend(resource_fallbacks.into_iter().filter(|source| {
+            !registered_block_ids.contains(&normalized_block_id(&source.registry_name))
+        }));
+        let mut block_records = collect_blocks(
+            &all_block_sources,
+            &mut warnings,
+            &native_registry_fields,
+            &source_mod_id,
+            target_mod_id,
+        );
+        // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
+        // unlocalized name identifies the sprite for blocks and items alike.
+        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+            let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
+                .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
+            let display: BTreeMap<String, &String> = index.registry_display_names.iter()
+                .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
+            for block in &mut block_records {
+                if let Some(text) = display.get(&block.id.to_ascii_lowercase()) {
+                    block.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+                }
+                if !block.source_text.contains("// @icon:") {
+                    if let Some(text) = unloc.get(&block.id.to_ascii_lowercase()) {
+                        block.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                    }
+                }
+            }
+            for tool in &mut tool_records {
+                if let Some(text) = display.get(&tool.id.to_ascii_lowercase()) {
+                    tool.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+                }
+                if !tool.source_text.contains("// @icon:") {
+                    if let Some(text) = unloc.get(&tool.id.to_ascii_lowercase()) {
+                        tool.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                    }
+                }
+            }
+            for item in &mut item_records {
+                if let Some(text) = display.get(&item.id.to_ascii_lowercase()) {
+                    item.source_text.push_str(&format!("\n// @name:{}\n", text.replace('\n', " ")));
+                }
+                if !item.source_text.contains("// @icon:") {
+                    if let Some(text) = unloc.get(&item.id.to_ascii_lowercase()) {
+                        item.source_text.push_str(&format!("\n// @icon:{text}\n"));
+                    }
+                }
+            }
+        }
+        for block in &mut block_records {
+            if let Some(shape) = crate::block_model_bridge::source_blockstate_native_shape(
+                roots, &source_mod_id, &block.id
+            ) {
+                if block.shape != shape {
+                    block.warnings.push(format!(
+                        "Recovered the '{}' native blockstate family from source blockstate/model JSON; generated the matching NeoForge block class.",
+                        shape
+                    ));
+                    block.shape = shape.to_owned();
+                }
+            } else if let Some((property, minimum, maximum)) =
+                crate::block_model_bridge::source_blockstate_integer_property(
+                    roots, &source_mod_id, &block.id
+                )
+            {
+                block.shape = "integer_property".to_owned();
+                block.properties.insert("native_state_property".to_owned(), json!(property));
+                block.properties.insert("native_state_min".to_owned(), json!(minimum));
+                block.properties.insert("native_state_max".to_owned(), json!(maximum));
+                block.warnings.push(format!(
+                    "Recovered integer blockstate property '{}={minimum}..{maximum}' from source blockstate JSON; generated a matching IntegerProperty.",
+                    property
+                ));
+            }
+        }
+        for item in &mut item_records {
+            item.source_path = prepared.display_source_path(&item.source_path);
+        }
+        for block in &mut block_records {
+            block.source_path = prepared.display_source_path(&block.source_path);
+        }
+        deduplicate_items(&mut item_records, &mut warnings);
+        deduplicate_blocks(&mut block_records, &mut warnings);
+        let converted_fluid_block_ids: BTreeSet<String> = native_fluids.iter()
+            .map(|fluid| fluid.block_registry_name.clone()).collect();
+        block_records.retain(|block| !converted_fluid_block_ids.contains(&block.id));
+        for block in &mut block_records {
+            if let Some(render_info) = crate::block_model_bridge::source_block_model_render_info(
+                roots, &source_mod_id, &block.id
+            ) {
+                block.properties.insert("model_render_type".to_owned(), json!(render_info.render_type));
+                if render_info.no_occlusion {
+                    block.properties.insert("no_occlusion".to_owned(), json!(true));
+                }
+                if render_info.no_collision {
+                    block.properties.insert("no_collision".to_owned(), json!(true));
+                }
+            }
+        }
+        // The legacy Java block layer controls the real chunk render pass;
+        // it takes precedence over model-only heuristics (notably CUTOUT_MIPPED
+        // versus TRANSLUCENT for full transparent blocks).
+        for block in &mut block_records {
+            if let Some(source) = all_block_sources.iter().find(|source| source.class_name == block.class_name) {
+                if let Some((kind, no_occlusion)) = crate::legacy_block_render::source_render_type(&source.source_text) {
+                    block.properties.insert("model_render_type".to_owned(), json!(kind));
+                    block.properties.insert("legacy_render_type".to_owned(), json!(kind));
+                    if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
+                }
+            }
+        }
+        // The blockstate selects the model used in-world. Copy each source
+        // blockstate and its model/parent chain into the actual NeoForge output.
+        for block in &block_records {
+            match crate::block_model_bridge::copy_source_block_model_resources(
+                roots, &source_mod_id, &target_mod_id, &block.id, output_root
+            ) {
+                Ok(copied) => resource_files_copied += copied.len(),
+                Err(error) => warnings.push(format!(
+                    "Could not import placed-block model resources for '{}': {error:#}",
+                    block.id
+                )),
+            }
+        }
+        let block_entity_bindings: Vec<(String, String)> = block_records.iter()
+            .map(|block| (block.id.clone(), block.class_name.clone())).collect();
+        let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
+        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+            for block in &mut block_records {
+                if block.properties.contains_key("model_render_type") { continue; }
+                if let Some((kind, no_occlusion)) = crate::legacy_block_render::render_type(&index, &block.class_name) {
+                    block.properties.insert("model_render_type".to_owned(), json!(kind));
+                    block.properties.insert("legacy_render_type".to_owned(), json!(kind));
+                    if no_occlusion { block.properties.insert("no_occlusion".to_owned(), json!(true)); }
+                }
+            }
+        }
+        if let Ok(index) = crate::compiled_registry::scan_compiled_registrations(roots) {
+            let compiled_guis = crate::native_gui::discover_compiled_block_guis(&index, &block_entity_bindings);
+            for gui in compiled_guis {
+                if !native_guis.iter().any(|existing| existing.key == gui.key) {
+                    native_guis.push(gui);
+                }
+            }
+        }
+        native_guis.sort_by(|left, right| {
+            left.associated_blocks.cmp(&right.associated_blocks)
+                .then(left.source_gui_id.cmp(&right.source_gui_id))
+                .then(left.key.cmp(&right.key))
+        });
+        warnings.extend(native_guis.iter().flat_map(|gui| gui.warnings.iter().cloned()));
+        let block_entity_sources = discover_block_entities(roots, &block_entity_bindings)?;
+        warnings.extend(block_entity_sources.iter().flat_map(|record| record.warnings.iter().cloned()));
+        let mut native_block_entities: Vec<NativeBlockEntityPlan> = block_entity_sources.iter()
+            .map(|record| NativeBlockEntityPlan {
+                registry_name: record.registry_name.clone(),
+                source_class: record.source_class.clone(),
+                source_path: prepared.display_source_path(&record.source_path),
+                associated_blocks: record.associated_blocks.clone(),
+                generated_class: generated_block_entity_class(&record.source_class),
+                generated_as: if record.associated_blocks.is_empty() {
+                    "inventoried only; no matching block registration".to_owned()
+                } else {
+                    "native BlockEntity + EntityBlock + BlockEntityType registration placeholder".to_owned()
+                },
+                gui: None,
+                warnings: record.warnings.clone(),
+            }).collect();
+    
+        for gui in &native_guis {
+            for block_id in &gui.associated_blocks {
+                if let Some(block_entity) = native_block_entities.iter_mut()
+                    .find(|entity| entity.associated_blocks.iter().any(|id| id == block_id)) {
+                    if block_entity.gui.is_none() {
+                        block_entity.gui = Some(gui.clone());
+                        block_entity.generated_as = "native MenuProvider block entity with recovered GUI texture/slot layout".to_owned();
+                    } else {
+                        warnings.push(format!("Block '{}' has more than one GUI binding; only the first is attached to its generated block entity.", block_id));
+                    }
+                } else {
+                    native_block_entities.push(NativeBlockEntityPlan {
+                        registry_name: format!("{block_id}_container"),
+                        source_class: "GeneratedGuiBlockEntity".to_owned(),
+                        source_path: gui.source_path.clone(),
+                        associated_blocks: vec![block_id.clone()],
+                        generated_class: generated_gui_block_entity_class(block_id),
+                        generated_as: "synthetic MenuProvider block entity backing a recovered legacy GUI".to_owned(),
+                        gui: Some(gui.clone()),
+                        warnings: vec![
+                            "A synthetic inventory was created to make the recovered GUI openable. Original machine fields, recipes, NBT and ticking behavior remain unported.".to_owned()
+                        ],
+                    });
+                }
+            }
+        }
+    
+        let machine_entity_bindings: Vec<(String, Vec<String>)> = native_block_entities.iter()
+            .map(|entity| (entity.source_class.clone(), entity.associated_blocks.clone())).collect();
+        let mut native_machine_recipes = discover_native_machine_recipes(
+            roots, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
+        )?;
+        match crate::compiled_registry::scan_compiled_registrations(roots) {
+            Ok(compiled_index) => {
+                let compiled_recipes = discover_compiled_native_machine_recipes(
+                    &compiled_index, &target_mod_id, &machine_entity_bindings, &native_guis
+                );
+                let mut seen: std::collections::BTreeSet<(String, String, String)> =
+                    native_machine_recipes.iter().map(|recipe| (
+                        recipe.source_recipe_class.clone(), recipe.machine_id.clone(), recipe.recipe_id.clone()
+                    )).collect();
+                let mut added = 0usize;
+                for recipe in compiled_recipes {
+                    let key = (
+                        recipe.source_recipe_class.clone(), recipe.machine_id.clone(), recipe.recipe_id.clone()
+                    );
+                    if seen.insert(key) {
+                        native_machine_recipes.push(recipe);
+                        added += 1;
+                    }
+                }
+                if added > 0 {
+                    warnings.push(format!(
+                        "Recovered {added} compiled-only legacy machine recipe declaration(s) from bytecode."
+                    ));
+                }
+            }
+            Err(error) => warnings.push(format!(
+                "Compiled machine recipe discovery could not index class files: {error:#}"
+            )),
+        }
+        native_machine_recipes.sort_by(|left, right| {
+            (&left.machine_id, &left.recipe_id).cmp(&(&right.machine_id, &right.recipe_id))
+        });
+        for recipe in &native_machine_recipes {
+            warnings.extend(recipe.warnings.iter().cloned());
+        }
+        if !native_machine_recipes.is_empty() {
+            let runtime_count = native_machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
+            warnings.push(format!(
+                "Recovered {} legacy custom-machine recipe declaration(s); {} are wired to the generated machine inventory processor, while the rest need source-specific GUI or processing adapters.",
+                native_machine_recipes.len(), runtime_count
+            ));
+        }
+    
+        let mut armor_stats = compiled_armor_stats(roots)?;
+        armor_stats.extend(source_armor_stats(roots));
+        let native_armors = collect_native_armors(
+            &armor_sources,
+            &equipment,
+            &language_lore,
+            &armor_stats,
+            &item_records,
+            &resources_root,
+            &target_mod_id,
+        )?;
+        let mut occupied_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
+        occupied_item_ids.extend(tool_records.iter().map(|tool| tool.id.clone()));
+        occupied_item_ids.extend(native_armors.iter().flat_map(|armor| armor.pieces.iter().map(|piece| piece.id.clone())));
+        for fluid in &mut native_fluids {
+            let base = format!("{}_bucket", fluid.registry_name);
+            let mut candidate = base.clone();
+            let mut suffix = 2usize;
+            while occupied_item_ids.contains(&candidate) {
+                candidate = format!("{base}_{suffix}");
+                suffix += 1;
+            }
+            fluid.bucket_registry_name = candidate.clone();
+            occupied_item_ids.insert(candidate);
+        }
+        let native_armor_models = collect_native_armor_models(
+            &native_armors, &target_mod_id, target_package, &mut warnings
+        );
+        let mut native_health_overlay = crate::conversion::combat::health_overlay::discover_health_overlay(roots)
+            .or_else(|| crate::conversion::combat::health_overlay::discover_compiled_health_overlay(&graph.class_files, roots))
+            .map(|mut plan| {
+                plan.source_path = prepared.display_source_path(&plan.source_path);
+                plan
+            });
+        let mut health_overlay_texture = None;
+        if let Some(overlay) = native_health_overlay.as_mut() {
+            match crate::targets::neoforge::v1_21_1::runtime::health_overlay::copy_health_overlay_texture(roots, &resources_root, &target_mod_id, overlay) {
+                Ok(Some(path)) => health_overlay_texture = Some(path),
+                Ok(None) => {
+                    overlay.texture_path = None;
+                    overlay.digit_start_u = None;
+                    overlay.decimal_u = None;
+                    overlay.separator_u = None;
+                    overlay.compact_suffix_u = None;
+                    warnings.push(format!(
+                        "Recovered the current/max-health HUD from '{}', but its atlas texture could not be located; emitted the readable font-based counter fallback.",
+                        overlay.source_class
+                    ));
+                }
+                Err(error) => {
+                    overlay.texture_path = None;
+                    overlay.digit_start_u = None;
+                    overlay.decimal_u = None;
+                    overlay.separator_u = None;
+                    overlay.compact_suffix_u = None;
+                    warnings.push(format!("Could not copy the health HUD atlas: {error:#}; emitted the readable font-based counter fallback."));
+                }
+            }
+            warnings.push(format!(
+                "Recovered a generic current/max-health HUD from '{}'; it will be emitted as a native NeoForge GUI layer.",
+                overlay.source_class
+            ));
+        }
+    
+    
+    Ok(PortContentStage {
+        tool_records,
+        item_records,
+        block_records,
+        native_guis,
+        native_block_entities,
+        native_machine_recipes,
+        native_armors,
+        native_armor_models,
+        native_health_overlay,
+        health_overlay_texture,
+        native_fluids,
+        resource_files_copied,
+    })
+}

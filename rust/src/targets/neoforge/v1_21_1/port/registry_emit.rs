@@ -1,0 +1,624 @@
+//! NeoForge 1.21.1 registry and registration-file emitters.
+//!
+//! The port orchestrator supplies normalized feature plans; this module owns
+//! generation of the target registry classes and registration wiring.
+
+use super::*;
+
+pub(super) fn write_native_registries(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    items: &[ItemRecord],
+    tools: &[ToolRecord],
+    blocks: &[BlockRecord],
+    fluids: &[NativeFluidSource],
+    armors: &[ArmorSetRecord],
+    entities: &[EntityMetadata],
+    raw_cube_pickups: &[NativeRawCubePickupPlan],
+    block_entities: &[NativeBlockEntityPlan],
+    machine_recipes: &[NativeMachineRecipePlan],
+    brewing_recipes: &[NativeBrewingRecipe],
+    projectiles: &[ProjectileRecord],
+    creative_tabs: &BTreeMap<String, BTreeSet<String>>,
+    custom_creative_tabs: &BTreeMap<String, CustomCreativeTab>,
+    guis: &[NativeGuiPlan],
+    health_overlay: Option<&NativeHealthOverlayPlan>,
+    multi_life: Option<&NativeMultiLifePlan>,
+    native_combat: Option<&NativeCombatPlan>,
+    tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
+    entity_models: &[NativeEntityModelSource],
+    projectile_models: &[NativeProjectileModelSource],
+    armor_models: &[NativeArmorModelSource],
+    item_actions: &[LegacyItemActionPlan],
+    block_actions: &[LegacyBlockActionPlan],
+    mob_interactions: &LegacyMobInteractionReport,
+    class_files: &BTreeMap<String, PathBuf>,
+    renderer_registrations: &[crate::mod_graph::RendererRegistration],
+    held_items: &[LegacyHeldItemPlan],
+    effect_ticks: &[LegacyEffectTickPlan],
+) -> Result<Vec<String>> {
+    let java_base = output_root.join("src/main/java").join(package.replace('.', "/"));
+    let registry_root = java_base.join("registry");
+    fs::create_dir_all(&registry_root)?;
+
+    fs::write(
+        registry_root.join("ModBlocks.java"),
+        generate_blocks_java(package, mod_id, blocks, block_entities, tool_charge_systems)
+    )?;
+    let mut mod_items_java = generate_items_java(
+        package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
+        native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])
+    );
+    for plan in held_items {
+        let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
+        let field = java_field_name(&item.id, "ITEM");
+        let Some(previous) = mod_items_java.lines()
+            .find(|line| line.contains(&format!(" {field} = ")))
+            .map(str::to_owned) else { continue };
+        let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+        let replacement = format!(
+            "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));",
+            id = item.id,
+            properties = item_properties_java(item)
+        );
+        mod_items_java = mod_items_java.replacen(&previous, &replacement, 1);
+    }
+    fs::write(registry_root.join("ModItems.java"), mod_items_java)?;
+
+    let mut generated = vec![
+        format!("src/main/java/{}/registry/ModBlocks.java", package.replace('.', "/")),
+        format!("src/main/java/{}/registry/ModItems.java", package.replace('.', "/")),
+    ];
+    if !fluids.is_empty() {
+        fs::write(registry_root.join("ModFluids.java"), generate_mod_fluids_java(package, mod_id, fluids))?;
+        generated.push(format!("src/main/java/{}/registry/ModFluids.java", package.replace('.', "/")));
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&client_root)?;
+        fs::write(client_root.join("ModFluidClient.java"), generate_mod_fluid_client_java(package, fluids))?;
+        generated.push(format!("src/main/java/{}/client/ModFluidClient.java", package.replace('.', "/")));
+    }
+
+    if !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty() {
+        fs::write(
+            registry_root.join("ModCreativeTabs.java"),
+            generate_creative_tabs_java(package, mod_id, creative_tabs, fluids, custom_creative_tabs),
+        )?;
+        generated.push(format!(
+            "src/main/java/{}/registry/ModCreativeTabs.java",
+            package.replace('.', "/")
+        ));
+    }
+
+    if !brewing_recipes.is_empty() {
+        fs::write(
+            registry_root.join("ModBrewingRecipes.java"),
+            generate_native_brewing_recipes_java(package, mod_id, brewing_recipes),
+        )?;
+        generated.push(format!("src/main/java/{}/registry/ModBrewingRecipes.java", package.replace('.', "/")));
+    }
+
+    if !guis.is_empty() {
+        {
+            let sequence_root = java_base.join("blockentity");
+            fs::create_dir_all(&sequence_root)?;
+            fs::write(sequence_root.join("ModSequenceMenuTarget.java"), generate_sequence_menu_target_java(package))?;
+            generated.push(format!("src/main/java/{}/blockentity/ModSequenceMenuTarget.java", package.replace('.', "/")));
+        }
+        fs::write(
+            registry_root.join("ModMachineRecipes.java"),
+            crate::native_machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
+        )?;
+        generated.push(format!("src/main/java/{}/registry/ModMachineRecipes.java", package.replace('.', "/")));
+        fs::write(registry_root.join("ModMenus.java"), generate_menu_registry_java(package, guis))?;
+        generated.push(format!("src/main/java/{}/registry/ModMenus.java", package.replace('.', "/")));
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&client_root)?;
+        fs::write(client_root.join("ModScreens.java"), generate_screens_java(package, mod_id, guis))?;
+        generated.push(format!("src/main/java/{}/client/ModScreens.java", package.replace('.', "/")));
+        if guis.iter().any(|gui| gui.associated_blocks.is_empty()) {
+            fs::write(registry_root.join("ModGuiCommands.java"), generate_gui_recovery_commands_java(package, mod_id, guis))?;
+            generated.push(format!("src/main/java/{}/registry/ModGuiCommands.java", package.replace('.', "/")));
+        }
+    }
+
+    if let Some(overlay) = health_overlay {
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&client_root)?;
+        fs::write(
+            client_root.join("HealthValueOverlay.java"),
+            crate::targets::neoforge::v1_21_1::runtime::health_overlay::generate_health_overlay_java(package, mod_id, overlay),
+        )?;
+        generated.push(format!("src/main/java/{}/client/HealthValueOverlay.java", package.replace('.', "/")));
+    }
+
+    if tools.iter().any(|tool| matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe")) {
+        fs::write(registry_root.join("ModToolTiers.java"), generate_tool_tiers_java(package, tools))?;
+        generated.push(format!("src/main/java/{}/registry/ModToolTiers.java", package.replace('.', "/")));
+    }
+
+    let active_block_entities: Vec<&NativeBlockEntityPlan> = block_entities.iter()
+        .filter(|record| !record.associated_blocks.is_empty())
+        .collect();
+    if !active_block_entities.is_empty() {
+        fs::write(registry_root.join("ModBlockEntities.java"), generate_block_entities_java(package, &active_block_entities))?;
+        generated.push(format!("src/main/java/{}/registry/ModBlockEntities.java", package.replace('.', "/")));
+        let block_entity_root = java_base.join("blockentity");
+        fs::create_dir_all(&block_entity_root)?;
+        for record in &active_block_entities {
+            fs::write(
+                block_entity_root.join(format!("{}.java", record.generated_class)),
+                generate_block_entity_java(package, mod_id, record)
+            )?;
+            generated.push(format!("src/main/java/{}/blockentity/{}.java", package.replace('.', "/"), record.generated_class));
+        }
+    }
+
+    if !armors.is_empty() {
+        fs::write(registry_root.join("ModArmorMaterials.java"), generate_armor_materials_java(package, armors))?;
+        generated.push(format!("src/main/java/{}/registry/ModArmorMaterials.java", package.replace('.', "/")));
+    }
+
+    if armors.iter().any(|armor| armor.pieces.iter().any(|piece| piece.generated_model_class.is_some())) {
+        let item_root = java_base.join("item");
+        fs::create_dir_all(&item_root)?;
+        for armor in armors {
+            for piece in &armor.pieces {
+                let Some(model_class) = piece.generated_model_class.as_deref() else { continue; };
+                let class_name = custom_armor_item_class_name(&piece.id);
+                let path = item_root.join(format!("{class_name}.java"));
+                fs::write(&path, generate_custom_armor_item_java(
+                    package, &class_name, model_class, &armor.material_id,
+                    &piece.part, piece.durability, mod_id,
+                    armor.armor_texture_path.as_deref(), &piece.lore
+                ))?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+    }
+
+    if !armor_models.is_empty() {
+        let client_root = java_base.join("client");
+        let model_root = client_root.join("model");
+        fs::create_dir_all(&model_root)?;
+        let animation_root = model_root.join("animation");
+        for model in armor_models {
+            fs::write(model_root.join(format!("{}.java", model.generated_class)), &model.model_java)?;
+            generated.push(format!(
+                "src/main/java/{}/client/model/{}.java",
+                package.replace('.', "/"), model.generated_class
+            ));
+            if let Some(animation) = model.animation_java.as_ref() {
+                fs::create_dir_all(&animation_root)?;
+                let animation_class = format!("{}Animation", model.generated_class);
+                fs::write(animation_root.join(format!("{animation_class}.java")), animation)?;
+                generated.push(format!(
+                    "src/main/java/{}/client/model/animation/{animation_class}.java",
+                    package.replace('.', "/")
+                ));
+            }
+        }
+        fs::write(client_root.join("ModArmorModels.java"), generate_armor_models_event_java(package, armor_models))?;
+        generated.push(format!("src/main/java/{}/client/ModArmorModels.java", package.replace('.', "/")));
+    }
+
+    if !projectile_models.is_empty() {
+        let model_root = java_base.join("client/model");
+        fs::create_dir_all(&model_root)?;
+        let animation_root = model_root.join("animation");
+        for model in projectile_models {
+            fs::write(model_root.join(format!("{}.java", model.generated_class)), &model.model_java)?;
+            generated.push(format!(
+                "src/main/java/{}/client/model/{}.java",
+                package.replace('.', "/"), model.generated_class
+            ));
+            if let Some(animation) = model.animation_java.as_ref() {
+                fs::create_dir_all(&animation_root)?;
+                let animation_class = format!("{}Animation", model.generated_class);
+                fs::write(animation_root.join(format!("{animation_class}.java")), animation)?;
+                generated.push(format!(
+                    "src/main/java/{}/client/model/animation/{animation_class}.java",
+                    package.replace('.', "/")
+                ));
+            }
+        }
+    }
+
+    let mut additional_sound_ids = BTreeSet::<String>::new();
+    for plan in held_items {
+        additional_sound_ids.extend(plan.held_sound_id.iter().cloned());
+        additional_sound_ids.extend(plan.use_sound_id.iter().cloned());
+    }
+    additional_sound_ids.extend(effect_ticks.iter().map(|plan| plan.burst_sound_id.clone()));
+    additional_sound_ids.extend(projectiles.iter().filter_map(|projectile| {
+        projectile.impact.as_ref()
+            .and_then(|impact| impact.split_behavior.as_ref())
+            .and_then(|split| split.sound_id.clone())
+    }));
+
+    for behavior in &mob_interactions.supermutation_ai {
+        for sound in [
+            behavior.ranged_before_shoot_sound.as_deref(),
+            behavior.ranged_attack_sound.as_deref(),
+        ].into_iter().flatten() {
+            if let Some(sound_id) = entity_sound_id(sound) {
+                additional_sound_ids.insert(sound_id);
+            }
+        }
+    }
+
+    if !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty() {
+        let entity_root = java_base.join("entity");
+        let client_root = java_base.join("client");
+        fs::create_dir_all(&entity_root)?;
+        fs::create_dir_all(&client_root)?;
+
+        fs::write(
+            registry_root.join("ModEntities.java"),
+            generate_entities_java(package, mod_id, entities, projectiles, raw_cube_pickups, &additional_sound_ids)
+        )?;
+        fs::write(registry_root.join("LegacySounds.java"), crate::legacy_sounds::legacy_sounds_java(package))?;
+        generated.push(format!("src/main/java/{}/registry/LegacySounds.java", package.replace('.', "/")));
+        fs::write(
+            client_root.join("ModEntityRenderers.java"),
+            generate_entity_renderers_java(
+                package, mod_id, resources_root, entities, projectiles, entity_models,
+                projectile_models, raw_cube_pickups, renderer_registrations
+            )
+        )?;
+
+        generated.push(format!("src/main/java/{}/registry/ModEntities.java", package.replace('.', "/")));
+        generated.push(format!("src/main/java/{}/client/ModEntityRenderers.java", package.replace('.', "/")));
+
+        if !entity_models.is_empty() {
+            let model_root = java_base.join("client/model");
+            fs::create_dir_all(&model_root)?;
+            let animation_root = model_root.join("animation");
+            for model in entity_models {
+                fs::write(model_root.join(format!("{}.java", model.plan.generated_class)), &model.model_java)?;
+                generated.push(format!("src/main/java/{}/client/model/{}.java", package.replace('.', "/"), model.plan.generated_class));
+                if let Some(animation) = model.animation_java.as_ref() {
+                    fs::create_dir_all(&animation_root)?;
+                    let animation_class = format!("{}Animation", model.plan.generated_class);
+                    fs::write(animation_root.join(format!("{animation_class}.java")), animation)?;
+                    generated.push(format!("src/main/java/{}/client/model/animation/{animation_class}.java", package.replace('.', "/")));
+                }
+            }
+        }
+
+        if !entities.is_empty() {
+            fs::write(entity_root.join("ModEntityAttributes.java"), generate_entity_attributes_java(package, entities))?;
+            generated.push(format!("src/main/java/{}/entity/ModEntityAttributes.java", package.replace('.', "/")));
+            fs::write(
+                entity_root.join("ModEntitySpawnPlacements.java"),
+                generate_entity_spawn_placements_java(package, entities)
+            )?;
+            generated.push(format!("src/main/java/{}/entity/ModEntitySpawnPlacements.java", package.replace('.', "/")));
+
+            for entity in entities {
+                let class_name = generated_entity_class(entity);
+                let raw_pickup = raw_cube_pickups.iter().find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
+                let has_mutation_state = mob_interactions.deviant_entity_classes
+                    .iter().any(|class| class == &entity.class_name);
+                let mutation_attack = mob_interactions.mutation_attacks.iter()
+                    .find(|attack| attack.entity_class == entity.class_name);
+                fs::write(
+                    entity_root.join(format!("{class_name}.java")),
+                    generate_entity_java_with_mutation(
+                        package, entity, raw_pickup,
+                        mob_interactions.deviant_entity_inputs.iter()
+                            .find(|interaction| interaction.entity_class == entity.class_name),
+                        has_mutation_state,
+                        mob_interactions.imax_attack_immune_entity_classes.iter()
+                            .any(|class| class == &entity.class_name),
+                        mob_interactions.conditional_damage_immune_entity_classes.iter()
+                            .any(|class| class == &entity.class_name),
+                        mob_interactions.max_attack_entity_hooks.iter()
+                            .find(|hooks| hooks.entity_class == entity.class_name),
+                        mutation_attack,
+                        mob_interactions.supermutation_ai.iter()
+                            .find(|behavior| behavior.entity_class == entity.class_name),
+                        mob_interactions.supermutation_ai.iter()
+                            .find(|behavior| behavior.entity_class == entity.class_name)
+                            .and_then(|behavior| behavior.ranged_projectile_class.as_deref())
+                            .and_then(|class_name| projectiles.iter().find(|projectile| {
+                                compact(&projectile.class_name) == compact(class_name)
+                            })),
+                    )
+                )?;
+                generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+
+        for projectile in projectiles {
+            let class_name = generated_projectile_class(projectile);
+            fs::write(
+                entity_root.join(format!("{class_name}.java")),
+                generate_projectile_java(package, projectile)
+            )?;
+            generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
+        }
+    }
+
+    if !armors.is_empty()
+        || !entities.is_empty()
+        || !projectiles.is_empty()
+        || !held_items.is_empty()
+        || !effect_ticks.is_empty()
+        || !active_block_entities.is_empty()
+        || !fluids.is_empty()
+        || !creative_tabs.is_empty()
+        || !custom_creative_tabs.is_empty()
+        || health_overlay.is_some()
+        || multi_life.is_some()
+        || native_combat.is_some()
+        || !tool_charge_systems.is_empty()
+        || item_actions.iter().any(|action| {
+            action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
+        })
+        || mob_interactions.needs_event_handlers()
+        || block_actions.iter().any(|action| {
+            !action.use_routes.is_empty()
+                || !action.jump_routes.is_empty()
+                || action.same_dimension_teleport.is_some()
+                || action.random_dimension_grid.is_some()
+                || action.random_same_dimension_grid.is_some()
+                || action.dimensionalizer_puzzle.is_some()
+        })
+    {
+        fs::write(java_base.join("NeoForgeMod.java"), generate_mod_entrypoint(
+            package,
+            mod_id,
+            !armors.is_empty(),
+            !entities.is_empty(),
+            !entities.is_empty() || !projectiles.is_empty() || !held_items.is_empty() || !effect_ticks.is_empty(),
+            !active_block_entities.is_empty(),
+            !guis.is_empty(),
+            !fluids.is_empty(),
+            multi_life.is_some(),
+            native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
+            !held_items.is_empty() || !effect_ticks.is_empty(),
+            native_combat.is_some(),
+            !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty(),
+        ))?;
+        generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
+    }
+
+    let has_generated_item_classes = !raw_cube_pickups.is_empty()
+        || !held_items.is_empty()
+        || !effect_ticks.is_empty()
+        || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
+        || tools.iter().any(|tool| !tool.lore.is_empty())
+        || item_actions.iter().any(|action| !action.use_routes.is_empty())
+        || native_combat.is_some_and(|combat| !combat.max_health_attack_items.is_empty())
+        || armors.iter().flat_map(|armor| &armor.pieces).any(|piece| !piece.lore.is_empty());
+    if has_generated_item_classes {
+        let item_root = java_base.join("item");
+        fs::create_dir_all(&item_root)?;
+
+        if !held_items.is_empty() || !effect_ticks.is_empty() {
+            if !held_items.is_empty() {
+                fs::write(item_root.join("LegacyHeldItem.java"), crate::legacy_held_items::generate_held_item_interface_java(package))?;
+                generated.push(format!("src/main/java/{}/item/LegacyHeldItem.java", package.replace('.', "/")));
+            }
+            fs::write(
+                item_root.join("LegacyHeldItemEvents.java"),
+                crate::legacy_held_items::generate_held_item_events_java(package, held_items, effect_ticks)
+            )?;
+            generated.push(format!("src/main/java/{}/item/LegacyHeldItemEvents.java", package.replace('.', "/")));
+            for plan in held_items {
+                let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
+                let class_name = crate::legacy_held_items::held_item_class_name(&item.id);
+                fs::write(
+                    item_root.join(format!("{class_name}.java")),
+                    crate::legacy_held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
+                )?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+
+        if let Some(pickup) = raw_cube_pickups.first() {
+            let entity = entities.iter().find(|entity| normalized_id(&entity.registry_name) == pickup.entity_registry_name)
+                .ok_or_else(|| anyhow::anyhow!("raw cube pickup references missing entity '{}'", pickup.entity_registry_name))?;
+            let raw_item_class = "RawCubeItem";
+            fs::write(
+                item_root.join(format!("{raw_item_class}.java")),
+                generate_raw_cube_item_java(package, entity, pickup)
+            )?;
+            generated.push(format!("src/main/java/{}/item/{raw_item_class}.java", package.replace('.', "/")));
+        }
+
+        for item in items.iter().filter(|item| {
+            !raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id))
+                && !held_items.iter().any(|plan| plan.registry_name == item.id)
+                && (!item.lore.is_empty() || item.projectile_entity.is_some()
+                || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
+                || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
+                    .any(|rule| rule.registry_name == item.id)))
+        }) {
+            let action = item_actions.iter().find(|action| {
+                action.registry_name == item.id && !action.use_routes.is_empty()
+            }).filter(|_| item.projectile_entity.is_none());
+            let parent_class = if let Some(action) = action {
+                let base_class = legacy_action_item_class_name(&item.id);
+                let source = generate_legacy_action_item_java(
+                    package, &base_class, "Item", "Item.Properties properties", "super(properties);",
+                    &item.lore, &action.use_routes
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if let Some(projectile_id) = item.projectile_entity.as_deref()
+                .filter(|_| !(item.class_name == "CritterCage" && !item.id.ends_with("cageempty")))
+                .filter(|projectile_id| projectiles.iter().any(|projectile| projectile.id == *projectile_id))
+            {
+                let projectile = projectiles.iter().find(|projectile| projectile.id == projectile_id).unwrap();
+                let base_class = projectile_launcher_class(&item.id);
+                let source = generate_projectile_launcher_java_with_classes(
+                    package, &base_class, item, projectile, class_files
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if !item.lore.is_empty() {
+                let base_class = lore_class_name(&item.id);
+                let source = generate_lore_item_java(
+                    package, &base_class, "Item", &["net.minecraft.world.item.Item"],
+                    "Item.Properties properties", "super(properties);", &item.lore
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else {
+                "net.minecraft.world.item.Item".to_owned()
+            };
+
+            if let Some(rule) = native_combat.and_then(|combat| combat.max_health_attack_items.iter()
+                .find(|rule| rule.registry_name == item.id))
+            {
+                let class_name = max_health_attack_item_class_name(&item.id);
+                let source = generate_max_health_attack_item_java(
+                    package, mod_id, &class_name, &parent_class, rule.divisor, rule.multiplier,
+                    rule.hit_return_value, &rule.post_hit_effects, &rule.health_conditions,
+                    rule.health_exchange, rule.health_exchange_target_players_only,
+                    rule.target_effect_count_multiplier, rule.required_stack_boolean_tag.as_deref()
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+
+        for tool in tools.iter().filter(|tool| {
+            !tool.lore.is_empty()
+                || item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty())
+                || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
+                    .any(|rule| rule.registry_name == tool.id))
+        }) {
+            let builtin_parent = generated_tool_item_type(tool);
+            let (parameters, super_call) = if matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe") {
+                ("Tier tier, Item.Properties properties", "super(tier, properties);")
+            } else {
+                ("Item.Properties properties", "super(properties);")
+            };
+            let action = item_actions.iter().find(|action| {
+                action.registry_name == tool.id && !action.use_routes.is_empty()
+            });
+            let parent_class = if let Some(action) = action {
+                let base_class = legacy_action_item_class_name(&tool.id);
+                let source = generate_legacy_action_item_java(
+                    package, &base_class, builtin_parent, parameters, super_call, &tool.lore, &action.use_routes
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if !tool.lore.is_empty() {
+                let base_class = lore_class_name(&tool.id);
+                let mut imports = vec![format!("net.minecraft.world.item.{builtin_parent}")];
+                if parameters.contains("Tier") {
+                    imports.push("net.minecraft.world.item.Tier".to_owned());
+                }
+                imports.push("net.minecraft.world.item.Item".to_owned());
+                let import_refs: Vec<&str> = imports.iter().map(String::as_str).collect();
+                let source = generate_lore_item_java(
+                    package, &base_class, builtin_parent, &import_refs, parameters, super_call, &tool.lore
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else {
+                format!("net.minecraft.world.item.{builtin_parent}")
+            };
+
+            if let Some(rule) = native_combat.and_then(|combat| combat.max_health_attack_items.iter()
+                .find(|rule| rule.registry_name == tool.id))
+            {
+                let class_name = max_health_attack_item_class_name(&tool.id);
+                let source = generate_max_health_attack_tool_java(
+                    package, mod_id, &class_name, &parent_class, parameters, super_call,
+                    rule.divisor, rule.multiplier, rule.hit_return_value, &rule.post_hit_effects,
+                    &rule.health_conditions, rule.health_exchange,
+                    rule.health_exchange_target_players_only, rule.target_effect_count_multiplier,
+                    rule.required_stack_boolean_tag.as_deref()
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+
+        for armor in armors {
+            for piece in armor.pieces.iter().filter(|piece| !piece.lore.is_empty()) {
+                let class_name = lore_class_name(&piece.id);
+                let source = generate_lore_item_java(
+                    package,
+                    &class_name,
+                    "ArmorItem",
+                    &[
+                        "net.minecraft.core.Holder",
+                        "net.minecraft.world.item.ArmorItem",
+                        "net.minecraft.world.item.ArmorMaterial",
+                        "net.minecraft.world.item.Item",
+                    ],
+                    "Holder<ArmorMaterial> material, ArmorItem.Type type, Item.Properties properties",
+                    "super(material, type, properties);",
+                    &piece.lore,
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
+        }
+    }
+
+    let has_legacy_dimension_events =
+        mob_interactions.needs_event_handlers()
+            || item_actions.iter().any(|action| {
+                action.block_break.is_some() || !action.fluid_contact_routes.is_empty()
+            })
+            || block_actions.iter().any(|action| {
+                !action.use_routes.is_empty()
+                    || !action.jump_routes.is_empty()
+                    || action.same_dimension_teleport.is_some()
+                    || action.random_dimension_grid.is_some()
+                    || action.random_same_dimension_grid.is_some()
+                    || action.dimensionalizer_puzzle.is_some()
+                    || action.security_gate.is_some()
+            });
+    if has_legacy_dimension_events {
+        let event_root = java_base.join("event");
+        fs::create_dir_all(&event_root)?;
+        fs::write(
+            event_root.join("LegacyItemEvents.java"),
+            generate_legacy_item_events_java(
+                package, mod_id, item_actions, block_actions, mob_interactions, entities
+            )
+        )?;
+        generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
+
+        let entrypoint = java_base.join("NeoForgeMod.java");
+        if entrypoint.is_file() {
+            let mut entry_source = fs::read_to_string(&entrypoint)?;
+            let import = format!("import {package}.event.LegacyItemEvents;\n");
+            if !entry_source.contains(&import) {
+                let marker = format!("package {package};\n");
+                entry_source = entry_source.replacen(&marker, &format!("{marker}\n{import}"), 1);
+            }
+            if !entry_source.contains("LegacyItemEvents.register();") {
+                let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
+                if let Some(position) = entry_source.find(constructor) {
+                    let insert_at = position + constructor.len();
+                    entry_source.insert_str(insert_at, "\n        LegacyItemEvents.register();");
+                } else {
+                    anyhow::bail!("Could not locate NeoForgeMod constructor to register recovered legacy dimension events");
+                }
+            }
+            fs::write(&entrypoint, entry_source)?;
+            generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
+        } else {
+            anyhow::bail!("NeoForgeMod.java is missing; cannot register recovered legacy dimension events");
+        }
+    }
+
+    generated.sort();
+    generated.dedup();
+    Ok(generated)
+}

@@ -1,0 +1,375 @@
+//! NeoForge 1.21.1 GUI, menu, and screen emitters.
+//!
+//! The recovered GUI plans are defined by the parent port module; this file
+//! contains only target-side Java generation.
+
+use super::*;
+
+pub(super) fn generated_gui_menu_class(gui: &NativeGuiPlan) -> String {
+    format!("Converted{}Menu", java_type_identifier(&gui.key))
+}
+
+pub(super) fn generated_gui_screen_class(gui: &NativeGuiPlan) -> String {
+    format!("Converted{}Screen", java_type_identifier(&gui.key))
+}
+
+pub(super) fn generated_gui_menu_field(gui: &NativeGuiPlan) -> String {
+    java_field_name(&gui.key, "MENU")
+}
+
+pub(super) fn generated_gui_slot_count(gui: &NativeGuiPlan) -> usize {
+    gui.slots.iter().map(|slot| slot.index.saturating_add(1)).max().unwrap_or(0)
+}
+
+pub(super) fn generate_native_brewing_recipes_java(
+    package: &str,
+    mod_id: &str,
+    recipes: &[NativeBrewingRecipe],
+) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.brewing.IBrewingRecipe;
+import net.neoforged.neoforge.event.brewing.RegisterBrewingRecipesEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class ModBrewingRecipes {{
+    private record Entry(String input, String ingredient, String result) {{}}
+    private static final List<Entry> RECIPES = List.of(
+"#);
+    for (index, recipe) in recipes.iter().enumerate() {
+        body.push_str(&format!(
+            "        new Entry(\"{}\", \"{}\", \"{}\"){}",
+            recipe.input, recipe.ingredient, recipe.result,
+            if index + 1 == recipes.len() { "" } else { "," }
+        ));
+        body.push('\n');
+    }
+    body.push_str(r#"
+    );
+
+    private ModBrewingRecipes() {}
+
+    private static Item item(String id) {
+        return BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
+    }
+
+    @SubscribeEvent
+    public static void register(RegisterBrewingRecipesEvent event) {
+        for (Entry recipe : RECIPES) {
+            event.getBuilder().addRecipe(new IBrewingRecipe() {
+                @Override
+                public boolean isInput(ItemStack input) {
+                    return input.is(item(recipe.input()));
+                }
+
+                @Override
+                public boolean isIngredient(ItemStack ingredient) {
+                    return ingredient.is(item(recipe.ingredient()));
+                }
+
+                @Override
+                public ItemStack getOutput(ItemStack input, ItemStack ingredient) {
+                    if (!isInput(input) || !isIngredient(ingredient)) return ItemStack.EMPTY;
+                    return new ItemStack(item(recipe.result()));
+                }
+            });
+        }
+    }
+}
+"#);
+    let _ = mod_id;
+    body
+}
+
+pub(super) fn generate_sequence_menu_target_java(package: &str) -> String {
+    format!(r#"package {package}.blockentity;
+
+public interface ModSequenceMenuTarget {{
+    void addSequenceValue(int value);
+    void resetSequence();
+}}
+"#)
+}
+
+pub(super) fn generate_menu_registry_java(package: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import {package}.blockentity.ModSequenceMenuTarget;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.flag.FeatureFlags;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class ModMenus {{
+    public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
+"#);
+    for gui in guis {
+        let menu_class = generated_gui_menu_class(gui);
+        let field = generated_gui_menu_field(gui);
+        let slot_count = generated_gui_slot_count(gui);
+        // GUIs no block opens (recovered from the handler alone) stay open for
+        // anyone who reaches them through the generated recovery command.
+        let still_valid = match gui.associated_blocks.first() {
+            Some(block) => format!(
+                "AbstractContainerMenu.stillValid(this.access, player, ModBlocks.{}.get())",
+                java_field_name(block, "BLOCK")
+            ),
+            None => "true".to_owned(),
+        };
+        body.push_str(&format!(r#"
+    public static final DeferredHolder<MenuType<?>, MenuType<{menu_class}>> {field} =
+        MENUS.register("{key}", () -> new MenuType<>({menu_class}::new, FeatureFlags.DEFAULT_FLAGS));
+
+    public static final class {menu_class} extends AbstractContainerMenu {{
+        private final Container backing;
+        private final ContainerLevelAccess access;
+
+        public {menu_class}(int containerId, Inventory playerInventory) {{
+            this(containerId, playerInventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL);
+        }}
+
+        public {menu_class}(int containerId, Inventory playerInventory, Container backing, ContainerLevelAccess access) {{
+            super({field}.get(), containerId);
+            this.backing = backing;
+            this.access = access;
+"#, key = gui.key));
+        for slot in &gui.slots {
+            body.push_str(&format!(
+                "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
+                slot.index, slot.x, slot.y, slot.index
+            ));
+        }
+        let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
+                for (int column = 0; column < 9; column++) {
+                    this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
+                }
+            }
+            for (int column = 0; column < 9; column++) {
+                this.addSlot(new Slot(playerInventory, column, 8 + column * 18, 142));
+            }
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return STILL_VALID_REPLACE;
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int index) {
+            if (index < 0 || index >= this.slots.size()) return ItemStack.EMPTY;
+            Slot slot = this.slots.get(index);
+            if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
+            ItemStack stack = slot.getItem();
+            ItemStack original = stack.copy();
+            int backingSize = this.backing.getContainerSize();
+            if (index < backingSize) {
+                if (!this.moveItemStackTo(stack, backingSize, this.slots.size(), true)) return ItemStack.EMPTY;
+            } else if (!this.moveItemStackTo(stack, 0, Math.max(0, backingSize - 1), false)) {
+                return ItemStack.EMPTY;
+            }
+            if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
+            else slot.setChanged();
+            return original;
+        }
+"#.replace("STILL_VALID_REPLACE", &still_valid);
+        body.push_str(&player_inventory_slots);
+        if crate::native_gui::has_selection_sequence_buttons(gui) {
+            body.push_str(r#"
+        @Override
+        public boolean clickMenuButton(Player player, int id) {
+            if (id == 9) {
+                final boolean[] handled = {false};
+                this.access.execute((level, pos) -> {
+                    if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                        target.resetSequence();
+                        handled[0] = true;
+                    }
+                });
+                return handled[0];
+            }
+            if (id < 0 || id > 2) return false;
+            final boolean[] handled = {false};
+            this.access.execute((level, pos) -> {
+                if (level.getBlockEntity(pos) instanceof ModSequenceMenuTarget target) {
+                    target.addSequenceValue(id);
+                    handled[0] = true;
+                }
+            });
+            return handled[0];
+        }
+"#);
+        }
+        body.push_str("    }\n");
+    }
+    body.push_str(r#"
+    private ModMenus() {}
+
+    public static void register(IEventBus modEventBus) {
+        MENUS.register(modEventBus);
+    }
+}
+"#);
+    body
+}
+
+/// `/<modid>_gui <key>` opens every recovered GUI that no block could be tied to,
+/// so those screens are reachable in game instead of being dropped.
+pub(super) fn generate_gui_recovery_commands_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.registry;
+
+import {package}.NeoForgeMod;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class ModGuiCommands {{
+    private ModGuiCommands() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterCommandsEvent event) {{
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        var root = Commands.literal("{mod_id}_gui").requires(source -> source.hasPermission(2));
+"#);
+    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty()) {
+        body.push_str(&format!(
+            "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
+            ServerPlayer player = context.getSource().getPlayerOrException();\n\
+            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n\
+            return 1;\n\
+        }}));\n",
+            key = gui.key,
+            menu = generated_gui_menu_class(gui),
+            slots = generated_gui_slot_count(gui),
+        ));
+    }
+    body.push_str("        dispatcher.register(root);\n    }\n}\n");
+    body
+}
+
+pub(super) fn generate_screens_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    let mut body = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.registry.ModMenus;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Inventory;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ModScreens {{
+    private ModScreens() {{}}
+
+    @SubscribeEvent
+    public static void register(RegisterMenuScreensEvent event) {{
+"#);
+    for gui in guis {
+        body.push_str(&format!(
+            "        event.register(ModMenus.{field}.get(), {screen}::new);\n",
+            field = generated_gui_menu_field(gui),
+            screen = generated_gui_screen_class(gui),
+        ));
+    }
+    body.push_str("    }\n");
+    for gui in guis {
+        let menu_class = generated_gui_menu_class(gui);
+        let screen_class = generated_gui_screen_class(gui);
+        let texture = gui.texture_path.as_ref().map(|path| {
+            let (namespace, path) = path.split_once(':').unwrap_or((mod_id, path.as_str()));
+            format!("    private static final ResourceLocation TEXTURE_{} = ResourceLocation.fromNamespaceAndPath(\"{}\", \"{}\");\n",
+                java_field_name(&gui.key,"GUI"), namespace, path)
+        }).unwrap_or_default();
+        body.push_str(&format!(r#"
+    public static final class {screen_class} extends AbstractContainerScreen<ModMenus.{menu_class}> {{
+{texture}        public {screen_class}(ModMenus.{menu_class} menu, Inventory playerInventory, Component title) {{
+            super(menu, playerInventory, title);
+            this.imageWidth = {width};
+            this.imageHeight = {height};
+        }}
+
+        @Override
+        protected void init() {{
+            super.init();
+{sequence_buttons}        }}
+
+{sequence_removed}
+        @Override
+        protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {{
+"#,
+            width = gui.image_width,
+            height = gui.image_height,
+            sequence_buttons = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                let mut controls = String::new();
+                let mut emitted_button_ids = BTreeSet::new();
+                for button in gui.buttons.iter().filter(|button| (0..=2).contains(&button.id)) {
+                    if !emitted_button_ids.insert(button.id) {
+                        continue;
+                    }
+                    controls.push_str(&format!(
+                        r#"            Button sequenceButton{index} = Button.builder(Component.empty(), widget -> this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {id})).bounds(this.leftPos + {x}, this.topPos + {y}, {width}, {height}).build();
+            sequenceButton{index}.setAlpha(0.0F);
+            this.addRenderableWidget(sequenceButton{index});
+"#,
+                        index = button.id, id = button.id, x = button.x, y = button.y, width = button.width, height = button.height
+                    ));
+                }
+                controls
+            } else { String::new() },
+            sequence_removed = if crate::native_gui::has_selection_sequence_buttons(gui) {
+                r#"        @Override
+        public void removed() {
+            if (this.minecraft != null && this.minecraft.gameMode != null) {
+                this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, 9);
+            }
+            super.removed();
+        }
+"#
+            } else { "" }
+        ));
+        if gui.texture_path.is_some() {
+            body.push_str(&format!(
+                "            graphics.blit(TEXTURE_{}, this.leftPos, this.topPos, 0, 0, this.imageWidth, this.imageHeight);\n",
+                java_field_name(&gui.key, "GUI")
+            ));
+        } else {
+            body.push_str("            graphics.fill(this.leftPos, this.topPos, this.leftPos + this.imageWidth, this.topPos + this.imageHeight, 0xFF202020);\n");
+        }
+        body.push_str("        }\n    }\n");
+    }
+    body.push_str("}\n");
+    body
+}
