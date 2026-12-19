@@ -9,9 +9,9 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::model::{ParsedModel, Part};
+use crate::models::java::{java_float, java_identifier, java_string, part_identifiers};
 use crate::targets::mcreator::models::{
-    animation_is_idle, generate_animation_definition_java, generate_mojmap_model_java,
-    java_float, java_identifier, java_string, part_identifiers, GeneratedAnimationJava,
+    animation_is_idle, generate_animation_definition_java, generate_mojmap_model_java, GeneratedAnimationJava,
 };
 
 fn armor_name_tokens(value: &str) -> Vec<String> {
