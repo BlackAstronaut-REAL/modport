@@ -252,7 +252,7 @@ pub fn port_to_neoforge(
     } = content_stage;
 
     let CombatRecoveryStage {
-        native_combat,
+        mut native_combat,
         native_tool_charge_systems,
         orespawn_adapter_active,
         lost_infinity_adapter_active,
@@ -266,6 +266,7 @@ pub fn port_to_neoforge(
         native_armors: &native_armors,
         equipment: &equipment,
         item_records: &item_records,
+        tool_records: &tool_records,
         block_sources: &block_sources,
         source_mod_id: &source_mod_id,
         target_mod_id: &target_mod_id,
