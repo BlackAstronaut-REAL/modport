@@ -470,6 +470,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract compiled biome/dimension recovery and its ordered legacy worldgen/compatibility post-passes into `targets/neoforge/v1_21_1/port/compiled_worldgen_stage.rs`, using an explicit stage context while preserving existing guards and write order.
   - [x] Extract NeoForge combat, multi-life, Lost Infinity player-life, tool-charge, and custom potion-effect runtime output into `targets/neoforge/v1_21_1/port/runtime_behavior_emit_stage.rs`; the stage consumes already-recovered plans and returns generated files through the existing accumulators.
   - [x] Extract source/compiled combat ability discovery, armor reductions/auras, tool-charge systems, Lost Infinity buffs, and world-splitter plan enrichment into `targets/neoforge/v1_21_1/port/combat_recovery_stage.rs`; preserve normalized plans, adapter flags, and diagnostic accumulation.
+  - [x] Extract entity/projectile registration preparation, multi-life recovery, raw-cube pickup discovery, source model/texture linking, launcher association, and projectile trail recovery into `targets/neoforge/v1_21_1/port/entity_projectile_link_stage.rs`.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
@@ -638,3 +639,6 @@ The twenty-fifth Phase 8 slice moves combat and multi-life runtime Java/resource
 
 
 The twenty-seventh Phase 8 slice moves generic combat and item-ability plan discovery into `port/combat_recovery_stage.rs`. The stage returns the enriched combat plan, tool-charge plans, adapter activation flags, Lost Infinity buff rules, world-splitter rules, and normalized potion-effect registry names. Source evidence and warning accumulation remain unchanged; runtime output remains in the separate target emitter stage.
+
+
+The twenty-eighth Phase 8 slice moves entity/projectile plan linking into `port/entity_projectile_link_stage.rs`. It retains the original compiled/source model recovery, multi-life discovery, raw-cube pickup linking, generic launcher association, and projectile trail enrichment order. The stage returns its normalized records to the parent for registration, rendering, and report assembly.
