@@ -432,9 +432,4 @@ pub(crate) fn generate_animation_definition_java(model: &ParsedModel, class_name
     Ok(Some(GeneratedAnimationJava { source, records }))
 }
 
-/// Parse a Java or compiled class model, expand repeated render instances, and
-/// write MCreator staging Java files under models/mojmap-1.21.x and models/animations.
-
-#[derive(Debug, Clone)]
-// NeoForge armor/entity hierarchy and procedural-motion generators live in the target layer.
 
