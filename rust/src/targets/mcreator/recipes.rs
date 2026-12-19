@@ -232,6 +232,7 @@ pub fn recipe_mcreator_definition(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     fn item_map() -> BTreeMap<String, String> {
         BTreeMap::from([
