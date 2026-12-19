@@ -111,10 +111,10 @@ pub(super) fn texture_references_from_source(source_text: &str, is_block: bool) 
 /// re-walk the whole tree.
 pub(super) struct TextureIndex {
     /// lowercase relative path (with `.png`) -> actual relative path
-    by_lower: BTreeMap<String, String>,
+    pub(super) by_lower: BTreeMap<String, String>,
     /// compact(file stem) -> relative paths (with `.png`) sharing that stem
-    by_stem: BTreeMap<String, Vec<String>>,
-    exists: bool,
+    pub(super) by_stem: BTreeMap<String, Vec<String>>,
+    pub(super) exists: bool,
 }
 
 impl TextureIndex {
