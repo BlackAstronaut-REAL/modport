@@ -469,6 +469,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract compiled biome/dimension recovery and its ordered legacy worldgen/compatibility post-passes into `targets/neoforge/v1_21_1/port/compiled_worldgen_stage.rs`, using an explicit stage context while preserving existing guards and write order.
   - [x] Extract NeoForge combat, multi-life, Lost Infinity player-life, tool-charge, and custom potion-effect runtime output into `targets/neoforge/v1_21_1/port/runtime_behavior_emit_stage.rs`; the stage consumes already-recovered plans and returns generated files through the existing accumulators.
+  - [x] Move the registry-adjacent multi-life runtime writer behind `runtime_behavior_emit_stage.rs` while preserving its existing position before resource generation.
   - [x] Extract source/compiled combat ability discovery, armor reductions/auras, tool-charge systems, Lost Infinity buffs, and world-splitter plan enrichment into `targets/neoforge/v1_21_1/port/combat_recovery_stage.rs`; preserve normalized plans, adapter flags, and diagnostic accumulation.
   - [x] Extract entity/projectile registration preparation, multi-life recovery, raw-cube pickup discovery, source model/texture linking, launcher association, and projectile trail recovery into `targets/neoforge/v1_21_1/port/entity_projectile_link_stage.rs`.
   - [x] Extract post-content localization migration, recovered tab/GUI/effect language keys, mode-specific item model variants, and entity fallback texture completion into `targets/neoforge/v1_21_1/port/content_localization_stage.rs`.
@@ -658,3 +659,6 @@ The thirty-first Phase 8 slice moves normalized-to-report plan assembly into `po
 
 
 The thirty-second Phase 8 slice moves the remaining final resource passes into `port/resource_postprocess_stage.rs`: machine recipe assets, structure template relocation, generated model texture normalization, legacy loot-table rewriting, missing sound aliases, and 1.21 data-layout normalization. The parent calls each pass in its original sequence and retains warning/resource-file accumulation.
+
+
+The thirty-third Phase 8 slice moves the pre-resource multi-life event writer behind `runtime_behavior_emit_stage.rs`. Its invocation remains before resource generation, preserving the prior orchestration order.
