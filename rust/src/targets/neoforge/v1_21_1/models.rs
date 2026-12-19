@@ -9,7 +9,6 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::model::{ParsedModel, Part};
-use crate::models::java::{java_float, java_identifier, java_string, part_identifiers};
 use crate::models::java::{
     java_float, java_identifier, java_string, part_identifiers, McreatorAnimationRecord,
 };
