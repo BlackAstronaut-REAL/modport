@@ -1,4 +1,4 @@
-use mojmodelbridge::legacy_api_dictionary::legacy_api_dictionary_for_version;
+use mojmodelbridge::conversion::mappings::legacy_api::legacy_api_dictionary_for_version;
 use serde_json::{Map, Value};
 
 fn main() {
