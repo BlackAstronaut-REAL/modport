@@ -31,7 +31,6 @@ jobs:
       - name: Test engine
         run: cargo test --manifest-path rust/Cargo.toml --all-targets
       - name: Test desktop
-        if: always()
         run: cargo test --manifest-path rust/desktop/Cargo.toml
       - name: Build CLI
         run: cargo build --release --manifest-path rust/Cargo.toml
