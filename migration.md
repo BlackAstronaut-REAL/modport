@@ -465,6 +465,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract item, armor, tool, and block source-recovery helpers into `targets/neoforge/v1_21_1/port/content_recovery.rs`; retain the existing orchestration and test call sites through the parent module's compatibility imports.
   - [x] Move recovered item/block record deduplication into `port/content_recovery.rs` alongside the recovery helpers that produce those records.
   - [x] Extract armor model selection, entity/projectile recovery, and source model/texture association into `targets/neoforge/v1_21_1/port/model_recovery.rs`; preserve parent-level helper access for orchestration and regression tests.
+  - [x] Extract source texture indexing, compiled/source texture reference recovery, blockstate texture resolution, and item/armor icon lookup into `targets/neoforge/v1_21_1/port/asset_recovery.rs`.
   - [ ] Separate remaining feature-specific runtime emitters from orchestration.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
   - [ ] Reduce `port_to_neoforge` to stage sequencing and report assembly.
@@ -622,3 +623,6 @@ The content-recovery extraction now also owns item and block record deduplicatio
 
 
 The twenty-second Phase 8 slice moves the NeoForge target-side armor model, entity/projectile record, and visual resource recovery helpers into `port/model_recovery.rs`. Source model/texture association remains separate from Java emission, while the existing parent-level helper names remain available to the orchestrator and regression tests.
+
+
+The twenty-third Phase 8 slice moves source texture indexing and lookup into `port/asset_recovery.rs`. The target retains a single indexed asset view for item/block/armor icon matching; the existing helper names and `TextureIndex::build` entrypoint remain available to the parent pipeline and regression tests.
