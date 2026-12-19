@@ -477,7 +477,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move `port-analysis.json` and `port-status.json` serialization into `targets/neoforge/v1_21_1/port/report_emit.rs`; the parent retains report assembly and delegates final file emission.
   - [x] Extract report-facing item, block, entity, armor, and projectile plans, projectile warning summaries, and API-recognition mappings into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
   - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
-  - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, and NeoForge docs guidance into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module now owns archive/loose-file staging and original-source path remapping.
+  - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, NeoForge docs guidance, and version-aware legacy API method recognition into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module owns archive/loose-file staging and original-source path remapping.
   - [x] Reduce `port_to_neoforge` to stage sequencing and report assembly; content recovery, behavior discovery, plan conversion, target emission, resource completion, and report writing are delegated to named stages.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
@@ -675,3 +675,6 @@ The plan assembly stage now also constructs the public native-projectile report 
 
 
 The thirty-fifth Phase 8 slice completes the planned decomposition of `port_to_neoforge`: remaining direct runtime/resource/report writers now use target-owned stage entrypoints, report-facing normalized plan construction is isolated, and the orchestrator sequences the discovery, conversion, emission, postprocess, and report stages. Phase 8's full CI exit gate is still pending; this checklist records the structural work, not a green validation claim.
+
+
+The thirty-seventh Phase 8 slice moves the Java-source legacy API method/usage scanner into `discovery_stage.rs`. The report-facing mapping vector is unchanged and is still consumed by `plan_assembly_stage.rs`.
