@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod docs;
+pub mod models;
 pub mod port;
 pub mod project;
 pub mod registry;
