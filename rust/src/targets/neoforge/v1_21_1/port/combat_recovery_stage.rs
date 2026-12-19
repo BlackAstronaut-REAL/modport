@@ -7,6 +7,7 @@ use super::*;
 
 pub(super) struct CombatRecoveryStageContext<'a> {
     pub(super) roots: &'a [PathBuf],
+    pub(super) prepared: &'a PreparedSources,
     pub(super) graph: &'a crate::mod_graph::ModGraph,
     pub(super) native_armors: &'a [ArmorSetRecord],
     pub(super) equipment: &'a [EquipmentSource],
@@ -30,7 +31,7 @@ pub(super) struct CombatRecoveryStage {
 
 pub(super) fn recover_combat_stage(context: CombatRecoveryStageContext<'_>) -> CombatRecoveryStage {
     let CombatRecoveryStageContext {
-        roots, graph, native_armors, equipment, item_records, block_sources,
+        roots, prepared, graph, native_armors, equipment, item_records, block_sources,
         source_mod_id, target_mod_id, target_package, mut warnings,
     } = context;
 
