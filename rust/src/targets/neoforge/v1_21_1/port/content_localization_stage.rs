@@ -16,7 +16,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) native_combat: &'a Option<crate::native_combat::NativeCombatPlan>,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
-    pub(super) health_overlay_texture: &'a Option<String>,
+    pub(super) health_overlay_texture: Option<String>,
     pub(super) generated_resource_files: &'a mut Vec<String>,
 }
 
