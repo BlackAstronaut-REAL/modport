@@ -453,6 +453,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Extract mod entrypoint and fluid registration/client Java emitters into `targets/neoforge/v1_21_1/port/mod_emit.rs`.
   - [x] Extract creative-tab registration Java generation into `targets/neoforge/v1_21_1/port/creative_emit.rs`.
   - [x] Extract legacy/custom creative-tab membership recovery and target-tab mapping into `targets/neoforge/v1_21_1/port/creative_stage.rs`; retain the existing parent-level call surface for orchestration and regression tests.
+  - [x] Move creative-tab catalog loading, membership assignment, and recovered-tab diagnostics behind the `creative_stage.rs` stage entrypoint.
   - [x] Move entity renderer registration Java generation alongside the entity target emitters in `targets/neoforge/v1_21_1/port/entity_emit.rs`.
   - [x] Extract legacy item-action, teleport-route, mob-interaction, and item-event Java emitters into `targets/neoforge/v1_21_1/port/legacy_behavior_emit.rs`.
   - [x] Extract the central NeoForge 1.21.1 registry/registration writer into `targets/neoforge/v1_21_1/port/registry_emit.rs`.
@@ -662,3 +663,6 @@ The thirty-second Phase 8 slice moves the remaining final resource passes into `
 
 
 The thirty-third Phase 8 slice moves the pre-resource multi-life event writer behind `runtime_behavior_emit_stage.rs`. Its invocation remains before resource generation, preserving the prior orchestration order.
+
+
+The thirty-fourth Phase 8 slice centralizes creative-tab catalog loading, item membership mapping, and assignment diagnostics in `creative_stage.rs`. The parent now receives the catalog and final tab assignments as a stage result.
