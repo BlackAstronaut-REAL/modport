@@ -1,17 +1,16 @@
 //! Locate recipe JSON resources under standard assets/data trees.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use walkdir::WalkDir;
 
 pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     for root in source_roots {
         if !root.exists() { continue; }
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
-            if !entry.file_type().is_file() || !entry.path().extension().and_then(|value| value.to_str())
+            if !entry.file_type().is_file() || !entry.path().extension().and_then(|v| v.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
                 continue;
             }
@@ -28,8 +27,6 @@ pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
     candidates.sort_by_key(|path| (path.components().count(), path.to_string_lossy().to_ascii_lowercase()));
     candidates
 }
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
