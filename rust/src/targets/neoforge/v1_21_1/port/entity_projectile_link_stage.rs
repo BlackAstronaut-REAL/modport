@@ -134,7 +134,7 @@ let projectile_trails = native_projectile_records.iter()
     .collect::<Vec<_>>();
 if !projectile_trails.is_empty() {
     if native_combat.is_none() {
-        native_combat = Some(crate::native_combat::NativeCombatPlan {
+        *native_combat = Some(crate::native_combat::NativeCombatPlan {
             source_class: "ProjectileVisualAdapter".to_owned(),
             ..Default::default()
         });
