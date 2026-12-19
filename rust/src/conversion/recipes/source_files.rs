@@ -29,6 +29,7 @@ pub fn recipe_source_files(source_roots: &[PathBuf]) -> Vec<PathBuf> {
     candidates
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,10 +59,10 @@ mod tests {
         let assets = root.join("assets/demo/recipes/legacy.json");
         fs::create_dir_all(data.parent().unwrap()).unwrap();
         fs::create_dir_all(assets.parent().unwrap()).unwrap();
-        fs::write(&data, b"{}").unwrap();
-        fs::write(&assets, b"{}").unwrap();
+        fs::write(&data,b"{}").unwrap();
+        fs::write(&assets,b"{}").unwrap();
         let paths = recipe_source_files(&[root.to_path_buf()]);
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.len(),2);
         assert!(paths.iter().any(|path| path.ends_with("tools/sword.json")));
         assert!(paths.iter().any(|path| path.ends_with("legacy.json")));
     }
