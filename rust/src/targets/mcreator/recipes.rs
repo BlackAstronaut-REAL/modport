@@ -327,6 +327,12 @@ pub struct RecipeElementExport {
     pub source_path: String,
     pub warnings: Vec<String>,
 }
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecipeExportReport {
+    pub exported: Vec<RecipeElementExport>,
+    pub warnings: Vec<String>,
+    pub copied_recipe_resources: Vec<String>,
+}
 
 fn pascal_name(value: &str) -> String {
     let chars: Vec<char> = value.chars().collect();
