@@ -12,6 +12,7 @@ pub(super) struct CombatRecoveryStageContext<'a> {
     pub(super) native_armors: &'a [ArmorSetRecord],
     pub(super) equipment: &'a [EquipmentSource],
     pub(super) item_records: &'a [ItemRecord],
+    pub(super) tool_records: &'a [ToolRecord],
     pub(super) block_sources: &'a [BlockSource],
     pub(super) source_mod_id: &'a str,
     pub(super) target_mod_id: &'a str,
@@ -31,7 +32,7 @@ pub(super) struct CombatRecoveryStage {
 
 pub(super) fn recover_combat_stage(context: CombatRecoveryStageContext<'_>) -> CombatRecoveryStage {
     let CombatRecoveryStageContext {
-        roots, prepared, graph, native_armors, equipment, item_records, block_sources,
+        roots, prepared, graph, native_armors, equipment, item_records, tool_records, block_sources,
         source_mod_id, target_mod_id, target_package, mut warnings,
     } = context;
 
