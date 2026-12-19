@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use std::collections::HashMap;
 use crate::model::{ParsedModel, Part};
-use crate::models::java::{java_identifier, java_string, part_identifiers};
+use crate::models::java::{java_identifier, java_string, part_identifiers, McreatorAnimationRecord};
 use super::animation::{animation_is_idle, generate_animation_definition_java, generate_mojmap_model_java};
 
 pub struct NeoForgeEntityModelExport {
