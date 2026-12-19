@@ -477,6 +477,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move `port-analysis.json` and `port-status.json` serialization into `targets/neoforge/v1_21_1/port/report_emit.rs`; the parent retains report assembly and delegates final file emission.
   - [x] Extract report-facing item, block, entity, armor, and projectile plans, projectile warning summaries, and API-recognition mappings into `targets/neoforge/v1_21_1/port/plan_assembly_stage.rs`.
   - [x] Extract armor display-name updates, machine-recipe resource writing, legacy structure template relocation, generated model texture normalization, block-drop loot generation, sound alias resolution, and 1.21 data-layout normalization into `targets/neoforge/v1_21_1/port/resource_postprocess_stage.rs`.
+  - [x] Decompose `targets/neoforge/v1_21_1/resources/bridge.rs` into language migration, model-texture normalization, and legacy JSON rewrite modules while retaining the public resource-copy and model-normalization entrypoints.
   - [x] Extract source preparation, project/entity scans, source-version detection, source registrations, NeoForge docs guidance, and version-aware legacy API method recognition into `targets/neoforge/v1_21_1/port/discovery_stage.rs`. The same module owns archive/loose-file staging and original-source path remapping.
   - [x] Reduce `port_to_neoforge` to stage sequencing and report assembly; content recovery, behavior discovery, plan conversion, target emission, resource completion, and report writing are delegated to named stages.
   - [x] Move public NeoForge report DTOs and target-facing plan types into `targets/neoforge/v1_21_1/port/report_types.rs`; preserve the previous `port::Native*` and `port::NeoForgePortReport` public paths through explicit re-exports.
@@ -698,3 +699,6 @@ The forty-first Phase 8 slice separates MCreator and NeoForge model responsibili
 
 
 The recipe bridge split now also removes the NeoForge recipe writer's dependency on the MCreator compatibility module: Java payload recovery and JSON recipe-file discovery are imported directly from `conversion::recipes`, while historical crate-root/Mcreator API names remain re-exported.
+
+
+The resource bridge's language-key migration, model texture normalization, and sound/recipe/biome JSON rewrites now live in focused child modules under `resources/bridge/`. The parent bridge retains filesystem traversal, copy scheduling, and the existing public `copy_source_resources` function; `normalize_model_texture_references` remains re-exported at the original path.
