@@ -57,6 +57,9 @@ use crate::scan::scan_project;
 mod discovery_stage;
 use discovery_stage::*;
 
+mod legacy_behavior_recovery_stage;
+use legacy_behavior_recovery_stage::*;
+
 mod runtime_behavior_emit_stage;
 use runtime_behavior_emit_stage::*;
 
@@ -1088,137 +1091,28 @@ pub fn port_to_neoforge(
             creative_tab_assignments.values().map(BTreeSet::len).sum::<usize>()
         ));
     }
-    let mut legacy_mob_interactions = scan_legacy_mob_interactions_with_compiled(
-        roots, &equipment, &native_registry_fields, &native_entities, &graph.class_files
-    );
-    if native_combat.is_none()
-        && legacy_mob_interactions.supermutation_ai.iter()
-            .any(|behavior| behavior.ranged_projectile_damage_divisor.is_some())
-    {
-        native_combat = Some(crate::native_combat::NativeCombatPlan {
-            source_class: "LegacyRangedProjectileDamageAdapter".to_owned(),
-            ..Default::default()
-        });
-    }
-    let (block_interactions, block_interaction_warnings) =
-        scan_legacy_specific_block_interactions(&block_sources, &native_registry_fields);
-    legacy_mob_interactions.block_interactions = block_interactions;
-    legacy_mob_interactions.warnings.extend(block_interaction_warnings);
-    let (special_harvests, special_harvest_warnings) =
-        crate::legacy_mob_interactions::scan_legacy_special_harvests(&block_sources, &native_registry_fields);
-    legacy_mob_interactions.special_harvests = special_harvests;
-    legacy_mob_interactions.warnings.extend(special_harvest_warnings);
-    legacy_mob_interactions.warnings.sort();
-    legacy_mob_interactions.warnings.dedup();
-    if !legacy_mob_interactions.is_empty() {
-        warnings.push(format!(
-            "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} simple block-use interaction(s), {} ISpecialHarvest block contract(s) ({} executable), and {} projectile block-impact reward branch(es).",
-            legacy_mob_interactions.deviator_items.len(),
-            legacy_mob_interactions.analyzers.len(),
-            legacy_mob_interactions.deviant_entity_inputs.len(),
-            legacy_mob_interactions.block_interactions.len(),
-            legacy_mob_interactions.special_harvests.len(),
-            legacy_mob_interactions.special_harvests.iter().filter(|harvest| harvest.runtime_supported).count(),
-            legacy_mob_interactions.projectile_block_drops.len()
-        ));
-        warnings.extend(legacy_mob_interactions.warnings.iter().cloned());
-        if legacy_mob_interactions.deviator_items.iter().any(|item| item.supermutates) {
-            let movement_updates = legacy_mob_interactions.supermutation_ai.iter()
-                .filter(|behavior| behavior.movement_speed_base.is_some())
-                .count();
-            let ranged_updates = legacy_mob_interactions.supermutation_ai.iter()
-                .filter(|behavior| behavior.ranged_attack_delay_base.is_some())
-                .count();
-            let mutation_attacks = legacy_mob_interactions.mutation_attacks.len();
-            warnings.push(format!(
-                "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), emits {ranged_updates} mutation-scaled mutable ranged goal(s), and carries {mutation_attacks} mutation-scaled max-health attack profile(s)."
-            ));
-        }
-    }
-    let legacy_potion_effects = crate::native_combat::discover_legacy_potion_effects(roots, &graph.class_files);
-    let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
-        .filter(|effect| !effect.field_name.trim().is_empty())
-        .map(|effect| effect.field_name.clone())
-        .collect();
-    let mut legacy_held_items = crate::legacy_held_items::scan_legacy_held_items(
-        roots, &equipment, &legacy_effect_fields
-    );
-    legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
-    if !legacy_held_items.is_empty() {
-        warnings.push(format!(
-            "Recovered {} registered IHeldTick item behavior(s), including {} held-item sound(s) and {} use-triggered sound/effect action(s).",
-            legacy_held_items.len(),
-            legacy_held_items.iter().filter(|plan| plan.held_sound_id.is_some()).count(),
-            legacy_held_items.iter().filter(|plan| plan.use_sound_id.is_some() || plan.effect_field.is_some()).count()
-        ));
-        warnings.extend(legacy_held_items.iter().flat_map(|plan| plan.warnings.iter().cloned()));
-    }
-    let available_projectiles: BTreeMap<String, String> = native_projectile_records.iter()
-        .map(|projectile| (projectile.class_name.clone(), projectile.id.clone()))
-        .collect();
-    let legacy_effect_ticks = crate::legacy_held_items::scan_legacy_effect_tick_runtime_with_classes(
-        roots, &legacy_effect_fields, &available_projectiles, &graph.class_files
-    );
-    if !legacy_effect_ticks.is_empty() {
-        warnings.push(format!(
-            "Recovered {} potion-driven projectile tick runtime(s), including escalating burst cadence and source-linked projectiles.",
-            legacy_effect_ticks.len()
-        ));
-        warnings.extend(legacy_effect_ticks.iter().flat_map(|plan| plan.warnings.iter().cloned()));
-    }
-    for item in &legacy_held_items {
-        if let Some(effect) = item.effect_field.as_ref() {
-            if !legacy_effect_ticks.iter().any(|runtime| &runtime.effect_field == effect) {
-                warnings.push(format!(
-                    "Item '{}' applies effect '{}', but its periodic living-tick handler was not recovered from the available sources.",
-                    item.registry_name, effect
-                ));
-            }
-        }
-    }
-    let legacy_item_actions = scan_legacy_item_actions(
-        roots, &equipment, &source_mod_id, &target_mod_id
-    );
-    if !legacy_item_actions.is_empty() {
-        warnings.push(format!(
-            "Recovered {} registered item dimension-action plan(s): {} item-use route(s), {} block-break trigger(s).",
-            legacy_item_actions.len(),
-            legacy_item_actions
-                .iter()
-                .map(|action| action.use_routes.len())
-                .sum::<usize>(),
-            legacy_item_actions
-                .iter()
-                .filter(|action| action.block_break.is_some())
-                .count()
-        ));
-        warnings.extend(
-            legacy_item_actions
-                .iter()
-                .flat_map(|action| action.warnings.iter().cloned()),
-        );
-    }
-    let legacy_block_actions = scan_legacy_block_actions(
-        roots, &block_sources, &source_mod_id, &target_mod_id
-    );
-    if !legacy_block_actions.is_empty() {
-        let routes = legacy_block_actions
-            .iter()
-            .map(|action| action.use_routes.len())
-            .sum::<usize>();
-        let tiered_gates = legacy_block_actions.iter()
-            .filter(|action| action.security_gate.is_some())
-            .count();
-        warnings.push(format!(
-            "Recovered {} registered portal/gate block action plan(s), including {tiered_gates} tiered clearance gate(s), with {routes} server-side activation route(s).",
-            legacy_block_actions.len()
-        ));
-        warnings.extend(
-            legacy_block_actions
-                .iter()
-                .flat_map(|action| action.warnings.iter().cloned()),
-        );
-    }
+    let LegacyBehaviorRecoveryStage {
+        legacy_mob_interactions,
+        legacy_potion_effects,
+        legacy_held_items,
+        legacy_effect_ticks,
+        legacy_item_actions,
+        legacy_block_actions,
+    } = recover_legacy_behavior_stage(LegacyBehaviorRecoveryContext {
+        roots,
+        equipment: &equipment,
+        block_sources: &block_sources,
+        native_registry_fields: &native_registry_fields,
+        native_entities: &native_entities,
+        graph: &graph,
+        item_records: &item_records,
+        native_projectile_records: &native_projectile_records,
+        source_mod_id: &source_mod_id,
+        target_mod_id: &target_mod_id,
+        native_combat: &mut native_combat,
+        warnings: &mut warnings,
+    });
+
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {
         let mut warnings = Vec::new();
         if projectile.impact.is_none() {
