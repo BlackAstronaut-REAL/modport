@@ -483,7 +483,7 @@ Do this only after the inventory and initial moves make ownership clear.
   - [x] Move internal item, tool, block, armor-piece, and armor-set working records into `targets/neoforge/v1_21_1/port/records.rs`; keep their visibility parent-scoped for existing recovery, emitter, and test consumers.
   - [x] Move the existing NeoForge port regression-test modules into `targets/neoforge/v1_21_1/port/tests.rs` without removing or changing test bodies or fixture assertions.
   - [x] Separate NeoForge armor/entity/Mojmap Java model generation into `targets/neoforge/v1_21_1/models.rs`; retain historical MCreator model entrypoints as compatibility re-exports while model parsing and Java identifier/literal helpers live in the shared `models` namespace.
-  - [x] Separate legacy Java recipe and registration recovery plus its regression tests into `conversion/recipes/java_recovery.rs`; retain the existing MCreator recipe bridge API through re-exports and keep workspace element generation in `targets/mcreator/recipes.rs`.
+  - [x] Separate legacy Java recipe and registration recovery plus its regression tests into `conversion/recipes/java_recovery.rs`; move shared assets/data recipe JSON discovery into `conversion/recipes/source_files.rs`, retain the MCreator recipe bridge API through re-exports, and point NeoForge datapack generation directly at conversion-owned scanners.
 - [x] Split native_combat.rs by recovered behavior/plan types versus NeoForge runtime emission (already completed in Phase 5; this phase verified the crate-root module is a compatibility façade).
 - [x] Split legacy_mob_interactions.rs by scanner family: mutation/deviant/analyzer recovery is in `conversion/entities/legacy_interactions/special_mobs.rs`; generic block interactions, special harvest, and projectile block rewards are in `conversion/entities/legacy_interactions/block_interactions.rs`.
 - [x] Review `mod_graph.rs` stage boundaries; retain the cohesive source/compiled entity-registration graph because stages share indexes, inherited metadata, renderer/model links, and cross-stage regression fixtures.
@@ -695,3 +695,6 @@ The fortieth Phase 8 slice relocates the existing NeoForge port regression-test 
 
 
 The forty-first Phase 8 slice separates MCreator and NeoForge model responsibilities. Shared parsed-model IR and Java identifier/literal helpers remain target-neutral; NeoForge armor/entity/Mojmap Java generation is owned by the NeoForge 1.21.1 namespace; and the historical MCreator model module re-exports prior entrypoints for compatibility. The forty-second slice moves legacy Java recipe/registration scanning and its regression tests into `conversion/recipes/java_recovery.rs`, leaving MCreator workspace recipe-element writing in its target module. The old MCreator recipe bridge still re-exports the recovered Java recipe API.
+
+
+The recipe bridge split now also removes the NeoForge recipe writer's dependency on the MCreator compatibility module: Java payload recovery and JSON recipe-file discovery are imported directly from `conversion::recipes`, while historical crate-root/Mcreator API names remain re-exported.
