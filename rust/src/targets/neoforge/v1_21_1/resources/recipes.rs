@@ -10,7 +10,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::recipe_bridge::{java_brewing_recipe_payloads, java_recipe_payloads, recipe_source_files, source_field_registered_names};
+use crate::conversion::recipes::java_recovery::{
+    java_brewing_recipe_payloads, java_recipe_payloads, source_field_registered_names,
+};
+use crate::conversion::recipes::source_files::recipe_source_files;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeRecipeReport {
