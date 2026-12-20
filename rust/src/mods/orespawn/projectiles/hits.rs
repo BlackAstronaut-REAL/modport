@@ -63,6 +63,26 @@ fn effects(block: &str, stats: &BTreeMap<String, String>, base: Option<f32>) -> 
     Some(code)
 }
 
+/// Whole-impact side effects (explosion, lightning) recovered from `onImpact`, run for entity and block hits alike.
+fn impact_extras(body: &str) -> String {
+    let mut code = String::new();
+    let explode = Regex::new(r"func_72876_a\([^;]*?,\s*([\d.]+)F,[^;]*;").ok();
+    if let Some(c) = explode.as_ref().and_then(|re| re.captures(body)) {
+        let at = c.get(0).unwrap().start();
+        // The statement guarding the call: gate on the upgraded flag when it keys off `is_special`.
+        let guard = body[..at].rsplit('\n').nth(1).unwrap_or("");
+        let upgraded_only = guard.contains("is_special") && !guard.contains("is_acid");
+        let cond = if upgraded_only { "this.getUpgraded()" } else { "true" };
+        code.push_str(&format!(
+            "        if ({cond}) {{\n            boolean grief = this.level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);\n            this.level().explode(this, this.getX(), this.getY(), this.getZ(), {}F, grief ? net.minecraft.world.level.Level.ExplosionInteraction.MOB : net.minecraft.world.level.Level.ExplosionInteraction.NONE);\n        }}\n", &c[1]
+        ));
+    }
+    if body.contains("new EntityLightningBolt") {
+        code.push_str("        net.minecraft.world.entity.LightningBolt bolt = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(this.level());\n        if (bolt != null) {\n            bolt.moveTo(this.getX(), this.getY() + 1.0D, this.getZ());\n            this.level().addFreshEntity(bolt);\n        }\n");
+    }
+    code
+}
+
 pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let package_path = package.replace('.', "/");
     let java_root = output_root.join("src/main/java").join(&package_path);
@@ -101,12 +121,14 @@ pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTre
             let base = Regex::new(r"float \w+ = ([\d.]+)F;")?.captures(&body).and_then(|c| c[1].parse::<f32>().ok());
             effects(&body, &stats, base)
         };
+        let extras = impact_extras(&body);
+        let hit_code = hit_code.or_else(|| (!extras.is_empty()).then(String::new));
         let Some(hit_code) = hit_code else {
             if std::env::var_os("MODPORT_PROJECTILE_DEBUG").is_some() { eprintln!("PROJECTILE-SKIP {class}"); }
             skipped += 1;
             continue;
         };
-        let methods = projectile_hit_methods(&hit_code, !has_existing_on_hit(&java));
+        let methods = projectile_hit_methods(&hit_code, &extras, !has_existing_on_hit(&java));
         let Some(close) = java.rfind('}') else { continue };
         java.insert_str(close, &methods);
         fs::write(entry.path(), java)?;
@@ -145,14 +167,14 @@ fn has_existing_on_hit(java: &str) -> bool {
 
 /// Append legacy hit damage for entity hits, adding the generic block-hit cleanup only
 /// when the translated source class does not already own that override.
-fn projectile_hit_methods(hit_code: &str, include_block_hit_override: bool) -> String {
+fn projectile_hit_methods(hit_code: &str, extras: &str, include_block_hit_override: bool) -> String {
     let mut methods = format!(
         "\n    @Override\n    protected void onHitEntity(net.minecraft.world.phys.EntityHitResult result) {{\n        super.onHitEntity(result);\n        if (this.level().isClientSide()) return;\n        net.minecraft.world.entity.Entity target = result.getEntity();\n        net.minecraft.world.entity.Entity owner = this.getOwner();\n        if (target == owner) return;\n{hit_code}    }}\n"
     );
     if include_block_hit_override {
-        methods.push_str(
-            "\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {\n        super.onHit(result);\n        if (!this.level().isClientSide()) this.discard();\n    }\n"
-        );
+        methods.push_str(&format!(
+            "\n    @Override\n    protected void onHit(net.minecraft.world.phys.HitResult result) {{\n        super.onHit(result);\n        if (this.level().isClientSide()) return;\n{extras}        this.discard();\n    }}\n"
+        ));
     }
     methods
 }
@@ -188,14 +210,14 @@ mod tests {
         "#;
         assert!(has_existing_on_hit(source));
 
-        let injected = projectile_hit_methods("        target.hurt(source, 1.0F);\n", false);
+        let injected = projectile_hit_methods("        target.hurt(source, 1.0F);\n", "", false);
         assert!(injected.contains("protected void onHitEntity("));
         assert!(!injected.contains("protected void onHit("));
     }
 
     #[test]
     fn keeps_generic_block_hit_cleanup_when_source_has_no_override() {
-        let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\n", true);
+        let generated = projectile_hit_methods("        target.hurt(source, 1.0F);\n", "", true);
         assert!(generated.contains("protected void onHitEntity("));
         assert!(generated.contains("protected void onHit(net.minecraft.world.phys.HitResult result)"));
         assert!(generated.contains("result) {\n"));
