@@ -456,7 +456,6 @@ mod tests {
             warnings: Vec::new(),
             behavior: EntityBehavior::default(),
         };
-        imported.class_name = "xol.lostinfinity.mob.entity.deviant.EntityDeviantPiglin".into();
         let registered = vec![imported.clone()];
         let (expression, _) = map_ai_task_with_entities(
             &task("EntityDeviantPiglin"),
