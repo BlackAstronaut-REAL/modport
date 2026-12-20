@@ -41,6 +41,8 @@ pub struct CodeStructure {
     pub base_world: bool,
     /// Other providers that run identical tree code and reuse these templates.
     pub shared_with: Vec<String>,
+    /// Generates as a real jigsaw-free Structure (locatable, `/place structure`); trees stay small features.
+    pub as_structure: bool,
     /// One template per variant; structures have exactly one.
     nbt: Vec<Vec<u8>>,
 }
@@ -379,7 +381,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
                 chance: if class != "GenericDungeon" && rule.map(|r| r.dims.is_empty()).unwrap_or(true) { 0 } else {
                     rule.map(|r| STRUCTURE_RARITY * if r.chance < 25 { 250 } else { r.chance }).unwrap_or(0)
                 },
-                biomes, biome_tag: tag, size, origin_offset, provider: None, dims: rule.map(|r| r.dims.iter().cloned().collect()).unwrap_or_default(), base_world: rule.map(|r| r.base_world).unwrap_or(true), shared_with: Vec::new(), nbt: vec![nbt],
+                biomes, biome_tag: tag, size, origin_offset, provider: None, dims: rule.map(|r| r.dims.iter().cloned().collect()).unwrap_or_default(), base_world: rule.map(|r| r.base_world).unwrap_or(true), shared_with: Vec::new(), as_structure: true, nbt: vec![nbt],
             });
         }
     }
@@ -450,7 +452,7 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
         out.push(CodeStructure {
             name: format!("huge_tree_{style}"), class: class.to_owned(), method: method.to_owned(),
             chance: 50 * 100 / percent, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
-            provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(),
+            provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(), as_structure: false,
             nbt: baked.into_iter().map(|b| b.0).collect(),
         });
     }
@@ -495,7 +497,7 @@ pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Ve
             let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
             out.push(CodeStructure {
                 name, class: provider.to_owned(), method, chance: 0, biomes: Vec::new(), biome_tag: None,
-                size, origin_offset: lo, provider: Some(provider.to_owned()), dims: Vec::new(), base_world: false, shared_with: Vec::new(),
+                size, origin_offset: lo, provider: Some(provider.to_owned()), dims: Vec::new(), base_world: false, shared_with: Vec::new(), as_structure: false,
                 nbt: baked.into_iter().map(|b| b.0).collect(),
             });
         }
@@ -716,6 +718,115 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
 "#)
 }
 
+
+fn structure_java(package: &str, mod_id: &str) -> String {
+    format!(r#"package {package}.worldgen;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.Optional;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureType;
+import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/**
+ * A real Structure (locatable, `/place structure`, structure sets) that stamps one baked code-built legacy
+ * template. Chunk-crossing is handled by the structure system itself: every chunk places its slice of the piece.
+ */
+public class CodeTemplateStructure extends Structure {{
+    public static final MapCodec<CodeTemplateStructure> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
+        settingsCodec(i),
+        Codec.STRING.fieldOf("template").forGetter(s -> s.template),
+        Codec.INT.fieldOf("variants").forGetter(s -> s.variants),
+        Codec.INT.fieldOf("offset_x").forGetter(s -> s.offsetX),
+        Codec.INT.fieldOf("offset_y").forGetter(s -> s.offsetY),
+        Codec.INT.fieldOf("offset_z").forGetter(s -> s.offsetZ)
+    ).apply(i, CodeTemplateStructure::new));
+
+    private static final DeferredRegister<StructureType<?>> TYPES = DeferredRegister.create(Registries.STRUCTURE_TYPE, "{mod_id}");
+    private static final DeferredRegister<StructurePieceType> PIECES = DeferredRegister.create(Registries.STRUCTURE_PIECE, "{mod_id}");
+    public static final DeferredHolder<StructureType<?>, StructureType<CodeTemplateStructure>> TYPE =
+        TYPES.register("code_template", () -> () -> CODEC);
+    public static final DeferredHolder<StructurePieceType, StructurePieceType> PIECE =
+        PIECES.register("code_template", () -> (StructurePieceType) (ctx, tag) -> new Piece(ctx, tag));
+
+    public static void register(IEventBus bus) {{
+        TYPES.register(bus);
+        PIECES.register(bus);
+    }}
+
+    private final String template;
+    private final int variants, offsetX, offsetY, offsetZ;
+
+    public CodeTemplateStructure(StructureSettings settings, String template, int variants, int offsetX, int offsetY, int offsetZ) {{
+        super(settings);
+        this.template = template;
+        this.variants = variants;
+        this.offsetX = offsetX;
+        this.offsetY = offsetY;
+        this.offsetZ = offsetZ;
+    }}
+
+    @Override
+    protected Optional<GenerationStub> findGenerationPoint(GenerationContext context) {{
+        ChunkPos chunk = context.chunkPos();
+        RandomSource random = context.random();
+        int x = chunk.getMinBlockX() + random.nextInt(16);
+        int z = chunk.getMinBlockZ() + random.nextInt(16);
+        int y = context.chunkGenerator().getFirstOccupiedHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, context.heightAccessor(), context.randomState());
+        if (y <= context.heightAccessor().getMinBuildHeight() + 1) return Optional.empty();
+        String id = variants > 1 ? template + "_" + random.nextInt(variants) : template;
+        ResourceLocation location = ResourceLocation.parse(id);
+        // Legacy builders receive the ground block's position, so the template sits one below the heightmap hit.
+        BlockPos origin = new BlockPos(x, y, z).below().offset(offsetX, offsetY, offsetZ);
+        StructureTemplateManager manager = context.structureTemplateManager();
+        if (manager.get(location).isEmpty()) return Optional.empty();
+        return Optional.of(new GenerationStub(origin, builder -> builder.addPiece(new Piece(manager, location, origin))));
+    }}
+
+    @Override
+    public StructureType<?> type() {{
+        return TYPE.get();
+    }}
+
+    public static final class Piece extends TemplateStructurePiece {{
+        public Piece(StructureTemplateManager manager, ResourceLocation location, BlockPos origin) {{
+            super(PIECE.get(), 0, manager, location, location.toString(), settings(), origin);
+        }}
+
+        public Piece(StructurePieceSerializationContext context, CompoundTag tag) {{
+            super(PIECE.get(), tag, context.structureTemplateManager(), location -> settings());
+        }}
+
+        private static StructurePlaceSettings settings() {{
+            return new StructurePlaceSettings().setIgnoreEntities(true);
+        }}
+
+        @Override
+        protected void handleDataMarker(String name, BlockPos pos, ServerLevelAccessor level, RandomSource random, BoundingBox box) {{
+        }}
+    }}
+}}
+"#)
+}
+
 pub fn write_code_structures(
     output_root: &Path,
     resources_root: &Path,
@@ -731,6 +842,11 @@ pub fn write_code_structures(
     fs::write(worldgen_dir.join("CodeStructureFeature.java"), feature_java(package, mod_id))
         .context("writing CodeStructureFeature.java")?;
 
+    let any_structure = structures.iter().any(|s| s.as_structure && s.chance > 0);
+    if any_structure {
+        fs::write(worldgen_dir.join("CodeTemplateStructure.java"), structure_java(package, mod_id))
+            .context("writing CodeTemplateStructure.java")?;
+    }
     let entrypoint = java_root.join("NeoForgeMod.java");
     let mut entry = fs::read_to_string(&entrypoint).with_context(|| format!("reading {}", entrypoint.display()))?;
     let import = format!("import {package}.worldgen.CodeStructureFeature;\n");
@@ -743,12 +859,23 @@ pub fn write_code_structures(
         if !entry.contains(constructor) { anyhow::bail!("NeoForgeMod constructor marker was not found"); }
         entry = entry.replacen(constructor, &format!("{constructor}\n        CodeStructureFeature.register(modEventBus);"), 1);
     }
+    if any_structure {
+        let import = format!("import {package}.worldgen.CodeTemplateStructure;\n");
+        if !entry.contains(&import) {
+            let marker = format!("package {package};\n");
+            entry = entry.replacen(&marker, &format!("{marker}\n{import}"), 1);
+        }
+        if !entry.contains("CodeTemplateStructure.register(modEventBus);") {
+            entry = entry.replacen("CodeStructureFeature.register(modEventBus);", "CodeStructureFeature.register(modEventBus);\n        CodeTemplateStructure.register(modEventBus);", 1);
+        }
+    }
     fs::write(&entrypoint, entry)?;
 
     let mut written = vec![
         format!("src/main/java/{}/worldgen/CodeStructureFeature.java", package.replace('.', "/")),
         format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")),
     ];
+    if any_structure { written.push(format!("src/main/java/{}/worldgen/CodeTemplateStructure.java", package.replace('.', "/"))); }
     let feature_type = format!("{mod_id}:code_structure");
     for s in structures {
         let mut files: Vec<(String, Vec<u8>)> = if s.nbt.len() == 1 {
@@ -757,16 +884,6 @@ pub fn write_code_structures(
             s.nbt.iter().enumerate().map(|(k, n)| (format!("data/{mod_id}/structure/code/{}_{k}.nbt", s.name), n.clone())).collect()
         };
         if s.chance > 0 {
-            let configured = json!({ "type": feature_type, "config": {
-                "template": format!("{mod_id}:code/{}", s.name), "variants": s.nbt.len(),
-                "offset_x": s.origin_offset.0, "offset_y": s.origin_offset.1, "offset_z": s.origin_offset.2,
-            }});
-            let placed = json!({ "feature": format!("{mod_id}:code_{}", s.name), "placement": [
-                { "type": "minecraft:rarity_filter", "chance": s.chance },
-                { "type": "minecraft:in_square" },
-                { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
-                { "type": "minecraft:biome" },
-            ]});
             let mut targets: Vec<String> = s.dims.iter().filter_map(|d| dim_biomes.get(d).cloned()).collect();
             if s.base_world || targets.is_empty() {
                 match (&s.biome_tag, s.biomes.is_empty()) {
@@ -788,6 +905,35 @@ pub fn write_code_structures(
                 written.push(relative);
                 json!(format!("#{mod_id}:code_{}", s.name))
             };
+            if s.as_structure {
+                let structure = json!({
+                    "type": format!("{mod_id}:code_template"), "biomes": biomes, "step": "surface_structures",
+                    "spawn_overrides": {}, "terrain_adaptation": "none",
+                    "template": format!("{mod_id}:code/{}", s.name), "variants": s.nbt.len(),
+                    "offset_x": s.origin_offset.0, "offset_y": s.origin_offset.1, "offset_z": s.origin_offset.2,
+                });
+                // The original rolled 1-in-`chance` per chunk; random_spread's density is one per spacing^2 chunks.
+                let spacing = ((s.chance as f64).sqrt().round() as i32).max(2);
+                let salt = s.name.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) & 0x7fff_ffff;
+                let set = json!({ "structures": [{ "structure": format!("{mod_id}:code_{}", s.name), "weight": 1 }],
+                    "placement": { "type": "minecraft:random_spread", "spacing": spacing, "separation": (spacing / 2).max(1), "salt": salt } });
+                for (path, value) in [
+                    (format!("data/{mod_id}/worldgen/structure/code_{}.json", s.name), structure),
+                    (format!("data/{mod_id}/worldgen/structure_set/code_{}.json", s.name), set),
+                ] {
+                    files.push((path, serde_json::to_vec_pretty(&value)?));
+                }
+            } else {
+                let configured = json!({ "type": feature_type, "config": {
+                "template": format!("{mod_id}:code/{}", s.name), "variants": s.nbt.len(),
+                "offset_x": s.origin_offset.0, "offset_y": s.origin_offset.1, "offset_z": s.origin_offset.2,
+            }});
+            let placed = json!({ "feature": format!("{mod_id}:code_{}", s.name), "placement": [
+                { "type": "minecraft:rarity_filter", "chance": s.chance },
+                { "type": "minecraft:in_square" },
+                { "type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG" },
+                { "type": "minecraft:biome" },
+            ]});
             let modifier = json!({ "type": "neoforge:add_features", "biomes": biomes,
                 "features": format!("{mod_id}:code_{}", s.name), "step": "surface_structures" });
             for (path, value) in [
@@ -796,6 +942,7 @@ pub fn write_code_structures(
                 (format!("data/{mod_id}/neoforge/biome_modifier/code_{}.json", s.name), modifier),
             ] {
                 files.push((path, serde_json::to_vec_pretty(&value)?));
+            }
             }
         }
         if let Some(table) = STRUCTURE_LOOT.lock().unwrap().get(&s.name) {
