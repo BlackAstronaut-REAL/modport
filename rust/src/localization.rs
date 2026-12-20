@@ -763,6 +763,27 @@ fn direct_creative_tab(source: &str) -> Option<String> {
 /// registries. The source language file is kept as input data; generated output
 /// receives the target keys so effects, enchantments, menus and tabs render
 /// names instead of their registry identifiers.
+/// Entity types are registered under lowercase paths (`Bomb-Omb` -> `bomb_omb`, `AttackSquid` -> `attack_squid`
+/// but `CaterKiller` -> `caterkiller`), so each legacy entity name gets every plausible registry spelling.
+fn entity_registry_variants(name: &str) -> Vec<String> {
+    let sanitize = |text: &str| -> String {
+        text.trim().to_ascii_lowercase().chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' { ch } else { '_' })
+            .collect()
+    };
+    let mut split = String::new();
+    let mut previous_lower = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_uppercase() && previous_lower { split.push('_'); }
+        previous_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        split.push(ch);
+    }
+    let mut variants = vec![sanitize(name)];
+    let snake = sanitize(&split);
+    if !variants.contains(&snake) { variants.push(snake); }
+    variants
+}
+
 fn migrated_language_key(key: &str, source_mod_id: &str, target_mod_id: &str) -> Option<String> {
     let key = key.trim();
     if key.is_empty() { return None; }
@@ -935,6 +956,17 @@ pub fn migrate_legacy_language_entries(
             }
         }
     }
+    let prefix = format!("entity.{target_mod_id}.");
+    let entity_keys: Vec<String> = output.keys().filter(|key| key.starts_with(&prefix)).cloned().collect();
+    for key in entity_keys {
+        let name = key[prefix.len()..].to_owned();
+        if name.starts_with("ore_spawn") { continue; }
+        let value = output[&key].clone();
+        for variant in entity_registry_variants(&name) {
+            output.entry(format!("{prefix}{variant}")).or_insert_with(|| value.clone());
+        }
+    }
+
     output
 }
 
