@@ -1,6 +1,7 @@
 //! Shared Forge-era entity recovery. Mod-specific tables stay in adapters.
 
 pub mod drops;
+pub mod effects;
 pub mod flying;
 pub mod spawn;
 

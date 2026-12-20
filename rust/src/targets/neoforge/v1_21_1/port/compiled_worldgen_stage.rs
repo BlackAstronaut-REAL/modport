@@ -397,6 +397,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                 Err(error) => warnings.push(format!("Could not apply mob stats: {error:#}")),
             }
             }
+            match crate::source::forge::common::entities::effects::write(output_root, &target_package, &graph.java_files) {
+                Ok((0, 0)) => {}
+                Ok((written, skipped)) => warnings.push(format!("Mob effects: {written} mob(s) got on-hit potion effects and/or death clouds carried over from attackEntityAsMob/attackEntityFrom, {skipped} could not be placed.")),
+                Err(error) => warnings.push(format!("Could not convert mob effects: {error:#}")),
+            }
             match crate::source::forge::v1_7_10::entities::drops::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
