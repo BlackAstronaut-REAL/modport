@@ -353,6 +353,52 @@ mod tests {
         assert_eq!(entity_sound_id("mob.cow.say"), None);
     }
     #[test]
+    fn maps_ten_additional_generic_legacy_mob_goals() {
+        let task = |class: &str, args: &[&str]| AiTask {
+            target: false,
+            priority: 3,
+            class_name: class.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+
+        let (expr, note) = map_ai_task(&task("EntityAIBreakDoor", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.BreakDoorGoal(this, difficulty -> difficulty == net.minecraft.world.Difficulty.HARD)");
+        assert!(note.is_empty());
+
+        let (expr, _) = map_ai_task(&task("EntityAIBreakDoor", &["?", "180"]));
+        assert!(expr.unwrap().contains("BreakDoorGoal(this, 180,"));
+
+        let (expr, _) = map_ai_task(&task("EntityAIFollowMob", &["?", "1.25", "2.5", "12"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.FollowMobGoal(this, 1.25D, 2.5F, 12.0F)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIFollowBoat", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.FollowBoatGoal(this)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIRestrictSun", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.RestrictSunGoal(this)");
+
+        let (expr, _) = map_ai_task(&task("EntityAITryFindWater", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.TryFindWaterGoal(this)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIBreathAir", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.BreathAirGoal(this)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIStrollThroughVillage", &["?", "40"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.StrollThroughVillageGoal(this, 40)");
+        let (expr, _) = map_ai_task(&task("EntityAIStrollThroughVillage", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.StrollThroughVillageGoal(this, 10)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIMoveBackToVillage", &["?", "0.8", "true"]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal(this, 0.8D, true)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIOcelotAttack", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.OcelotAttackGoal(this)");
+
+        let (expr, _) = map_ai_task(&task("EntityAIClimbOnTopOfPowderSnow", &[]));
+        assert_eq!(expr.unwrap(), "new net.minecraft.world.entity.ai.goal.ClimbOnTopOfPowderSnowGoal(this, this.level())");
+    }
+
+    #[test]
     fn emits_recovered_vanilla_breeding_items_in_the_generated_animal() {
         let mut entity = EntityMetadata {
             class_name: "EntityWheatBeast".into(),
