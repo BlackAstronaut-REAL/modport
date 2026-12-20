@@ -201,7 +201,21 @@ pub(super) fn legacy_target_entity_class_with_entities(
     name: &str,
     entities: &[EntityMetadata],
 ) -> String {
-    let simple = name.rsplit(['.', '/', '
+    let simple = name.rsplit(|ch| ch == '.' || ch == '/' || ch == '$')
+        .next().unwrap_or(name);
+    let vanilla = legacy_target_entity_class(simple);
+    if vanilla != "net.minecraft.world.entity.LivingEntity.class" {
+        return vanilla.to_owned();
+    }
+    entities.iter()
+        .find(|entity| {
+            entity.class_name.rsplit(|ch| ch == '.' || ch == '/' || ch == '$')
+                .next().unwrap_or(&entity.class_name) == simple
+        })
+        .map(|entity| format!("{}.class", generated_entity_class(entity)))
+        .unwrap_or_else(|| vanilla.to_owned())
+}
+
 /// Returns (Java expression, note); unsupported tasks remain visible as TODO comments and in analysis.
 pub(super) fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     map_ai_task_with_entities(task, &[])
