@@ -325,6 +325,7 @@ pub(super) fn write_native_registries(
                             .and_then(|class_name| projectiles.iter().find(|projectile| {
                                 compact(&projectile.class_name) == compact(class_name)
                             })),
+                        entities,
                     )
                 )?;
                 generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
