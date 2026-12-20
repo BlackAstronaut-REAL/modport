@@ -187,7 +187,7 @@ pub(super) fn legacy_target_entity_class(name: &str) -> &'static str {
         "EntityPiglin" | "Piglin" => "net.minecraft.world.entity.monster.piglin.Piglin.class",
         "EntityPiglinBrute" | "PiglinBrute" => "net.minecraft.world.entity.monster.piglin.PiglinBrute.class",
         "EntityHoglin" | "Hoglin" => "net.minecraft.world.entity.monster.hoglin.Hoglin.class",
-        "EntityZoglin" | "Zoglin" => "net.minecraft.world.entity.monster.hoglin.Zoglin.class",
+        "EntityZoglin" | "Zoglin" => "net.minecraft.world.entity.monster.Zoglin.class",
         "EntityStrider" | "Strider" => "net.minecraft.world.entity.monster.Strider.class",
         "EntityLlama" | "Llama" => "net.minecraft.world.entity.animal.horse.Llama.class",
         _ => "net.minecraft.world.entity.LivingEntity.class",
