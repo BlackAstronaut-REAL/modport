@@ -384,7 +384,25 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
     let (mut written, mut skipped) = (0usize, 0usize);
     for (class, path) in java_files {
         let target = entity_dir.join(format!("Converted{class}.java"));
-        let (Ok(source), Ok(mut java)) = (fs::read_to_string(path), fs::read_to_string(&target)) else { continue };
+        let (Ok(own_source), Ok(mut java)) = (fs::read_to_string(path), fs::read_to_string(&target)) else { continue };
+        // Drop behavior is inherited: a subclass without its own drop code uses the nearest modded parent's,
+        // and vanilla spiders keep their string drop.
+        let source = {
+            let mut current = own_source.clone();
+            let mut hops = 0;
+            while !current.contains("func_70628_a") && !current.contains("Item func_146068_u()") && hops < 6 {
+                let Some(parent) = Regex::new(r"class\s+\w+\s+extends\s+(\w+)").ok().and_then(|re| re.captures(&current).map(|c| c[1].to_owned())) else { break };
+                if parent == "EntitySpider" {
+                    current = format!("{current}\n protected Item func_146068_u() {{ return Items.field_151007_F; }}");
+                    break;
+                }
+                let Some(parent_path) = java_files.get(&parent) else { break };
+                let Ok(parent_source) = fs::read_to_string(parent_path) else { break };
+                current = parent_source;
+                hops += 1;
+            }
+            current
+        };
         if java.contains("dropCustomDeathLoot") { continue; }
         // Mobs that only override the drop-item getter (`func_146068_u`) use the vanilla 1.7.10 default:
         // 0-2 of that item, plus one more roll per looting level.
