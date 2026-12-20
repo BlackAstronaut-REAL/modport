@@ -1,0 +1,78 @@
+# Lost Infinity mob parity
+
+Last audited: 2026-12-19
+
+This file tracks recovered mob behavior separately from weapon parity. A generic
+AI-goal mapping means the source/bytecode scanner can preserve that task when it
+appears in an imported mod; it does **not** imply that every LIS mob uses the
+goal, nor does a unit test establish live-world parity.
+
+## Newly supported generic AI goals
+
+The NeoForge 1.21.1 entity emitter now translates these ten additional legacy
+AI task names into supported target goals. Constructor values are preserved
+where the source recovery supplies them.
+
+| Legacy task name(s) | Generated 1.21.1 goal | Recovered values |
+|---|---|---|
+| `EntityAIBreakDoor` / `BreakDoorGoal` | `BreakDoorGoal` | Optional break-time constant; Hard-difficulty gate |
+| `EntityAIFollowMob` / `FollowMobGoal` | `FollowMobGoal` | Speed, stop distance, follow radius |
+| `EntityAIFollowBoat` / `FollowBoatGoal` | `FollowBoatGoal` | Pathfinder mob |
+| `EntityAIRestrictSun` / `RestrictSunGoal` | `RestrictSunGoal` | Pathfinder mob |
+| `EntityAITryFindWater`, `EntityAIFindWater` / `TryFindWaterGoal` | `TryFindWaterGoal` | Pathfinder mob |
+| `EntityAIBreathAir` / `BreathAirGoal` | `BreathAirGoal` | Pathfinder mob |
+| `EntityAIStrollThroughVillage` / `StrollThroughVillageGoal` | `StrollThroughVillageGoal` | Search interval |
+| `EntityAIMoveBackToVillage` / `MoveBackToVillageGoal` | `MoveBackToVillageGoal` | Speed and recovered no-action-time flag |
+| `EntityAIOcelotAttack` / `OcelotAttackGoal` | `OcelotAttackGoal` | Mob |
+| `EntityAIClimbOnTopOfPowderSnow` / `ClimbOnTopOfPowderSnowGoal` | `ClimbOnTopOfPowderSnowGoal` | Mob and current level |
+
+These are generic `Mob` / `PathfinderMob`-compatible goals, so they can be
+attached to generated custom entities without lying about their vanilla entity
+subtype. Typed goals such as Creeper, Wolf, Horse, Dolphin, Raider, and Iron
+Golem goals remain unsupported unless the generated class implements the
+required subtype or interface.
+
+### Regression coverage
+
+`maps_ten_additional_generic_legacy_mob_goals` checks all ten mappings,
+including optional door-break timing, village intervals, follow distances,
+and the `MoveBackToVillageGoal` boolean. The generated source still needs
+NeoForge compilation and in-game comparison.
+
+## Existing LIS mob work
+
+| Area | Current source-backed coverage | Remaining verification |
+|---|---|---|
+| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, plus the ten mappings above | Compare target selection, priority conflicts, navigation, and custom goals in-world |
+| Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects | Exercise full life reset/consumption and multiplayer behavior |
+| Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
+| Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
+| Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
+| Spawn rules | Explicit dimension, peaceful-mode, and one-in-N predicates | Biome placement and spawn-rate comparison |
+
+## Next recovery targets
+
+- Audit the LIS boss classes (`EntityDroidBoss`, `EntityOzor`, and
+  `EntityVycellia`) for phase transitions, attack scheduling, and death hooks.
+- Audit `EntityMultiLivesTameable` and its descendants for owner, sit, follow,
+  and tame-state edge cases.
+- Expand compiled-only AI recovery only when constructor arguments and target
+  selectors can be resolved unambiguously.
+- Recover remaining custom movement, flight, aquatic navigation, and timed
+  attack behaviors from source or bytecode.
+- Keep unsupported subtype-specific goals visible as warnings instead of
+  substituting a superficially similar vanilla mob goal.
+
+## NeoForge 1.21.1 API references
+
+- [AI goal package](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/package-summary.html)
+- [BreakDoorGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/BreakDoorGoal.html)
+- [BreathAirGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/BreathAirGoal.html)
+- [ClimbOnTopOfPowderSnowGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/ClimbOnTopOfPowderSnowGoal.html)
+- [FollowBoatGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/FollowBoatGoal.html)
+- [FollowMobGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/FollowMobGoal.html)
+- [MoveBackToVillageGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/MoveBackToVillageGoal.html)
+- [OcelotAttackGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/OcelotAttackGoal.html)
+- [RestrictSunGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/RestrictSunGoal.html)
+- [StrollThroughVillageGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/StrollThroughVillageGoal.html)
+- [TryFindWaterGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/TryFindWaterGoal.html)
