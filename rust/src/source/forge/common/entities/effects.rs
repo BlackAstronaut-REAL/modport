@@ -95,6 +95,7 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
     let area = Regex::new(
         r"func_72330_a\(this\.field_70165_t\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70163_u\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70161_v\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70165_t\s*\+\s*\(double\)([\d.]+)F?,\s*this\.field_70163_u\s*\+\s*\(double\)([\d.]+)F?,\s*this\.field_70161_v\s*\+\s*\(double\)([\d.]+)F?\)"
     )?;
+    let lightning_immune = Regex::new(r"void\s+func_70077_a\(EntityLightningBolt\s+\w+\)\s*\{\s*\}")?;
     let (mut written, mut skipped) = (0usize, 0usize);
     for (class, path) in java_files {
         let target = entity_dir.join(format!("Converted{class}.java"));
@@ -136,6 +137,10 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
                     }
                 }
             }
+        }
+
+        if !java.contains("thunderHit(") && lightning_immune.is_match(&source) {
+            additions.push_str("\n    @Override\n    public void thunderHit(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.entity.LightningBolt legacyBolt) {\n        // Legacy source overrides onStruckByLightning with an empty body: immune to lightning.\n    }\n");
         }
 
         if additions.is_empty() { continue; }
