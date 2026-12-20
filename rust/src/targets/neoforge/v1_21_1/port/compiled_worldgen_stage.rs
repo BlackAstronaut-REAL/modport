@@ -402,6 +402,13 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                 Ok((written, skipped)) => warnings.push(format!("Mob drops: {written} mob death-drop tables carried over from dropFewItems, {skipped} skipped (bodies using other entity state).")),
                 Err(error) => warnings.push(format!("Could not convert mob drops: {error:#}")),
             }
+            if orespawn_adapter_active {
+                match crate::mods::orespawn::miners_dream::write_royal_drop_blacklist(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn /royaldrops blacklist command to keep chosen items out of the King's random drops.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add King drop blacklist: {error:#}")),
+                }
+            }
             match crate::source::forge::common::entities::drops::write_compiled(
                 output_root, &target_package, &target_mod_id, &graph.class_files, &graph.field_registry
             ) {

@@ -479,6 +479,9 @@ import net.minecraft.world.item.ItemStack;
 public final class LegacyDrops {{
     private static final List<ItemStack> PENDING = new ArrayList<>();
 
+    /** Lets a mod-specific adapter exclude items from random-registry drops (see `randomItems`). */
+    public static volatile java.util.function.BiPredicate<Mob, Item> randomItemFilter = (mob, item) -> true;
+
     private LegacyDrops() {{}}
 
     public static void begin() {{
@@ -539,11 +542,11 @@ public final class LegacyDrops {{
         if (blocks) {{
             for (var block : BuiltInRegistries.BLOCK) {{
                 Item item = block.asItem();
-                if (item != net.minecraft.world.item.Items.AIR) pool.add(item);
+                if (item != net.minecraft.world.item.Items.AIR && randomItemFilter.test(mob, item)) pool.add(item);
             }}
         }} else {{
             for (Item item : BuiltInRegistries.ITEM) {{
-                if (item != net.minecraft.world.item.Items.AIR) pool.add(item);
+                if (item != net.minecraft.world.item.Items.AIR && randomItemFilter.test(mob, item)) pool.add(item);
             }}
         }}
         if (pool.isEmpty()) return;
