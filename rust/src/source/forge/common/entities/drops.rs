@@ -390,12 +390,14 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
         let (Ok(own_source), Ok(mut java)) = (fs::read_to_string(path), fs::read_to_string(&target)) else { continue };
         // Drop behavior is inherited: a subclass without its own drop code uses the nearest modded parent's,
         // and vanilla spiders keep their string drop.
+        let mut spider_parent = false;
         let source = {
             let mut current = own_source.clone();
             let mut hops = 0;
             while !current.contains("func_70628_a") && !current.contains("Item func_146068_u()") && hops < 6 {
                 let Some(parent) = Regex::new(r"class\s+\w+\s+extends\s+(\w+)").ok().and_then(|re| re.captures(&current).map(|c| c[1].to_owned())) else { break };
                 if parent == "EntitySpider" {
+                    spider_parent = true;
                     current = format!("{current}\n protected Item func_146068_u() {{ return Items.field_151007_F; }}");
                     break;
                 }
@@ -426,6 +428,7 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
             let method = format!(
                 "\n    @Override\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\n        LegacyDrops.begin();\n        java.util.function.Supplier<String> legacyPick = () -> {{{lambda}}};\n        String legacyDropItem = legacyPick.get();\n        if (legacyDropItem != null) {{\n            int legacyDropCount = this.getRandom().nextInt(3);\n            for (int legacyDropIndex = 0; legacyDropIndex < legacyDropCount; ++legacyDropIndex) LegacyDrops.drop(this, legacyDropItem, 1);\n        }}\n        LegacyDrops.flush(this);\n    }}\n"
             );
+            let method = if spider_parent { method.replacen("        LegacyDrops.flush(this);", SPIDER_EYE, 1) } else { method };
             let Some(close) = java.rfind('}') else { continue };
             java.insert_str(close, &method);
             java = java.replacen("\npublic final class", &format!("\nimport {package}.registry.LegacyDrops;\n\npublic final class"), 1);
@@ -451,6 +454,7 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
             "\n    @Override\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\n        final boolean {} = recentlyHit;\n        final int {} = 0;\n        LegacyDrops.begin();\n{}\n        LegacyDrops.flush(this);\n    }}\n",
             drop_flag, drop_looting, body
         );
+        let method = if spider_parent { method.replacen("        LegacyDrops.flush(this);", SPIDER_EYE, 1) } else { method };
         let Some(close) = java.rfind('}') else { continue };
         java.insert_str(close, &method);
         java = java.replacen("\npublic final class", &format!("\nimport {package}.registry.LegacyDrops;\n\npublic final class"), 1);
@@ -464,6 +468,9 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
     }
     Ok((written, skipped))
 }
+
+/// Vanilla `EntitySpider` also drops a spider eye (1 in 3) when killed by a player.
+const SPIDER_EYE: &str = "        if (recentlyHit && this.getRandom().nextInt(3) == 0) LegacyDrops.drop(this, \"minecraft:spider_eye\", 1);\n        LegacyDrops.flush(this);";
 
 fn helper_java(package: &str, mod_id: &str) -> String {
     format!(r#"package {package}.registry;

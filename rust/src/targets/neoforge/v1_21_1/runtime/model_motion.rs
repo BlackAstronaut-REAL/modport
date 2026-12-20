@@ -120,6 +120,9 @@ fn entity_call(name: &str, desc: &str, receiver: &str) -> Option<Ex> {
         (n, d) if n.starts_with("getRender") && d.starts_with("()L") && d.ends_with("Info;") => Some(Ex::new(format!("this.lm_info({receiver})"), Ty::R)),
         // Scale getters divide animation phases; an unresolved (zero) scale would turn every wing/limb angle into NaN.
         (n, "()F") if n.starts_with("get") && n.ends_with("Scale") => Some(Ex::new("1.0F".to_owned(), Ty::F)),
+        // Health-driven poses (hydra/boss heads) read the mob's current health.
+        (n, "()I") if n.starts_with("get") && n.ends_with("Health") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity h_) ? (int) h_.getHealth() : 0)"), Ty::I)),
+        (n, "()F") if n.starts_with("get") && n.ends_with("Health") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity h_) ? h_.getHealth() : 0.0F)"), Ty::F)),
         ("getBeingRidden", "()I") => Some(Ex::new(format!("({receiver}.isVehicle() ? 1 : 0)"), Ty::I)),
         // Legacy "activity"/"activated"/head-extension flags are 1 while the mob is attacking or alert.
         ("getActivity" | "getAttacking" | "get_is_activated" | "getHead1Ext" | "getHead2Ext" | "getHead3Ext", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),

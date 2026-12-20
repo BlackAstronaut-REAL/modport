@@ -288,10 +288,28 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
         fs::write(&path, java)?;
         written += 1;
     }
+    written += write_bird_drops(&entity_dir, package)?;
     if written > 0 {
         let dir = java_root.join("modspecific");
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("BossCombat.java"), HELPER.replace("{package}", package))?;
+    }
+    Ok(written)
+}
+
+/// Cockateil / RubyBird: a feather (0-2), or a ruby one time in three when killed by a player and the bird is the
+/// ruby variant. The port has no bird-type state, so the Cockateil's 1-in-6 ruby variant is rolled at death.
+fn write_bird_drops(entity_dir: &Path, package: &str) -> Result<usize> {
+    let mut written = 0;
+    for (class, variant_roll) in [("Cockateil", "this.getRandom().nextInt(6) == 5 && "), ("RubyBird", "")] {
+        let path = entity_dir.join(format!("Converted{class}.java"));
+        let Ok(mut java) = fs::read_to_string(&path) else { continue };
+        if java.contains("dropCustomDeathLoot") { continue; }
+        let Some(close) = java.rfind('}') else { continue };
+        let method = format!("\n    @Override\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\n        {package}.registry.LegacyDrops.begin();\n        if (recentlyHit && {variant_roll}this.getRandom().nextInt(3) == 1) {{\n            for (int i = this.getRandom().nextInt(3); i > 0; --i) {package}.registry.LegacyDrops.drop(this, \"orespawn:orespawn_ruby\", 1);\n        }} else {{\n            for (int i = this.getRandom().nextInt(3); i > 0; --i) {package}.registry.LegacyDrops.drop(this, \"minecraft:feather\", 1);\n        }}\n        {package}.registry.LegacyDrops.flush(this);\n    }}\n");
+        java.insert_str(close, &method);
+        fs::write(&path, java)?;
+        written += 1;
     }
     Ok(written)
 }
