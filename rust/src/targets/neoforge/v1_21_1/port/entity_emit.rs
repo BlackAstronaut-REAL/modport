@@ -193,6 +193,9 @@ pub(super) fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
     let lower = name.to_ascii_lowercase();
     let speed = |index: usize, default: f64| numbers.get(index).copied().unwrap_or(default);
 
+    let check_no_action_time = task.args.iter()
+        .find(|arg| arg.as_str() == "true" || arg.as_str() == "false")
+        .is_some_and(|arg| arg == "true");
     let expression = if task.target {
         match name {
             "EntityAIHurtByTarget" | "HurtByTargetGoal" =>
@@ -296,6 +299,41 @@ pub(super) fn map_ai_task(task: &AiTask) -> (Option<String>, String) {
             "EntityAIRandomSwimming" | "RandomSwimmingGoal" =>
                 Some(format!("new {g}.RandomSwimmingGoal(this, {:?}D, {})",
                     speed(0, 1.0), numbers.get(1).copied().unwrap_or(40.0) as i32)),
+            // The following goals accept the generated Mob/PathfinderMob base classes,
+            // so they can be used without pretending a custom LIS mob is a vanilla
+            // Creeper, Wolf, Horse, Dolphin, or other specialized entity subtype.
+            "EntityAIBreakDoor" | "BreakDoorGoal" => {
+                let difficulty = "difficulty -> difficulty == net.minecraft.world.Difficulty.HARD";
+                if let Some(time) = numbers.first() {
+                    Some(format!("new {g}.BreakDoorGoal(this, {}, {difficulty})", time.round() as i32))
+                } else {
+                    Some(format!("new {g}.BreakDoorGoal(this, {difficulty})"))
+                }
+            }
+            "EntityAIFollowMob" | "FollowMobGoal" => Some(format!(
+                "new {g}.FollowMobGoal(this, {:?}D, {:?}F, {:?}F)",
+                speed(0, 1.0), speed(1, 2.0), speed(2, 10.0)
+            )),
+            "EntityAIFollowBoat" | "FollowBoatGoal" =>
+                Some(format!("new {g}.FollowBoatGoal(this)")),
+            "EntityAIRestrictSun" | "RestrictSunGoal" =>
+                Some(format!("new {g}.RestrictSunGoal(this)")),
+            "EntityAITryFindWater" | "EntityAIFindWater" | "TryFindWaterGoal" =>
+                Some(format!("new {g}.TryFindWaterGoal(this)")),
+            "EntityAIBreathAir" | "BreathAirGoal" =>
+                Some(format!("new {g}.BreathAirGoal(this)")),
+            "EntityAIStrollThroughVillage" | "StrollThroughVillageGoal" => {
+                let interval = numbers.first().copied().unwrap_or(10.0).round().clamp(1.0, 1200.0) as i32;
+                Some(format!("new {g}.StrollThroughVillageGoal(this, {interval})"))
+            }
+            "EntityAIMoveBackToVillage" | "MoveBackToVillageGoal" => Some(format!(
+                "new {g}.MoveBackToVillageGoal(this, {:?}D, {check_no_action_time})",
+                speed(0, 1.0)
+            )),
+            "EntityAIOcelotAttack" | "OcelotAttackGoal" =>
+                Some(format!("new {g}.OcelotAttackGoal(this)")),
+            "EntityAIClimbOnTopOfPowderSnow" | "ClimbOnTopOfPowderSnowGoal" =>
+                Some(format!("new {g}.ClimbOnTopOfPowderSnowGoal(this, this.level())")),
             "EatBlockGoal" =>
                 Some(format!("new {g}.EatBlockGoal(this)")),
             _ if lower.contains("wander") || lower.contains("stroll") =>
