@@ -399,6 +399,81 @@ mod tests {
     }
 
     #[test]
+    fn maps_vanilla_and_registered_modded_entity_targets_precisely() {
+        let task = |class: &str| AiTask {
+            target: true,
+            priority: 2,
+            class_name: "EntityAINearestAttackableTarget".into(),
+            args: vec!["?".into(), class.into(), "false".into()],
+        };
+        let cases = [
+            ("EntityCaveSpider", "net.minecraft.world.entity.monster.CaveSpider.class"),
+            ("EntitySilverfish", "net.minecraft.world.entity.monster.Silverfish.class"),
+            ("EntityEndermite", "net.minecraft.world.entity.monster.Endermite.class"),
+            ("EntityPhantom", "net.minecraft.world.entity.monster.Phantom.class"),
+            ("EntityDrowned", "net.minecraft.world.entity.monster.Drowned.class"),
+            ("EntityHusk", "net.minecraft.world.entity.monster.Husk.class"),
+            ("EntityStray", "net.minecraft.world.entity.monster.Stray.class"),
+            ("EntityWitherSkeleton", "net.minecraft.world.entity.monster.WitherSkeleton.class"),
+            ("EntityVex", "net.minecraft.world.entity.monster.Vex.class"),
+            ("EntityEvoker", "net.minecraft.world.entity.monster.Evoker.class"),
+            ("EntityVindicator", "net.minecraft.world.entity.monster.Vindicator.class"),
+            ("EntityPillager", "net.minecraft.world.entity.monster.Pillager.class"),
+            ("EntityRavager", "net.minecraft.world.entity.monster.Ravager.class"),
+            ("EntityShulker", "net.minecraft.world.entity.monster.Shulker.class"),
+            ("EntityPiglin", "net.minecraft.world.entity.monster.piglin.Piglin.class"),
+            ("EntityPiglinBrute", "net.minecraft.world.entity.monster.piglin.PiglinBrute.class"),
+            ("EntityHoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin.class"),
+            ("EntityZoglin", "net.minecraft.world.entity.monster.hoglin.Zoglin.class"),
+            ("EntityStrider", "net.minecraft.world.entity.monster.Strider.class"),
+            ("EntityLlama", "net.minecraft.world.entity.animal.horse.Llama.class"),
+        ];
+        for (legacy, expected) in cases {
+            let (expression, _) = map_ai_task(&task(legacy));
+            assert!(
+                expression.unwrap().contains(expected),
+                "legacy target {legacy} should map to {expected}"
+            );
+        }
+
+        let mut imported = EntityMetadata {
+            class_name: "EntityDeviantPiglin".into(),
+            display_name: "Deviant Piglin".into(),
+            registry_name: "deviant_piglin".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 0.6,
+            height: 1.8,
+            health: 60.0,
+            movement_speed: 0.3,
+            attack_damage: 8.0,
+            armor: 0.0,
+            follow_range: 32.0,
+            xp: 5,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: false,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: EntityBehavior::default(),
+        };
+        imported.class_name = "xol.lostinfinity.mob.entity.deviant.EntityDeviantPiglin".into();
+        let registered = vec![imported.clone()];
+        let (expression, _) = map_ai_task_with_entities(
+            &task("EntityDeviantPiglin"),
+            &registered,
+        );
+        assert!(
+            expression.unwrap().contains(&format!("{}.class", generated_entity_class(&imported))),
+            "registered modded targets should use their generated entity class"
+        );
+
+        assert_eq!(
+            legacy_target_entity_class_with_entities("EntityNotRegistered", &registered),
+            "net.minecraft.world.entity.LivingEntity.class"
+        );
+    }
+
+    #[test]
     fn emits_recovered_vanilla_breeding_items_in_the_generated_animal() {
         let mut entity = EntityMetadata {
             class_name: "EntityWheatBeast".into(),
@@ -3935,7 +4010,7 @@ mod legacy_mob_attack_event_regression_tests {
             conditional_damage_owner_only: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, false, true, Some(&hooks), Some(&attack), None, None
+            "com.example", &entity, None, None, true, false, true, Some(&hooks), Some(&attack), None, None, &[]
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
@@ -3993,7 +4068,7 @@ mod legacy_mob_attack_event_regression_tests {
             impact: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", &entity, None, None, true, false, false, None, None, Some(&ranged), Some(&projectile)
+            "com.example", &entity, None, None, true, false, false, None, None, Some(&ranged), Some(&projectile), &[]
         );
         let projectile_java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
