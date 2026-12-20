@@ -58,14 +58,17 @@ fn convert_getter_lambda<R: ItemExpressionResolver + ?Sized>(class_source: &str,
     let open = class_source.find("func_146068_u()")?;
     let open = open + class_source[open..].find('{')?;
     let close = matching_close(class_source, open, '{', '}')?;
-    let body = class_source[open + 1..close].replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()");
+    let body = class_source[open + 1..close].replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()")
+        .replace("this.killedByPlayer", "recentlyHit").replace("this.field_70718_bc", "recentlyHit");
     let ret = Regex::new(r"return\s+([^;]+);").ok()?;
     let mut failed = false;
     let out = ret.replace_all(&body, |c: &regex::Captures| match resolve_getter_value(&c[1], resolver) {
         Some(v) => format!("return {v};"),
         None => { failed = true; String::new() }
     }).into_owned();
-    if failed || Regex::new(r"\b(?:field|func)_\d+|OreSpawnMain|\bItems\.").ok()?.is_match(&out) { return None; }
+    // Anything still reading entity state (`this.birdtype`, `this.getBirdType()`) has no counterpart in the port.
+    let leftover_state = Regex::new(r"this\.(?:[A-Za-z_]\w*)").ok()?.find_iter(&out).any(|m| m.as_str() != "this.getRandom");
+    if failed || leftover_state || Regex::new(r"\b(?:field|func)_\d+|OreSpawnMain|\bItems\.").ok()?.is_match(&out) { return None; }
     Some(out)
 }
 
