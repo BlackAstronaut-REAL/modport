@@ -73,7 +73,7 @@ pub fn write_flat_dimensions(resources_root: &Path, mod_id: &str, flats: &[FlatD
         if let Some((b, n)) = run { layers.push(json!({"block": b, "height": n})); }
         value["generator"] = json!({
             "type": "minecraft:flat",
-            "settings": { "biome": flat.biome_id, "features": false, "lakes": false, "layers": layers, "structure_overrides": [] }
+            "settings": { "biome": flat.biome_id, "features": true, "lakes": false, "layers": layers, "structure_overrides": [] }
         });
         fs::write(&full, serde_json::to_string_pretty(&value)?)?;
         written.push(path);

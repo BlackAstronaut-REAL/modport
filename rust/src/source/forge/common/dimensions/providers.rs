@@ -234,7 +234,7 @@ fn generator_for_mod(dim: &LegacyDimension, mod_id: Option<&str>) -> (Value, &'s
         let biome = custom_biome.unwrap_or_else(|| "minecraft:the_void".to_owned());
         let effects = if dim.has_ceiling { "minecraft:the_nether" } else if !dim.has_skylight && !dim.natural { "minecraft:the_end" } else { "minecraft:overworld" };
         return (json!({"type": "minecraft:flat", "settings": {
-            "biome": biome, "lakes": false, "features": false, "layers": [], "structure_overrides": []
+            "biome": biome, "lakes": false, "features": true, "layers": [], "structure_overrides": []
         }}), effects);
     }
     let (mut generator, effects) = generator_base(dim);
