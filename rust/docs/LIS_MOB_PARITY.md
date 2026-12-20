@@ -39,6 +39,23 @@ including optional door-break timing, village intervals, follow distances,
 and the `MoveBackToVillageGoal` boolean. The generated source still needs
 NeoForge compilation and in-game comparison.
 
+## Entity-target resolution
+
+The generic AI target mapper now resolves 20 more vanilla target classes:
+Cave Spider, Silverfish, Endermite, Phantom, Drowned, Husk, Stray, Wither
+Skeleton, Vex, Evoker, Vindicator, Pillager, Ravager, Shulker, Piglin,
+Piglin Brute, Hoglin, Zoglin, Strider, and Llama.
+
+For imported modded entities, target selectors now resolve the discovered class
+to its generated `Converted...` entity class. This matters for tasks such as
+`EntityAINearestAttackableTarget`, `EntityAIWatchClosest`, and
+`EntityAIAvoidEntity`: a target of `EntityDeviantPiglin` no longer becomes
+every living entity. A custom target that is not registered in the input graph
+continues to use the conservative `LivingEntity` fallback.
+
+Regression coverage asserts all 20 vanilla mappings, a registered LIS-style
+custom entity target, and the unregistered-custom fallback.
+
 ## Existing LIS mob work
 
 | Area | Current source-backed coverage | Remaining verification |
