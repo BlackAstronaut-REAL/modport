@@ -8,6 +8,7 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::discovery::mod_graph::EntityBehavior;
 
     #[test]
     fn compiled_lore_restores_missing_styles_without_importing_other_variants() {
@@ -424,7 +425,7 @@ mod tests {
             ("EntityPiglin", "net.minecraft.world.entity.monster.piglin.Piglin.class"),
             ("EntityPiglinBrute", "net.minecraft.world.entity.monster.piglin.PiglinBrute.class"),
             ("EntityHoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin.class"),
-            ("EntityZoglin", "net.minecraft.world.entity.monster.hoglin.Zoglin.class"),
+            ("EntityZoglin", "net.minecraft.world.entity.monster.Zoglin.class"),
             ("EntityStrider", "net.minecraft.world.entity.monster.Strider.class"),
             ("EntityLlama", "net.minecraft.world.entity.animal.horse.Llama.class"),
         ];
