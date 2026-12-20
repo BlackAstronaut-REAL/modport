@@ -39,6 +39,36 @@ fn split_args(args: &str) -> Vec<String> {
     out
 }
 
+/// Resolves a getter `return` expression (possibly nested ternaries over items / null) to Java code yielding a registry id string.
+fn resolve_getter_value<R: ItemExpressionResolver + ?Sized>(expr: &str, resolver: &R) -> Option<String> {
+    let expr = expr.trim();
+    let unwrapped = expr.strip_prefix('(').and_then(|e| e.strip_suffix(')')).unwrap_or(expr).trim();
+    if unwrapped == "null" { return Some("null".to_owned()); }
+    if let Some((cond, rest)) = unwrapped.split_once(" ? ") {
+        let (a, b) = rest.split_once(" : ")?;
+        let cond = cond.replace("this.field_70170_p.field_73012_v", "this.getRandom()");
+        return Some(format!("({cond}) ? {} : {}", resolve_getter_value(a, resolver)?, resolve_getter_value(b, resolver)?));
+    }
+    let (id, _, tag) = resolver.resolve_item_expression(unwrapped)?;
+    if tag { None } else { Some(format!("\"{id}\"")) }
+}
+
+/// A multi-statement `func_146068_u` rewritten as a Java lambda body returning a registry id (or null).
+fn convert_getter_lambda<R: ItemExpressionResolver + ?Sized>(class_source: &str, resolver: &R) -> Option<String> {
+    let open = class_source.find("func_146068_u()")?;
+    let open = open + class_source[open..].find('{')?;
+    let close = matching_close(class_source, open, '{', '}')?;
+    let body = class_source[open + 1..close].replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()");
+    let ret = Regex::new(r"return\s+([^;]+);").ok()?;
+    let mut failed = false;
+    let out = ret.replace_all(&body, |c: &regex::Captures| match resolve_getter_value(&c[1], resolver) {
+        Some(v) => format!("return {v};"),
+        None => { failed = true; String::new() }
+    }).into_owned();
+    if failed || Regex::new(r"\b(?:field|func)_\d+|OreSpawnMain|\bItems\.").ok()?.is_match(&out) { return None; }
+    Some(out)
+}
+
 fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameable: bool, class_source: &str) -> Option<String> {
     let mut text = body.replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()")
         .replace("this.func_70631_g_()", "this.isBaby()");
@@ -355,18 +385,50 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
     for (class, path) in java_files {
         let target = entity_dir.join(format!("Converted{class}.java"));
         let (Ok(source), Ok(mut java)) = (fs::read_to_string(path), fs::read_to_string(&target)) else { continue };
-        let Some(m) = sig.captures(&source) else { continue };
         if java.contains("dropCustomDeathLoot") { continue; }
-        let start = m.get(0).unwrap().end() - 1;
-        let Some(end) = matching_close(&source, start, '{', '}') else { continue };
-        let Some(body) = convert(&source[start + 1..end], resolver, java.contains("extends TamableAnimal"), &source) else {
+        // Mobs that only override the drop-item getter (`func_146068_u`) use the vanilla 1.7.10 default:
+        // 0-2 of that item, plus one more roll per looting level.
+        let simple_getter = Regex::new(r"Item\s+func_146068_u\(\)\s*\{\s*return\s+([^;]+);\s*\}").ok();
+        let getter_only = if sig.is_match(&source) || !source.contains("Item func_146068_u()") { None } else {
+            match simple_getter.as_ref().and_then(|re| re.captures(&source).map(|c| c[1].trim().to_owned())) {
+                Some(expr) if expr == "null" => None,
+                Some(expr) => Some(expr),
+                None => Some(String::new()), // multi-statement getter
+            }
+        };
+        if getter_only.as_deref() == Some("") {
+            let Some(lambda) = convert_getter_lambda(&source, resolver) else {
+                if debug { eprintln!("DROP-SKIP {class} (getter)"); }
+                skipped += 1;
+                continue;
+            };
+            let method = format!(
+                "\n    @Override\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\n        LegacyDrops.begin();\n        java.util.function.Supplier<String> legacyPick = () -> {{{lambda}}};\n        String legacyDropItem = legacyPick.get();\n        if (legacyDropItem != null) {{\n            int legacyDropCount = this.getRandom().nextInt(3);\n            for (int legacyDropIndex = 0; legacyDropIndex < legacyDropCount; ++legacyDropIndex) LegacyDrops.drop(this, legacyDropItem, 1);\n        }}\n        LegacyDrops.flush(this);\n    }}\n"
+            );
+            let Some(close) = java.rfind('}') else { continue };
+            java.insert_str(close, &method);
+            java = java.replacen("\npublic final class", &format!("\nimport {package}.registry.LegacyDrops;\n\npublic final class"), 1);
+            fs::write(&target, java)?;
+            written += 1;
+            continue;
+        }
+        let synthesized = "{ Item legacyDropItem = this.func_146068_u(); if (legacyDropItem != null) { int legacyDropCount = this.field_70146_Z.nextInt(3); for (int legacyDropIndex = 0; legacyDropIndex < legacyDropCount; ++legacyDropIndex) { this.func_145779_a(legacyDropItem, 1); } } }";
+        let (drop_flag, drop_looting, body_text) = if getter_only.is_some() {
+            ("legacyRecentlyHit".to_owned(), "legacyLooting".to_owned(), synthesized.to_owned())
+        } else {
+            let Some(m) = sig.captures(&source) else { continue };
+            let start = m.get(0).unwrap().end() - 1;
+            let Some(end) = matching_close(&source, start, '{', '}') else { continue };
+            (m[1].to_owned(), m[2].to_owned(), source[start..=end].to_owned())
+        };
+        let Some(body) = convert(&body_text[1..body_text.len() - 1], resolver, java.contains("extends TamableAnimal"), &source) else {
             if debug { eprintln!("DROP-SKIP {class}"); }
             skipped += 1;
             continue;
         };
         let method = format!(
             "\n    @Override\n    protected void dropCustomDeathLoot(net.minecraft.server.level.ServerLevel legacyLevel, net.minecraft.world.damagesource.DamageSource legacySource, boolean recentlyHit) {{\n        super.dropCustomDeathLoot(legacyLevel, legacySource, recentlyHit);\n        final boolean {} = recentlyHit;\n        final int {} = 0;\n        LegacyDrops.begin();\n{}\n        LegacyDrops.flush(this);\n    }}\n",
-            &m[1], &m[2], body
+            drop_flag, drop_looting, body
         );
         let Some(close) = java.rfind('}') else { continue };
         java.insert_str(close, &method);
