@@ -496,6 +496,13 @@ pub(super) fn discover_target_content(
             ));
         }
 
+    for block in block_records.iter_mut() {
+        if let Some(source) = block_sources.iter().find(|source| source.class_name == block.class_name) {
+            if let Some(tint) = super::tint_block::classify(&source.source_text, &source.superclass) {
+                block.properties.insert("legacy_tint".to_owned(), serde_json::Value::String(tint));
+            }
+        }
+    }
     super::cake_block::link_cake_blocks(&mut block_records, &item_records);
 
     Ok(PortContentStage {

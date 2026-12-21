@@ -539,6 +539,14 @@ pub(super) fn write_native_resources(
             }
         }
 
+        if super::tint_block::tint_of(block).is_some() && block_model.is_file() {
+            if let Some(tinted) = fs::read_to_string(&block_model).ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|model| super::tint_block::tint_cube_model(&model)) {
+                write_json_file(&block_model, &tinted)?;
+            }
+        }
+
         let item_model = namespace_root.join(format!("models/item/{}.json", block.id));
         if !item_model.exists() {
             write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?;

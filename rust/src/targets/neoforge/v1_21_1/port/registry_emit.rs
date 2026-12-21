@@ -52,6 +52,11 @@ pub(super) fn write_native_registries(
         fs::create_dir_all(&block_dir)?;
         fs::write(block_dir.join("LegacyTorchBlock.java"), super::torch_block::legacy_torch_block_java(package))?;
     }
+    if let Some(java) = super::tint_block::legacy_tints_java(package, mod_id, blocks, |block| java_field_name(&block.id, "BLOCK")) {
+        let client_dir = java_base.join("client");
+        fs::create_dir_all(&client_dir)?;
+        fs::write(client_dir.join("LegacyTints.java"), java)?;
+    }
     if blocks.iter().any(|block| block.shape == "cake") {
         let block_dir = java_base.join("block");
         fs::create_dir_all(&block_dir)?;

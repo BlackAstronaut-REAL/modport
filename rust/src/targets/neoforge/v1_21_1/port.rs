@@ -133,6 +133,7 @@ use entity_emit::*;
 mod block_emit;
 mod torch_block;
 mod cake_block;
+mod tint_block;
 use block_emit::*;
 
 mod item_emit;
