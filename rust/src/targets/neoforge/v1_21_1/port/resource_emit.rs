@@ -436,6 +436,39 @@ pub(super) fn write_native_resources(
                     written.push(relative_to(resources_root, &block_model));
                 }
             }
+            "cake" => {
+                let prefix = super::cake_block::texture_prefix(block);
+                let legacy_dir = textures_root.join("blocks");
+                let block_dir = textures_root.join("block");
+                fs::create_dir_all(&block_dir)?;
+                for part in ["top", "bottom", "side", "inner"] {
+                    let from = legacy_dir.join(format!("{prefix}_{part}.png"));
+                    let to = block_dir.join(format!("{prefix}_{part}.png"));
+                    if from.is_file() && !to.exists() {
+                        fs::copy(&from, &to)?;
+                        written.push(relative_to(resources_root, &to));
+                    }
+                }
+                let face = |part: &str| format!("{mod_id}:block/{prefix}_{part}");
+                let textures = json!({
+                    "particle": face("side"), "bottom": face("bottom"), "top": face("top"),
+                    "side": face("side"), "inside": face("inner")
+                });
+                let mut variants = Map::new();
+                for bites in 0..6 {
+                    let model = if bites == 0 { format!("{mod_id}:block/{}", block.id) } else { format!("{mod_id}:block/{}_slice{bites}", block.id) };
+                    variants.insert(format!("bites={bites}"), json!({"model":model}));
+                    let (path, parent) = if bites == 0 {
+                        (block_model.clone(), "minecraft:block/cake_uneaten".to_owned())
+                    } else {
+                        (namespace_root.join(format!("models/block/{}_slice{bites}.json", block.id)), format!("minecraft:block/cake_slice{bites}"))
+                    };
+                    write_json_file(&path, &json!({"parent":parent,"textures":textures}))?;
+                    written.push(relative_to(resources_root, &path));
+                }
+                write_json_file(&block_state, &json!({"variants":variants}))?;
+                written.push(relative_to(resources_root, &block_state));
+            }
             "torch" => {
                 let wall_model = format!("{}_wall", block.id);
                 if !block_state.exists() {

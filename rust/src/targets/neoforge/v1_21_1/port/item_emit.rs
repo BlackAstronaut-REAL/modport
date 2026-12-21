@@ -741,6 +741,14 @@ public final class ModItems {
     for item in items {
         let field = java_field_name(&item.id, "ITEM");
         let properties = item_properties_java(item);
+        if let Some(block) = blocks.iter().find(|block| super::cake_block::placing_item_id(block) == Some(item.id.as_str())) {
+            let block_field = java_field_name(&block.id, "BLOCK");
+            body.push_str(&format!(
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new BlockItem(ModBlocks.{block_field}.get(), {properties}));\n",
+                id = item.id
+            ));
+            continue;
+        }
         if raw_cube_pickups.iter().any(|pickup| pickup.item_ids.contains(&item.id)) {
             let components: Vec<String> = item.lore.iter()
                 .flat_map(|line| lore_component_expressions(line))
@@ -804,6 +812,7 @@ public final class ModItems {
         body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items));
     }
     for block in blocks {
+        if super::cake_block::placing_item_id(block).is_some() { continue; }
         let field = java_field_name(&block.id, "BLOCK_ITEM");
         let block_field = java_field_name(&block.id, "BLOCK");
         body.push_str(&format!(

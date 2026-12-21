@@ -78,7 +78,7 @@ pub(super) fn native_creative_tab_assignments(
             java_field_name(&tool.id, "ITEM"),
         );
     }
-    for block in blocks {
+    for block in blocks.iter().filter(|block| super::cake_block::placing_item_id(block).is_none()) {
         let source_text = block_sources.iter()
             .find(|source| source.class_name == block.class_name)
             .map(|source| source.source_text.as_str())
@@ -112,7 +112,7 @@ pub(super) fn native_creative_tab_assignments(
         generated_fields_by_registry.entry(tool.id.clone()).or_default()
             .insert(java_field_name(&tool.id, "ITEM"));
     }
-    for block in blocks {
+    for block in blocks.iter().filter(|block| super::cake_block::placing_item_id(block).is_none()) {
         generated_fields_by_registry.entry(block.id.clone()).or_default()
             .insert(java_field_name(&block.id, "BLOCK_ITEM"));
     }

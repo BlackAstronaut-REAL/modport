@@ -598,6 +598,9 @@ pub(super) fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'sta
     if matches!(source.superclass.rsplit(['.', '/']).next().unwrap_or(""), "BlockTorch" | "TorchBlock") {
         return "torch";
     }
+    if super::cake_block::is_cake_source(&source.source_text, &source.superclass) {
+        return "cake";
+    }
 
     // CropBlock exposes the AGE state used by legacy crop blockstates. It must
     // be selected before the broader plant-like/cross-model fallback.

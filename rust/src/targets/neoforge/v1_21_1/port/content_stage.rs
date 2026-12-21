@@ -495,8 +495,9 @@ pub(super) fn discover_target_content(
                 overlay.source_class
             ));
         }
-    
-    
+
+    super::cake_block::link_cake_blocks(&mut block_records, &item_records);
+
     Ok(PortContentStage {
         tool_records,
         item_records,
