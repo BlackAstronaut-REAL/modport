@@ -124,7 +124,7 @@ public final class MultiLifeEvents {{
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onIncomingDamage(LivingIncomingDamageEvent event) {
         LivingEntity entity = event.getEntity();
-        if (entity.level().isClientSide || !"true_damage".equals(event.getSource().getMsgId())) return;
+        if (entity.level().isClientSide || !event.getSource().getMsgId().endsWith(".true_damage")) return;
 "#);
         for entry in plan.entities.iter().filter(|entry| entry.minion_protection.is_some()) {
             let shield = entry.minion_protection.as_ref().expect("filtered shield");
