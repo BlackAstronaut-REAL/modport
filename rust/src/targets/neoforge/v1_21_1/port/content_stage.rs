@@ -218,7 +218,11 @@ pub(super) fn discover_target_content(
                 )
             }).or_else(|| {
                 find_texture_reference_for_source_indexed(
-                    &texture_index, target_mod_id, &block.source_text, true
+                    &texture_index,
+                    target_mod_id,
+                    &block.source_path,
+                    &block.source_text,
+                    true,
                 )
             }).or_else(|| {
                 find_texture_reference_indexed(
