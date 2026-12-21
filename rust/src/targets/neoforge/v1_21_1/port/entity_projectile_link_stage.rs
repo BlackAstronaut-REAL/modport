@@ -68,6 +68,13 @@ if let Some(life) = native_multi_life.as_ref() {
         "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
         life.entities.len(), life.detected_base_classes.len()
     ));
+    let protected_bosses = life.entities.iter()
+        .filter(|entity| entity.minion_protection.is_some()).count();
+    if protected_bosses > 0 {
+        warnings.push(format!(
+            "Recovered arena minion protection for {protected_bosses} entity type(s); the guard blocks converted true damage only while matching minions remain in the source arena."
+        ));
+    }
 }
 
 let native_raw_cube_pickups = collect_native_raw_cube_pickups(
