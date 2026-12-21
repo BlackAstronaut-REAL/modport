@@ -27,7 +27,6 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -136,9 +135,10 @@ public final class MultiLifeEvents {{
             let max_x = shield.arena_max[0] + 1;
             let max_y = shield.arena_max[1] + 1;
             let max_z = shield.arena_max[2] + 1;
+            let minion_class = &shield.minion_class;
             java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{entity_type}.get()) {{
             AABB arena = new AABB({min_x}D, {min_y}D, {min_z}D, {max_x}D, {max_y}D, {max_z}D);
-            if (!entity.level().getEntitiesOfClass(Spider.class, arena).isEmpty()) {{
+            if (!entity.level().getEntitiesOfClass({minion_class}.class, arena).isEmpty()) {{
                 event.setCanceled(true);
                 return;
             }}
