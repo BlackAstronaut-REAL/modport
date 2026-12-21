@@ -1159,6 +1159,9 @@ mod tests {
         let class_path = root.join("mob/entity/boss/EntityOzor.class");
         let graph = ModGraph {
             class_files: BTreeMap::from([("EntityOzor".to_owned(), class_path)]),
+            field_registry: BTreeMap::from([
+                ("xol/lostinfinity/init/ItemInit#arenaCard".to_owned(), "arena_card".to_owned()),
+            ]),
             ..Default::default()
         };
         let mut entity = mock_entity("EntityMultipleLives");
@@ -1170,9 +1173,13 @@ mod tests {
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 150);
         assert_eq!(plan.entities[0].max_lives_expression, "150");
+        assert_eq!(plan.entities[0].final_death_item_drops, vec![
+            NativeFinalDeathItemDrop { registry_name: "arena_card".to_owned(), count: 1 }
+        ]);
 
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("int maxLives = 150"));
+        assert!(java.contains("entity.spawnAtLocation(new ItemStack(ModItems.ITEM_ARENA_CARD.get(), 1))"));
         assert!(java.contains("ModEntities.ENTITY_OZOR.get()"));
     }
 
@@ -1200,6 +1207,7 @@ mod tests {
                         radius: 25.0,
                     }),
                 }),
+                final_death_item_drops: Vec::new(),
                 minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
