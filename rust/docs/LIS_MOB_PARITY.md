@@ -61,7 +61,8 @@ custom entity target, and the unregistered-custom fallback.
 | Area | Current source-backed coverage | Remaining verification |
 |---|---|---|
 | Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, plus the ten mappings above | Compare target selection, priority conflicts, navigation, and custom goals in-world |
-| Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects | Exercise full life reset/consumption and multiplayer behavior |
+| Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects; compiled Ozor 150-life and Vycellia 100-life caps are regression-tested | Exercise full life reset/consumption and multiplayer behavior |
+| Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
 | Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
 | Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
 | Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
