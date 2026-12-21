@@ -994,6 +994,39 @@ mod tests {
         assert!(java.contains("Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY))"));
     }
 
+
+    #[test]
+    fn discovers_vycellia_arena_spider_shield_and_limits_it_to_true_damage() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity");
+        let child = root.join("mob/entity/boss/EntityVycellia.class");
+        let graph = ModGraph {
+            class_files: BTreeMap::from([("EntityVycellia".to_owned(), child)]),
+            ..Default::default()
+        };
+        let mut entity = mock_entity("EntityMultipleLives");
+        entity.class_name = "EntityVycellia".to_owned();
+        entity.registry_name = "vycellia".to_owned();
+
+        let plan = discover_multi_life_entities(&graph, &[entity])
+            .expect("compiled Vycellia inherits the multiple-lives contract");
+        assert_eq!(plan.entities.len(), 1);
+        assert_eq!(plan.entities[0].max_lives, 100);
+        let shield = plan.entities[0].minion_protection.as_ref()
+            .expect("the compiled arena spider shield should be recovered");
+        assert_eq!(shield.minion_class, "net.minecraft.world.entity.monster.Spider");
+        assert_eq!(shield.arena_min, [-3, 60, -149]);
+        assert_eq!(shield.arena_max, [52, 85, -36]);
+
+        let java = generate_multi_life_events_java("com.example", &plan);
+        assert!(java.contains("onIncomingDamage(LivingIncomingDamageEvent event)"));
+        assert!(java.contains("event.getSource().getMsgId()"));
+        assert!(java.contains("\"true_damage\""));
+        assert!(java.contains("new AABB(-3D, 60D, -149D, 53D, 86D, -35D)"));
+        assert!(java.contains("getEntitiesOfClass(net.minecraft.world.entity.monster.Spider.class, arena)"));
+        assert!(java.contains("event.setCanceled(true)"));
+    }
+
     #[test]
     fn event_handler_runs_recovered_final_death_spawn_only_on_last_life() {
         let plan = NativeMultiLifePlan {
@@ -1044,6 +1077,7 @@ mod tests {
                 max_lives: 7,
                 max_lives_expression: "entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7".to_owned(),
                 final_death_spawn: None,
+                minion_protection: None,
             }],
             detected_base_classes: vec!["VitalBase".to_owned()],
         };
