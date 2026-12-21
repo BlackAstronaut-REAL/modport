@@ -21,12 +21,30 @@ fn entity_field(registry_name: &str) -> String {
 }
 
 
+fn item_field(registry_name: &str) -> String {
+    let path = registry_name.rsplit_once(':').map(|(_, path)| path).unwrap_or(registry_name);
+    let mut field = String::from("ITEM_");
+    let mut word_start = true;
+    for ch in path.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if word_start && field.len() > "ITEM_".len() { field.push('_'); }
+            field.push(ch.to_ascii_uppercase());
+            word_start = false;
+        } else {
+            word_start = true;
+        }
+    }
+    field
+}
+
 pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
     let mut java = format!(r#"package {package}.combat;
 
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
+import {package}.registry.ModItems;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -82,9 +100,13 @@ public final class MultiLifeEvents {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
-{final_death_action}            return;
+{final_death_action}{final_death_items}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
+    final_death_items=entry.final_death_item_drops.iter().map(|drop| format!(
+        "            entity.spawnAtLocation(new ItemStack(ModItems.{}.get(), {}));\\n",
+        item_field(&drop.registry_name), drop.count
+    )).collect::<String>(),
     final_death_action=entry.final_death_spawn.as_ref().map(|spawn| {{
         let dimension_gate = if spawn.overworld_only {{
             " && serverLevel.dimension() == Level.OVERWORLD"
