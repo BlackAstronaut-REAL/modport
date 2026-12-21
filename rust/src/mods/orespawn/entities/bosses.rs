@@ -55,6 +55,209 @@ public final class BossCombat {
 }
 "#;
 
+const GODZILLA_AI: &str = r#"
+    private int legacyTicker = 0;
+    private int legacyStreamCount = 0;
+    private int legacyJumpTimer = 0;
+    private int legacyJumped = 0;
+    private boolean legacyHeadFound = false;
+    private static final java.util.Set<String> LEGACY_KEEP = java.util.Set.of(
+        "grass_block", "dirt", "stone", "farmland", "water", "lava", "bedrock", "obsidian", "sand", "gravel",
+        "iron_block", "diamond_block", "emerald_block", "gold_block", "netherrack", "end_stone",
+        "orespawn_blockamethystblock", "orespawn_blockrubyblock", "orespawn_blockuraniumblock", "orespawn_blocktitaniumblock",
+        "orespawn_orecrystalstoneblock", "orespawn_orecrystalgrassblock");
+
+    private boolean legacyCrushable(net.minecraft.world.level.block.state.BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) return false;
+        if (!this.level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) return false;
+        return !LEGACY_KEEP.contains(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath())
+            && state.getDestroySpeed(this.level(), net.minecraft.core.BlockPos.ZERO) >= 0.0F;
+    }
+
+    private void legacyCrushLayer(double cx, double cz, int y, int range) {
+        boolean griefing = this.level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);
+        for (int i = -range; i <= range; ++i) {
+            for (int j = -range; j <= range; ++j) {
+                net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos((int) cx + i, y, (int) cz + j);
+                net.minecraft.world.level.block.state.BlockState state = this.level().getBlockState(pos);
+                if (legacyCrushable(state)) {
+                    net.minecraft.world.item.Item item = state.getBlock().asItem();
+                    this.level().setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                    if (item != net.minecraft.world.item.Items.AIR && this.getRandom().nextInt(15) == 1) {
+                        this.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(this.level(),
+                            cx + this.getRandom().nextInt(10) - this.getRandom().nextInt(10), this.getY() + 4.0D,
+                            cz + this.getRandom().nextInt(10) - this.getRandom().nextInt(10), new net.minecraft.world.item.ItemStack(item)));
+                    }
+                } else if (griefing && (state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK) || state.is(net.minecraft.world.level.block.Blocks.FARMLAND))) {
+                    this.level().setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+                }
+            }
+        }
+    }
+
+    private boolean legacyIgnoredTarget(net.minecraft.world.entity.LivingEntity e) {
+        String n = e.getClass().getSimpleName().replace("Converted", "");
+        if (n.equals("Godzilla") || n.equals("GodzillaHead") || n.equals("Ghost") || n.equals("GhostSkelly")) return true;
+        return false;
+    }
+
+    private void legacyJumpDamage(double x, double y, double z, double dist, double damage, boolean knock) {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(x - dist, y - 10.0D, z - dist, x + dist, y + 10.0D, z + dist);
+        for (net.minecraft.world.entity.LivingEntity victim : this.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, box)) {
+            if (victim == this || !victim.isAlive() || legacyIgnoredTarget(victim)) continue;
+            victim.hurt(this.damageSources().explosion(null, this), (float) damage / 2.0F);
+            victim.hurt(this.damageSources().fall(), (float) damage / 2.0F);
+            this.level().playSound(null, victim.blockPosition(), net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.HOSTILE, 0.85F, 1.0F + (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.5F);
+            if (knock) {package}.modspecific.BossCombat.knock(this, victim, 3.5D, 0.75D);
+        }
+    }
+
+    private net.minecraft.world.entity.LivingEntity legacyFindTarget() {
+        net.minecraft.world.phys.AABB box = this.getBoundingBox().inflate(64.0D, 40.0D, 64.0D);
+        java.util.List<net.minecraft.world.entity.LivingEntity> all = this.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, box);
+        all.sort(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(this)));
+        legacyHeadFound = false;
+        net.minecraft.world.entity.LivingEntity best = null;
+        for (net.minecraft.world.entity.LivingEntity e : all) {
+            if (e.getClass().getSimpleName().endsWith("GodzillaHead")) legacyHeadFound = true;
+            if (e == this || !e.isAlive() || !this.hasLineOfSight(e)) continue;
+            if (e instanceof net.minecraft.world.entity.npc.Villager) return e;
+            if (best != null) continue;
+            if (legacyIgnoredTarget(e) || e instanceof net.minecraft.world.entity.monster.Creeper || e instanceof net.minecraft.world.entity.monster.Zombie
+                || e instanceof net.minecraft.world.entity.monster.Spider || e instanceof net.minecraft.world.entity.monster.Skeleton) continue;
+            if (e instanceof net.minecraft.world.entity.player.Player p && (p.isCreative() || p.isSpectator())) continue;
+            best = e;
+        }
+        return best;
+    }
+
+    private double legacyDistSq(net.minecraft.world.entity.Entity e) {
+        double dx = this.getX() - e.getX();
+        double dy = e.getY() - this.getY();
+        double dz = this.getZ() - e.getZ();
+        if (dy > 0.0D && dy < 20.0D) dy = 0.0D;
+        if (dy > 20.0D) dy -= 10.0D;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private void legacyLightning(net.minecraft.world.entity.LivingEntity e) {
+        e.hurt(this.damageSources().mobAttack(this), 100.0F);
+        e.setRemainingFireTicks(100);
+        this.level().playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.HOSTILE, 0.5F, 1.0F + (this.getRandom().nextFloat() - this.getRandom().nextFloat()) * 0.5F);
+        boolean griefing = this.level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);
+        this.level().explode(this, e.getX(), e.getY(), e.getZ(), 3.0F, griefing ? net.minecraft.world.level.Level.ExplosionInteraction.MOB : net.minecraft.world.level.Level.ExplosionInteraction.NONE);
+        net.minecraft.world.entity.LightningBolt a = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(this.level());
+        if (a != null) { a.moveTo(e.getX(), e.getY() + 1.0D, e.getZ()); this.level().addFreshEntity(a); }
+        net.minecraft.world.entity.LightningBolt b = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(this.level());
+        if (b != null) { b.moveTo(this.getX(), this.getY() + 15.0D, this.getZ()); this.level().addFreshEntity(b); }
+    }
+
+    private void legacyFireCannon(net.minecraft.world.entity.LivingEntity e) {
+        if (legacyStreamCount <= 0) return;
+        double yoff = 19.0D;
+        double cx = this.getX() - 22.0D * Math.sin(Math.toRadians(this.getYRot()));
+        double cz = this.getZ() + 22.0D * Math.cos(Math.toRadians(this.getYRot()));
+        double ty = e.getY() + e.getBbHeight() / 2.0D - (this.getY() + yoff);
+        spawnFireball(cx, this.getY() + yoff, cz, new net.minecraft.world.phys.Vec3(e.getX() - cx, ty, e.getZ() - cz), 3);
+        this.level().playSound(null, this.blockPosition(), net.minecraft.sounds.SoundEvents.TNT_PRIMED, net.minecraft.sounds.SoundSource.HOSTILE, 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
+        for (int i = 0; i < 5; ++i) {
+            float r1 = 5.0F * (this.getRandom().nextFloat() - this.getRandom().nextFloat());
+            float r2 = 3.0F * (this.getRandom().nextFloat() - this.getRandom().nextFloat());
+            float r3 = 5.0F * (this.getRandom().nextFloat() - this.getRandom().nextFloat());
+            spawnFireball(cx, this.getY() + yoff, cz, new net.minecraft.world.phys.Vec3(e.getX() - cx + r1, ty + r2, e.getZ() - cz + r3), this.getRandom().nextInt(2) == 1 ? 1 : 2);
+            this.level().playSound(null, this.blockPosition(), net.minecraft.sounds.SoundEvents.ARROW_SHOOT, net.minecraft.sounds.SoundSource.HOSTILE, 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
+        }
+        --legacyStreamCount;
+    }
+
+    private void spawnFireball(double x, double y, double z, net.minecraft.world.phys.Vec3 aim, int power) {
+        {package}.entity.ConvertedProjectileBetterFireball ball = new {package}.entity.ConvertedProjectileBetterFireball(
+            {package}.registry.ModEntities.PROJECTILE_BETTER_FIREBALL.get(), this.level(), this, aim, power);
+        ball.setPos(x, y, z);
+        this.level().addFreshEntity(ball);
+    }
+
+    private void legacyGodzillaStep() {
+        if (++legacyTicker > 30000) legacyTicker = 0;
+        if (legacyTicker % 100 == 0) legacyStreamCount = 8;
+        if (legacyJumpTimer > 0) --legacyJumpTimer;
+        if (this.getRandom().nextInt(200) == 0) this.setTarget(null);
+
+        double dy = this.getDeltaMovement().y;
+        if (dy < -0.95D) legacyJumped = 1;
+        if (dy < -1.5D) legacyJumped = 2;
+        if (legacyJumped != 0 && dy > -0.1D) {
+            double df = legacyJumped == 2 ? 1.5D : 1.0D;
+            double attack = this.getAttributeBaseValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
+            legacyJumpDamage(this.getX(), this.getY(), this.getZ(), 10.0D, attack * df, false);
+            legacyJumpDamage(this.getX(), this.getY(), this.getZ(), 15.0D, (int) (attack / 2) * df, false);
+            legacyJumpDamage(this.getX(), this.getY(), this.getZ(), 25.0D, (int) (attack / 4) * df, false);
+            legacyJumped = 0;
+        }
+
+        int range = this.isAggressive() ? 16 : 12;
+        legacyCrushLayer(this.getX(), this.getZ(), (int) this.getY() - 3 + legacyTicker % 30, range);
+        double dx = this.getX() + 16.0D * Math.sin(Math.toRadians(this.yHeadRot));
+        double dz = this.getZ() - 16.0D * Math.cos(Math.toRadians(this.yHeadRot));
+        int k = -3 + legacyTicker % 12;
+        legacyCrushLayer(dx, dz, (int) this.getY() + k, range);
+        if (k == 0) legacyJumpDamage(dx, this.getY(), dz, 15.0D, (int) (this.getAttributeBaseValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) / 2), true);
+
+        if (this.getRandom().nextInt(5 - legacyLarge) == 1) {
+            net.minecraft.world.entity.LivingEntity e = this.getTarget();
+            if (e != null && (!e.isAlive() || legacyIgnoredTarget(e))) { this.setTarget(null); e = null; }
+            if (e == null) {
+                e = legacyFindTarget();
+                if (!legacyHeadFound) {
+                    {package}.entity.ConvertedGodzillaHead head = {package}.registry.ModEntities.ENTITY_MOBZILLAHEAD.get().create(this.level());
+                    if (head != null) { head.moveTo(this.getX(), this.getY() + 20.0D, this.getZ(), this.getRandom().nextFloat() * 360.0F, 0.0F); this.level().addFreshEntity(head); }
+                }
+            }
+            if (e != null) {
+                this.setTarget(e);
+                this.getLookControl().setLookAt(e, 10.0F, 10.0F);
+                if (this.getRandom().nextInt(65) == 1 && legacyDistSq(e) > 300.0D) {
+                    legacyLightning(e);
+                } else if (this.getRandom().nextInt(20 - legacyLarge * 5) == 1 && legacyJumpTimer == 0) {
+                    double d1 = e.getX() - this.getX();
+                    double d2 = e.getZ() - this.getZ();
+                    float ang = (float) Math.atan2(d2, d1);
+                    this.setYRot((float) (ang * 180.0D / Math.PI) - 90.0F);
+                    double hd = Math.sqrt(d1 * d1 + d2 * d2);
+                    net.minecraft.world.phys.Vec3 v = this.getDeltaMovement();
+                    this.setDeltaMovement(v.x + hd * 0.05D * Math.cos(ang), v.y + 1.0D, v.z + hd * 0.05D * Math.sin(ang));
+                    this.setPos(this.getX(), this.getY() + 1.0D, this.getZ());
+                    this.hasImpulse = true;
+                    this.getNavigation().stop();
+                    legacyJumpTimer = 30;
+                } else if (legacyDistSq(e) < 300.0D + (e.getBbWidth() / 2.0F) * (e.getBbWidth() / 2.0F)) {
+                    this.setAggressive(true);
+                    this.getNavigation().moveTo(e, 1.0D);
+                    if (this.getRandom().nextInt(4 - legacyLarge) == 0 || this.getRandom().nextInt(3 - legacyLarge) == 1) this.doHurtTarget(e);
+                } else {
+                    this.getNavigation().moveTo(e, 1.0D);
+                    double hx = e.getZ() - this.getZ();
+                    double hz = e.getX() - this.getX();
+                    if (hx * hx + hz * hz > 625.0D) {
+                        if (legacyStreamCount > 0) {
+                            this.setAggressive(true);
+                            double rr = Math.atan2(e.getZ() - this.getZ(), e.getX() - this.getX());
+                            double rhdir = Math.toRadians((this.yHeadRot + 90.0F) % 360.0F);
+                            double rdd = Math.abs(rr - rhdir) % (Math.PI * 2.0D);
+                            if (rdd > Math.PI) rdd -= Math.PI * 2.0D;
+                            if (Math.abs(rdd) < 0.5D) legacyFireCannon(e);
+                        } else this.setAggressive(false);
+                    } else this.setAggressive(false);
+                }
+            } else {
+                this.setAggressive(false);
+                legacyStreamCount = 8;
+            }
+        }
+        if (this.getRandom().nextInt(35) == 1 && this.getHealth() < this.getMaxHealth()) this.heal(5.0F);
+    }
+"#;
+
 const HURT_CAPPED: &str = r#"
     private int legacyHurtTimer = 0;
     private int legacyPlayerHits = 0;
@@ -212,11 +415,13 @@ fn queen() -> String {
 fn godzilla() -> String {
     format!(r#"
     private int legacyHurtTimer = 0;
+    private int legacyLarge = 0;
 
     @Override
     public void tick() {{
         super.tick();
         if (legacyHurtTimer > 0) legacyHurtTimer--;
+        if (!this.level().isClientSide() && this.isAlive()) legacyGodzillaStep();
     }}
 
     @Override
@@ -226,6 +431,7 @@ fn godzilla() -> String {
             net.minecraft.world.entity.LivingEntity living = (net.minecraft.world.entity.LivingEntity) target;
             living.setHealth(living.getHealth() / 2.0F);
             living.hurt(this.damageSources().mobAttack(this), (float) attack * 10.0F);
+            legacyLarge = 1;
         }}
         {{package}}.modspecific.BossCombat.dragonHit(this, target, (float) attack / 2.0F);
         if (!super.doHurtTarget(target)) return false;
@@ -241,6 +447,7 @@ fn godzilla() -> String {
         if ({{package}}.modspecific.BossCombat.isLargeOutsider(attacker)) {{
             dm /= 10.0F;
             legacyHurtTimer = 50;
+            legacyLarge = 1;
         }}
         if (source.is(net.minecraft.world.damagesource.DamageTypes.CACTUS)) return false;
         boolean result = super.hurt(source, dm);
@@ -279,7 +486,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/"));
     let entity_dir = java_root.join("entity");
     let mut written = 0;
-    for (class, code) in [("TheKing", king()), ("TheQueen", queen()), ("Godzilla", godzilla()), ("Kraken", kraken())] {
+    for (class, code) in [("TheKing", king()), ("TheQueen", queen()), ("Godzilla", godzilla() + GODZILLA_AI), ("Kraken", kraken())] {
         let path = entity_dir.join(format!("Converted{class}.java"));
         let Ok(mut java) = fs::read_to_string(&path) else { continue };
         if java.contains("boolean hurt(") || java.contains("public void tick()") || (class != "Kraken" && java.contains("doHurtTarget(")) { continue; }
