@@ -690,18 +690,156 @@ fn godzilla() -> String {
 fn kraken() -> String {
     r#"
     private int legacyHurtTimer = 0;
+    private double legacyFlyX, legacyFlyY, legacyFlyZ;
+    private boolean legacyFlySet = false;
+    private net.minecraft.world.entity.LivingEntity legacyCaught = null;
+    private int legacyRelease = 0;
+    private int legacyNewTarget = 0;
+    private int legacyLongEnough = 3600;
+    private int legacyReinforce = 0;
+    private boolean legacyHitByPlayer = false;
+    private int legacyStraightDown = 1;
 
     @Override
     public void tick() {
         super.tick();
         if (legacyHurtTimer > 0) legacyHurtTimer--;
+        if (!this.level().isClientSide() && this.isAlive()) legacyKrakenStep();
     }
 
     @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {
+        net.minecraft.world.entity.Entity attacker = source.getEntity();
+        if (legacyFlySet && attacker instanceof net.minecraft.world.entity.player.Player && this.getHealth() > this.getMaxHealth() / 4) {
+            legacyHitByPlayer = true;
+            legacyFlyX = attacker.getX(); legacyFlyY = attacker.getY() + 15.0D; legacyFlyZ = attacker.getZ();
+        }
         if (legacyHurtTimer > 0) return false;
         legacyHurtTimer = 30;
-        return super.hurt(source, amount);
+        boolean result = super.hurt(source, amount);
+        if (this.getRandom().nextInt(2) == 1) legacyRelease = 1;
+        return result;
+    }
+
+    private boolean legacyKrakenTarget(net.minecraft.world.entity.LivingEntity e) {
+        if (e == this || !e.isAlive() || !this.hasLineOfSight(e)) return false;
+        if (e instanceof net.minecraft.world.entity.player.Player p) return !p.isCreative() && !p.isSpectator() && !p.getAbilities().flying;
+        if (!e.onGround() && !e.isInWater()) return false;
+        String n = e.getClass().getSimpleName().replace("Converted", "");
+        if (e instanceof net.minecraft.world.entity.animal.Squid || e instanceof net.minecraft.world.entity.animal.Chicken) return false;
+        return switch (n) {
+            case "AttackSquid", "Kraken", "Spyro", "Chipmunk", "StinkBug", "Mothra" -> false;
+            case "Dragon", "Cephadrome", "Leon", "ThePrinceTeen", "ThePrinceAdult" -> !e.isVehicle();
+            default -> true;
+        };
+    }
+
+    private void legacyKrakenGrab(net.minecraft.world.entity.LivingEntity e) {
+        if (legacyCaught != null) return;
+        double dy = this.getY() - e.getY() - 15.0D;
+        double dist = (this.getX() - e.getX()) * (this.getX() - e.getX()) + (this.getZ() - e.getZ()) * (this.getZ() - e.getZ()) + dy * dy;
+        if (dist < 30.0D) { legacyCaught = e; legacyRelease = 0; this.setAggressive(true); }
+    }
+
+    private void legacyKrakenStep() {
+        if (!legacyFlySet) { legacyFlyX = this.getX(); legacyFlyY = this.getY() - 10.0D; legacyFlyZ = this.getZ(); legacyFlySet = true; }
+        else if (this.getY() < legacyFlyY) this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.72D, 1.0D));
+        else this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.5D, 1.0D));
+        if (legacyLongEnough > 0) --legacyLongEnough;
+        if (this.getRandom().nextInt(400) == 1) {
+            net.minecraft.world.entity.LightningBolt bolt = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(this.level());
+            if (bolt != null) { bolt.moveTo(this.getX(), this.getY() - 16.0D, this.getZ()); this.level().addFreshEntity(bolt); }
+        }
+
+        boolean arrived = this.distanceToSqr(legacyFlyX, legacyFlyY, legacyFlyZ) < 9.1D;
+        if (legacyNewTarget == 0 && this.getRandom().nextInt(250) != 1 && !arrived) {
+            if (legacyCaught == null && this.getRandom().nextInt(8) == 1) {
+                net.minecraft.world.entity.player.Player p = this.level().getNearestPlayer(this, 25.0D);
+                if (p != null && !p.isCreative() && !p.isSpectator() && Math.abs(p.getY() - this.getY()) < 40.0D && this.hasLineOfSight(p)) {
+                    legacyFlyX = p.getX(); legacyFlyY = p.getY() + 15.0D; legacyFlyZ = p.getZ();
+                    legacyKrakenGrab(p);
+                } else if (this.getRandom().nextInt(2) == 0) {
+                    java.util.List<net.minecraft.world.entity.LivingEntity> all = this.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, this.getBoundingBox().inflate(20.0D, 40.0D, 20.0D));
+                    all.sort(java.util.Comparator.comparingDouble(x -> x.distanceToSqr(this)));
+                    for (net.minecraft.world.entity.LivingEntity e : all) {
+                        if (!legacyKrakenTarget(e)) continue;
+                        legacyFlyX = e.getX(); legacyFlyY = e.getY() + 15.0D; legacyFlyZ = e.getZ();
+                        legacyKrakenGrab(e);
+                        break;
+                    }
+                }
+            }
+        } else {
+            legacyNewTarget = 0;
+            int ground = 0;
+            for (; ground < 31; ++ground) {
+                if (!this.level().getBlockState(this.blockPosition().below(ground)).isAir()) { legacyStraightDown = 0; break; }
+            }
+            ground = 20 - ground;
+            for (int tries = 50; tries > 0; --tries) {
+                int zdir = this.getRandom().nextInt(6) + 12, xdir = this.getRandom().nextInt(6) + 12;
+                if (this.getRandom().nextBoolean()) zdir = -zdir;
+                if (this.getRandom().nextBoolean()) xdir = -xdir;
+                if (legacyStraightDown != 0) { xdir = 0; zdir = 0; }
+                legacyFlyX = (int) this.getX() + xdir; legacyFlyY = (int) this.getY() + ground + this.getRandom().nextInt(9) - 6; legacyFlyZ = (int) this.getZ() + zdir;
+                if (this.level().getBlockState(net.minecraft.core.BlockPos.containing(legacyFlyX, legacyFlyY, legacyFlyZ)).isAir()) break;
+            }
+            if (legacyLongEnough <= 0 || (this.getY() < 200.0D && this.getHealth() < this.getMaxHealth() / 4)) {
+                legacyFlyY += 30.0D;
+                if (legacyHitByPlayer && legacyReinforce == 0 && this.getHealth() < this.getMaxHealth() / 8 && this.getY() > 130.0D) {
+                    legacyReinforce = 1;
+                    for (int i = 0; i < 10; ++i) {
+                        net.minecraft.world.entity.Entity k = {package}.registry.ModEntities.ENTITY_THE_KRAKEN.get().create(this.level());
+                        if (k != null) {
+                            k.moveTo(this.getX() + this.getRandom().nextInt(10) - this.getRandom().nextInt(10), this.getY() + this.getRandom().nextInt(5), this.getZ() + this.getRandom().nextInt(10) - this.getRandom().nextInt(10), this.getRandom().nextFloat() * 360.0F, 0.0F);
+                            this.level().addFreshEntity(k);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (legacyCaught != null) {
+            if (legacyCaught.isAlive()) {
+                legacyFlyX = this.getX(); legacyFlyY = 200.0D; legacyFlyZ = this.getZ();
+                if (this.getY() > 190.0D) legacyRelease = 1;
+                double lift = this.getDeltaMovement().y;
+                if (this.getY() - legacyCaught.getY() > 16.0D) lift += 0.25D;
+                legacyCaught.setDeltaMovement(this.getDeltaMovement().x, lift, this.getDeltaMovement().z);
+                legacyCaught.teleportTo(this.getX(), this.getY() - 15.0D, this.getZ());
+                legacyCaught.fallDistance = 0.0F;
+                legacyCaught.hurtMarked = true;
+                if (this.getRandom().nextInt(50) == 1) this.doHurtTarget(legacyCaught);
+                if (legacyRelease != 0 || this.getRandom().nextInt(250) == 1) {
+                    legacyCaught = null; legacyNewTarget = 1; legacyRelease = 0; this.setAggressive(false);
+                }
+            } else {
+                legacyCaught = null; legacyNewTarget = 1; legacyRelease = 0; this.setAggressive(false);
+            }
+        }
+
+        double vx = legacyFlyX + 0.3D - this.getX(), vy = legacyFlyY + 0.1D - this.getY(), vz = legacyFlyZ + 0.3D - this.getZ();
+        net.minecraft.world.phys.Vec3 m = this.getDeltaMovement();
+        double mx = m.x + (Math.signum(vx) * 0.45D - m.x) * 0.15D;
+        double my = m.y + (Math.signum(vy) * 0.70999D - m.y) * 0.202D;
+        double mz = m.z + (Math.signum(vz) * 0.45D - m.z) * 0.15D;
+        float want = (float) (Math.atan2(mz, mx) * 180.0D / Math.PI) - 90.0F;
+        float turn = net.minecraft.util.Mth.wrapDegrees(want - this.getYRot());
+        if (Math.abs(mx) + Math.abs(mz) < 0.15D) turn = 0.0F;
+        this.setYRot(this.getYRot() + turn / 5.0F);
+        this.yBodyRot = this.getYRot();
+        this.yHeadRot = this.getYRot();
+
+        double obstruction = 0.0D;
+        for (int k = -20; k < 18; k += 2) {
+            for (int i = 1; i < 10; i += 2) {
+                double dx = i * Math.cos(Math.toRadians(this.getYRot() + 90.0F)), dz = i * Math.sin(Math.toRadians(this.getYRot() + 90.0F));
+                if (!this.level().getBlockState(net.minecraft.core.BlockPos.containing(this.getX() + dx, this.getY() + k, this.getZ() + dz)).isAir()) obstruction += 0.1D;
+            }
+        }
+        this.setDeltaMovement(mx, my + obstruction * 0.08D, mz);
+        this.setPos(this.getX(), this.getY() + obstruction * 0.08D, this.getZ());
+        if (this.getY() > 256.0D && !this.isPersistenceRequired()) this.discard();
     }
 "#.to_owned()
 }
