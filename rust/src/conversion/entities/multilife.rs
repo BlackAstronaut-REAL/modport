@@ -51,7 +51,8 @@ pub struct NativeMultiLifeEntityPlan {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeMinionProtectionPlan {
-    pub minion_class: String,
+    pub minion_classes: Vec<String>,
+    pub minion_registry_names: Vec<String>,
     pub arena_min: [i32; 3],
     pub arena_max: [i32; 3],
 }
@@ -428,6 +429,7 @@ fn compiled_class_literal(class: &ClassFile, instruction: &crate::bytecode::Inst
 fn compiled_minion_protection(class: &ClassFile) -> Option<NativeMinionProtectionPlan> {
     let owner = class.this_name()?.to_owned();
     let mut count_helpers = BTreeSet::<String>::new();
+    let mut minion_classes = BTreeSet::<String>::new();
 
     for method in &class.methods {
         if method.descriptor != "()I" { continue; }
@@ -455,16 +457,28 @@ fn compiled_minion_protection(class: &ClassFile) -> Option<NativeMinionProtectio
             })
         });
         let Some((query_index, _)) = world_query else { continue; };
-        let queries_spider_class = instructions[..=query_index].iter().any(|instruction| {
+        let queries_living_base = instructions[..=query_index].iter().any(|instruction| {
             compiled_class_literal(class, instruction).is_some_and(|name| {
-                simple_name(&name) == "EntitySpider" || name == "net/minecraft/world/entity/monster/Spider"
+                simple_name(&name) == "EntityLivingBase"
+                    || simple_name(&name) == "LivingEntity"
             })
         });
-        if has_arena_query && queries_spider_class {
+        let method_minions = instructions.iter().filter_map(|instruction| {
+            if instruction.opcode != 0xc1 || instruction.operands.len() < 2 {
+                return None;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let name = class.class_name(index)?;
+            let simple = simple_name(name);
+            matches!(simple, "EntityDeviantSpider" | "EntityDeviantCaveSpider")
+                .then(|| simple.to_owned())
+        }).collect::<BTreeSet<_>>();
+        if has_arena_query && queries_living_base && !method_minions.is_empty() {
             count_helpers.insert(method.name.clone());
+            minion_classes.extend(method_minions);
         }
     }
-    if count_helpers.is_empty() { return None; }
+    if count_helpers.is_empty() || minion_classes.is_empty() { return None; }
 
     let has_protected_effect = class.methods.iter().any(|method| {
         let Some(code) = method.code.as_ref() else { return false; };
@@ -555,10 +569,26 @@ fn compiled_minion_protection(class: &ClassFile) -> Option<NativeMinionProtectio
     if (0..3).any(|axis| arena_min[axis] >= arena_max[axis]) { return None; }
 
     Some(NativeMinionProtectionPlan {
-        minion_class: "net.minecraft.world.entity.monster.Spider".to_owned(),
+        minion_classes: minion_classes.into_iter().collect(),
+        minion_registry_names: Vec::new(),
         arena_min,
         arena_max,
     })
+}
+
+fn resolve_minion_registry_names(
+    protection: &mut NativeMinionProtectionPlan,
+    graph: &ModGraph,
+) -> bool {
+    let mut registry_names = Vec::new();
+    for class_name in &protection.minion_classes {
+        let registry_name = graph.registry_names.get(class_name)
+            .or_else(|| graph.entities.get(class_name).map(|entity| &entity.registry_name));
+        let Some(registry_name) = registry_name else { return false; };
+        registry_names.push(registry_name.clone());
+    }
+    protection.minion_registry_names = registry_names;
+    true
 }
 
 fn looks_like_multiple_life_base(name: &str) -> bool {
@@ -692,6 +722,12 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 break;
             }
             current = class.superclass.clone().unwrap_or_default();
+        }
+
+        if let Some(protection) = minion_protection.as_mut() {
+            if !resolve_minion_registry_names(protection, graph) {
+                minion_protection = None;
+            }
         }
 
         if inherited_life_system {
@@ -1002,6 +1038,10 @@ mod tests {
         let child = root.join("mob/entity/boss/EntityVycellia.class");
         let graph = ModGraph {
             class_files: BTreeMap::from([("EntityVycellia".to_owned(), child)]),
+            registry_names: BTreeMap::from([
+                ("EntityDeviantSpider".to_owned(), "deviant_spider".to_owned()),
+                ("EntityDeviantCaveSpider".to_owned(), "deviant_cave_spider".to_owned()),
+            ]),
             ..Default::default()
         };
         let mut entity = mock_entity("EntityMultipleLives");
@@ -1014,7 +1054,8 @@ mod tests {
         assert_eq!(plan.entities[0].max_lives, 100);
         let shield = plan.entities[0].minion_protection.as_ref()
             .expect("the compiled arena spider shield should be recovered");
-        assert_eq!(shield.minion_class, "net.minecraft.world.entity.monster.Spider");
+        assert_eq!(shield.minion_classes, ["EntityDeviantCaveSpider", "EntityDeviantSpider"]);
+        assert_eq!(shield.minion_registry_names, ["deviant_cave_spider", "deviant_spider"]);
         assert_eq!(shield.arena_min, [-3, 60, -149]);
         assert_eq!(shield.arena_max, [52, 85, -36]);
 
@@ -1023,7 +1064,9 @@ mod tests {
         assert!(java.contains("event.getSource().getMsgId()"));
         assert!(java.contains("endsWith(\".true_damage\")"));
         assert!(java.contains("new AABB(-3D, 60D, -149D, 53D, 86D, -35D)"));
-        assert!(java.contains("getEntitiesOfClass(net.minecraft.world.entity.monster.Spider.class, arena)"));
+        assert!(java.contains("getEntitiesOfClass(LivingEntity.class, arena)"));
+        assert!(java.contains("ModEntities.ENTITY_DEVIANT_CAVE_SPIDER.get()"));
+        assert!(java.contains("ModEntities.ENTITY_DEVIANT_SPIDER.get()"));
         assert!(java.contains("event.setCanceled(true)"));
     }
 
