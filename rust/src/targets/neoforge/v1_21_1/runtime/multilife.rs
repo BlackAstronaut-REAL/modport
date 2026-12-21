@@ -27,6 +27,8 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Spider;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerLevel;
@@ -37,7 +39,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.ChatFormatting;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class MultiLifeEvents {{
@@ -111,6 +115,39 @@ public final class MultiLifeEvents {{
 "#, spawn.chance_one_in, spawn.roll_value, entity_field(&spawn.registry_name))
     }}).unwrap_or_default()));
     }
+
+    if plan.entities.iter().any(|entry| entry.minion_protection.is_some()) {
+        java.push_str(r#"
+    /**
+     * Arena minion shields protect against ModPort's recovered max-health/true
+     * damage only. Normal vanilla damage remains unaffected.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide || !"true_damage".equals(event.getSource().getMsgId())) return;
+"#);
+        for entry in plan.entities.iter().filter(|entry| entry.minion_protection.is_some()) {
+            let shield = entry.minion_protection.as_ref().expect("filtered shield");
+            let entity_type = entity_field(&entry.registry_name);
+            let min_x = shield.arena_min[0];
+            let min_y = shield.arena_min[1];
+            let min_z = shield.arena_min[2];
+            let max_x = shield.arena_max[0] + 1;
+            let max_y = shield.arena_max[1] + 1;
+            let max_z = shield.arena_max[2] + 1;
+            java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{entity_type}.get()) {{
+            AABB arena = new AABB({min_x}D, {min_y}D, {min_z}D, {max_x}D, {max_y}D, {max_z}D);
+            if (!entity.level().getEntitiesOfClass(Spider.class, arena).isEmpty()) {{
+                event.setCanceled(true);
+                return;
+            }}
+        }}
+"#));
+        }
+        java.push_str("    }\n\n");
+    }
+
     java.push_str("    }\n}\n");
     java
 }
