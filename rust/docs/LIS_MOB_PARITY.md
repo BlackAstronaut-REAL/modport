@@ -1,6 +1,6 @@
 # Lost Infinity mob parity
 
-Last audited: 2026-12-19
+Last audited: 2026-12-20
 
 This file tracks recovered mob behavior separately from weapon parity. A generic
 AI-goal mapping means the source/bytecode scanner can preserve that task when it
@@ -66,6 +66,24 @@ custom entity target, and the unregistered-custom fallback.
 | Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
 | Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
 | Spawn rules | Explicit dimension, peaceful-mode, and one-in-N predicates | Biome placement and spawn-rate comparison |
+
+
+## Arena-backed boss protection
+
+Compiled-only recovery now recognizes the source pattern used by an arena boss:
+a count helper queries a vanilla Spider class inside an entity-defined AABB,
+and an immunity helper applies the legacy `PROTECTED` effect for 11 ticks while
+that count is nonzero.
+
+For `EntityVycellia`, the recovered arena corners are `(-3, 60, -149)` and
+`(52, 85, -36)`, with `Spider` as the queried minion class. The generated
+NeoForge guard uses those exact block bounds (max corner expanded by one block)
+and cancels the shared `true_damage` path only while a Spider remains in the
+arena. Ordinary vanilla damage is intentionally not blocked by this adapter.
+
+A fixture-backed regression test checks the recovered entity, arena coordinates,
+minion class, generated event handler, and true-damage-only filter. In-game
+boss timing and arena occupancy still need verification.
 
 ## Next recovery targets
 
