@@ -71,18 +71,19 @@ custom entity target, and the unregistered-custom fallback.
 ## Arena-backed boss protection
 
 Compiled-only recovery now recognizes the source pattern used by an arena boss:
-a count helper queries a vanilla Spider class inside an entity-defined AABB,
-and an immunity helper applies the legacy `PROTECTED` effect for 11 ticks while
-that count is nonzero.
+a count helper queries living entities inside an entity-defined AABB and
+counts the registered `EntityDeviantSpider` and `EntityDeviantCaveSpider`
+types. An immunity helper applies the legacy `PROTECTED` effect for 11 ticks
+while that count is nonzero.
 
 For `EntityVycellia`, the recovered arena corners are `(-3, 60, -149)` and
-`(52, 85, -36)`, with `Spider` as the queried minion class. The generated
-NeoForge guard uses those exact block bounds (max corner expanded by one block)
-and cancels the shared `true_damage` path only while a Spider remains in the
-arena. Ordinary vanilla damage is intentionally not blocked by this adapter.
+`(52, 85, -36)`. The generated NeoForge guard queries living entities in those
+exact block bounds (max corner expanded by one block) and cancels the shared
+`true_damage` path only while either registered LIS deviant spider remains in
+the arena. Ordinary vanilla damage is intentionally not blocked by this adapter.
 
 A fixture-backed regression test checks the recovered entity, arena coordinates,
-minion class, generated event handler, and true-damage-only filter. In-game
+both minion classes and registry IDs, generated event handler, and true-damage-only filter. In-game
 boss timing and arena occupancy still need verification.
 
 ## Next recovery targets
