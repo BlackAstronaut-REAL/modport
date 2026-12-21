@@ -1179,6 +1179,7 @@ mod tests {
 
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("int maxLives = 150"));
+        assert!(java.contains("if (nextUsed >= maxLives && entity.level() instanceof ServerLevel)"));
         assert!(java.contains("entity.spawnAtLocation(new ItemStack(ModItems.ITEM_ARENA_CARD.get(), 1))"));
         assert!(java.contains("ModEntities.ENTITY_OZOR.get()"));
     }
