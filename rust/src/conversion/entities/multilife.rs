@@ -1021,7 +1021,7 @@ mod tests {
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("onIncomingDamage(LivingIncomingDamageEvent event)"));
         assert!(java.contains("event.getSource().getMsgId()"));
-        assert!(java.contains("\"true_damage\""));
+        assert!(java.contains("endsWith(\".true_damage\")"));
         assert!(java.contains("new AABB(-3D, 60D, -149D, 53D, 86D, -35D)"));
         assert!(java.contains("getEntitiesOfClass(net.minecraft.world.entity.monster.Spider.class, arena)"));
         assert!(java.contains("event.setCanceled(true)"));
