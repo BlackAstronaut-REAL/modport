@@ -201,6 +201,8 @@ pub(super) fn discover_target_content(
         let mut occupied_block_ids: BTreeSet<String> =
             block_records.iter().map(|block| block.id.to_ascii_lowercase()).collect();
         let mut deepslate_blocks = Vec::<BlockRecord>::new();
+        let mut recognized_ore_block_ids = BTreeSet::<String>::new();
+        let mut deepslate_ore_block_ids = BTreeSet::<String>::new();
         let mut generated_deepslate_resources = 0usize;
         for block in &block_records {
             if block.shape != "cube" {
@@ -239,6 +241,13 @@ pub(super) fn discover_target_content(
                 || lower_texture_path.starts_with("blocks/")) {
                 continue;
             }
+            let texture_name = Path::new(texture_path)
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if crate::conversion::ore_modernization::classify_ore_texture_name(texture_name).is_some() {
+                recognized_ore_block_ids.insert(block.id.clone());
+            }
             let Some(deepslate_texture) =
                 crate::conversion::ore_modernization::find_deepslate_texture_for_reference(
                     &namespace_assets_root, &base_texture
@@ -246,6 +255,7 @@ pub(super) fn discover_target_content(
             else {
                 continue;
             };
+            deepslate_ore_block_ids.insert(block.id.clone());
             let deepslate_id = format!("{}_deepslate", block.id);
             if !occupied_block_ids.insert(deepslate_id.to_ascii_lowercase()) {
                 continue;
@@ -254,11 +264,14 @@ pub(super) fn discover_target_content(
                 &namespace_assets_root, target_mod_id, &deepslate_id, &deepslate_texture
             )?;
             generated_deepslate_resources += resources.len();
+            let mut deepslate_properties = block.properties.clone();
+            deepslate_properties.insert("legacy_ore_texture".to_owned(), json!(true));
+            deepslate_properties.insert("generated_deepslate_ore".to_owned(), json!(true));
             deepslate_blocks.push(BlockRecord {
                 id: deepslate_id,
                 class_name: format!("{}Deepslate", block.class_name),
                 source_path: block.source_path.clone(),
-                properties: block.properties.clone(),
+                properties: deepslate_properties,
                 plant_like: false,
                 shape: "cube".to_owned(),
                 source_text: block.source_text.clone(),
@@ -267,6 +280,14 @@ pub(super) fn discover_target_content(
                     block.id
                 )],
             });
+        }
+        for block in &mut block_records {
+            if recognized_ore_block_ids.contains(&block.id) {
+                block.properties.insert("legacy_ore_texture".to_owned(), json!(true));
+            }
+            if deepslate_ore_block_ids.contains(&block.id) {
+                block.properties.insert("has_deepslate_ore_variant".to_owned(), json!(true));
+            }
         }
         if !deepslate_blocks.is_empty() {
             warnings.push(format!(

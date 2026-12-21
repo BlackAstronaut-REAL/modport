@@ -259,23 +259,30 @@ pub fn port_to_neoforge(
         resource_files_copied,
     } = content_stage;
 
-    let mut ore_block_ids = BTreeSet::<String>::new();
-    for block in &block_records {
-        let id = block.id.to_ascii_lowercase();
-        if id.contains("ore") && !id.ends_with("_deepslate") {
-            ore_block_ids.insert(block.id.clone());
-        }
-        if let Some(base_id) = id.strip_suffix("_deepslate") {
-            ore_block_ids.insert(base_id.to_owned());
-        }
-    }
-    let ore_block_ids = ore_block_ids.into_iter().collect::<Vec<_>>();
+    let ore_block_ids = block_records.iter()
+        .filter(|block| block.properties.get("generated_deepslate_ore")
+            .and_then(Value::as_bool) != Some(true))
+        .filter(|block| {
+            block.id.to_ascii_lowercase().contains("ore")
+                || block.properties.get("legacy_ore_texture").and_then(Value::as_bool) == Some(true)
+        })
+        .map(|block| block.id.clone())
+        .collect::<Vec<_>>();
+    let deepslate_ore_block_ids = block_records.iter()
+        .filter(|block| block.properties.get("has_deepslate_ore_variant")
+            .and_then(Value::as_bool) == Some(true))
+        .map(|block| block.id.clone())
+        .collect::<Vec<_>>();
     let food_item_ids = item_records.iter()
         .filter(|item| item.food.is_some())
         .map(|item| item.id.clone())
         .collect::<Vec<_>>();
     let ore_recipe_resources = crate::conversion::ore_modernization::expand_cooking_recipes(
-        &resources_root, &target_mod_id, &ore_block_ids, &food_item_ids
+        &resources_root,
+        &target_mod_id,
+        &ore_block_ids,
+        &deepslate_ore_block_ids,
+        &food_item_ids,
     )?;
     if !ore_recipe_resources.is_empty() {
         warnings.push(format!(

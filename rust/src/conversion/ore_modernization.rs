@@ -566,6 +566,7 @@ pub fn expand_cooking_recipes(
     resources_root: &Path,
     mod_id: &str,
     ore_block_ids: &[String],
+    deepslate_ore_block_ids: &[String],
     food_item_ids: &[String],
 ) -> Result<Vec<String>> {
     let recipe_root = resources_root.join("data").join(mod_id).join("recipe");
@@ -618,7 +619,7 @@ pub fn expand_cooking_recipes(
 
             // Only rewrite actual ore-block ingredients. Raw materials and
             // ore-dictionary tags remain shared by both stone and deepslate ores.
-            for ore_id in ore_block_ids {
+            for ore_id in deepslate_ore_block_ids {
                 if !refs.iter().any(|item| resource_leaf(item) == resource_leaf(ore_id)) {
                     continue;
                 }
@@ -796,6 +797,11 @@ mod tests {
             "ingredient":{"item":"demo:ruby_ore"},
             "result":{"id":"demo:ruby_ingot"},"experience":0.7,"cookingtime":200
         }"#).unwrap();
+        fs::write(recipe_root.join("nether_ruby_ore.json"), br#"{
+            "type":"minecraft:smelting","category":"blocks",
+            "ingredient":{"item":"demo:nether_ruby_ore"},
+            "result":{"id":"demo:nether_ruby_ingot"},"experience":0.7,"cookingtime":200
+        }"#).unwrap();
         fs::write(recipe_root.join("beef.json"), br#"{
             "type":"minecraft:smelting","category":"food",
             "ingredient":{"item":"minecraft:beef"},
@@ -803,11 +809,17 @@ mod tests {
         }"#).unwrap();
 
         let generated = expand_cooking_recipes(
-            root, "demo", &["ruby_ore".to_owned()], &["minecraft:beef".to_owned()]
+            root,
+            "demo",
+            &["ruby_ore".to_owned(), "nether_ruby_ore".to_owned()],
+            &["ruby_ore".to_owned()],
+            &["minecraft:beef".to_owned()]
         ).unwrap();
         assert!(generated.iter().any(|path| path.ends_with("ruby_ore_blasting.json")));
         assert!(generated.iter().any(|path| path.ends_with("ruby_ore_deepslate.json")));
         assert!(generated.iter().any(|path| path.ends_with("ruby_ore_deepslate_blasting.json")));
+        assert!(generated.iter().any(|path| path.ends_with("nether_ruby_ore_blasting.json")));
+        assert!(!generated.iter().any(|path| path.contains("nether_ruby_ore_deepslate")));
         assert!(generated.iter().any(|path| path.ends_with("beef_smoking.json")));
         assert!(generated.iter().any(|path| path.ends_with("beef_campfire.json")));
 
