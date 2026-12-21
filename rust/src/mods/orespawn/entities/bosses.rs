@@ -49,7 +49,13 @@ public final class BossCombat {
     public static void dragonHit(net.minecraft.world.entity.Mob attacker, Entity target, float damage) {
         if (target instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon) {
             net.minecraft.world.damagesource.DamageSource explosion = attacker.level().damageSources().explosion(null, null);
-            dragon.hurt(attacker.level().random.nextInt(6) == 1 ? dragon.head : dragon.body, explosion, damage);
+            String partName = attacker.level().random.nextInt(6) == 1 ? "head" : "body";
+            for (var part : dragon.getSubEntities()) {
+                if (part.name.equals(partName)) {
+                    dragon.hurt(part, explosion, damage);
+                    break;
+                }
+            }
         }
     }
 }
@@ -932,4 +938,17 @@ fn write_bird_drops(entity_dir: &Path, package: &str) -> Result<usize> {
         written += 1;
     }
     Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HELPER;
+
+    #[test]
+    fn dragon_combat_uses_accessible_part_apis() {
+        assert!(HELPER.contains("dragon.getSubEntities()"));
+        assert!(HELPER.contains("dragon.hurt(part, explosion, damage);"));
+        assert!(!HELPER.contains("dragon.body"));
+        assert!(!HELPER.contains("dragon.head"));
+    }
 }
