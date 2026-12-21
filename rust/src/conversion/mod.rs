@@ -10,6 +10,7 @@ pub mod sounds;
 pub mod items;
 pub mod localization;
 pub mod mappings;
+pub mod ore_modernization;
 pub mod recipes;
 pub mod resources;
 pub mod worldgen;

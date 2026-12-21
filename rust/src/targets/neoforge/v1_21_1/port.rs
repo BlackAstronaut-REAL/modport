@@ -259,6 +259,25 @@ pub fn port_to_neoforge(
         resource_files_copied,
     } = content_stage;
 
+    let ore_block_ids = block_records.iter()
+        .filter(|block| block.id.to_ascii_lowercase().contains("ore")
+            && !block.id.to_ascii_lowercase().ends_with("_deepslate"))
+        .map(|block| block.id.clone())
+        .collect::<Vec<_>>();
+    let food_item_ids = item_records.iter()
+        .filter(|item| item.food.is_some())
+        .map(|item| item.id.clone())
+        .collect::<Vec<_>>();
+    let ore_recipe_resources = crate::conversion::ore_modernization::expand_cooking_recipes(
+        &resources_root, &target_mod_id, &ore_block_ids, &food_item_ids
+    )?;
+    if !ore_recipe_resources.is_empty() {
+        warnings.push(format!(
+            "Generated {} additional ore/food cooking recipe and unlock resource(s).",
+            ore_recipe_resources.len()
+        ));
+    }
+
     let CombatRecoveryStage {
         mut native_combat,
         native_tool_charge_systems,
@@ -374,6 +393,7 @@ pub fn port_to_neoforge(
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
+    generated_resource_files.extend(ore_recipe_resources);
     apply_recovered_armor_display_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
     complete_content_localization(ContentLocalizationContext {
         roots,

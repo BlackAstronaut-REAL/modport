@@ -179,6 +179,75 @@ pub(super) fn discover_target_content(
                 )),
             }
         }
+        // Modernize ore sprites only after source models/textures have been copied.
+        // All import formats converge here, so compiled jars, decompiled trees, and
+        // source projects receive identical generic treatment.
+        let namespace_assets_root = resources_root.join("assets").join(target_mod_id);
+        let ore_texture_report =
+            crate::conversion::ore_modernization::modernize_texture_tree(&namespace_assets_root)?;
+        resource_files_copied += ore_texture_report.modernized.len()
+            + ore_texture_report.deepslate_variants.len();
+        warnings.extend(ore_texture_report.warnings.iter().cloned());
+        if !ore_texture_report.modernized.is_empty() {
+            warnings.push(format!(
+                "Modernized {} legacy ore texture(s) using ModPort's bundled host-rock textures.",
+                ore_texture_report.modernized.len()
+            ));
+        }
+
+        // Every stone-hosted cube ore with a matching bundled deepslate sprite
+        // receives a registered counterpart. Nether and End ores do not.
+        let texture_index = TextureIndex::build(&namespace_assets_root.join("textures"));
+        let mut occupied_block_ids: BTreeSet<String> =
+            block_records.iter().map(|block| block.id.to_ascii_lowercase()).collect();
+        let mut deepslate_blocks = Vec::<BlockRecord>::new();
+        let mut generated_deepslate_resources = 0usize;
+        for block in &block_records {
+            if block.shape != "cube" {
+                continue;
+            }
+            let Some(base_texture) = find_block_texture_from_blockstate(
+                &texture_index, target_mod_id, &namespace_assets_root, &block.id
+            ) else {
+                continue;
+            };
+            let Some(deepslate_texture) =
+                crate::conversion::ore_modernization::find_deepslate_texture_for_reference(
+                    &namespace_assets_root, &base_texture
+                )
+            else {
+                continue;
+            };
+            let deepslate_id = format!("{}_deepslate", block.id);
+            if !occupied_block_ids.insert(deepslate_id.to_ascii_lowercase()) {
+                continue;
+            }
+            let resources = crate::conversion::ore_modernization::write_deepslate_block_resources(
+                &namespace_assets_root, target_mod_id, &deepslate_id, &deepslate_texture
+            )?;
+            generated_deepslate_resources += resources.len();
+            deepslate_blocks.push(BlockRecord {
+                id: deepslate_id,
+                class_name: format!("{}Deepslate", block.class_name),
+                source_path: block.source_path.clone(),
+                properties: block.properties.clone(),
+                plant_like: false,
+                shape: "cube".to_owned(),
+                source_text: block.source_text.clone(),
+                warnings: vec![format!(
+                    "Generated a deepslate counterpart for '{}'; it reuses the original ore's drops and block properties.",
+                    block.id
+                )],
+            });
+        }
+        if !deepslate_blocks.is_empty() {
+            warnings.push(format!(
+                "Generated {} deepslate ore block counterpart(s) with copied drop/protection properties.",
+                deepslate_blocks.len()
+            ));
+            resource_files_copied += generated_deepslate_resources;
+            block_records.extend(deepslate_blocks);
+        }
         let block_entity_bindings: Vec<(String, String)> = block_records.iter()
             .map(|block| (block.id.clone(), block.class_name.clone())).collect();
         let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
