@@ -259,11 +259,17 @@ pub fn port_to_neoforge(
         resource_files_copied,
     } = content_stage;
 
-    let ore_block_ids = block_records.iter()
-        .filter(|block| block.id.to_ascii_lowercase().contains("ore")
-            && !block.id.to_ascii_lowercase().ends_with("_deepslate"))
-        .map(|block| block.id.clone())
-        .collect::<Vec<_>>();
+    let mut ore_block_ids = BTreeSet::<String>::new();
+    for block in &block_records {
+        let id = block.id.to_ascii_lowercase();
+        if id.contains("ore") && !id.ends_with("_deepslate") {
+            ore_block_ids.insert(block.id.clone());
+        }
+        if let Some(base_id) = id.strip_suffix("_deepslate") {
+            ore_block_ids.insert(base_id.to_owned());
+        }
+    }
+    let ore_block_ids = ore_block_ids.into_iter().collect::<Vec<_>>();
     let food_item_ids = item_records.iter()
         .filter(|item| item.food.is_some())
         .map(|item| item.id.clone())

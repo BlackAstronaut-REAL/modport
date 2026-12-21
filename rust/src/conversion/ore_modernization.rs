@@ -69,6 +69,7 @@ pub struct OreTextureReport {
 pub struct OreTextureVariant {
     pub host_rock: HostRock,
     pub deepslate_path: Option<PathBuf>,
+    pub replaced_pixels: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -219,12 +220,15 @@ pub fn modernize_ore_texture_file(path: &Path, texture_name: &str) -> Result<Opt
     }
 
     let (modernized, replaced) = replace_host_rock_pixels(&source, &base, palette(host_rock));
-    if replaced == 0 {
+    if replaced > 0 {
+        fs::write(path, encode_png(&modernized)?)
+            .with_context(|| format!("writing modernized ore texture {}", path.display()))?;
+    } else if host_rock != HostRock::Stone {
         return Ok(None);
     }
-    fs::write(path, encode_png(&modernized)?)
-        .with_context(|| format!("writing modernized ore texture {}", path.display()))?;
 
+    // Overworld ores always receive a deepslate texture. If the old palette is
+    // absent, keep the source sprite intact and surface a warning to the user.
     let deepslate_path = if host_rock == HostRock::Stone {
         let deepslate = decode_png(include_bytes!("../../assets/ore_modernization/deepslate.png"))
             .context("decoding bundled deepslate texture")?;
@@ -238,7 +242,7 @@ pub fn modernize_ore_texture_file(path: &Path, texture_name: &str) -> Result<Opt
         None
     };
 
-    Ok(Some(OreTextureVariant { host_rock, deepslate_path }))
+    Ok(Some(OreTextureVariant { host_rock, deepslate_path, replaced_pixels: replaced }))
 }
 
 /// Modernize every texture whose basename contains ore in a copied namespace.
@@ -268,12 +272,24 @@ pub fn modernize_texture_tree(namespace_assets_root: &Path) -> Result<OreTexture
         }
         match modernize_ore_texture_file(&path, name) {
             Ok(Some(variant)) => {
-                report.modernized.push(path.to_string_lossy().replace('\\', "/"));
+                if variant.replaced_pixels > 0 {
+                    report.modernized.push(path.to_string_lossy().replace('\\', "/"));
+                } else if variant.host_rock == HostRock::Stone {
+                    report.warnings.push(format!(
+                        "Overworld ore texture {} did not contain classic stone palette pixels; its original sprite was retained for the deepslate variant.",
+                        path.display()
+                    ));
+                }
                 if let Some(deepslate) = variant.deepslate_path {
                     report.deepslate_variants.push(deepslate.to_string_lossy().replace('\\', "/"));
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                report.warnings.push(format!(
+                    "Ore texture {} did not contain any matching legacy host-rock palette pixels.",
+                    path.display()
+                ));
+            }
             Err(error) => report.warnings.push(format!(
                 "Could not modernize ore texture {}: {error:#}", path.display()
             )),
@@ -738,6 +754,19 @@ mod tests {
         assert_eq!(&deep.pixels[..4], &deep_tile.pixels[..4]);
         assert_eq!(&base.pixels[4..8], &[220, 20, 20, 255]);
         assert_eq!(&deep.pixels[4..8], &[220, 20, 20, 255]);
+    }
+
+    #[test]
+    fn overworld_ore_always_gets_a_deepslate_variant_without_palette_matches() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("already_modern_ruby_ore.png");
+        let original = solid_png([220, 20, 20, 255]);
+        fs::write(&path, &original).unwrap();
+
+        let variant = modernize_ore_texture_file(&path, "already_modern_ruby_ore").unwrap().unwrap();
+        assert_eq!(variant.replaced_pixels, 0);
+        assert!(variant.deepslate_path.as_ref().is_some_and(|path| path.is_file()));
+        assert_eq!(fs::read(&path).unwrap(), original);
     }
 
     #[test]

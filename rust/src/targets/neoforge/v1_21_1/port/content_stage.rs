@@ -206,11 +206,35 @@ pub(super) fn discover_target_content(
             if block.shape != "cube" {
                 continue;
             }
-            let Some(base_texture) = find_block_texture_from_blockstate(
+            let base_texture = find_block_texture_from_blockstate(
                 &texture_index, target_mod_id, &namespace_assets_root, &block.id
-            ) else {
+            ).or_else(|| {
+                find_icon_hint_preferring(
+                    &texture_index, target_mod_id, &block.source_text, "block/"
+                )
+            }).or_else(|| {
+                find_item_sprite_reference_for_source_indexed(
+                    &texture_index, target_mod_id, &block.source_path, &block.source_text, true
+                )
+            }).or_else(|| {
+                find_texture_reference_for_source_indexed(
+                    &texture_index, target_mod_id, &block.source_text, true
+                )
+            }).or_else(|| {
+                find_texture_reference_indexed(
+                    &texture_index, target_mod_id, &block.id, &block.class_name
+                )
+            });
+            let Some(base_texture) = base_texture else {
                 continue;
             };
+            let texture_path = base_texture.split_once(':').map(|(_, path)| path)
+                .unwrap_or(base_texture.as_str()).trim_start_matches("textures/");
+            let lower_texture_path = texture_path.to_ascii_lowercase();
+            if !(lower_texture_path.starts_with("block/")
+                || lower_texture_path.starts_with("blocks/")) {
+                continue;
+            }
             let Some(deepslate_texture) =
                 crate::conversion::ore_modernization::find_deepslate_texture_for_reference(
                     &namespace_assets_root, &base_texture
