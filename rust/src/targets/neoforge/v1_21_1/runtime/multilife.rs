@@ -43,7 +43,9 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import {package}.registry.ModItems;
+import {package}.registry.ModItems;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
@@ -103,10 +105,15 @@ public final class MultiLifeEvents {{
 {final_death_action}{final_death_items}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
-    final_death_items=entry.final_death_item_drops.iter().map(|drop| format!(
-        "            entity.spawnAtLocation(new ItemStack(ModItems.{}.get(), {}));\\n",
-        item_field(&drop.registry_name), drop.count
-    )).collect::<String>(),
+    final_death_items=if entry.final_death_item_drops.is_empty() {
+        String::new()
+    } else {
+        format!("            if (nextUsed >= maxLives && entity.level() instanceof ServerLevel) {{\\n{}            }}\\n",
+            entry.final_death_item_drops.iter().map(|drop| format!(
+                "                entity.spawnAtLocation(new ItemStack(ModItems.{}.get(), {}));\\n",
+                item_field(&drop.registry_name), drop.count
+            )).collect::<String>())
+    },
     final_death_action=entry.final_death_spawn.as_ref().map(|spawn| {{
         let dimension_gate = if spawn.overworld_only {{
             " && serverLevel.dimension() == Level.OVERWORLD"
