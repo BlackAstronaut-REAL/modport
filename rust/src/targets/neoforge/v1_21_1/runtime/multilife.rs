@@ -135,10 +135,17 @@ public final class MultiLifeEvents {{
             let max_x = shield.arena_max[0] + 1;
             let max_y = shield.arena_max[1] + 1;
             let max_z = shield.arena_max[2] + 1;
-            let minion_class = &shield.minion_class;
+            let minion_condition = shield.minion_registry_names.iter()
+                .map(|registry_name| format!(
+                    "minion.getType() == ModEntities.{}.get()",
+                    entity_field(registry_name)
+                ))
+                .collect::<Vec<_>>()
+                .join(" || ");
             java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{entity_type}.get()) {{
             AABB arena = new AABB({min_x}D, {min_y}D, {min_z}D, {max_x}D, {max_y}D, {max_z}D);
-            if (!entity.level().getEntitiesOfClass({minion_class}.class, arena).isEmpty()) {{
+            if (entity.level().getEntitiesOfClass(LivingEntity.class, arena).stream()
+                    .anyMatch(minion -> {minion_condition})) {{
                 event.setCanceled(true);
                 return;
             }}
