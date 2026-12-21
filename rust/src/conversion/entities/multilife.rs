@@ -1070,6 +1070,31 @@ mod tests {
         assert!(java.contains("event.setCanceled(true)"));
     }
 
+
+    #[test]
+    fn preserves_compiled_ozor_150_life_cap_in_generated_multi_life_runtime() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity");
+        let class_path = root.join("mob/entity/boss/EntityOzor.class");
+        let graph = ModGraph {
+            class_files: BTreeMap::from([("EntityOzor".to_owned(), class_path)]),
+            ..Default::default()
+        };
+        let mut entity = mock_entity("EntityMultipleLives");
+        entity.class_name = "EntityOzor".to_owned();
+        entity.registry_name = "ozor".to_owned();
+
+        let plan = discover_multi_life_entities(&graph, &[entity])
+            .expect("Ozor should inherit the compiled multiple-lives contract");
+        assert_eq!(plan.entities.len(), 1);
+        assert_eq!(plan.entities[0].max_lives, 150);
+        assert_eq!(plan.entities[0].max_lives_expression, "150");
+
+        let java = generate_multi_life_events_java("com.example", &plan);
+        assert!(java.contains("int maxLives = 150"));
+        assert!(java.contains("ModEntities.ENTITY_OZOR.get()"));
+    }
+
     #[test]
     fn event_handler_runs_recovered_final_death_spawn_only_on_last_life() {
         let plan = NativeMultiLifePlan {
