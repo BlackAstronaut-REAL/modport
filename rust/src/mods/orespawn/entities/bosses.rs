@@ -365,6 +365,46 @@ const ROYAL_AI: &str = r#"
         legacyFlyY = Math.min(this.getY() + 2 + this.getRandom().nextInt(3) - 1, 230.0D);
     }
 
+    private void legacyTerraform() {
+        if (!this.level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) return;
+        net.minecraft.world.level.block.Block[] flowers = {
+            net.minecraft.world.level.block.Blocks.POPPY, net.minecraft.world.level.block.Blocks.DANDELION,
+            {package}.registry.ModBlocks.BLOCK_ORESPAWN_FLOWERBLUE.get(), {package}.registry.ModBlocks.BLOCK_ORESPAWN_FLOWERPINK.get(),
+            {package}.registry.ModBlocks.BLOCK_ORESPAWN_CRYSTALFLOWERRED.get(), {package}.registry.ModBlocks.BLOCK_ORESPAWN_CRYSTALFLOWERGREEN.get(),
+            {package}.registry.ModBlocks.BLOCK_ORESPAWN_CRYSTALFLOWERBLUE.get(), {package}.registry.ModBlocks.BLOCK_ORESPAWN_CRYSTALFLOWERYELLOW.get()};
+        for (int m = 0; m < 25; ++m) {
+            int i = this.getRandom().nextInt(25) - this.getRandom().nextInt(25);
+            int k = this.getRandom().nextInt(25) - this.getRandom().nextInt(25);
+            for (int j = -20; j < 20; ++j) {
+                net.minecraft.core.BlockPos pos = net.minecraft.core.BlockPos.containing(this.getX() + i, this.getY() + j, this.getZ() + k);
+                net.minecraft.world.level.block.state.BlockState state = this.level().getBlockState(pos);
+                boolean airAbove = this.level().getBlockState(pos.above()).isAir();
+                if (state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK)) {
+                    if (airAbove) this.level().setBlockAndUpdate(pos.above(), flowers[this.getRandom().nextInt(8)].defaultBlockState());
+                    break;
+                }
+                if (state.is(net.minecraft.world.level.block.Blocks.DIRT) && airAbove) {
+                    this.level().setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+                    break;
+                }
+                if (state.is(net.minecraft.world.level.block.Blocks.STONE) && airAbove) {
+                    this.level().setBlockAndUpdate(pos.above(), net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+                    break;
+                }
+                if (state.is(net.minecraft.world.level.block.Blocks.SAND) && airAbove) {
+                    if (this.getRandom().nextInt(2) == 0) this.level().setBlockAndUpdate(pos.above(), net.minecraft.world.level.block.Blocks.CACTUS.defaultBlockState());
+                    else this.level().setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+                    break;
+                }
+                if (state.is(net.minecraft.world.level.block.Blocks.LAVA) && airAbove) {
+                    this.level().setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+                    break;
+                }
+                if (state.isAir() && j > 0) break;
+            }
+        }
+    }
+
     private void legacyMoodStep() {
         if (this.getHealth() > this.getMaxHealth() - 2 && this.getRandom().nextInt(500) == 1) legacyMood = 0;
         if (legacyMood == 0) legacyAttackLevel += 10;
@@ -380,6 +420,7 @@ const ROYAL_AI: &str = r#"
                     }
                 }
             } else {
+                legacyTerraform();
                 for (int m = 0; m < 10; ++m) {
                     int i = this.getRandom().nextInt(15) - this.getRandom().nextInt(15), k = this.getRandom().nextInt(15) - this.getRandom().nextInt(15), j = this.getRandom().nextInt(20);
                     net.minecraft.core.BlockPos pos = this.blockPosition().offset(i, j, k);
@@ -699,6 +740,7 @@ fn kraken() -> String {
     private int legacyReinforce = 0;
     private boolean legacyHitByPlayer = false;
     private int legacyStraightDown = 1;
+    private int legacyWeatherSet = 10;
 
     @Override
     public void tick() {
@@ -746,6 +788,14 @@ fn kraken() -> String {
         else if (this.getY() < legacyFlyY) this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.72D, 1.0D));
         else this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.5D, 1.0D));
         if (legacyLongEnough > 0) --legacyLongEnough;
+        if (legacyWeatherSet > 0) {
+            --legacyWeatherSet;
+            if (legacyWeatherSet == 0 && this.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+                if (!serverLevel.isRaining()) serverLevel.setWeatherParameters(0, 300, true, true);
+                else serverLevel.setWeatherParameters(0, 300, true, serverLevel.isThundering());
+                legacyWeatherSet = 100;
+            }
+        }
         if (this.getRandom().nextInt(400) == 1) {
             net.minecraft.world.entity.LightningBolt bolt = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(this.level());
             if (bolt != null) { bolt.moveTo(this.getX(), this.getY() - 16.0D, this.getZ()); this.level().addFreshEntity(bolt); }
