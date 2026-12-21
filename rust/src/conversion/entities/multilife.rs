@@ -45,6 +45,15 @@ pub struct NativeMultiLifeEntityPlan {
     pub max_lives: u32,
     pub max_lives_expression: String,
     pub final_death_spawn: Option<NativeFinalDeathSpawn>,
+    #[serde(default)]
+    pub minion_protection: Option<NativeMinionProtectionPlan>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeMinionProtectionPlan {
+    pub minion_class: String,
+    pub arena_min: [i32; 3],
+    pub arena_max: [i32; 3],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +72,7 @@ struct SourceClass {
     final_death_spawn: Option<(
         String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
     )>,
+    compiled_minion_protection: Option<NativeMinionProtectionPlan>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -384,6 +394,173 @@ fn source_final_death_spawn(source: &str) -> Option<(
     Some((simple_name(&spawned).to_owned(), chance, roll, succeeds_when_equal, overworld_only, None, None))
 }
 
+
+fn compiled_double_constant(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<f64> {
+    match instruction.opcode {
+        0x0e => Some(0.0),
+        0x0f => Some(1.0),
+        0x14 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            match class.constant(index)? {
+                ConstantValue::Double(value) if value.is_finite() => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compiled_class_literal(class: &ClassFile, instruction: &crate::bytecode::Instruction) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 if instruction.operands.len() >= 2 =>
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]),
+        _ => return None,
+    };
+    match class.constant(index)? {
+        ConstantValue::Class(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Recover an arena-based minion shield only when the compiled entity's own
+/// count helper, arena query, protected effect, and effect duration agree.
+fn compiled_minion_protection(class: &ClassFile) -> Option<NativeMinionProtectionPlan> {
+    let owner = class.this_name()?.to_owned();
+    let mut count_helpers = BTreeSet::<String>::new();
+
+    for method in &class.methods {
+        if method.descriptor != "()I" { continue; }
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        let has_arena_query = instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(call_owner, name, descriptor)| {
+                call_owner == owner && name == "getArenaAABB"
+                    && descriptor.ends_with("AxisAlignedBB;")
+            })
+        });
+        let world_query = instructions.iter().enumerate().find(|(_, instruction)| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, descriptor)| {
+                (name == "func_72872_a" || name == "getEntitiesOfClass")
+                    && descriptor.contains("Ljava/lang/Class;")
+                    && descriptor.contains("AxisAlignedBB")
+            })
+        });
+        let Some((query_index, _)) = world_query else { continue; };
+        let queries_spider_class = instructions[..=query_index].iter().any(|instruction| {
+            compiled_class_literal(class, instruction).is_some_and(|name| {
+                simple_name(&name) == "EntitySpider" || name == "net/minecraft/world/entity/monster/Spider"
+            })
+        });
+        if has_arena_query && queries_spider_class {
+            count_helpers.insert(method.name.clone());
+        }
+    }
+    if count_helpers.is_empty() { return None; }
+
+    let has_protected_effect = class.methods.iter().any(|method| {
+        let Some(code) = method.code.as_ref() else { return false; };
+        let Ok(instructions) = decode_instructions(&code.code) else { return false; };
+        let invokes_count = instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(call_owner, name, descriptor)| {
+                call_owner == owner && count_helpers.contains(&name) && descriptor == "()I"
+            })
+        });
+        let reads_protected = instructions.iter().any(|instruction| {
+            if instruction.opcode != 0xb2 || instruction.operands.len() < 2 { return false; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(field_owner, name, _)| {
+                simple_name(&field_owner) == "PotionInit" && name == "PROTECTED"
+            })
+        });
+        let constructs_effect = instructions.iter().any(|instruction| {
+            if instruction.opcode != 0xb7 || instruction.operands.len() < 2 { return false; }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(call_owner, name, descriptor)| {
+                simple_name(&call_owner) == "PotionEffect" && name == "<init>"
+                    && descriptor.contains("Potion;I")
+            })
+        });
+        let applies_effect = instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, descriptor)| {
+                (name == "func_70690_d" || name == "addPotionEffect")
+                    && descriptor.contains("PotionEffect")
+            })
+        });
+        let duration_matches = instructions.iter().any(|instruction| {
+            compiled_integer_constant(class, instruction) == Some(11)
+        });
+        invokes_count && reads_protected && constructs_effect && applies_effect && duration_matches
+    });
+    if !has_protected_effect { return None; }
+
+    let arena_method = class.methods.iter().find(|method| method.name == "getArenaAABB")?;
+    let arena_code = arena_method.code.as_ref()?;
+    let arena_instructions = decode_instructions(&arena_code.code).ok()?;
+    let mut corners = Vec::<[i32; 3]>::new();
+    for (index, instruction) in arena_instructions.iter().enumerate() {
+        if instruction.opcode != 0xb7 || instruction.operands.len() < 2 { continue; }
+        let call_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((call_owner, name, descriptor)) = class.member_reference(call_index) else { continue; };
+        if simple_name(&call_owner) != "BlockPos" || name != "<init>" || descriptor != "(DDD)V" {
+            continue;
+        }
+        let start = index.saturating_sub(9);
+        let values = arena_instructions[start..index].iter()
+            .filter_map(|previous| compiled_double_constant(class, previous))
+            .collect::<Vec<_>>();
+        if values.len() < 3 { continue; }
+        let last = &values[values.len() - 3..];
+        let mut corner = [0_i32; 3];
+        let mut valid = true;
+        for (axis, value) in last.iter().enumerate() {
+            let rounded = value.round();
+            if (value - rounded).abs() > 1e-9 || rounded < i32::MIN as f64 || rounded > i32::MAX as f64 {
+                valid = false;
+                break;
+            }
+            corner[axis] = rounded as i32;
+        }
+        if valid { corners.push(corner); }
+    }
+    if corners.len() < 2 { return None; }
+    let first = corners[0];
+    let second = corners[1];
+    let arena_min = [
+        first[0].min(second[0]),
+        first[1].min(second[1]),
+        first[2].min(second[2]),
+    ];
+    let arena_max = [
+        first[0].max(second[0]),
+        first[1].max(second[1]),
+        first[2].max(second[2]),
+    ];
+    if (0..3).any(|axis| arena_min[axis] >= arena_max[axis]) { return None; }
+
+    Some(NativeMinionProtectionPlan {
+        minion_class: "net.minecraft.world.entity.monster.Spider".to_owned(),
+        arena_min,
+        arena_max,
+    })
+}
+
 fn looks_like_multiple_life_base(name: &str) -> bool {
     let compact = simple_name(name).chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
@@ -421,6 +598,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             persistent_fields: persistent_getter_fields(&source),
             compiled_max_lives: None,
             final_death_spawn,
+            compiled_minion_protection: None,
             source,
         });
     }
@@ -428,15 +606,22 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
     // when both forms exist, because they also retain recoverable conditional logic.
     for (class_name, path) in &graph.class_files {
         let key = simple_name(class_name).to_owned();
-        if sources.contains_key(&key) { continue; }
         let Ok(bytes) = fs::read(path) else { continue; };
         let Ok(class) = ClassFile::parse(&bytes) else { continue; };
+        if let Some(existing) = sources.get_mut(&key) {
+            existing.compiled_minion_protection = compiled_minion_protection(&class);
+            if existing.compiled_max_lives.is_none() {
+                existing.compiled_max_lives = compiled_lives_limit(&class);
+            }
+            continue;
+        }
         sources.insert(key, SourceClass {
             superclass: class.super_name().map(simple_name).map(str::to_owned),
             has_multi_life_state: is_compiled_multi_life_base(&class),
             persistent_fields: BTreeMap::new(),
             compiled_max_lives: compiled_lives_limit(&class),
             final_death_spawn: compiled_final_death_spawn(&class),
+            compiled_minion_protection: compiled_minion_protection(&class),
             source: String::new(),
         });
     }
@@ -455,6 +640,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let mut maximum_expression = None;
         let mut origin = current.clone();
         let mut final_death_spawn = None;
+        let mut minion_protection = None;
 
         // A registered child may override numberOfLives() while inheriting the
         // shared death/persistence contract from its superclass. Read its own
@@ -462,6 +648,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         if let Some(class) = sources.get(simple_name(&entity.class_name)) {
             maximum = lives_limit(&class.source).or(class.compiled_max_lives);
             maximum_expression = lives_expression(&class.source, &class.persistent_fields);
+            minion_protection = class.compiled_minion_protection.clone();
         }
 
         while !current.is_empty() && seen.insert(current.clone()) {
@@ -474,6 +661,9 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 break;
             }
             let Some(class) = sources.get(&current) else { break; };
+            if minion_protection.is_none() {
+                minion_protection = class.compiled_minion_protection.clone();
+            }
             if final_death_spawn.is_none() {
                 if let Some((spawn_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only, particle, chat)) = &class.final_death_spawn {
                     let registry_name = graph.registry_names.get(spawn_class)
@@ -511,6 +701,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 max_lives: maximum.unwrap_or(10).max(1),
                 max_lives_expression: maximum_expression.unwrap_or_else(|| maximum.unwrap_or(10).max(1).to_string()),
                 final_death_spawn,
+                minion_protection,
             });
         }
     }
@@ -794,6 +985,7 @@ mod tests {
                 max_lives: 1,
                 max_lives_expression: "1".to_owned(),
                 final_death_spawn: None,
+                minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
         };
@@ -826,6 +1018,7 @@ mod tests {
                         radius: 25.0,
                     }),
                 }),
+                minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
         };
