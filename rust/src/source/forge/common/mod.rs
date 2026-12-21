@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod blocks;
 pub mod combat;
+pub mod config;
 pub mod dimensions;
 pub mod entities;
 pub mod items;

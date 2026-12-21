@@ -450,6 +450,16 @@ if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_f
                 }
             }
             }
+            let config_entries = crate::source::forge::common::config::scan_config_entries(roots);
+            match crate::source::forge::common::config::write_legacy_config(output_root, &target_package, &target_mod_id, &config_entries) {
+                Ok(files) => {
+                    if !files.is_empty() {
+                        generated_java_files.extend(files);
+                        warnings.push(format!("Recovered {} legacy configuration entries into a NeoForge common config; <Mob>Enable switches gate natural spawns.", config_entries.len()));
+                    }
+                }
+                Err(error) => warnings.push(format!("Could not emit the legacy config: {error:#}")),
+            }
             match crate::source::forge::v1_7_10::items::enchant_on_create::write_enchant_on_create(output_root, &target_package, &target_mod_id, &index) {
                 Ok(files) => {
                     if !files.is_empty() {
