@@ -214,6 +214,12 @@ fn record_call(
             }
             properties.insert("requires_correct_tool".into(), json!(true));
         }
+        "setBlockName" | "func_149663_c" => {
+            if let Some(text) = as_text(first) {
+                let name = text.rsplit(':').next().unwrap_or(&text).to_owned();
+                properties.insert("unlocalized_name".into(), json!(name));
+            }
+        }
         "setRegistryName" => {
             if let Some(text) = as_text(first) {
                 let name = text.rsplit(':').next().unwrap_or(&text).to_owned();
@@ -642,7 +648,8 @@ pub fn scan_block_instance_fragments(index: &CompiledRegistryIndex) -> std::coll
                         if let Item::Inst(id) = pop_item(&mut stack) {
                             let instance = &instances[id];
                             let name = instance.properties.get("registry_name").and_then(Value::as_str)
-                                .map(str::to_owned).or_else(|| instance.name.clone());
+                                .map(str::to_owned).or_else(|| instance.name.clone())
+                                .or_else(|| instance.properties.get("unlocalized_name").and_then(Value::as_str).map(str::to_owned));
                             if let Some(name) = name {
                                 let fragment = fragment_from_properties(&instance.properties);
                                 if !fragment.is_empty() { output.insert(name.to_ascii_lowercase(), fragment); }
@@ -699,8 +706,12 @@ mod debug_probe {
         let Ok(root) = std::env::var("MODPORT_PROBE_ROOT") else { return };
         let index = crate::discovery::compiled_registry::scan_compiled_registrations(&[std::path::PathBuf::from(root)]).unwrap();
         let fragments = super::scan_block_instance_fragments(&index);
+        println!("CLASSES {} main={:?}", index.parsed_classes.len(), index.parsed_classes.keys().filter(|k| k.contains("OreSpawnMain")).collect::<Vec<_>>());
+        for (k, c) in index.parsed_classes.iter().filter(|(k, _)| k.ends_with("OreSpawnMain")) {
+            for m in &c.methods { if let Some(code) = m.code.as_ref() { let ok = super::decode_instructions(&code.code).is_ok(); let n = super::decode_instructions(&code.code).map(|v| v.iter().filter(|i| i.opcode == 0xb3).count()).unwrap_or(0); if n > 5 || !ok { println!("M {k}.{} len={} ok={ok} putstatic={n}", m.name, code.code.len()); } } }
+        }
         println!("INSTANCES {} light={} ", fragments.len(), fragments.values().filter(|f| f.contains("lightLevel")).count());
-        for key in ["champion_heat_trap", "mushweed", "concentrated_acid"] { println!("FRAG {key}: {:?}", fragments.get(key)); }
+        for key in ["extremetorch", "crystaltorch", "pizza", "ducttape", "krakenrepellent"] { println!("FRAG {key}: {:?}", fragments.get(key)); }
         for class in ["BlockBasic", "BlockCappedPlant", "BlockBasicBoolState", "BlockBasicGlass"] {
             let props = super::extract_block_properties(&index, class);
             println!("{class}: {props:?} | fragment: {:?}", super::source_fragment(&index, class));

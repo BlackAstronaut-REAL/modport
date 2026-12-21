@@ -594,6 +594,11 @@ pub(super) fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'sta
         source.class_name, source.superclass, source.registry_name, source.source_text
     ).to_ascii_lowercase();
 
+    // Legacy torches (BlockTorch subclasses) stand or hang on a wall with a flame; they are not full cubes.
+    if matches!(source.superclass.rsplit(['.', '/']).next().unwrap_or(""), "BlockTorch" | "TorchBlock") {
+        return "torch";
+    }
+
     // CropBlock exposes the AGE state used by legacy crop blockstates. It must
     // be selected before the broader plant-like/cross-model fallback.
     if ["blockcrops", "cropblock", "blockstem", "stemblock"].iter()

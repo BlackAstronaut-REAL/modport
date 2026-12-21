@@ -436,6 +436,33 @@ pub(super) fn write_native_resources(
                     written.push(relative_to(resources_root, &block_model));
                 }
             }
+            "torch" => {
+                let wall_model = format!("{}_wall", block.id);
+                if !block_state.exists() {
+                    let standing = format!("{mod_id}:block/{}", block.id);
+                    let wall = format!("{mod_id}:block/{wall_model}");
+                    write_json_file(&block_state, &json!({"variants":{
+                        "facing=up":{"model":standing},
+                        "facing=east":{"model":wall},
+                        "facing=south":{"model":wall,"y":90},
+                        "facing=west":{"model":wall,"y":180},
+                        "facing=north":{"model":wall,"y":270}
+                    }}))?;
+                    written.push(relative_to(resources_root, &block_state));
+                }
+                for (name, parent) in [(block.id.clone(), "minecraft:block/template_torch"), (wall_model, "minecraft:block/template_torch_wall")] {
+                    let path = namespace_root.join(format!("models/block/{name}.json"));
+                    if !path.exists() {
+                        write_json_file(&path, &json!({"parent":parent,"textures":{"torch":texture},"render_type":"minecraft:cutout"}))?;
+                        written.push(relative_to(resources_root, &path));
+                    }
+                }
+                let item_model = namespace_root.join(format!("models/item/{}.json", block.id));
+                if !item_model.exists() {
+                    write_json_file(&item_model, &json!({"parent":"minecraft:item/generated","textures":{"layer0":texture}}))?;
+                    written.push(relative_to(resources_root, &item_model));
+                }
+            }
             "directional" | "horizontal_directional" => {
                 if !block_state.exists() {
                     let model = format!("{mod_id}:block/{}", block.id);

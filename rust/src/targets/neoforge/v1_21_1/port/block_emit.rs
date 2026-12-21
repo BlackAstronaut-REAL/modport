@@ -309,7 +309,7 @@ public final class ModBlocks {{
             .map(java_block_sound_type).unwrap_or("STONE");
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
-        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop");
+        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop" | "torch");
         let no_collision = block.properties.get("no_collision").and_then(Value::as_bool)
             .unwrap_or(block.plant_like || non_solid_model);
         // Cross/crop models are alpha-cutout planes: they must not be treated
@@ -325,7 +325,11 @@ public final class ModBlocks {{
         }}
     }}"#
         )).unwrap_or_default();
-        let mut properties = format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)");
+        let mut properties = if block.shape == "torch" {
+            "BlockBehaviour.Properties.of().instabreak().sound(SoundType.WOOD).pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)".to_owned()
+        } else {
+            format!("BlockBehaviour.Properties.of().strength({hardness}F, {resistance}F)")
+        };
         if let Some(friction) = friction { properties.push_str(&format!(".friction({friction}F)")); }
         if let Some(speed_factor) = speed_factor { properties.push_str(&format!(".speedFactor({speed_factor}F)")); }
         if let Some(jump_factor) = jump_factor { properties.push_str(&format!(".jumpFactor({jump_factor}F)")); }
@@ -470,6 +474,7 @@ public final class ModBlocks {{
                 "fence" => format!("new FenceBlock({properties}){light_opacity_override}"),
                 "wall" => format!("new WallBlock({properties}){light_opacity_override}"),
                 "crop" => format!("new CropBlock({properties}){light_opacity_override}"),
+                "torch" => super::torch_block::torch_factory(package, &properties, &super::torch_block::torch_particle_names(&block.source_text)),
                 _ => format!("new Block({properties}){light_opacity_override}"),
             }
         };

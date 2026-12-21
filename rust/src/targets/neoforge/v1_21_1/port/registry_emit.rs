@@ -47,6 +47,11 @@ pub(super) fn write_native_registries(
         registry_root.join("ModBlocks.java"),
         generate_blocks_java(package, mod_id, blocks, block_entities, tool_charge_systems)
     )?;
+    if blocks.iter().any(|block| block.shape == "torch") {
+        let block_dir = java_base.join("block");
+        fs::create_dir_all(&block_dir)?;
+        fs::write(block_dir.join("LegacyTorchBlock.java"), super::torch_block::legacy_torch_block_java(package))?;
+    }
     let mut mod_items_java = generate_items_java(
         package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
         native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])

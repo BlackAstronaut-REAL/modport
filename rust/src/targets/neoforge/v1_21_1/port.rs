@@ -131,6 +131,7 @@ mod entity_emit;
 use entity_emit::*;
 
 mod block_emit;
+mod torch_block;
 use block_emit::*;
 
 mod item_emit;

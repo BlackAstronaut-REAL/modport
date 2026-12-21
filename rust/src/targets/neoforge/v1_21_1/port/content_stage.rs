@@ -59,6 +59,21 @@ pub(super) fn discover_target_content(
         all_block_sources.extend(resource_fallbacks.into_iter().filter(|source| {
             !registered_block_ids.contains(&normalized_block_id(&source.registry_name))
         }));
+        // Registration chains such as `new BlockX(id).setLightLevel(1.0F).setBlockName("x")` carry per-instance light the
+        // block class itself never states; fold just that into the source text before properties are read.
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+            let fragments = crate::source::forge::common::blocks::compiled_properties::scan_block_instance_fragments(&index);
+            let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
+                .map(|(registry, text)| (normalized_block_id(registry), text)).collect();
+            for source in &mut all_block_sources {
+                if source.source_text.contains("lightLevel") || source.source_text.contains("setLightLevel") || source.source_text.contains("func_149715_a") { continue; }
+                let id = normalized_block_id(&source.registry_name);
+                let key = unloc.get(&id).map(|text| text.rsplit(':').next().unwrap_or(text).to_ascii_lowercase()).unwrap_or_else(|| id.clone());
+                if let Some(light) = fragments.get(&key).and_then(|fragment| fragment.lines().find(|line| line.contains(".lightLevel("))) {
+                    source.source_text.push_str(&format!("\n{light}\n"));
+                }
+            }
+        }
         let mut block_records = collect_blocks(
             &all_block_sources,
             &mut warnings,
