@@ -38,6 +38,12 @@ pub struct NativeFinalDeathSpawn {
     pub chat: Option<NativeFinalDeathChat>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeFinalDeathItemDrop {
+    pub registry_name: String,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeMultiLifeEntityPlan {
     pub registry_name: String,
@@ -45,6 +51,8 @@ pub struct NativeMultiLifeEntityPlan {
     pub max_lives: u32,
     pub max_lives_expression: String,
     pub final_death_spawn: Option<NativeFinalDeathSpawn>,
+    #[serde(default)]
+    pub final_death_item_drops: Vec<NativeFinalDeathItemDrop>,
     #[serde(default)]
     pub minion_protection: Option<NativeMinionProtectionPlan>,
 }
@@ -74,6 +82,7 @@ struct SourceClass {
         String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
     )>,
     compiled_minion_protection: Option<NativeMinionProtectionPlan>,
+    compiled_final_death_item_drops: Vec<(String, u32)>,
 }
 
 fn simple_name(name: &str) -> &str {
@@ -591,6 +600,51 @@ fn resolve_minion_registry_names(
     true
 }
 
+
+fn compiled_final_death_item_drops(class: &ClassFile) -> Vec<(String, u32)> {
+    let Some(method) = class.methods.iter().find(|method| method.name == "trueDeathAction") else {
+        return Vec::new();
+    };
+    let Some(code) = method.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new(); };
+    let mut drops = Vec::new();
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let call_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, descriptor)) = class.member_reference(call_index) else { continue; };
+        if !matches!(name.as_str(), "func_145779_a" | "dropItem")
+            || !descriptor.contains("Lnet/minecraft/item/Item;")
+            || !descriptor.contains("I)") {
+            continue;
+        }
+
+        let Some(quantity) = index.checked_sub(1)
+            .and_then(|previous| compiled_integer_constant(class, &instructions[previous]))
+            .filter(|value| *value > 0)
+        else { continue; };
+
+        let start = index.saturating_sub(5);
+        let field = (start..index).rev().find_map(|previous| {
+            let get = &instructions[previous];
+            if get.opcode != 0xb2 || get.operands.len() < 2 { return None; }
+            let field_index = u16::from_be_bytes([get.operands[0], get.operands[1]]);
+            let (owner, name, descriptor) = class.member_reference(field_index)?;
+            (descriptor == "Lnet/minecraft/item/Item;")
+                .then(|| format!("{owner}#{name}"))
+        });
+        if let Some(field) = field {
+            drops.push((field, quantity as u32));
+        }
+    }
+
+    drops.sort();
+    drops.dedup();
+    drops
+}
+
 fn looks_like_multiple_life_base(name: &str) -> bool {
     let compact = simple_name(name).chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
@@ -629,6 +683,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             compiled_max_lives: None,
             final_death_spawn,
             compiled_minion_protection: None,
+            compiled_final_death_item_drops: Vec::new(),
             source,
         });
     }
@@ -640,6 +695,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let Ok(class) = ClassFile::parse(&bytes) else { continue; };
         if let Some(existing) = sources.get_mut(&key) {
             existing.compiled_minion_protection = compiled_minion_protection(&class);
+            existing.compiled_final_death_item_drops = compiled_final_death_item_drops(&class);
             if existing.compiled_max_lives.is_none() {
                 existing.compiled_max_lives = compiled_lives_limit(&class);
             }
@@ -652,6 +708,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             compiled_max_lives: compiled_lives_limit(&class),
             final_death_spawn: compiled_final_death_spawn(&class),
             compiled_minion_protection: compiled_minion_protection(&class),
+            compiled_final_death_item_drops: compiled_final_death_item_drops(&class),
             source: String::new(),
         });
     }
@@ -671,6 +728,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let mut origin = current.clone();
         let mut final_death_spawn = None;
         let mut minion_protection = None;
+        let mut final_death_item_drops = Vec::<NativeFinalDeathItemDrop>::new();
 
         // A registered child may override numberOfLives() while inheriting the
         // shared death/persistence contract from its superclass. Read its own
@@ -679,6 +737,10 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             maximum = lives_limit(&class.source).or(class.compiled_max_lives);
             maximum_expression = lives_expression(&class.source, &class.persistent_fields);
             minion_protection = class.compiled_minion_protection.clone();
+            final_death_item_drops.extend(class.compiled_final_death_item_drops.iter().filter_map(|(field, count)| {
+                let registry_name = graph.field_registry.get(field)?;
+                Some(NativeFinalDeathItemDrop { registry_name: registry_name.clone(), count: *count })
+            }));
         }
 
         while !current.is_empty() && seen.insert(current.clone()) {
@@ -693,6 +755,14 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             let Some(class) = sources.get(&current) else { break; };
             if minion_protection.is_none() {
                 minion_protection = class.compiled_minion_protection.clone();
+            }
+            for (field, count) in &class.compiled_final_death_item_drops {
+                if let Some(registry_name) = graph.field_registry.get(field) {
+                    final_death_item_drops.push(NativeFinalDeathItemDrop {
+                        registry_name: registry_name.clone(),
+                        count: *count,
+                    });
+                }
             }
             if final_death_spawn.is_none() {
                 if let Some((spawn_class, chance_one_in, roll_value, succeeds_when_equal, overworld_only, particle, chat)) = &class.final_death_spawn {
@@ -737,6 +807,16 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 max_lives: maximum.unwrap_or(10).max(1),
                 max_lives_expression: maximum_expression.unwrap_or_else(|| maximum.unwrap_or(10).max(1).to_string()),
                 final_death_spawn,
+                final_death_item_drops: {
+                    final_death_item_drops.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+                    final_death_item_drops.dedup_by(|left, right| {
+                        if left.registry_name == right.registry_name {
+                            left.count = left.count.max(right.count);
+                            true
+                        } else { false }
+                    });
+                    final_death_item_drops
+                },
                 minion_protection,
             });
         }
