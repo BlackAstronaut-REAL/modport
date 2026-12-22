@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue};
 use crate::source::java::extract_balanced;
 use crate::discovery::mod_graph::{EntityMetadata, ModGraph};
+use crate::mods::lost_infinity::ozor_boss::{discover_ozor_boss_plan, NativeOzorBossPlan};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeFinalDeathParticle {
@@ -69,6 +70,8 @@ pub struct NativeMinionProtectionPlan {
 pub struct NativeMultiLifePlan {
     pub entities: Vec<NativeMultiLifeEntityPlan>,
     pub detected_base_classes: Vec<String>,
+    #[serde(default)]
+    pub ozor_boss: Option<NativeOzorBossPlan>,
 }
 
 #[derive(Debug, Clone)]
@@ -824,8 +827,9 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
 
     detected_base_classes.sort();
     detected_base_classes.dedup();
+    let ozor_boss = discover_ozor_boss_plan(graph, entities);
     if plans.is_empty() { None } else {
-        Some(NativeMultiLifePlan { entities: plans, detected_base_classes })
+        Some(NativeMultiLifePlan { entities: plans, detected_base_classes, ozor_boss })
     }
 }
 
@@ -1105,6 +1109,7 @@ mod tests {
                 minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
+            ozor_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("EXTRA_LIVES_KEY"));
@@ -1176,6 +1181,24 @@ mod tests {
         assert_eq!(plan.entities[0].final_death_item_drops, vec![
             NativeFinalDeathItemDrop { registry_name: "arena_card".to_owned(), count: 1 }
         ]);
+        let ozor = plan.ozor_boss.as_ref().expect("compiled Ozor encounter should be recovered");
+        assert_eq!(ozor.arena_min, [-3, 60, -149]);
+        assert_eq!(ozor.arena_max, [52, 85, -36]);
+        assert_eq!(ozor.max_fly_height, 10);
+        assert_eq!(ozor.movement_retarget_ticks, 70);
+        assert_eq!(ozor.movement_margin, 6);
+        assert!((ozor.horizontal_acceleration - 0.03).abs() < 1e-9);
+        assert!((ozor.vertical_acceleration - 0.02).abs() < 1e-9);
+        assert_eq!(ozor.laser_intervals, [30, 50, 5]);
+        assert_eq!(ozor.fire_mode_durations, [300, 120, 200]);
+        assert_eq!(ozor.mode_announcement_lead_ticks, 20);
+        assert_eq!(ozor.illusion_start_cooldown_ticks, 100);
+        assert_eq!(ozor.illusion_phase_ticks, 100);
+        assert_eq!(ozor.illusion_reset_cooldown_ticks, 500);
+        assert_eq!(ozor.protected_effect_ticks, 10);
+        assert_eq!(ozor.illusion_decoy_count, 12);
+        assert_eq!(ozor.illusion_margin, 16);
+
 
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("int maxLives = 150"));
@@ -1212,6 +1235,7 @@ mod tests {
                 minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
+            ozor_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("nextUsed >= maxLives"));
@@ -1239,6 +1263,7 @@ mod tests {
                 minion_protection: None,
             }],
             detected_base_classes: vec!["VitalBase".to_owned()],
+            ozor_boss: None,
         };
         let java = generate_multi_life_events_java("com.example.ported", &plan);
         assert!(java.contains("ModEntities.ENTITY_ANCIENT_GUARDIAN.get()"));
