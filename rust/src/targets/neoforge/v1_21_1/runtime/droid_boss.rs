@@ -48,9 +48,9 @@ pub fn generate_droid_boss_events_java(
         format!(r#"
         if (form == 1) {{
             long remainingDroids = 0L;
-            for (Entity candidate : level.getAllEntities()) {
+            for (Entity candidate : level.getAllEntities()) {{
                 if (candidate.getType() == ModEntities.{entity}.get()) remainingDroids++;
-            }
+            }}
             if (remainingDroids <= 1) {{
                 Entity urogo = ModEntities.{urogo}.get().create(level);
                 if (urogo != null) {{
