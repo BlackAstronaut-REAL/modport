@@ -90,12 +90,15 @@ public final class MultiLifeEvents {{
 });
     for entry in &plan.entities {
         let field = entity_field(&entry.registry_name);
+        let ozor_life_hook = if plan.ozor_boss.is_some() {
+            "            OzorBossEvents.onLifeConsumed(entity, nextUsed, maxLives);\n".to_owned()
+        } else { String::new() };
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
             int nextUsed = used + 1;
             int maxLives = {max_lives_expression}
                 + Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY));
-            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
+{ozor_life_hook}            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
             if (nextUsed < maxLives) {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
@@ -103,6 +106,7 @@ public final class MultiLifeEvents {{
 {final_death_action}{final_death_items}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
+    ozor_life_hook=ozor_life_hook,
     final_death_items=if entry.final_death_item_drops.is_empty() {
         String::new()
     } else {
@@ -190,6 +194,10 @@ pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &Na
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
-    Ok(vec![format!("src/main/java/{}/combat/MultiLifeEvents.java", package.replace('.', "/"))])
+    let mut generated=vec![format!("src/main/java/{}/combat/MultiLifeEvents.java",package.replace('.','/'))];
+    if let Some(ozor)=plan.ozor_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::ozor_boss::write_ozor_boss_events_java(output_root,package,ozor)?);
+    }
+    Ok(generated)
 }
 
