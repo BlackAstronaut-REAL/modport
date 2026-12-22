@@ -1189,7 +1189,8 @@ mod tests {
         assert_eq!(ozor.movement_margin, 6);
         assert!((ozor.horizontal_acceleration - 0.03).abs() < 1e-9);
         assert!((ozor.vertical_acceleration - 0.02).abs() < 1e-9);
-        assert_eq!(ozor.laser_intervals, [30, 50, 5]);
+        assert_eq!(ozor.laser_intervals, [30, 50, 2]);
+        assert_eq!(ozor.initial_fire_timer_ticks, 200);
         assert_eq!(ozor.fire_mode_durations, [300, 120, 200]);
         assert_eq!(ozor.mode_announcement_lead_ticks, 20);
         assert_eq!(ozor.illusion_start_cooldown_ticks, 100);
