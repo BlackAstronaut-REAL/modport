@@ -598,6 +598,9 @@ pub(super) fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'sta
     if matches!(source.superclass.rsplit(['.', '/']).next().unwrap_or(""), "BlockTorch" | "TorchBlock") {
         return "torch";
     }
+    if super::duplicator_log::is_duplicator_source(&source.source_text) {
+        return "duplicator_log";
+    }
     if super::cake_block::is_cake_source(&source.source_text, &source.superclass) {
         return "cake";
     }

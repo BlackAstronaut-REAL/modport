@@ -474,6 +474,7 @@ public final class ModBlocks {{
                 "fence" => format!("new FenceBlock({properties}){light_opacity_override}"),
                 "wall" => format!("new WallBlock({properties}){light_opacity_override}"),
                 "crop" => format!("new CropBlock({properties}){light_opacity_override}"),
+                "duplicator_log" => super::duplicator_log::factory(package, &properties, &block.id),
                 "cake" => super::cake_block::cake_factory(package, mod_id, &properties, block),
                 "torch" => super::torch_block::torch_factory(package, &properties, &super::torch_block::torch_particle_names(&block.source_text)),
                 _ => format!("new Block({properties}){light_opacity_override}"),
