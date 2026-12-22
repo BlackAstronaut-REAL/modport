@@ -1,6 +1,6 @@
 # Lost Infinity mob parity
 
-Last audited: 2026-12-20
+Last audited: 2026-12-21
 
 This file tracks recovered mob behavior separately from weapon parity. A generic
 AI-goal mapping means the source/bytecode scanner can preserve that task when it
@@ -108,7 +108,7 @@ Compiled Ozor bytecode now feeds a NeoForge 1.21.1 encounter adapter.
 |---|---|
 | Arena bounds | Min `(-3, 60, -149)`, max `(52, 85, -36)` |
 | Flight movement | 10-block vertical range, 70-tick retarget, 6-block total edge margin, 0.03 horizontal and 0.02 vertical acceleration |
-| Laser schedules | Forms 0/4/5 on 30/50/5-tick intervals; transition timers 300/120/200 |
+| Laser schedules | Forms 0/1/2 fire every 30/50/2 ticks; initial timer 200 ticks; transition timers 300/120/200 |
 | Mode callouts | 20-tick warning lead; High Powdered Lasers, Rapid Fire, Standard Fire |
 | Illusion sequence | 100-tick initial cooldown, 100-tick protected fade, 12 decoys, 16-block total placement margin |
 | Life-loss recovery | 500-tick illusion reset, decoy fade, AI restoration and remaining-health callout |
