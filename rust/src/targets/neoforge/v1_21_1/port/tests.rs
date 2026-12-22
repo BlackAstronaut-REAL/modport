@@ -4090,7 +4090,7 @@ mod legacy_mob_attack_event_regression_tests {
             "generated entity omitted fixed max-health damage call:\\n{java}"
         );
         assert!(java.contains(
-            "CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round(20D + 0D * 0)))"
+            "CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round(20D + 0D * 0)), 1.0F)"
         ), "unexpected fixed max-health expression:\\n{java}");
         assert!(!java.contains("getLegacyMutation()"));
     }
