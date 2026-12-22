@@ -108,7 +108,7 @@ let mut native_projectile_records = collect_native_projectiles(
 if let Some(ozor) = native_multi_life.as_mut().and_then(|plan| plan.ozor_boss.as_mut()) {
     if ozor.laser_projectile_registry_name.is_none() {
         ozor.laser_projectile_registry_name = native_projectile_records.iter()
-            .find(|projectile| projectile.class_name.rsplit(['.', '/', 'for projectile in &mut native_projectile_records {
+            .find(|projectile| projectile.class_name.rsplit(|ch| ch == '.' || ch == '/' || ch == '
     projectile.source_path = prepared.display_source_path(&projectile.source_path);
 }
 let native_projectile_models = collect_native_projectile_models(
@@ -169,12 +169,12 @@ if !projectile_trails.is_empty() {
         native_projectile_models,
     }
 }
-]).next().unwrap_or(&projectile.class_name) == "EntityLaserBlast")
+).next().unwrap_or(&projectile.class_name) == "EntityLaserBlast")
             .map(|projectile| projectile.id.clone());
     }
     if ozor.decoy_registry_name.is_none() {
         ozor.decoy_registry_name = graph.registry_names.iter()
-            .find(|entry| entry.0.rsplit(['.', '/', 'for projectile in &mut native_projectile_records {
+            .find(|entry| entry.0.rsplit(|ch| ch == '.' || ch == '/' || ch == '
     projectile.source_path = prepared.display_source_path(&projectile.source_path);
 }
 let native_projectile_models = collect_native_projectile_models(
@@ -235,10 +235,10 @@ if !projectile_trails.is_empty() {
         native_projectile_models,
     }
 }
-]).next().unwrap_or(entry.0.as_str()) == "EntityOzorDecoy")
+).next().unwrap_or(entry.0.as_str()) == "EntityOzorDecoy")
             .map(|entry| entry.1.clone())
             .or_else(|| native_entities.iter()
-                .find(|entity| entity.class_name.rsplit(['.', '/', 'for projectile in &mut native_projectile_records {
+                .find(|entity| entity.class_name.rsplit(|ch| ch == '.' || ch == '/' || ch == '
     projectile.source_path = prepared.display_source_path(&projectile.source_path);
 }
 let native_projectile_models = collect_native_projectile_models(
@@ -299,7 +299,7 @@ if !projectile_trails.is_empty() {
         native_projectile_models,
     }
 }
-]).next().unwrap_or(&entity.class_name) == "EntityOzorDecoy")
+).next().unwrap_or(&entity.class_name) == "EntityOzorDecoy")
                 .map(|entity| entity.registry_name.clone()));
     }
     if ozor.protected_effect_registry_name.is_none() {
