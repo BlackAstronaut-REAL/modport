@@ -16,6 +16,12 @@ pub(super) fn entity_category(entity: &EntityMetadata) -> &'static str {
     if entity.water_mob {
         return "WATER_CREATURE";
     }
+    // Custom tameable/breedable bases are often several classes removed from
+    // the registered entity. Their names do not necessarily contain "animal",
+    // so use the inherited traits recovered by ModGraph before assuming MONSTER.
+    if entity.behavior.tameable || entity.behavior.breedable {
+        return "CREATURE";
+    }
     if ["animal", "passive", "creature", "ambient", "wateranimal", "fish"]
         .iter().any(|token| combined.contains(token)) {
         if combined.contains("ambient") { "AMBIENT" }

@@ -2551,6 +2551,41 @@ mod tests {
     }
 
     #[test]
+    fn inherited_tameable_and_breedable_mobs_are_creatures_not_hostile_monsters() {
+        let mut pet = EntityMetadata {
+            class_name: "EntityPickleMan".into(),
+            display_name: "Pickle Man".into(),
+            registry_name: "pickle_man".into(),
+            superclass: "EntityMultiLivesTameable".into(),
+            width: 0.8, height: 1.9, health: 100.0,
+            movement_speed: 0.3, attack_damage: 12.0, armor: 0.0,
+            follow_range: 32.0, xp: 10, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        pet.behavior.tameable = true;
+        pet.behavior.breedable = true;
+
+        assert_eq!(entity_category(&pet), "CREATURE");
+        let pet_java = generate_entity_java("com.example", &pet, None, None);
+        assert!(pet_java.contains("extends TamableAnimal"));
+        assert!(!pet_java.contains("MeleeAttackGoal(this, 1.0D, true)"));
+        assert!(!pet_java.contains(
+            "NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)"
+        ));
+
+        let mut breedable = pet.clone();
+        breedable.class_name = "EntityBionicVeggitron".into();
+        breedable.registry_name = "bionic_veggitron".into();
+        breedable.superclass = "EntityMultiLivesAnimal".into();
+        breedable.behavior.tameable = false;
+        assert_eq!(entity_category(&breedable), "CREATURE");
+        let breedable_java = generate_entity_java("com.example", &breedable, None, None);
+        assert!(breedable_java.contains("extends Animal"));
+        assert!(!breedable_java.contains("MeleeAttackGoal(this, 1.0D, true)"));
+    }
+
+    #[test]
     fn initializes_multiversal_ghost_owner_and_pose_in_synched_entity_data() {
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
         let ghost = EntityMetadata {

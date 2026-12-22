@@ -60,7 +60,7 @@ custom entity target, and the unregistered-custom fallback.
 
 | Area | Current source-backed coverage | Remaining verification |
 |---|---|---|
-| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, plus the ten mappings above | Compare target selection, priority conflicts, navigation, and custom goals in-world |
+| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, ten additional generic goals, and 20 additional vanilla/custom target mappings; inherited tameable/breedable traits now select CREATURE instead of MONSTER | Compare target selection, priority conflicts, navigation, and custom goals in-world |
 | Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects and fixed item drops; compiled Ozor 150-life + arena-card drop and Vycellia 100-life caps are regression-tested | Exercise full life reset/consumption and multiplayer behavior |
 | Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
 | Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
@@ -131,3 +131,10 @@ Custom `EntityLaserBlast` form/damage behavior still needs its own impact class 
 - [RestrictSunGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/RestrictSunGoal.html)
 - [StrollThroughVillageGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/StrollThroughVillageGoal.html)
 - [TryFindWaterGoal](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/TryFindWaterGoal.html)
+
+
+## Inherited tameable and breedable category correction (2026-12-22)
+
+Entity registration now consumes the inherited `tameable` and `breedable` traits recovered by the shared entity graph when choosing `MobCategory`. A registered child whose custom superclass is `EntityMultiLivesTameable` (or another custom tameable/breedable base) is emitted as `CREATURE` even when neither its own class name nor immediate superclass contains the word `animal`.
+
+This also prevents the generic hostile fallback from adding a melee goal and automatic Player target selector to a tameable/breedable entity with no recovered combat goals. Regression coverage checks both `TamableAnimal` and `Animal` generated bases and verifies that neither receives the hostile fallback solely because its inherited base has a custom name. These are generation-level checks; original-world behavior still needs in-game comparison.
