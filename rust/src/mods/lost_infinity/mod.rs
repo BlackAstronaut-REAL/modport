@@ -2,4 +2,5 @@
 //! cannot be modeled as generic source behavior.
 
 pub mod player_life;
+pub mod ozor_boss;
 pub mod pickle_buff;
