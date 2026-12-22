@@ -100,6 +100,24 @@ boss timing and arena occupancy still need verification.
 - Keep unsupported subtype-specific goals visible as warnings instead of
   substituting a superficially similar vanilla mob goal.
 
+## Ozor encounter behavior recovery
+
+Compiled Ozor bytecode now feeds a NeoForge 1.21.1 encounter adapter.
+
+| Recovered behavior | Source-backed values |
+|---|---|
+| Arena bounds | Min `(-3, 60, -149)`, max `(52, 85, -36)` |
+| Flight movement | 10-block vertical range, 70-tick retarget, 6-block total edge margin, 0.03 horizontal and 0.02 vertical acceleration |
+| Laser schedules | Forms 0/4/5 on 30/50/5-tick intervals; transition timers 300/120/200 |
+| Mode callouts | 20-tick warning lead; High Powdered Lasers, Rapid Fire, Standard Fire |
+| Illusion sequence | 100-tick initial cooldown, 100-tick protected fade, 12 decoys, 16-block total placement margin |
+| Life-loss recovery | 500-tick illusion reset, decoy fade, AI restoration and remaining-health callout |
+| Protection | Reapplies recovered `PROTECTED` effect for 10 ticks during the illusion phase |
+
+The adapter separates movement, target-position selection, firing-mode scheduling, projectile spawning, announcements, illusion sequencing, decoy spawning/cleanup, effect handling, arena messages, and sounds. Projectile, decoy, and effect IDs are resolved from the imported registry graph; missing registrations produce warnings rather than guessed identifiers.
+
+Custom `EntityLaserBlast` form/damage behavior still needs its own impact class recovered. In-game timing, visual alpha parity, and arena movement remain verification items.
+
 ## NeoForge 1.21.1 API references
 
 - [AI goal package](https://lexxie.dev/neoforge/1.21.1/net/minecraft/world/entity/ai/goal/package-summary.html)
